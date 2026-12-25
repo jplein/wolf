@@ -1496,6 +1496,8 @@ pub(crate) struct RenderedSource {
     pub(crate) units: Vec<crate::markdown::Unit>,
     /// The body's projection.
     pub(crate) projection: crate::markdown::projection::Projection,
+    /// Where each of the body's parts starts.
+    pub(crate) parts: crate::markdown::parts::PartTable,
 }
 
 /// Renders the Markdown SOURCE buffer `source_bufnr` to a preview body, its unit table and its
@@ -1571,6 +1573,7 @@ pub(crate) async fn render_source_body(
         body: rendered.body,
         units: rendered.units,
         projection: rendered.projection,
+        parts: rendered.parts,
     })
 }
 

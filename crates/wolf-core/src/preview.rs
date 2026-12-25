@@ -328,6 +328,7 @@ impl PreviewRenderer {
                 epoch,
                 units: Arc::new(rendered.units),
                 projection: Arc::new(rendered.projection),
+                parts: Arc::new(Some(rendered.parts)),
             };
             snap.push_body(source_bufnr, body.clone(), &shown);
             self.inner

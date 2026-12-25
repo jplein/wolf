@@ -331,6 +331,7 @@ pub mod hit;
 pub mod long_document;
 pub mod part_metrics;
 pub mod parts;
+pub mod patch;
 pub mod presentation;
 pub mod projection;
 pub mod slice;
@@ -1023,7 +1024,7 @@ pub fn render_html_with_highlights(
 ///
 /// The render pipeline is `offset_iter → HeadingIdAssigner → MathRenderer → Projector →
 /// CodeHighlighter → UnitBounds → PartWriter → MarkerInjector → ParagraphClasser →
-/// UnitAttributes → FootnoteWriter → html::push_html`:
+/// UnitAttributes → FootnoteWriter → html::write_html_fmt` into a [`parts::PartSink`]:
 /// `CodeHighlighter` runs BEFORE `MarkerInjector` so the injector still sees the
 /// real block-level `Start(CodeBlock)` (its flush trigger). The highlighter passes
 /// `Start`/`End` through untouched and swaps only interior `Text` for an
@@ -1050,8 +1051,8 @@ pub fn render_body(source: &str, code_highlights: &[Option<BlockHighlight>]) -> 
     render_body_with_projection(source, code_highlights).body
 }
 
-/// A body [`render_body_with_projection`] renders, with the unit table its tags name and its
-/// projection.
+/// A body [`render_body_with_projection`] renders, with the unit table its tags name, its
+/// projection and its parts table.
 #[derive(Clone, Debug)]
 pub struct RenderedBody {
     /// The body, as [`render_body`] renders it.
@@ -1060,10 +1061,13 @@ pub struct RenderedBody {
     pub units: Vec<Unit>,
     /// The map from ranges of the source to the rendered text of the body's units.
     pub projection: projection::Projection,
+    /// Where each of the body's parts starts.
+    pub parts: parts::PartTable,
 }
 
 /// [`render_body`]'s body of `source` with [`unit_table`]`(source)`, the units its tags name,
-/// and its [`projection::Projection`], from one walk of the source and the render's own events.
+/// its [`projection::Projection`] and its [`parts::PartTable`], from one walk of the source and
+/// the render's own events.
 #[must_use]
 pub fn render_body_with_projection(
     source: &str,
@@ -1100,12 +1104,16 @@ pub fn render_body_with_projection(
     let noted = FootnoteWriter::new(tagged, notes);
 
     let mut body = key_span();
-    html::push_html(&mut body, noted);
+    let mut sink = parts::PartSink::new(&mut body);
+    // A `String` takes every write, so the render cannot fail.
+    let _ = html::write_html_fmt(&mut sink, noted);
+    let parts = sink.table();
     body.push_str(cuts.closing());
     RenderedBody {
         body,
         units: walk.units,
         projection: builder.finish(),
+        parts,
     }
 }
 

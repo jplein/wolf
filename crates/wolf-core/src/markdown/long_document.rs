@@ -5,8 +5,8 @@
 //! [`generate`] writes a title, then chapters, each a `##` heading over a run of paragraphs
 //! hard-wrapped at [`WRAP`] columns, most of them short, as dialogue is, with a blank line between
 //! blocks. Each chapter also holds one list, one block quote and one footnote reference with its
-//! definition. The words come from [`WORDS`] and every choice from a SplitMix64 generator seeded
-//! with [`SEED`], so it writes the same bytes for a line count on every platform and at every run.
+//! definition. The words come from [`WORDS`] and every choice from [`Draws`] seeded with
+//! [`SEED`], so it writes the same bytes for a line count on every platform and at every run.
 
 /// The lines [`generate`] writes by default, about those of the book whose shape it has.
 pub const DEFAULT_LINES: usize = 21_700;
@@ -45,7 +45,7 @@ const WORDS: &str = "the a and of to in was he she it that his her with for on a
 #[must_use]
 pub fn generate(lines: usize) -> String {
     let mut draw = Draw {
-        state: SEED,
+        draws: Draws::new(SEED),
         words: WORDS.split(' ').collect(),
     };
     let mut text = Text::default();
@@ -85,15 +85,21 @@ impl Text {
     }
 }
 
-/// The SplitMix64 generator every choice of the text is drawn from, and the words it draws.
-struct Draw {
+/// The SplitMix64 generator every choice of the text is drawn from, which a test that draws
+/// choices of its own takes too, so that it draws the same numbers on every platform.
+pub struct Draws {
     state: u64,
-    words: Vec<&'static str>,
 }
 
-impl Draw {
+impl Draws {
+    /// The generator seeded with `seed`.
+    #[must_use]
+    pub fn new(seed: u64) -> Self {
+        Self { state: seed }
+    }
+
     /// The next 64 bits.
-    fn bits(&mut self) -> u64 {
+    pub fn bits(&mut self) -> u64 {
         self.state = self.state.wrapping_add(0x9E37_79B9_7F4A_7C15);
         let mut z = self.state;
         z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
@@ -101,9 +107,22 @@ impl Draw {
         z ^ (z >> 31)
     }
 
+    /// A number below `n`, which is above `0`.
+    pub fn below(&mut self, n: usize) -> usize {
+        (self.bits() % n as u64) as usize
+    }
+}
+
+/// The generator every choice of the text is drawn from, and the words it draws.
+struct Draw {
+    draws: Draws,
+    words: Vec<&'static str>,
+}
+
+impl Draw {
     /// A number below `n`.
     fn below(&mut self, n: usize) -> usize {
-        (self.bits() % n as u64) as usize
+        self.draws.below(n)
     }
 
     /// A number from `lo` to `hi`, both included.

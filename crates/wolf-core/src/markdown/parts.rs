@@ -5,10 +5,12 @@
 //!
 //! [`cuts`] decides from a parse of its own where the parts start: at each top-level block whose
 //! first leaf starts a unit after the first, while [`Markup`] reads nothing of the document's raw
-//! markup before it as open. [`PartWriter`] writes the parts' tags into the render's events, and
-//! [`without_parts`] takes them out of a rendered body again, for the tests and the checks.
+//! markup before it as open. [`PartWriter`] writes the parts' tags into the render's events,
+//! [`PartSink`] records in a [`PartTable`] where each lands in the body, and [`without_parts`]
+//! takes them out of a rendered body again, for the tests and the checks.
 
 use std::collections::VecDeque;
+use std::fmt;
 use std::ops::Range;
 
 use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd};
@@ -156,6 +158,57 @@ pub fn without_parts(html: &str) -> String {
         }
     }
     out
+}
+
+/// Where a body's parts stand in it, which the render records as it writes them and
+/// [`super::patch::diff`] reads (specs/edit-in-place-page.md#the-patch).
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct PartTable {
+    /// The key the body's tags carry, [`unit_key`] of the process that rendered it.
+    pub key: String,
+    /// The byte offset in the body of each part's start tag, in order. A part runs to the next
+    /// part's start tag, and the last to the body's end.
+    pub starts: Vec<usize>,
+}
+
+/// The writer the render's HTML goes through, which records where each start tag of a part
+/// lands. `pulldown_cmark::html` writes an `Event::Html` in one call, so each tag [`PartWriter`]
+/// writes arrives whole, alone or after the end tag of the part before.
+pub(super) struct PartSink<'b> {
+    out: &'b mut String,
+    /// The end of every start tag of a part, which carries the key.
+    keyed: String,
+    starts: Vec<usize>,
+}
+
+impl<'b> PartSink<'b> {
+    /// A writer that appends to `out`.
+    pub(super) fn new(out: &'b mut String) -> Self {
+        Self {
+            out,
+            keyed: format!(" {KEY_ATTRIBUTE}=\"{}\">", unit_key()),
+            starts: Vec::new(),
+        }
+    }
+
+    /// The table of the parts written so far.
+    pub(super) fn table(self) -> PartTable {
+        PartTable {
+            key: unit_key().to_owned(),
+            starts: self.starts,
+        }
+    }
+}
+
+impl fmt::Write for PartSink<'_> {
+    fn write_str(&mut self, s: &str) -> fmt::Result {
+        let tag = s.strip_prefix(END_TAG).unwrap_or(s);
+        if tag.starts_with('<') && tag[1..].starts_with(ELEMENT) && tag.ends_with(&self.keyed) {
+            self.starts.push(self.out.len() + s.len() - tag.len());
+        }
+        self.out.push_str(s);
+        Ok(())
+    }
 }
 
 /// Where a body's parts start and which take the edge rules' classes, which [`cuts`] decides

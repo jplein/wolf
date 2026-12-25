@@ -543,6 +543,23 @@ rust_test(
 )
 
 rust_test(
+    name = "markdown_patch",
+    srcs = ["tests/markdown_patch.rs"],
+    crate_root = "tests/markdown_patch.rs",
+    data = [
+        ":part_fixtures",
+        ":stylesheet_fixtures",
+    ],
+    env = {
+        "WOLF_TEST_PART_FIXTURES": "$(rootpaths :part_fixtures)",
+        "WOLF_TEST_STYLESHEET_FIXTURES": "$(rootpaths :stylesheet_fixtures)",
+    },
+    size = "small",
+    edition = "2021",
+    deps = [":wolf_core"] + all_crate_deps(normal = True, normal_dev = True),
+)
+
+rust_test(
     name = "markdown_part_metrics",
     srcs = ["tests/markdown_part_metrics.rs"],
     crate_root = "tests/markdown_part_metrics.rs",

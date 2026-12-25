@@ -2524,6 +2524,10 @@ extension FfiPushedBodyRef {
     public func page<GenericIntoRustString: IntoRustString>(_ root_style: GenericIntoRustString) -> RustString {
         RustString(ptr: __swift_bridge__$FfiPushedBody$page(ptr, { let rustString = root_style.intoRustString(); rustString.isOwned = false; return rustString.ptr }()))
     }
+
+    public func patch(_ older: FfiPushedBodyRef) -> RustString {
+        RustString(ptr: __swift_bridge__$FfiPushedBody$patch(ptr, older.ptr))
+    }
 }
 extension FfiPushedBody: Vectorizable {
     public static func vecOfSelfNew() -> UnsafeMutableRawPointer {
@@ -2615,6 +2619,14 @@ extension FfiInPlaceFrameRef {
 
     public func html() -> RustString {
         RustString(ptr: __swift_bridge__$FfiInPlaceFrame$html(ptr))
+    }
+
+    public func body() -> FfiPushedBody {
+        FfiPushedBody(ptr: __swift_bridge__$FfiInPlaceFrame$body(ptr))
+    }
+
+    public func patch(_ older: FfiPushedBodyRef) -> RustString {
+        RustString(ptr: __swift_bridge__$FfiInPlaceFrame$patch(ptr, older.ptr))
     }
 }
 extension FfiInPlaceFrame: Vectorizable {

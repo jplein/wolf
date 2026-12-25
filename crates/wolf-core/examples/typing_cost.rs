@@ -21,6 +21,7 @@
 //! - [`render_body_with_projection`] over the document's text alone, and from a character typed
 //!   after [`PAUSE`] to the publication of the body that holds it, and from that publication to
 //!   the frame that names the body, which waits on Neovim's take of its unit table;
+//! - [`patch`] from the body before such a character to the body that holds it;
 //! - [`build`] and [`search_paint`] on one snapshot after `/the`, with the bytes of the body and
 //!   of each string.
 //!
@@ -34,6 +35,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::Value;
 use wolf_core::markdown::long_document::{generate, DEFAULT_LINES};
+use wolf_core::markdown::patch::patch;
 use wolf_core::markdown::presentation::build;
 use wolf_core::markdown::projection::search_paint;
 use wolf_core::markdown::render_body_with_projection;
@@ -374,6 +376,7 @@ fn main() {
     let (row, col, _) = enter(unit.first_line);
     let mut published = Vec::with_capacity(RENDER_SAMPLES);
     let mut framed = Vec::with_capacity(RENDER_SAMPLES);
+    let mut bodies = None;
     for n in 0..WARM_UP + RENDER_SAMPLES {
         wait_for(&core, &rx, "no render due", |s| {
             let typing = mode(s) == Some("insert");
@@ -381,18 +384,17 @@ fn main() {
             settled(s, win, bufnr)
         });
         std::thread::sleep(PAUSE);
-        let before = core
-            .read_snapshot()
-            .preview_bodies
-            .get(&bufnr)
-            .map_or(0, |b| b.version);
+        let older = core.read_snapshot().preview_bodies.get(&bufnr).cloned();
+        let before = older.as_ref().map_or(0, |b| b.version);
         let start = Instant::now();
         core.send_input(key(Key::Char('x')));
-        let version = wait_for(&core, &rx, "the edit's body", |s| {
-            let version = s.preview_bodies.get(&bufnr)?.version;
-            (version > before).then_some(version)
+        let newer = wait_for(&core, &rx, "the edit's body", |s| {
+            let body = s.preview_bodies.get(&bufnr)?;
+            (body.version > before).then(|| body.clone())
         });
         let body = start.elapsed();
+        let version = newer.version;
+        bodies = older.map(|older| (older, newer));
         wait_for(&core, &rx, "the frame that names the body", |s| {
             let (frame, _) = s.in_place_frame(win)?;
             (frame.body_version >= version).then_some(())
@@ -413,6 +415,25 @@ fn main() {
         "that publication to the frame that names the body",
         &mut framed,
         "",
+    );
+
+    let (older, newer) = bodies.expect("the last sample read the body before its character");
+    let mut patched = Vec::with_capacity(CALL_SAMPLES);
+    let mut patch_len = 0;
+    for n in 0..WARM_UP + CALL_SAMPLES {
+        let start = Instant::now();
+        patch_len = patch(&older, &newer).map_or(0, |p| p.len());
+        if n >= WARM_UP {
+            patched.push(start.elapsed());
+        }
+    }
+    report(
+        "patch from the body before a typed character",
+        &mut patched,
+        &format!(
+            ", a string of {patch_len} bytes over a body of {}",
+            newer.body.len()
+        ),
     );
 
     core.send_input(key(Key::Esc));

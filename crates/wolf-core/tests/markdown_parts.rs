@@ -1,8 +1,9 @@
 //! Tests of the parts `render_body` writes (specs/markdown-stylesheet.md#parts): the key's span
 //! first and outside every part, a part for each top-level block with the markers flushed before
 //! it, the parts of a source with no leaf, the blocks each part holds around a document's own
-//! markup, on the fixtures under `testdata/parts/`, the parts the edge rules' classes go on, and
-//! `parts::without_parts`, which takes out only the tags core wrote.
+//! markup, on the fixtures under `testdata/parts/`, the parts the edge rules' classes go on,
+//! `parts::without_parts`, which takes out only the tags core wrote, the parts table a render
+//! records, and that no selector of the embedded sheets finds a part by its place.
 //!
 //! Pure: no Neovim and no web view. wolf-gnome's `preview_dom.rs` and wolf-macos's
 //! `PreviewStylesheetDomTests.swift` parse these bodies in a real page, through
@@ -15,11 +16,16 @@
 //! | P3 | [`each_fixture_of_a_documents_markup_has_its_parts`] |
 //! | P4 | [`without_parts_takes_out_only_the_tags_core_wrote`] |
 //! | P5 | [`the_edge_classes_go_on_the_first_and_last_part_that_holds_an_element`] |
+//! | P6 | [`no_sheet_finds_a_part_by_its_place`] |
+//! | P7 | [`the_table_holds_where_each_part_starts`] |
 
 use std::path::{Path, PathBuf};
 
 use wolf_core::markdown::parts::{without_parts, ELEMENT, FIRST_CLASS, KEY_ATTRIBUTE, LAST_CLASS};
-use wolf_core::markdown::{render_body, render_html, unit_key, unit_table, PreviewTheme};
+use wolf_core::markdown::{
+    preview_head, render_body, render_body_with_projection, render_html, unit_key, unit_table,
+    PreviewTheme,
+};
 
 /// The variable Bazel names the parts fixtures' runfiles in, separated by spaces.
 const FIXTURES_ENV: &str = "WOLF_TEST_PART_FIXTURES";
@@ -496,6 +502,273 @@ fn the_edge_classes_go_on_the_first_and_last_part_that_holds_an_element() {
          and the last part's on the last, a part whose raw markup holds no start tag taking \
          none, or the first part's and the last's on the first part and the last when none holds \
          one: each line is a source, its parts' classes and the classes it wants:\n{}",
+        wrong.join("\n")
+    );
+}
+
+/// The pseudo-classes that find an element by its place among its siblings.
+const PLACE_PSEUDO_CLASSES: &[&str] = &[
+    "first-child",
+    "last-child",
+    "only-child",
+    "nth-child",
+    "nth-last-child",
+    "first-of-type",
+    "last-of-type",
+    "only-of-type",
+    "nth-of-type",
+    "nth-last-of-type",
+];
+
+/// The pseudo-classes whose arguments are selectors.
+const SELECTOR_PSEUDO_CLASSES: &[&str] = &["is", "not", "has", "where"];
+
+/// `css` with its comments taken out.
+fn uncommented(css: &str) -> String {
+    let mut out = String::with_capacity(css.len());
+    let mut rest = css;
+    while let Some(open) = rest.find("/*") {
+        out.push_str(&rest[..open]);
+        rest = rest[open + 2..]
+            .find("*/")
+            .map_or("", |close| &rest[open + 2 + close + 2..]);
+    }
+    out.push_str(rest);
+    out
+}
+
+/// The index of what closes the bracket that opens at byte `open` of `text`, past any quoted
+/// string, or the text's end.
+fn closing(text: &str, open: usize) -> usize {
+    let (up, down) = match text.as_bytes()[open] {
+        b'{' => (b'{', b'}'),
+        b'(' => (b'(', b')'),
+        _ => (b'[', b']'),
+    };
+    let mut depth = 0;
+    let mut quote = None;
+    for (at, &byte) in text.as_bytes().iter().enumerate().skip(open) {
+        match quote {
+            Some(q) if byte == q => quote = None,
+            Some(_) => {}
+            None if byte == b'"' || byte == b'\'' => quote = Some(byte),
+            None if byte == up => depth += 1,
+            None if byte == down => {
+                depth -= 1;
+                if depth == 0 {
+                    return at;
+                }
+            }
+            None => {}
+        }
+    }
+    text.len()
+}
+
+/// The selector list of every style rule of `css`, a sheet with no comments, inside `@media`
+/// and `@supports` blocks too.
+fn selector_lists(css: &str) -> Vec<String> {
+    let mut lists = Vec::new();
+    let mut at = 0;
+    while let Some(brace) = css[at..].find('{') {
+        let prelude = css[at..at + brace].trim();
+        let statement = css[at..at + brace].find(';');
+        if let Some(semi) = statement.filter(|_| prelude.starts_with('@')) {
+            at += semi + 1;
+            continue;
+        }
+        let open = at + brace;
+        let close = closing(css, open);
+        if prelude.starts_with("@media") || prelude.starts_with("@supports") {
+            lists.extend(selector_lists(&css[open + 1..close.min(css.len())]));
+        } else if !prelude.starts_with('@') {
+            lists.push(prelude.to_string());
+        }
+        at = (close + 1).min(css.len());
+    }
+    lists
+}
+
+/// One compound selector: its text, its type, `*` or empty for none, and the pseudo-classes it
+/// carries.
+#[derive(Debug)]
+struct Compound {
+    text: String,
+    pseudo_classes: Vec<String>,
+}
+
+impl Compound {
+    /// The element type the compound names, `*` or `""` for none.
+    fn element(&self) -> &str {
+        let len = self
+            .text
+            .find(|c: char| !(c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == '*'))
+            .unwrap_or(self.text.len());
+        &self.text[..len]
+    }
+}
+
+/// Each compound selector of the selector list `list`, and of the selector lists in the
+/// arguments of its `:is()`, `:not()`, `:has()` and `:where()`, a relative one included.
+fn compounds(list: &str, out: &mut Vec<Compound>) {
+    let mut current = Compound {
+        text: String::new(),
+        pseudo_classes: Vec::new(),
+    };
+    let mut at = 0;
+    while at < list.len() {
+        let c = list[at..]
+            .chars()
+            .next()
+            .expect("at stands before the list's end");
+        match c {
+            ' ' | '\n' | '\t' | '>' | '+' | '~' | ',' => {
+                if !current.text.is_empty() {
+                    out.push(std::mem::replace(
+                        &mut current,
+                        Compound {
+                            text: String::new(),
+                            pseudo_classes: Vec::new(),
+                        },
+                    ));
+                }
+                at += 1;
+            }
+            '[' => {
+                let close = closing(list, at);
+                current
+                    .text
+                    .push_str(&list[at..(close + 1).min(list.len())]);
+                at = close + 1;
+            }
+            ':' => {
+                let element = list[at + 1..].starts_with(':');
+                let start = at + if element { 2 } else { 1 };
+                let end = list[start..]
+                    .find(|c: char| !(c.is_ascii_alphanumeric() || c == '-'))
+                    .map_or(list.len(), |len| start + len);
+                let name = &list[start..end];
+                current.text.push_str(&list[at..end]);
+                if !element {
+                    current.pseudo_classes.push(name.to_string());
+                }
+                at = end;
+                if list[at..].starts_with('(') {
+                    let close = closing(list, at);
+                    let argument = &list[at + 1..close.min(list.len())];
+                    current
+                        .text
+                        .push_str(&list[at..(close + 1).min(list.len())]);
+                    if SELECTOR_PSEUDO_CLASSES.contains(&name) {
+                        compounds(argument, out);
+                    }
+                    at = close + 1;
+                }
+            }
+            _ => {
+                current.text.push(c);
+                at += c.len_utf8();
+            }
+        }
+    }
+    if !current.text.is_empty() {
+        out.push(current);
+    }
+}
+
+/// P6. No selector of the embedded sheets finds a part by its place: no compound whose type is
+/// `wolf-part` carries a pseudo-class of place, in a rule inside `@media` and in the argument
+/// of `:is()`, `:not()`, `:has()` and `:where()` too (specs/markdown-stylesheet.md#tests).
+#[test]
+fn no_sheet_finds_a_part_by_its_place() {
+    let head = preview_head(PreviewTheme::Default);
+    let sheet = head
+        .split_once("<style>")
+        .and_then(|(_, rest)| rest.split_once("</style>"))
+        .map(|(sheet, _)| uncommented(sheet))
+        .expect("premise: the preview head holds a <style> element");
+    let mut found = Vec::new();
+    let lists = selector_lists(&sheet);
+    for list in &lists {
+        compounds(list, &mut found);
+    }
+    let parts: Vec<&Compound> = found
+        .iter()
+        .filter(|compound| compound.element() == ELEMENT)
+        .collect();
+    assert!(
+        !parts.is_empty(),
+        "premise: the sheets' {} selector list(s) must hold a compound of type {ELEMENT}, as the \
+         rule of a part and the edge rules do, so the check below reads them: it read {} \
+         compound(s), none of that type",
+        lists.len(),
+        found.len()
+    );
+    let by_place: Vec<&str> = parts
+        .iter()
+        .filter(|compound| {
+            compound
+                .pseudo_classes
+                .iter()
+                .any(|name| PLACE_PSEUDO_CLASSES.contains(&name.as_str()))
+        })
+        .map(|compound| compound.text.as_str())
+        .collect();
+    assert!(
+        by_place.is_empty(),
+        "of the sheets' {} compound(s) of type {ELEMENT}, these carry a pseudo-class of place, \
+         one of {PLACE_PSEUDO_CLASSES:?}, which finds a part by its place among the body's \
+         children: {by_place:?}",
+        parts.len()
+    );
+}
+
+/// The offset of each keyed start tag of a part in `body`, one of [`start_tags`], in order.
+fn scanned_starts(body: &str) -> Vec<usize> {
+    let opening = format!("<{ELEMENT}");
+    body.match_indices(&opening)
+        .map(|(at, _)| at)
+        .filter(|&at| start_tag_at(&body[at..]).is_some())
+        .collect()
+}
+
+/// P7. The parts table a render records holds the key of the process and where each keyed
+/// start tag stands in the body, in order, for [`BLOCKS`] and each parts fixture, whose count is
+/// its row's in [`FIXTURE_PARTS`].
+#[test]
+fn the_table_holds_where_each_part_starts() {
+    let mut sources: Vec<(String, String, Option<usize>)> = fixtures()
+        .into_iter()
+        .map(|(stem, text)| {
+            let row = FIXTURE_PARTS
+                .iter()
+                .find(|&&(listed, _, _)| listed == stem)
+                .map(|&(_, parts, _)| parts.len());
+            (stem, text, row)
+        })
+        .collect();
+    sources.push(("P1's source".to_string(), BLOCKS.to_string(), Some(3)));
+    let mut wrong = Vec::new();
+    for (name, source, row) in &sources {
+        let rendered = render_body_with_projection(source, &[]);
+        let scanned = scanned_starts(&rendered.body);
+        let table = &rendered.parts;
+        if table.key != unit_key() || table.starts != scanned || Some(scanned.len()) != *row {
+            wrong.push(format!(
+                "{name}: the table's key {:?} and starts {:?}; the process's key {:?}, the \
+                 keyed start tags at {scanned:?}, and the row's {row:?} part(s)",
+                table.key,
+                table.starts,
+                unit_key()
+            ));
+        }
+    }
+    assert!(
+        wrong.is_empty(),
+        "the parts table a render records must carry the process's key and, in order, the offset \
+         of each keyed start tag a scan of its body finds, as many as the source's row of parts; \
+         each line is a source whose table differs. Fewer starts than tags is a tag the render \
+         wrote unrecorded; other offsets, starts that miss their tags:\n{}",
         wrong.join("\n")
     );
 }

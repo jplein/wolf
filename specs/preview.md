@@ -10,7 +10,7 @@ A preview pane is a real Neovim scratch buffer carrying [`b:wolf_preview_source`
 
 Core renders each previewed source's body itself whenever the source's `changedtick` or the code highlights' colours change, and publishes it in `Snapshot.preview_bodies`, keyed by `source_bufnr`, with a `version` that rises with every publish. Each body carries the unit table of the text it renders, `units`, and its page tags every unit as [Unit tags](markdown-stylesheet.md#unit-tags) specifies, so a reader of one body holds the table its tags name.
 
-Each body also carries its [`projection`](edit-in-place-page.md#the-projection), which maps ranges of that text to the rendered text of its page and back.
+Each body also carries its [`projection`](edit-in-place-page.md#the-projection), which maps ranges of that text to the rendered text of its page and back, and its parts table, where each of its [parts](markdown-stylesheet.md#parts) starts in its HTML, from which core answers the [patch](edit-in-place-page.md#the-patch) from one body to a later one.
 
 ## Edit-in-place pages
 

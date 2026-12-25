@@ -250,7 +250,7 @@ Each front-end puts the properties, as `preview_colour_properties` in [`markdown
 
 ## Selector cost
 
-No rule of an embedded sheet makes adding a node among the body's children cost time in proportion to their count, so that a [`swap()`](edit-in-place-page.md#active-range) of a body costs time in proportion to its size. Which rule does so is measured, never read from its selector, so the swap check of [Tests](#tests) measures the sheets together.
+No rule of an embedded sheet makes adding a node among the body's children cost time in proportion to their count, so that a [`swap()`](edit-in-place-page.md#active-range) of a body costs time in proportion to its size. Which rule does so is measured, never read from its selector, so the swap check of [Tests](#tests) measures the sheets together. A rule that finds a part by its place is the exception, since what it costs a change to a part stays under the cost check's bound, so a test of [Tests](#tests) reads it from its selector.
 
 A rule that fails it keys on a class the renderer writes instead, as a footnote's [label](#footnote-labels) does, and as the [edge rules](#edge-rules) reach the parts of the first and the last block. What a selector that finds the label's paragraph costs a swap is in [the decisions of `src/markdown/`](../notes/crates-wolf-core-src-markdown-decisions-superscripts.md#footnote-labels), and what one that finds the first part by its place costs a change to a part is in [the parts' decisions](../notes/crates-wolf-core-src-markdown-decisions-parts.md#the-edge-rules-classes).
 
@@ -277,6 +277,8 @@ The swap check's `script`, in [`swap_metrics.rs`](../crates/wolf-core/src/markdo
 The parts' checks, in [`part_metrics.rs`](../crates/wolf-core/src/markdown/part_metrics.rs), run in the same web views. Its `tree_script` parses the body of each fixture under `crates/wolf-core/tests/testdata/`, in `stylesheet/`, `active-range/` and `parts/`, with its parts and with none, as `swap()` parses a body, and `tree_check` fails a source whose tree with each part replaced by its children is not its tree with no part, or that holds no part among its body's children or one below them.
 
 Its `layout_script` swaps in the long document's body, and `layout_check` fails a page whose height or the box of an element that carries a `data-wolf-unit` differs, to `TOLERANCE_PX`, with each part replaced by its children. Its `cost_script` times on that body a spacer near the top that loses a row's height, a paragraph near the top hidden, and that paragraph's part replaced by a parse of its own HTML, and `cost_check` fails a reading in which one costs more than `FRACTION` of a layout of the whole body, as the spacer and the hidden paragraph do on a body with no part.
+
+`markdown_parts.rs` fails any selector of the embedded sheets whose `wolf-part` step carries a pseudo-class of place, such as `:first-child`, `:nth-child` or `:last-of-type`.
 
 The [active range](edit-in-place-page.md#active-range)'s tests run its page logic in the same web views. For a fixture of `crates/wolf-core/tests/testdata/active-range/`, `scenario_script` in [`active_range_metrics.rs`](../crates/wolf-core/src/markdown/active_range_metrics.rs) composes one script that installs `ACTIVE_RANGE_SCRIPT`, runs the fixture's steps and reads the page after each, and `check` there judges the readings against the rules of [Edit-in-place page](edit-in-place-page.md), each violation naming its section.
 

@@ -872,6 +872,8 @@ mod ffi {
         fn html(&self) -> String;
         // The whole page around the body with `root_style` on its `<html>` tag; "" for none.
         fn page(&self, root_style: String) -> String;
+        // The patch from `older`'s body to this one, the JSON a page applies; "" for none.
+        fn patch(&self, older: &FfiPushedBody) -> String;
     }
 
     extern "Rust" {
@@ -885,6 +887,10 @@ mod ffi {
         fn paint(&self) -> String;
         // The HTML of the body the frame names; "" for none.
         fn html(&self) -> String;
+        // The body the frame names, which a front-end keeps for the page it swaps it into.
+        fn body(&self) -> FfiPushedBody;
+        // The patch from `older`'s body to the one the frame names; "" for none.
+        fn patch(&self, older: &FfiPushedBody) -> String;
     }
 
     extern "Rust" {
@@ -4537,8 +4543,8 @@ pub struct FfiInPlace {
 
 /// One body core pushed for a Markdown buffer, as
 /// [`WolfCoreHandle::pushed_body`](WolfCoreHandle::pushed_body) read it in one snapshot read, so
-/// that its HTML and its page both come from that one body. `None` before a push, and once the
-/// core is shut down.
+/// that its HTML and its page both come from that one body, or as [`FfiInPlaceFrame::body`]
+/// answers the body a frame names. `None` before a push, and once the core is shut down.
 #[derive(Default)]
 pub struct FfiPushedBody {
     body: Option<wolf_core::PreviewBody>,

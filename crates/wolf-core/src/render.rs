@@ -830,6 +830,11 @@ pub struct PreviewBody {
     /// without it reads as the default projection, which maps every range to nothing.
     #[serde(default, with = "crate::session::wire::arc")]
     pub projection: Arc<crate::markdown::projection::Projection>,
+    /// Where each part of `body` starts, from which [`crate::markdown::patch::patch`] answers the
+    /// patch between two bodies (specs/edit-in-place-page.md#the-patch). Behind an `Arc`, as
+    /// `units` is; a field map without it reads as no table, and a body with none gets no patch.
+    #[serde(default, with = "crate::session::wire::arc")]
+    pub parts: Arc<Option<crate::markdown::parts::PartTable>>,
 }
 
 /// The cursor position in a SOURCE Markdown buffer, as reported by the

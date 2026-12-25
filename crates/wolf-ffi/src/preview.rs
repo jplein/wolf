@@ -8,10 +8,11 @@ use crate::{
     guarded, FfiInPlace, FfiInPlaceFrame, FfiPreview, FfiPreviewAsset, FfiPreviewLink,
     FfiPushedBody,
 };
+use wolf_core::markdown::patch::patch;
 use wolf_core::markdown::{preview_page, PreviewTheme};
 use wolf_core::preview::asset::PreviewAsset;
 use wolf_core::preview::link::{base_uri_for, PreviewLink};
-use wolf_core::{InPlaceInfo, MarkdownCursor, PreviewInfo};
+use wolf_core::{InPlaceInfo, MarkdownCursor, PreviewBody, PreviewInfo};
 
 impl FfiPreview {
     /// The preview WINDOW handle (the pane the front-end overlays a web view on).
@@ -252,6 +253,24 @@ impl FfiPushedBody {
             })
         })
     }
+
+    /// The patch from `older`'s body to this one, as [`patch`] answers it, which a front-end
+    /// that kept `older` for the body its page holds hands the page; `""` for none, as when
+    /// either holds no body.
+    #[must_use]
+    pub fn patch(&self, older: &FfiPushedBody) -> String {
+        guarded(None, String::new(), || {
+            patch_between(older.body.as_ref(), self.body.as_ref())
+        })
+    }
+}
+
+/// [`patch`] from `older` to `newer`, `""` when either is missing or core answers none.
+fn patch_between(older: Option<&PreviewBody>, newer: Option<&PreviewBody>) -> String {
+    match (older, newer) {
+        (Some(older), Some(newer)) => patch(older, newer).unwrap_or_default(),
+        _ => String::new(),
+    }
 }
 
 impl FfiInPlaceFrame {
@@ -287,6 +306,24 @@ impl FfiInPlaceFrame {
             self.body
                 .as_ref()
                 .map_or_else(String::new, |body| body.body.to_string())
+        })
+    }
+
+    /// The body the frame names, which a front-end keeps for the page it swaps it into, to ask
+    /// a later frame's [`patch`](Self::patch) from; empty for no frame.
+    #[must_use]
+    pub fn body(&self) -> FfiPushedBody {
+        guarded(None, FfiPushedBody::default(), || FfiPushedBody {
+            body: self.body.clone(),
+        })
+    }
+
+    /// The patch from `older`'s body to the one the frame names, as [`FfiPushedBody::patch`]
+    /// answers it; `""` for none.
+    #[must_use]
+    pub fn patch(&self, older: &FfiPushedBody) -> String {
+        guarded(None, String::new(), || {
+            patch_between(older.body.as_ref(), self.body.as_ref())
         })
     }
 }

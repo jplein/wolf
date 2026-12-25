@@ -1,6 +1,6 @@
 # Edit-in-place page
 
-This spec owns the page logic of an edit pane that edits in place, core's [`ACTIVE_RANGE_SCRIPT`](../crates/wolf-core/src/markdown/active_range.rs), and what core builds for it to draw: the [active range](#active-range) the page shows as raw source, the slot that stands in its place and the rows drawn there, the page's cell, its view, what lies under a point and its scrolling, and the [projection](#the-projection) of ranges of the source onto its rendered text. A difference between this file and the code is a bug in one of the two.
+This spec owns the page logic of an edit pane that edits in place, core's [`ACTIVE_RANGE_SCRIPT`](../crates/wolf-core/src/markdown/active_range.rs), and what core builds for it to draw: the [active range](#active-range) the page shows as raw source, the slot that stands in its place and the rows drawn there, the page's cell, its view, what lies under a point and its scrolling, the [patch](#the-patch) that turns a body into a later one, and the [projection](#the-projection) of ranges of the source onto its rendered text. A difference between this file and the code is a bug in one of the two.
 
 It links what it does not own. The unit tags the page finds a unit's nodes by are in [Unit tags](markdown-stylesheet.md#unit-tags), and the colours it paints ranges in are in [Colours](markdown-stylesheet.md#colours). What passes between `init.lua`, core and a front-end for such a pane, the frames the page presents included, is in [Edit in place](edit-in-place.md).
 
@@ -49,6 +49,24 @@ While a range is active one slot stands in its place: a `div` of the class `wolf
 A slot that `activate()` made stays empty. One that `present()` made holds the presentation's rows, which `reapply()` keeps in the slot it places, and `activate()`, `deactivate()` and a `present()` that places no slot drop. While the window is shown whole, a second slot stands inside it ([Page rules](#page-rules)). A presented slot is a whole number of baseline units tall, so every block below it stays on the [baseline grid](markdown-stylesheet.md#baseline-grid).
 
 Its left edge and width are the content column's, the body's content box, whatever containers hold the unit, through negative side margins. The raw source it holds starts at the source's first column, so the slot is never indented like the unit's siblings. The theme paints it in the body's background colour, so it shows the page's background inside any container.
+
+### The patch
+
+Core's [`markdown::patch::patch`](../crates/wolf-core/src/markdown/patch.rs) answers the patch from an older body of a source to a newer one: the runs of the older body's [parts](markdown-stylesheet.md#parts) that go, with the HTML that takes their place, and the runs of its kept parts whose lines moved. It answers one JSON string, which a front-end writes into its script as an argument unchanged, as it does a presentation. It assumes nothing of how many bodies lie between the two. The object holds:
+
+- `from` and `to`, the versions of the older body and the newer, and `parts`, the count of the older body's parts, so that a page that holds another body can refuse the patch.
+- `replace`: each run of the older body's parts that goes, as `{at, count, html}`, the index of its first part, how many parts it holds and the HTML of the newer body's parts that take its place. A `count` of `0` puts `html` before part `at`, or after the last part when `at` is `parts`, and an `html` of `""` takes the run away.
+- `moves`: each run of the older body's kept parts whose lines moved, as `{at, count, by}`, the index of its first part, how many parts it holds and how far every line in them moved, never `0`.
+
+Each list is in the older body's order, no part stands in two runs, and a part in neither is kept as it stands.
+
+A part is kept only when its text in the newer body is its text in the older with every line core wrote in it moved by one amount: the line in each position marker's `id` and its `data-line`, the marker being `<span class="wolf-src" id="wl-L-C" data-line="L" data-col="C"></span>` to the character, and both lines of each [unit tag](markdown-stylesheet.md#unit-tags) that carries the body's key.
+
+The text decides, never a digest of it, so a part whose start tag gains or loses the class `wolf-first-part` or `wolf-last-part`, as the last part does when a block is added after it, is replaced ([why](../notes/crates-wolf-core-src-markdown-decisions-parts.md#the-patch)).
+
+Applying a patch to the older body's text gives the newer body's byte for byte: the key's span before the first part stays, each run of `replace` gives way to its `html`, the lines of each part of a run of `moves` move by its `by`, and every other part stays.
+
+Core answers none when either body carries no parts table or one whose starts do not fit its body, when the bodies' [keys](markdown-stylesheet.md#the-key) differ, as those of two processes do, and when the HTML of `replace` would be more than `SHARE` of the newer body's, since replacing that much of a page costs about what a swap of the whole body does.
 
 ### The presentation
 
