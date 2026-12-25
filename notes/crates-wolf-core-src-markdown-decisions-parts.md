@@ -62,3 +62,13 @@ By the probe's `append` steps, a box fixed over the viewport, appended to the bo
 The cell's probe as `measure()` appended it to the body at each `present()`, a marker the edge rules pass over, took 2.55 ms flat and 8.2 ms with parts in `WKWebView`, and 6.9 ms and 17.35 ms in WebKitGTK. So with parts a `present()` of a typed character paid more for that probe than it did flat, as [the page's costs](edit-in-place-measurements-typing.md#the-readings) show, and the page keeps its probe out of the body's children ([Measuring the cell](crates-wolf-core-src-markdown-decisions-active-range.md#measuring-the-cell)).
 
 ## The patch
+
+Core answers a [patch](../specs/edit-in-place-page.md#the-patch) as a pure function of the older and the newer body, with no state of its own, because a front-end keeps the body its page holds, which is one `Arc` clone, and a frame can name a body several versions after it, since Neovim takes a unit table only at a pause. State in core would have to follow the body each page holds, and two pages of one source can hold two bodies.
+
+A part's text decides whether the patch keeps it, never a digest of the text: two texts can share a digest, and a part kept on a shared one would show a stale block.
+
+A part whose start tag gains or loses an edge class is replaced, rather than kept with the class's move in the patch. That costs the part's HTML in the patch and a parse and a layout of that part in the page, which `a paragraph replaced by a copy` reads in [Reading through the parts](edit-in-place-measurements-typing.md#reading-through-the-parts). Naming the class would save them, at the cost of a comparison that reads a part's start tag apart from the rest of it and a step of the page that moves the class.
+
+`SHARE` is 0.75 by [the share probe](crates-wolf-core-src-markdown-decisions-parts-probes.md#the-share-probe), on the long document. In `WKWebView` a swap of the whole body with its layout took 355 and 357 ms, a run of parts that held 0.75 of the body's HTML replaced by a parse of that HTML, with its layout, 323 and 326 ms, and the lines of every part from the sixth on moved by one 8 and 8.5 ms more, so a patch of that share costs less than a swap, and one of the whole body, at 433 and 434 ms, costs more.
+
+In WebKitGTK the same probe read 814 and 822 ms for the swap of the whole body with its layout, 702 and 709 ms for the run that held 0.75 of the body's HTML, and 19.5 and 20.5 ms more for the moved lines, so there too a patch of that share costs less than a swap, and one of the whole body, at 950 and 951 ms, costs more.

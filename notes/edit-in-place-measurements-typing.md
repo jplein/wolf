@@ -369,6 +369,40 @@ for (let r = 0; r < 4; r += 1) {
 return out;
 ```
 
+### The patch
+
+These are of the renderer that records each body's parts table, on 2026-12-25 on the same workers, where the line `patch from the body before a typed character` times [`patch`](../crates/wolf-core/src/markdown/patch.rs) from the body before a typed character to the body that holds it.
+
+`typing_cost` at `-c opt` on macOS:
+
+```text
+the document: 21700 lines, 1199126 bytes
+a typed character to its presentation: n=100 least=10.989ms median=13.949ms p90=16.200ms
+a backspace that joins two lines to its presentation: n=100 least=10.694ms median=14.099ms p90=18.204ms
+a move to the next unit to its presentation: n=100 least=11.447ms median=17.987ms p90=21.109ms
+render_body_with_projection of the text: n=20 least=14.743ms median=14.943ms p90=15.151ms, a body of 3289202 bytes
+an edit after a pause to its body's publication: n=20 least=70.545ms median=93.250ms p90=95.101ms
+that publication to the frame that names the body: n=20 least=2.894ms median=4.687ms p90=4.973ms
+patch from the body before a typed character: n=200 least=0.098ms median=0.101ms p90=0.109ms, a string of 2312 bytes over a body of 3289203
+presentation::build with a search highlighted: n=200 least=0.011ms median=0.011ms p90=0.013ms, a string of 5949 bytes over a body of 3289202
+search_paint with a search highlighted: n=200 least=0.285ms median=0.295ms p90=0.318ms, 5000 matches, a string of 107483 bytes
+```
+
+`cargo run --release` on Linux:
+
+```text
+the document: 21700 lines, 1199126 bytes
+a typed character to its presentation: n=100 least=11.571ms median=14.325ms p90=19.996ms
+a backspace that joins two lines to its presentation: n=100 least=10.879ms median=14.548ms p90=22.642ms
+a move to the next unit to its presentation: n=100 least=11.245ms median=13.798ms p90=15.586ms
+render_body_with_projection of the text: n=20 least=18.668ms median=18.743ms p90=18.949ms, a body of 3289202 bytes
+an edit after a pause to its body's publication: n=20 least=81.561ms median=84.253ms p90=86.638ms
+that publication to the frame that names the body: n=20 least=4.909ms median=6.379ms p90=8.684ms
+patch from the body before a typed character: n=200 least=0.709ms median=0.714ms p90=0.722ms, a string of 2312 bytes over a body of 3289203
+presentation::build with a search highlighted: n=200 least=0.012ms median=0.013ms p90=0.013ms, a string of 5949 bytes over a body of 3289202
+search_paint with a search highlighted: n=200 least=0.330ms median=0.336ms p90=0.340ms, 5000 matches, a string of 107483 bytes
+```
+
 ## Live ranges from `view()`
 
 Under the page logic before it read through the body's parts, a `swap()` of the body after `page-cost.js`'s `typed` group, whose `view()` calls the group's runs repeat, cost many times what it cost before it. Each `view()` made a live `Range` for each unit outside the range that a run or a raw-markup block tags, in `formOf` of `ACTIVE_RANGE_SCRIPT`, and holding such ranges alone makes a `swap()` cost in proportion to their count. A swap after the references were dropped cost about as much, so the ranges outlived the step that dropped them.

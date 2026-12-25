@@ -59,6 +59,8 @@ Core pushes a preview's body, and `FfiPreview.body_version` moves with each push
 
 `in_place_frame` reads one such window's frame the same way: the body the frame names, core's presentation of the frame, built with the focus the front-end gives its pane, and the string the page's `paint()` takes, from one snapshot read, so the rows the presentation holds are the ones the frame describes. It holds nothing while the window has no frame.
 
+`FfiInPlaceFrame.body` answers the body a frame names as an `FfiPushedBody`, which a front-end keeps for the body its page holds, and `FfiPushedBody.patch` and `FfiInPlaceFrame.patch` answer the [patch](../../../specs/edit-in-place-page.md#the-patch) from such a kept body to their own, `""` for none.
+
 `preview_asset` answers a `wolf-preview:` image request under core's guard ([Preview trust §5](../../../specs/preview-trust.md#5-the-image-url-scheme)). Swift keeps no copy of core's link classification, scheme or marker stride: it reads them through `wolf_ffi_classify_preview_link`, `wolf_ffi_preview_scheme` and `wolf_ffi_marker_column_stride`.
 
 `is_markdown_active()` is true from launch, because the startup buffer is the Markdown-typed `Untitled.md`, and it stays true across a Markdown-to-Markdown `:e`. So it never shows that a file opened: wait on `current_file()` for that.

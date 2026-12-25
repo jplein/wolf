@@ -49,6 +49,101 @@ done
 rm -r "$d"
 ```
 
+## The share probe
+
+From the repository root, `nix develop --command bash share.sh`, with `share.sh` this script. Over the long document it prints, in milliseconds and best of `RUNS`, a swap of the whole body with its layout as `whole`, a run of parts that holds each share of the body's HTML, centred on its middle, replaced by a parse of that HTML with its layout, under `shares`, and the lines of every part from the sixth on, and from the middle on, moved by one with the layout after, as `shiftTop` and `shiftMiddle`:
+
+```sh
+d=$(mktemp -d "${TMPDIR:-/tmp}/s.XXXXXX")
+if [ "$(uname)" = Darwin ]; then
+  bazel run //crates/wolf-core:long_document > "$d/doc.md" 2> /dev/null
+else
+  cargo run --locked --quiet -p wolf-core --example long_document > "$d/doc.md"
+fi
+cat > "$d/share.js" <<'JS'
+const W = window.__wolfInPlace;
+const RUNS = 3;
+const SHARES = [0.01, 0.05, 0.1, 0.25, 0.5, 0.75, 1];
+const layout = () => document.documentElement.scrollHeight;
+const clock = (f) => {
+  const s = performance.now();
+  f();
+  return performance.now() - s;
+};
+const best = (f) => {
+  let b = Infinity;
+  for (let r = 0; r < RUNS; r += 1) {
+    b = Math.min(b, f());
+  }
+  return Math.round(b * 10) / 10;
+};
+const key = document.querySelector("[data-wolf-key]").getAttribute("data-wolf-key");
+const parts = () => [...document.body.children].filter((e) => e.localName === "wolf-part" && e.getAttribute("data-wolf-part") === key);
+const html = document.body.innerHTML;
+layout();
+const out = { parts: parts().length, chars: html.length, whole: best(() => clock(() => { W.swap(html); layout(); })), shares: {} };
+for (const share of SHARES) {
+  out.shares[share] = best(() => {
+    const ps = parts();
+    const sizes = ps.map((e) => e.outerHTML.length);
+    const all = sizes.reduce((a, b) => a + b, 0);
+    let a = 0;
+    let before = 0;
+    while (a < ps.length - 1 && before + sizes[a] <= (all * (1 - share)) / 2) {
+      before += sizes[a];
+      a += 1;
+    }
+    let b = a;
+    let held = 0;
+    while (b < ps.length && held < all * share) {
+      held += sizes[b];
+      b += 1;
+    }
+    const run = ps.slice(a, b);
+    const text = run.map((e) => e.outerHTML).join("");
+    return clock(() => {
+      const parsed = new DOMParser().parseFromString(text, "text/html").body;
+      const frag = document.createDocumentFragment();
+      while (parsed.firstChild) {
+        frag.appendChild(parsed.firstChild);
+      }
+      run[0].before(frag);
+      for (const e of run) {
+        e.remove();
+      }
+      layout();
+    });
+  });
+}
+const shift = (from, d) => {
+  const ps = parts();
+  return clock(() => {
+    for (let i = from; i < ps.length; i += 1) {
+      for (const m of ps[i].querySelectorAll("span.wolf-src[data-line]")) {
+        const line = Number(m.getAttribute("data-line")) + d;
+        m.id = `wl-${line}-${m.getAttribute("data-col")}`;
+        m.setAttribute("data-line", String(line));
+      }
+      for (const name of ["data-wolf-unit", "data-wolf-unit-end"]) {
+        for (const el of ps[i].querySelectorAll(`[${name}]`)) {
+          const [lines, k] = el.getAttribute(name).split(" ");
+          const [f, l] = lines.split("-").map(Number);
+          el.setAttribute(name, `${f + d}-${l + d} ${k}`);
+        }
+      }
+    }
+    layout();
+  });
+};
+out.shiftTop = best(() => shift(5, 1) + shift(5, -1)) / 2;
+out.shiftMiddle = best(() => shift(Math.floor(parts().length / 2), 1) + shift(Math.floor(parts().length / 2), -1)) / 2;
+return out;
+JS
+style='box-sizing:border-box;padding-top:16px;padding-right:16px;padding-bottom:16px;padding-left:16px;max-width:720px;margin-left:auto;margin-right:auto'
+tools/webview-probe.sh --size 900x800 --root-style "$style" --markdown "$d/doc.md" --js-file "$d/share.js"
+rm -rf "$d"
+```
+
 ## The probe
 
 From the repository root, `nix develop --command bash probe.sh`, with `probe.sh` this script, which builds the long document as the platform's gate builds the example:
