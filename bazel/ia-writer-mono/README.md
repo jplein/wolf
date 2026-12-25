@@ -27,5 +27,8 @@ The four static faces and the family's `LICENSE.md` sit under an inner `fonts/` 
 4. Set the same `commit` and `sha256` on the `ia-writer-mono` entry of `flake.nix`'s `wolfVendoredPins`, which `iaWriterMono` reads, in the same change, and re-enter the devShell so the fontconfig template is regenerated.
 5. Compare the new archive's `iA Writer Mono/LICENSE.md` against `crates/wolf-core/src/licenses/ia-writer-mono-LICENSE.txt` and replace it if the text moved; that committed copy is what the shipped binary and every rendered preview document carry.
 6. Copy the new archive's `iA Writer Mono/Webfonts/iAWriterMonoS-{Regular,Italic,Bold,BoldItalic}.woff2` over `crates/wolf-core/src/markdown/assets/ia-writer-mono-s-{regular,italic,bold,bold-italic}.woff2`, regenerate each sidecar as [the sidecar decision](../../crates/wolf-core/src/markdown/README.md#decisions) says, and update the archive and its sha256 in the decisions' [text faces](../../notes/crates-wolf-core-src-markdown-decisions.md#the-text-faces) table.
+
+   If the new archive renames or moves one of those webfonts, update the overlay's `webfonts` filegroup in `extensions.bzl` and the path `ia_writer_mono_tree_test.sh` looks it up under: a wrong path in the filegroup leaves the test's `data` unresolved.
+
 7. Regenerate the lockfile (a plain build does this with `--lockfile_mode=update`) and commit `MODULE.bazel.lock`.
 8. Re-run `bazel test //bazel/ia-writer-mono:ia_writer_mono_tree_test`, which also compares step 6's webfonts with the new archive's.
