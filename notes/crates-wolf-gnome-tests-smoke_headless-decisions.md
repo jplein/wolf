@@ -92,7 +92,9 @@ A tab served inside the app asks its Neovim on close, which refuses while any of
 
 Screenshot smokes that count pixels of a colour per row test the stylesheet's layout only indirectly: a face or theme change moves their counts with no rule broken. A page reports its own layout, so the DOM tests read the boxes, computed styles and faces the rules constrain, and the smokes keep what only the running app shows. Why the rules are checked from the DOM, and once for both front-ends, is in [the decisions of wolf-core's `src/markdown/`](crates-wolf-core-src-markdown-decisions.md#checking-the-stylesheet-from-the-dom).
 
-One test loads every fixture of the directory, so that no fixture goes untested for want of a test written for it. A fixture holds no image or link, since the view belongs to no pane.
+One test loads every fixture of the directory, so that no fixture goes untested for want of a test written for it. A fixture holds no image, and nothing clicks a link in one, since the view belongs to no pane.
+
+The link tests' payload starts `wolf-pointer-inject` before GTK, as the pointer smokes start it before the app, so the seat has a pointer when GTK binds it. It parks the pointer at the output's last pixel, off the links, for the first reading. It then maps the first link's centre from the page to the output through the view's point in the window and the window's surface transform, since the view sits below the window's titlebar, some tens of pixels tall (measured under `cage` with WebKitGTK 2.54.1).
 
 They live in this binary because a cage is spawned only through `cage_command`, as `cage_is_only_spawned_through_the_isolating_helper` enforces, and the cages' bound, `CAGE_SLOTS` or nextest's group, covers this binary alone. A web view needs the cage's display, which `cage` exports only to its own child process tree, so each fixture's run starts this binary again inside a cage of its own, on an `#[ignore]`d payload, as wolf-core's re-executed payloads do. The payload returns at once when its page variable is unset, so a run of the ignored tests outside a cage passes it.
 

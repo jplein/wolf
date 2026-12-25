@@ -2,7 +2,7 @@
 
 The stylesheets and font payloads that [`markdown.rs`](../markdown.rs) compiles into the head of every preview page, in one `<style>` block in the order `preview_head`'s doc gives. `base.css` holds Traditional's faces, its structure and the marker rule, and every theme's head carries it. Its vertical arithmetic belongs to the [stylesheet spec](../../../../specs/markdown-stylesheet.md), which also bans markup in every embedded sheet ([No markup](../../../../specs/markdown-stylesheet.md#no-markup)). `math.css` styles pulldown-latex's MathML output.
 
-`themes/default.css` is Traditional's sheet and holds the colours every theme takes. It reads each from the custom properties a front-end puts on the page's root element, which [Colours](../../../../specs/markdown-stylesheet.md#colours) maps from Neovim's groups, and shows its dark palette and `prefers-color-scheme: light` one only while the root carries none.
+`themes/default.css` is Traditional's sheet and holds the colours and the link face every theme takes. It reads them from the custom properties a front-end puts on the page's root element, which [Colours](../../../../specs/markdown-stylesheet.md#colours) maps from Neovim's groups, and shows its dark palette and `prefers-color-scheme: light` one only while the root carries none.
 
 `themes/modern.css` and `themes/manuscript.css` follow it in Modern's and Manuscript's heads and hold only where each differs ([Modern](../../../../specs/markdown-stylesheet.md#modern), [Manuscript](../../../../specs/markdown-stylesheet.md#manuscript)). Manuscript reads the editor's cells from the root element too, as the declarations `editor_cell_properties` in `markdown.rs` writes for a theme that reads them.
 
@@ -10,14 +10,14 @@ The stylesheets and font payloads that [`markdown.rs`](../markdown.rs) compiles 
 
 `dom_metrics.rs` is the stylesheet's DOM-metric check: `MEASURE_SCRIPT`, which a front-end runs in a loaded preview page, and `check`, which judges the JSON it returns against the spec's rules, in the theme the fixture names, for a fixture of wolf-core's [`tests/testdata/stylesheet/`](../../tests/README.md).
 
-It also judges each coloured element against the custom properties the page's root carries, or the palette's when it carries none. wolf-gnome's [stylesheet DOM tests](../../../wolf-gnome/tests/smoke_headless/README.md#the-stylesheets-dom-tests) run them, and so does wolf-macos's [`PreviewStylesheetDomTests`](../../../wolf-macos/Tests/WolfMacOSTests/PreviewStylesheetDomTests.swift), through wolf-ffi.
+It also judges each coloured element and each link against the custom properties the page's root carries, or the palette's when it carries none. wolf-gnome's [stylesheet DOM tests](../../../wolf-gnome/tests/smoke_headless/README.md#the-stylesheets-dom-tests) run them, and so does wolf-macos's [`PreviewStylesheetDomTests`](../../../wolf-macos/Tests/WolfMacOSTests/PreviewStylesheetDomTests.swift), through wolf-ffi.
 
 The module's own decisions are in [`../README.md`](../README.md#preview). The rationale for the decisions below, and the residuals the grid accepts, are in [the decisions of `src/markdown/`](../../../../notes/crates-wolf-core-src-markdown-decisions.md).
 
 ## Decisions
 
 - Every theme's CSS opens with Traditional's sheets, and Modern's and Manuscript's follow them in the cascade, declare only where each differs, and override a rule at the selector of the rule they replace ([why](../../../../notes/crates-wolf-core-src-markdown-decisions.md#the-themes)).
-- A page takes every colour from custom properties on its root element, never from its theme's head, and each palette names its colours `--wolf-theme-*`, so one declaration's fallback serves both palettes ([why](../../../../notes/crates-wolf-core-src-markdown-decisions.md#the-page-colours)).
+- A page takes every colour and its links' face from custom properties on its root element, never from its theme's head, and each palette names its colours `--wolf-theme-*`, so one declaration's fallback serves both palettes ([why](../../../../notes/crates-wolf-core-src-markdown-decisions.md#the-page-colours)).
 - Traditional is `PreviewTheme::default`, what `from_name` gives for a name no theme has, and what a missing stored or saved theme reads as, and a theme's head inlines only the faces of the families it sets ([why](../../../../notes/crates-wolf-core-src-markdown-decisions.md#the-themes)).
 - `.wolf-src` is a zero-size inline box with zero `font-size` and `line-height`, and it is `visibility: hidden`, never `display: none` ([why](../../../../notes/crates-wolf-core-src-markdown-decisions.md#the-marker-rule)).
 - `math.css` is pulldown-latex's `styles.css` with the changes `MATH_CSS`'s doc lists, and a re-sync from upstream keeps them ([why](../../../../notes/crates-wolf-core-src-markdown-decisions.md#the-math-stylesheet)).

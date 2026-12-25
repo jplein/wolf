@@ -29,7 +29,9 @@ A smoke asserts on OCR of a capture, on raw pixels, or, for a claim no capture c
 
 `preview_dom.rs` loads every fixture of wolf-core's `tests/testdata/stylesheet/` into the app's own preview view, each in a cage of its own and in the theme it names, and asserts that [`check`](../../../wolf-core/src/markdown/README.md) finds no violation ([why](../../../../notes/crates-wolf-gnome-tests-smoke_headless-decisions.md#the-stylesheets-dom-tests)). `stylesheet_manuscript_takes_the_editors_cells_under_cage` runs the Manuscript fixture again with editor cells of its own on the page's root. `-- preview_dom::` runs them.
 
-A new fixture needs no test of its own here, and holds no image or link.
+`stylesheet_links_take_lighthouses_face_under_cage` and `stylesheet_links_take_a_bold_italic_undercurl_face_under_cage` load each link fixture under Lighthouse's link face and under a bold italic undercurl one. Each reads the page with the pointer off its links, and again with [`wolf-pointer-inject`](../../../../tools/wolf-pointer-inject/README.md)'s pointer over its first link.
+
+A new fixture needs no test of its own here. It holds no image, and nothing clicks a link in one.
 
 ## The typing path's DOM tests
 

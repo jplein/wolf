@@ -83,7 +83,17 @@ Each colour is a custom property the theme reads, never a declaration on the roo
 
 Core resolves the fallback chains, not `init.lua`, because every chain ends at `Normal`, and the `Normal` the grid paints is the one to match. For a `Normal` with no colours, `nvim_get_hl` reads an empty group, while Neovim's default colours report a fallback: black under `background=dark` and white under `light`, measured on the pinned Neovim. So the palette's own colours show only before Neovim's first report.
 
-`OrlandoCodeBlock` leads the code backgrounds' chains, a choice of the person's, so that code in the preview matches the fenced blocks the editor paints. A link in `Normal`'s foreground is underlined so it stays distinct from the text around it. `color-scheme` is declared on `html`, whose inline style carries `--wolf-color-scheme`, and it is inherited, so the body follows the root's value.
+`OrlandoCodeBlock` leads the code backgrounds' chains, a choice of the person's, so that code in the preview matches the fenced blocks the editor paints. `color-scheme` is declared on `html`, whose inline style carries `--wolf-color-scheme`, and it is inherited, so the body follows the root's value.
+
+A link's face is the label group's alone, because Neovim's markdown_inline highlights capture a label's text as `@markup.link.label` and nothing else, and put `@markup.link` on the brackets, the parentheses and the destination, as `vim.treesitter.get_captures_at_pos` read on the pinned Neovim. So `@markup.link.markdown_inline` is in neither the link's chain nor the `wolf_theme` report.
+
+A link is always underlined because its colour can be body text's: Lighthouse's label sets an underline and an `sp` and no foreground, so under it a link is in `Normal`'s. It has no hover state, so that it looks as the label beside it in the editor does, which no pointer restyles.
+
+A link's weight and style are declared only when the label sets `bold` or `italic`, and `default.css` gives them no fallback. Without the property the declaration is invalid at computed-value time and the value inherits, measured in macOS WebKit and in WebKitGTK 2.54.1, so a link keeps a heading's weight, which any fallback value would replace.
+
+`reverse` maps as the grid swaps a reverse cell's colours. The grid's `hl_attr_define` decoding drops `standout`, `dim`, `blink`, `conceal`, `overline` and `altfont`, so a link drops them too. `nocombine` governs only how Neovim combines groups, `blend` applies to floats and the popup menu, and the `cterm` attributes are for a terminal UI. `underdouble`, `underdotted` and `underdashed` take their CSS styles, though the grid draws no underline for them.
+
+In Manuscript a bold link takes the Bold or Bold Italic face, whose advance equals Regular's, so it stays on the editor's cells. A synthetic bold, which a missing face brings, widens each glyph in macOS WebKit, where a 13-character link read 109.2 px in the Bold face and 114.26 px in a synthetic one. It keeps Regular's advance in WebKitGTK 2.54.1, so a missing Bold Italic face moves a Manuscript link off the cells in macOS WebKit, and not in WebKitGTK.
 
 ## Literal px values
 
@@ -118,6 +128,8 @@ Positions are compared to within `TOLERANCE_PX`, below WebKit's 1/64 px layout u
 ## Face loading
 
 A face counts as loaded only when its `FontFaceSet` entry's `status` reads `loaded` and `document.fonts.check()` agrees, because `check()` alone proves nothing. Measured on WebKitGTK 2.54.1, it answered true for a family no rule declares, for the italic of a family with only a normal face, with Source Serif 4's italic `@font-face` removed, and with Source Code Pro's italic given a corrupt payload, whose `status` read `error`.
+
+`MEASURE_SCRIPT` asks `check()` at each face's own style and lowest weight. Measured in both WebKits, a page whose only italic is a bold link left the 400 italic face `unloaded`, and a check at the default weight then answered false for the loaded 700 italic face too.
 
 Which faces a page uses is read from the computed styles of the elements holding text of their own, because on WebKitGTK 2.54.1 every `data:` face read `loaded` once `document.fonts.ready` settled, unused ones included. That a glyph is drawn from a loaded face is inferred from the font stack, not measured.
 
