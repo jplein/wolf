@@ -97,9 +97,9 @@ One consequence is unmeasured, since `requestAnimationFrame` never fires in a ne
 
 **GNOME.** A C program against WebKitGTK 2.54.1 and GTK 4.22.4 in the Linux dev shell, under `cage` with a private `dbus-run-session`, built the same head and body. It evaluated the swap and the patch with `webkit_web_view_evaluate_javascript` in the default world, with `enable-javascript-markup` off, as `load_preview_document` does.
 
-**GNOME's loads.** The load probes ran the same program under the smokes' bus configuration and `GSETTINGS_BACKEND=memory`, with a registered `wolf-preview` scheme, loading pages of 2,203,130 or 5,911,879 bytes with `load_html` on `wolf-preview:///probe/<name>.md` bases. It logged every `load-changed`, `load-failed`, `decide-policy` and `web-process-terminated`, and refused navigations as the pane does.
+**GNOME's loads.** The load probes were C programs of the same build, run under the smokes' bus configuration and `GSETTINGS_BACKEND=memory`, with a registered `wolf-preview` scheme. Each loaded a page of 2,203,130 or 5,911,879 bytes, a head built the same way and a body of filler paragraphs, with `load_html` on a `wolf-preview:///probe/<name>.md` base. They logged every `load-changed`, `load-failed`, `decide-policy` and `web-process-terminated`, and refused navigations as the pane does.
 
-It held a load in flight by sending the web process `SIGSTOP`, as [`preview_in_flight.rs`](../crates/wolf-gnome/tests/smoke_headless/preview_in_flight.rs)'s first smoke does across a source switch and an edit; a 4 s stop left the load to finish after `SIGCONT`.
+A probe held a load in flight by sending the web process `SIGSTOP`, as [`preview_in_flight.rs`](../crates/wolf-gnome/tests/smoke_headless/preview_in_flight.rs)'s first smoke does across a source switch and an edit; a 4 s stop left the load to finish after `SIGCONT`.
 
 **Neovim.** `PreviewPatchTests` edit from the source's own window, because a buffer changed from another window fires no `TextChanged` for it, and core would never re-render. With a Lua probe recording `TextChanged` and `TextChangedI`, `tools/nvim-probe.sh` printed these after `setbufline(1, 3, …)` from another window, then `setline`, `append` and `:delete` from the source's own:
 
