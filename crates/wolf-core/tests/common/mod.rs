@@ -388,6 +388,9 @@ fn conflicted<C: CoreApi>(
 /// appends [`CONFLICT_EDIT`] to its line 1 without saving, then rewrites the file on disk with
 /// [`CONFLICT_DISK`] and an mtime [`CONFLICT_MTIME_AHEAD`] in the future. Returns its path.
 ///
+/// It returns once the snapshot shows the edit and Neovim back in normal mode, so a cursor read
+/// next is the one the edit's Escape left, never the insert-mode cursor of an earlier frame.
+///
 /// Neovim has not looked at the file again when this returns, so the next thing that checks it
 /// (`:write`, or the `FocusGained` check of `nvim_ui_set_focus`) finds both sides changed.
 ///
@@ -421,9 +424,17 @@ pub fn open_conflicted_note<C: CoreApi + ?Sized>(
     let edited = format!("{original} {CONFLICT_EDIT}");
     poll_until(
         waiter,
-        "row 0 to show the unsaved edit appended to line 1",
-        || core.read_snapshot().active_grid().row_text(0),
-        |row0| row0.contains(&edited),
+        "row 0 to show the unsaved edit appended to line 1, with Neovim back in normal mode after \
+         the edit's Escape",
+        || {
+            let snap = core.read_snapshot();
+            let mode = snap
+                .mode_infos
+                .get(snap.cursor.mode_idx)
+                .map(|m| m.name.clone());
+            (snap.active_grid().row_text(0), mode)
+        },
+        |(row0, mode)| row0.contains(&edited) && mode.as_deref() == Some("normal"),
     );
 
     std::fs::write(&file, CONFLICT_DISK).expect("failed to rewrite note.txt behind Neovim");

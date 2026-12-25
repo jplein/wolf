@@ -11,7 +11,10 @@
 //! - `/bin/sh` with no argument on a tty is interactive and echoes what it is typed, so a test
 //!   looks for the output of an expression the typed text does not contain.
 //! - At an interactive shell's prompt its pty's foreground process group is the shell's own;
-//!   while `sleep` runs from it, `sleep`'s group; and after `^C` ends `sleep`, the shell's again.
+//!   while a job runs from it, the job's group; and after `^C` ends the job, the shell's again.
+//! - A `^C` typed as soon as the foreground group is the job's can be lost, and the job runs on,
+//!   on macOS's bash 3.2 and the Linux worker's bash 5.3 alike: the shell's child takes the
+//!   foreground before the job runs. Once the job prints from its own code, a `^C` ends it.
 //! - The operating system's view of a shell's cwd is canonical, so it compares equal to a
 //!   canonicalized temp path behind macOS's `/var` → `/private/var` link.
 
@@ -191,10 +194,11 @@ fn the_running_program_query_follows_the_foreground_job() {
          the shell itself counts as a program."
     );
 
-    run_line(&core, id, "sleep 1000");
+    run_line(&core, id, "sh -c 'echo job-$((6*7)); exec sleep 1000'");
+    wait_for_text(&core, &waiter, id, "job-42");
     poll_until(
         &waiter,
-        "the list to report a program running while `sleep` holds the foreground",
+        "the list to report a program running while the job holds the foreground",
         || running(&core, id),
         |running| *running == Some(true),
     );
@@ -202,8 +206,8 @@ fn the_running_program_query_follows_the_foreground_job() {
     core.terminal_key(id, term_ctrl(Key::Char('c')));
     poll_until(
         &waiter,
-        "the list to report no program running once ^C ended `sleep` and the shell is back at \
-         its prompt",
+        "the list to report no program running once ^C ended the job and the shell is back at its \
+         prompt",
         || running(&core, id),
         |running| *running == Some(false),
     );

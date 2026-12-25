@@ -26,7 +26,7 @@
 //!   argument on a tty it is interactive and echoes what it is typed, so a test looks for the
 //!   output of an expression (`$((6*7))`) that the typed text does not contain.
 //! - `stty -echo` stops the tty echoing input, and with `ICRNL` still on a CR ends a `read`.
-//! - `sleep` accepts a fractional argument (`sleep 0.2`) on both platforms.
+//! - `sleep` accepts a fractional argument (`sleep 0.05`) on both platforms.
 //! - The kernel sends `SIGWINCH` for a `TIOCSWINSZ` that changes only the pixel fields, and a
 //!   `trap … WINCH` in `sh -c` runs once the foreground `sleep` returns. `winch-1` and
 //!   `winch-2` measure both.
@@ -1185,13 +1185,16 @@ fn publishes_are_coalesced() {
 #[test]
 fn a_render_hold_defers_publishing_until_released() {
     let (core, waiter, _cwd) = start_core();
-    let script = "stty -echo; printf 'pre\\r\\n'; sleep 0.2; printf '\\033[?2026hHELD'; read x; \
+    let script = "stty -echo; printf 'pre\\r\\n'; read x; printf '\\033[?2026hHELD'; read x; \
                   printf '\\033[?2026l'; exec sleep 1000";
     let id = open_session(&core, TerminalTarget::Window(0), sh_script(script));
     wait_for_text(&core, &waiter, id, "pre");
 
-    // The hold starts about 0.2 s after `pre`; unheld, HELD would show soon after.
-    let watch_until = Instant::now() + TERMINAL_RENDER_HOLD_MAX / 2;
+    // The hold starts once the program reads this key, so it spans the whole watch below;
+    // unheld, HELD would show soon after the key.
+    let held = Instant::now();
+    core.terminal_key(id, term_key(Key::Enter));
+    let watch_until = held + TERMINAL_RENDER_HOLD_MAX / 2;
     while Instant::now() < watch_until {
         let frame = frame_of(&core, id);
         assert!(
@@ -1203,14 +1206,16 @@ fn a_render_hold_defers_publishing_until_released() {
         std::thread::sleep(POLL_INTERVAL);
     }
 
-    let released = Instant::now();
+    // The hold's maximum cannot end it before `held` + TERMINAL_RENDER_HOLD_MAX, so HELD seen
+    // sooner was published by this release.
     core.terminal_key(id, term_key(Key::Enter));
     wait_for_text(&core, &waiter, id, "HELD");
-    let took = released.elapsed();
+    let took = held.elapsed();
     assert!(
-        took <= TERMINAL_RENDER_HOLD_MAX / 2,
-        "HELD must be published promptly once the program resets mode 2026, but took {took:?}: \
-         the release is ignored and only the maximum ended the hold."
+        took < TERMINAL_RENDER_HOLD_MAX,
+        "HELD must be published once the program resets mode 2026, before the hold's maximum \
+         could end it, but took {took:?} after the key that starts the hold, which lasts \
+         {TERMINAL_RENDER_HOLD_MAX:?}: the release is ignored and only the maximum ended the hold."
     );
 
     core.shutdown().expect("shutdown should be Ok");
@@ -1221,12 +1226,16 @@ fn a_render_hold_defers_publishing_until_released() {
 #[test]
 fn an_unreleased_render_hold_ends_at_the_maximum() {
     let (core, waiter, _cwd) = start_core();
-    let script = "printf 'pre\\r\\n'; sleep 0.2; printf '\\033[?2026hHELD'; exec sleep 1000";
+    let script =
+        "stty -echo; printf 'pre\\r\\n'; read x; printf '\\033[?2026hHELD'; exec sleep 1000";
     let id = open_session(&core, TerminalTarget::Window(0), sh_script(script));
     wait_for_text(&core, &waiter, id, "pre");
-    let pre_seen = Instant::now();
 
-    let deadline = pre_seen + TERMINAL_RENDER_HOLD_MAX + Duration::from_secs(2);
+    // The hold starts once the program reads this key, so `sent` bounds its start from below,
+    // which the sight of `pre` cannot: the program runs before `open_session` returns.
+    let sent = Instant::now();
+    core.terminal_key(id, term_key(Key::Enter));
+    let deadline = sent + TERMINAL_RENDER_HOLD_MAX + Duration::from_secs(2);
     let held_seen = loop {
         if frame_text(&frame_of(&core, id)).contains("HELD") {
             break Instant::now();
@@ -1239,11 +1248,11 @@ fn an_unreleased_render_hold_ends_at_the_maximum() {
         waiter.drain();
         std::thread::sleep(POLL_INTERVAL);
     };
-    let after = held_seen - pre_seen;
+    let after = held_seen - sent;
     assert!(
         after >= TERMINAL_RENDER_HOLD_MAX.mul_f64(0.9),
-        "HELD was published {after:?} after `pre`, but the hold began about 0.2 s after `pre` and \
-         lasts {TERMINAL_RENDER_HOLD_MAX:?}: the hold is ignored or ends early."
+        "HELD was published {after:?} after the key that starts the hold, which lasts \
+         {TERMINAL_RENDER_HOLD_MAX:?}: the hold is ignored or ends early."
     );
 
     core.shutdown().expect("shutdown should be Ok");
