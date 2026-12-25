@@ -508,14 +508,14 @@ for branch in Linux Darwin; do
     test_re='^cargo nextest run( |$)'
     same_re='^cargo run --locked --quiet --manifest-path tools/doc-lint/Cargo\.toml -- same-code '
     skipped="build local-hop nvim-probe-test package package-layout package-smokes package-wolf"
-    skipped="${skipped} package-wolf-tests test webview-probe-test writeback"
+    skipped="${skipped} package-wolf-tests page-cost-test test webview-probe-test writeback"
     ran="clippy doctest rustdoc-links fmt"
   else
     build_re='^bazel build( .*)? //\.\.\.$'
     test_re='^bazel test( .*)? //\.\.\.$'
     same_re='^bazel run --lockfile_mode=error --color=no --curses=no //tools/doc-lint:doc_lint'
     same_re="${same_re} -- same-code "
-    skipped="build local-hop nvim-probe-test test webview-probe-test"
+    skipped="build local-hop nvim-probe-test page-cost-test test webview-probe-test"
     ran="lint lint-rust fmt-gnome"
   fi
 

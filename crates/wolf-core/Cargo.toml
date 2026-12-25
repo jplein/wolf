@@ -50,3 +50,11 @@ path = "examples/local_hop.rs"
 [[example]]
 name = "search_paint_cost"
 path = "examples/search_paint_cost.rs"
+
+[[example]]
+name = "long_document"
+path = "examples/long_document.rs"
+
+[[example]]
+name = "typing_cost"
+path = "examples/typing_cost.rs"

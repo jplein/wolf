@@ -91,6 +91,7 @@ markdown_steps=" prettier prettier-claude regina-sections markdown markdown-size
 # See notes/gates.sh.md#comment-only-changes
 code_steps=" build writeback webview-probe-test test local-hop nvim-probe-test package"
 code_steps="$code_steps package-layout package-smokes package-wolf package-wolf-tests "
+code_steps="$code_steps page-cost-test "
 
 status=0
 failed=""
@@ -266,6 +267,7 @@ if [ "$platform" = linux ]; then
   # After build, whose output the probe's own build reuses in part.
   # See notes/gates.sh.md#linux-gates
   run webview-probe-test ./tools/lint/webview_probe_test.sh
+  run page-cost-test ./tools/lint/page_cost_test.sh
   # nextest runs each test in a process of its own, within .config/nextest.toml's bounds, and runs
   # no doctest, so the doctest step does. See notes/gates.sh.md#linux-gates
   run test cargo nextest run --locked --workspace --no-fail-fast
@@ -313,6 +315,7 @@ else
   # See notes/gates.sh.md#macos-gates
   run nvim-probe-test ./tools/lint/nvim_probe_test.sh
   run webview-probe-test ./tools/lint/webview_probe_test.sh
+  run page-cost-test ./tools/lint/page_cost_test.sh
 fi
 
 for entry in $failed; do

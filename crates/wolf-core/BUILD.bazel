@@ -129,6 +129,34 @@ rust_binary(
     ],
 )
 
+# Prints the long document, which tools/page-cost.sh loads; it needs no Neovim.
+rust_binary(
+    name = "long_document",
+    srcs = ["examples/long_document.rs"],
+    edition = "2021",
+    deps = [":wolf_core"],
+)
+
+# Times typing in the long document, staged as local_hop is; run it at -c opt.
+rust_binary(
+    name = "typing_cost",
+    srcs = ["examples/typing_cost.rs"],
+    edition = "2021",
+    data = [
+        "//bazel/nvim:nvim_tree",
+        "//runtime/nvim:init.lua",
+    ],
+    env = {
+        "WOLF_NVIM_BIN": "$(rootpath //bazel/nvim:nvim_tree)/nvim/bin/nvim",
+        "WOLF_TEST_INIT_LUA": "$(rootpath //runtime/nvim:init.lua)",
+    },
+    deps = [
+        ":wolf_core",
+        "@crates//:serde_json",
+        "@crates//:tempfile",
+    ],
+)
+
 wolf_nvim_test(name = "file_search")
 
 wolf_nvim_test(
@@ -417,6 +445,15 @@ rust_test(
     name = "markdown_footnotes",
     srcs = ["tests/markdown_footnotes.rs"],
     crate_root = "tests/markdown_footnotes.rs",
+    size = "small",
+    edition = "2021",
+    deps = [":wolf_core"] + all_crate_deps(normal = True, normal_dev = True),
+)
+
+rust_test(
+    name = "markdown_long_document",
+    srcs = ["tests/markdown_long_document.rs"],
+    crate_root = "tests/markdown_long_document.rs",
     size = "small",
     edition = "2021",
     deps = [":wolf_core"] + all_crate_deps(normal = True, normal_dev = True),
