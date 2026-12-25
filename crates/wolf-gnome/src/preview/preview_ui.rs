@@ -83,9 +83,10 @@
 //! ## `document_update` is coupled to two things its signature cannot show
 //!
 //! [`document_update`] decides whether a freshly pushed body may be swapped
-//! into the live view IN PLACE — which is what preserves the reader's scroll offset
-//! across an edit — or has to go through a full `load_html`. Its first rule (nothing
-//! has ever been loaded) is obvious from the code; the other two are not.
+//! into the live view IN PLACE — which keeps the reader's place in the page across an
+//! edit, where a full load resets it to the top — or has to go through a full
+//! `load_html`. Its first rule (nothing has ever been loaded) is obvious from the code;
+//! the other two are not.
 //!
 //! A PENDING FRAGMENT forces a full load because the cross-file scroll is applied on
 //! a `LoadEvent::Finished` edge, and only a real load produces one. An in-place body
@@ -359,8 +360,9 @@ pub enum DocumentUpdate {
     /// Replace the whole document through `load_html`, re-establishing the base URI
     /// and producing the `LoadEvent::Finished` edge a pending fragment scroll needs.
     FullLoad,
-    /// The body MAY be swapped into the loaded page in place, preserving the reader's
-    /// scroll offset.
+    /// The body MAY be swapped into the loaded page in place, keeping the reader's place
+    /// in the page where a full load resets it to the top. The swap may move the scroll
+    /// offset to hold the cursor's line (`preview_patch_script`).
     InPlaceEligible,
 }
 
