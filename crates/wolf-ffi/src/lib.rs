@@ -1435,6 +1435,9 @@ mod ffi {
         fn wolf_ffi_marker_column_stride() -> u32;
         // A free fn needing no live core: the URL scheme a preview's base and images use.
         fn wolf_ffi_preview_scheme() -> String;
+        // A free fn needing no live core: the JavaScript of the preview's patch rule that an
+        // in-place update wraps, `wolf_core::markdown::PREVIEW_PATCH_JS`.
+        fn wolf_ffi_preview_patch_js() -> String;
         // A free fn needing no live core: core's classification of a link clicked in a preview,
         // `uri` as the web view resolved it, `source_path` the file the pane previews.
         fn wolf_ffi_classify_preview_link(uri: String, source_path: String) -> FfiPreviewLink;
@@ -3628,6 +3631,17 @@ pub fn wolf_ffi_marker_column_stride() -> u32 {
 pub fn wolf_ffi_preview_scheme() -> String {
     guarded(None, String::new(), || {
         wolf_core::preview::PREVIEW_SCHEME.to_owned()
+    })
+}
+
+/// Returns [`wolf_core::markdown::PREVIEW_PATCH_JS`], the JavaScript of the preview's patch rule,
+/// which the front-end's in-place update wraps, so the front-end keeps no copy of the rule.
+///
+/// A free FFI fn (no live core required).
+#[must_use]
+pub fn wolf_ffi_preview_patch_js() -> String {
+    guarded(None, String::new(), || {
+        wolf_core::markdown::PREVIEW_PATCH_JS.to_owned()
     })
 }
 

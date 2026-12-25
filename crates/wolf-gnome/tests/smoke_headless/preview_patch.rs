@@ -1,14 +1,17 @@
 //! The typing path's DOM tests: each loads a page core renders into a preview web view built by
 //! the app's own constructor, updates it in place with `wolf_gnome::pane_view::preview_patch_script`
-//! over core's body for one edit, evaluated as the app evaluates it, and asserts what the page
+//! over core's body for an edit, evaluated as the app evaluates it, and asserts what the page
 //! kept: which top-level elements and images are the same nodes as before, that the body equals
-//! core's new body, and where the scroll offset stays.
+//! core's new body, where the scroll offset and the cursor's anchor stay, and the offset the page
+//! reports after the update.
 //!
-//! No app runs. Each test runs this binary again inside a cage of its own, on the `#[ignore]`d
-//! payload [`patch_page_payload`], which builds the view, loads the case's start page, marks the
-//! page, applies the update, reads it again and writes both readings into the cage's runtime
-//! directory. Nothing is captured or OCRed. The images are `data:` URIs, since a view that
-//! belongs to no pane gets no image through the `wolf-preview:` scheme.
+//! No app runs. Each test runs this binary again inside a cage of its own, on an `#[ignore]`d
+//! payload, which builds the view, loads the case's start page, reads it, applies the update,
+//! reads it again and writes the readings into the cage's runtime directory:
+//! [`patch_page_payload`] marks the page's nodes for one update, and [`anchor_page_payload`]
+//! reads the cursor's anchor across an update that grows a paragraph and one that shrinks it
+//! back. Nothing is captured or OCRed. The images are `data:` URIs, since a view that belongs to
+//! no pane gets no image through the `wolf-preview:` scheme.
 //!
 //! | ID | test | kind |
 //! | --- | --- | --- |
@@ -19,8 +22,11 @@
 //! | GP5 | `an_edit_of_the_first_line_matches_cores_body_under_cage` | behaviour |
 //! | GP6 | `an_edit_of_the_last_line_matches_cores_body_under_cage` | behaviour |
 //! | GP7 | `an_edit_above_the_viewport_keeps_the_scroll_offset_under_cage` | behaviour |
+//! | GP8 | `an_edit_above_the_viewport_keeps_the_cursors_anchor_under_cage` | behaviour |
+//! | GP9 | `an_edit_above_the_cursor_in_view_keeps_its_anchor_under_cage` | behaviour |
 
 use std::cell::RefCell;
+use std::ffi::OsString;
 use std::rc::Rc;
 use std::time::Instant;
 
@@ -31,18 +37,26 @@ use webkit6::prelude::WebViewExt;
 
 use wolf_core::markdown::{preview_page, render_body, PreviewTheme};
 use wolf_core::preview::link::base_uri_for;
+use wolf_core::MarkdownCursor;
 use wolf_gnome::editor_inset::{ColumnCap, EDITOR_PADDING_PX};
+use wolf_gnome::preview_ui::SCROLL_REPORT_HANDLER;
 use wolf_gnome::preview_width::root_style;
 
 use super::*;
 
-/// The scenario every patch test runs in its cage: this binary, on its payload alone.
+/// The scenario every patch test runs in its cage: this binary, on [`patch_page_payload`] alone.
 const PATCH_SCENARIO: &str = r#"set -eu
 exec "$PATCH_BIN" --exact preview_patch::patch_page_payload --ignored --nocapture --test-threads=1
 "#;
 
-/// The variable naming the case the payload runs, a key of [`patch_case`]; unset, the payload
-/// does nothing.
+/// The scenario every anchor test runs in its cage: this binary, on [`anchor_page_payload`]
+/// alone.
+const ANCHOR_SCENARIO: &str = r#"set -eu
+exec "$PATCH_BIN" --exact preview_patch::anchor_page_payload --ignored --nocapture --test-threads=1
+"#;
+
+/// The variable naming the case the payload runs, a key of [`patch_case`] or of
+/// [`anchor_case`]; unset, the payload does nothing.
 const PATCH_CASE_ENV: &str = "WOLF_PATCH_CASE";
 
 /// The variable holding the base URI the payload loads the page under.
@@ -66,17 +80,40 @@ const PATCH_PNG: &str = "iVBORw0KGgoAAAANSUhEUgAAAAQAAAADCAIAAAA7ljmRAAAAEElEQVR
 /// [`PATCH_PNG`]'s width in pixels, exact from its header.
 const PATCH_PNG_WIDTH: u64 = 4;
 
-/// The offset GP7 scrolls the long page to before the edit: far enough down that paragraph 3
-/// sits wholly above the viewport, and short of the bottom, so the offset is free to move either
-/// way. Measured on the Linux worker, the long page in the cage's window scrolls to under a
-/// thousand pixels; GP7's premise checks that this offset is reached.
+/// The offset GP7, GP8 and GP9 scroll the long page to before the edit: far enough down that
+/// paragraph 3 sits wholly above the viewport, and short of the bottom, so the offset is free to
+/// move either way. Measured on the Linux worker, the long page in the cage's window scrolls to
+/// under a thousand pixels; each test's premise checks that this offset is reached.
 const PATCH_SCROLL_Y: f64 = 600.0;
 
-/// How long GP7 waits after scrolling, and again after the update, before it reads the offset.
-/// Measured on the Linux worker, WebKitGTK's scroll anchoring moved the offset in the update's
-/// own task and held it from then to this long after, so a second reading here catches an
-/// offset that moves late.
+/// How long GP7, GP8 and GP9 wait after scrolling, and again after an update, before they read
+/// the page a second time. Measured on the Linux worker, WebKitGTK's scroll anchoring moved the
+/// offset in the update's own task and held it from then to this long after, so a second
+/// reading here catches an offset that moves late.
 const PATCH_SETTLE: Duration = Duration::from_millis(500);
+
+/// The paragraph of the long page that GP8 grows: paragraph 3, the one GP7 grows, wholly above
+/// the viewport at [`PATCH_SCROLL_Y`].
+const ANCHOR_ABOVE_PARAGRAPH: u32 = 3;
+
+/// The paragraph of the long page that GP9 grows, which sits in the viewport at
+/// [`PATCH_SCROLL_Y`] below its top edge and above [`ANCHOR_CURSOR_LINE`]'s paragraph, as GP9's
+/// premise checks. Measured on the Linux worker, it sits a few hundred pixels from either.
+const ANCHOR_INSIDE_PARAGRAPH: u32 = 30;
+
+/// The line GP8's and GP9's cursor sits on: paragraph 40's, which sits in the viewport at
+/// [`PATCH_SCROLL_Y`], as their premise checks. Measured on the Linux worker, its anchor sits
+/// in the viewport's lower half, a few hundred pixels from either edge.
+const ANCHOR_CURSOR_LINE: u32 = 81;
+
+/// How far, in CSS pixels, the cursor's anchor may move in the viewport across an update and
+/// still count as kept: the request's "within a pixel".
+const ANCHOR_TOLERANCE_PX: f64 = 1.0;
+
+/// How far a scroll report may lie from the fraction the page reads after an update and still
+/// count as that fraction: both come from the same formula over the same layout, so only
+/// floating-point noise separates them.
+const REPORT_TOLERANCE: f64 = 1e-9;
 
 /// How long the payload waits for the page to load and every step to answer. The page's faces
 /// and images are inline `data:` URIs, so nothing waits on a network; widen it, never tighten
@@ -153,15 +190,53 @@ return JSON.stringify({
   after_height: height
 });";
 
+/// The script the anchor payload reads the page with, at once and again after `settle`
+/// milliseconds: the viewport top of the `wl-<line>-0` marker (`null` for none), the rect of
+/// the element after the `wl-<grown>-0` marker, which is that line's paragraph (`null` for
+/// none), the offset and the viewport's height, then the marker's top, the offset and the
+/// scroll fraction by `wolf_gnome::preview_ui::SCROLL_REPORT_JS`'s formula after the settle.
+const ANCHOR_SCRIPT: &str = "var read = function () {
+  var anchor = document.getElementById('wl-' + line + '-0');
+  var marker = document.getElementById('wl-' + grown + '-0');
+  var block = marker ? marker.nextElementSibling : null;
+  var rect = block ? block.getBoundingClientRect() : null;
+  return {
+    top: anchor ? anchor.getBoundingClientRect().top : null,
+    grown_rect: rect && { top: rect.top, bottom: rect.bottom, height: rect.height },
+    scroll_y: window.scrollY,
+    inner_height: window.innerHeight
+  };
+};
+var now = read();
+await new Promise(function (resolve) { setTimeout(resolve, settle); });
+var later = read();
+var el = document.scrollingElement || document.documentElement;
+var range = el.scrollHeight - window.innerHeight;
+now.top_settled = later.top;
+now.scroll_y_settled = later.scroll_y;
+now.fraction_settled = range > 0 ? window.scrollY / range : 0;
+return JSON.stringify(now);";
+
 /// One edit a test applies: the source the page loads, the source core renders for the update,
 /// the text the child read before the update starts with, the text the child read after it
-/// starts with (`""` for none), and whether the page is scrolled to [`PATCH_SCROLL_Y`] first.
+/// starts with (`""` for none), whether the page is scrolled to [`PATCH_SCROLL_Y`] first, and
+/// the cursor the update is handed.
 struct PatchCase {
     start: String,
     end: String,
     locator: &'static str,
     after_locator: &'static str,
     scrolled: bool,
+    cursor: MarkdownCursor,
+}
+
+/// One edit an anchor test applies to the long page, which it then undoes: the source core
+/// renders for the grown step, the line whose paragraph grows, and the cursor both updates are
+/// handed.
+struct AnchorCase {
+    grown: String,
+    grown_line: u32,
+    cursor: MarkdownCursor,
 }
 
 /// The short source's lines, line 1 first: a heading, paragraphs, two images, display math and
@@ -269,19 +344,165 @@ fn patch_case(name: &str) -> PatchCase {
         locator,
         after_locator,
         scrolled,
+        cursor: MarkdownCursor::default(),
     }
+}
+
+/// The anchor case `name` names, on the long page with the cursor on [`ANCHOR_CURSOR_LINE`];
+/// any other name panics.
+fn anchor_case(name: &str) -> AnchorCase {
+    let paragraph = match name {
+        "anchor-above" => ANCHOR_ABOVE_PARAGRAPH,
+        "anchor-inside" => ANCHOR_INSIDE_PARAGRAPH,
+        other => panic!("preview_patch: no anchor case is named {other:?}"),
+    };
+    let grown_line = 2 * paragraph + 1;
+    let mut grown = long_lines();
+    grown[grown_line as usize - 1] =
+        vec![format!("Paragraph {paragraph} grows into many wrapped lines of prose."); 30]
+            .join(" ");
+    AnchorCase {
+        grown: source_of(&grown),
+        grown_line,
+        cursor: MarkdownCursor {
+            line: ANCHOR_CURSOR_LINE,
+            col: 0,
+        },
+    }
+}
+
+/// The case, base URI and readings path a payload's cage hands it, or `None` outside a cage,
+/// where `WOLF_PATCH_CASE` is unset; panics naming `payload` when the case is set alone.
+fn payload_env(payload: &str) -> Option<(String, String, OsString)> {
+    let name = std::env::var(PATCH_CASE_ENV).ok()?;
+    let base = std::env::var(PATCH_BASE_ENV).unwrap_or_else(|e| {
+        panic!("{payload}: {PATCH_BASE_ENV} is not set beside {PATCH_CASE_ENV}: {e}")
+    });
+    let out = std::env::var_os(PATCH_OUT_ENV)
+        .unwrap_or_else(|| panic!("{payload}: {PATCH_OUT_ENV} is not set beside {PATCH_CASE_ENV}"));
+    Some((name, base, out))
+}
+
+/// The page a payload loads for `source`: core's page around its body in the Traditional theme,
+/// with the root style an uncapped pane gives.
+fn page_of(source: &str) -> String {
+    preview_page(
+        PreviewTheme::Traditional,
+        &render_body(source, &[]),
+        &root_style(ColumnCap::uncapped(1.0), EDITOR_PADDING_PX, "", None),
+    )
+}
+
+/// `text`, a script's answer at `step`, as JSON; panics naming `payload` otherwise.
+fn parse_answer(payload: &str, step: &str, text: &str) -> serde_json::Value {
+    serde_json::from_str(text)
+        .unwrap_or_else(|e| panic!("{payload}: {step} returned no JSON ({e}): {text}"))
+}
+
+/// Writes `readings` to `out`; panics naming `payload` otherwise.
+fn write_readings(payload: &str, out: &OsString, readings: &serde_json::Value) {
+    std::fs::write(out, readings.to_string()).unwrap_or_else(|e| {
+        panic!(
+            "{payload}: failed to write the readings to {}: {e}",
+            Path::new(out).display()
+        )
+    });
 }
 
 /// A step's answer: the string a script returned, or why there is none.
 type Answer = Rc<RefCell<Option<Result<String, String>>>>;
 
-/// The payload's view and the deadline every step waits against.
+/// A payload's view, presented in a window of its own, the deadline every step waits against,
+/// and the tick that wakes its main loop.
 struct Payload {
+    name: &'static str,
     view: webkit6::WebView,
     deadline: Instant,
+    _window: gtk::Window,
+    tick: glib::SourceId,
 }
 
 impl Payload {
+    /// Initialises GTK, builds a view with `wolf_gnome::pane_view::new_preview_view` and
+    /// presents it in a window, for the payload `name`, which names it in every panic.
+    fn open(name: &'static str) -> Self {
+        gtk::init().unwrap_or_else(|e| panic!("{name}: GTK did not initialise in the cage: {e}"));
+        wolf_gnome::app::pin_unset_xft_dpi();
+        let view = wolf_gnome::pane_view::new_preview_view();
+        let window = gtk::Window::new();
+        window.set_child(Some(&view));
+        window.present();
+        let tick = glib::timeout_add_local(PATCH_TICK, || glib::ControlFlow::Continue);
+        Payload {
+            name,
+            view,
+            deadline: Instant::now() + PATCH_DEADLINE,
+            _window: window,
+            tick,
+        }
+    }
+
+    /// Loads `page` under `base` and waits for the load to finish; panics on a failed load.
+    fn load(&self, page: &str, base: &str) {
+        let loaded: Answer = Rc::default();
+        {
+            let loaded = Rc::clone(&loaded);
+            self.view.connect_load_changed(move |_view, event| {
+                if event == webkit6::LoadEvent::Finished && loaded.borrow().is_none() {
+                    loaded.replace(Some(Ok(String::new())));
+                }
+            });
+        }
+        {
+            let loaded = Rc::clone(&loaded);
+            self.view
+                .connect_load_failed(move |_view, _event, uri, error| {
+                    loaded.replace(Some(Err(format!(
+                        "the page failed to load at {uri}: {error}"
+                    ))));
+                    false
+                });
+        }
+        self.view.load_html(page, Some(base));
+        self.wait("the start page's load", &loaded);
+    }
+
+    /// Runs [`PREPARE_SCRIPT`], scrolled to `scroll` when it is not negative.
+    fn prepare(&self, scroll: f64) {
+        let prepare = glib::VariantDict::new(None);
+        prepare.insert_value("scroll", &scroll.to_variant());
+        prepare.insert_value("settle", &settle_ms().to_variant());
+        self.call("the wait for the faces", PREPARE_SCRIPT, &prepare);
+    }
+
+    /// Evaluates `script`, a `preview_patch_script`, in the default world as the app's in-place
+    /// update does, and waits for it; panics naming `step` when it fails.
+    fn evaluate(&self, step: &str, script: &str) {
+        let patched: Answer = Rc::default();
+        {
+            let patched = Rc::clone(&patched);
+            self.view.evaluate_javascript(
+                script,
+                None,
+                None,
+                gio::Cancellable::NONE,
+                move |result| {
+                    patched.replace(Some(
+                        result
+                            .map(|_| String::new())
+                            .map_err(|e| format!("preview_patch_script's script failed: {e}")),
+                    ));
+                },
+            );
+        }
+        self.wait(step, &patched);
+    }
+
+    /// Stops the tick.
+    fn close(self) {
+        self.tick.remove();
+    }
+
     /// Iterates the main context until `answer` holds a result, and returns the string it
     /// carries; panics naming `step` on an error or the deadline.
     fn wait(&self, step: &str, answer: &Answer) -> String {
@@ -292,10 +513,8 @@ impl Payload {
         let read = answer.borrow_mut().take();
         match read {
             Some(Ok(text)) => text,
-            Some(Err(e)) => panic!("preview_patch::patch_page_payload: {step}: {e}"),
-            None => panic!(
-                "preview_patch::patch_page_payload: {step}: no answer within {PATCH_DEADLINE:?}"
-            ),
+            Some(Err(e)) => panic!("{}: {step}: {e}", self.name),
+            None => panic!("{}: {step}: no answer within {PATCH_DEADLINE:?}", self.name),
         }
     }
 
@@ -326,6 +545,11 @@ impl Payload {
     }
 }
 
+/// [`PATCH_SETTLE`] in milliseconds, as the scripts take it.
+fn settle_ms() -> f64 {
+    PATCH_SETTLE.as_secs_f64() * 1000.0
+}
+
 /// The payload each patch test runs inside its cage: builds a view with
 /// `wolf_gnome::pane_view::new_preview_view` in a presented window, loads the start page of the
 /// case `WOLF_PATCH_CASE` names under the base URI `WOLF_PATCH_BASE`, marks it, evaluates
@@ -339,118 +563,128 @@ impl Payload {
 #[ignore = "the patch tests' payload, run inside their cage by patch_readings"]
 fn patch_page_payload() {
     const PAYLOAD: &str = "preview_patch::patch_page_payload";
-    let Ok(name) = std::env::var(PATCH_CASE_ENV) else {
+    let Some((name, base, out)) = payload_env(PAYLOAD) else {
         return;
     };
-    let base = std::env::var(PATCH_BASE_ENV).unwrap_or_else(|e| {
-        panic!("{PAYLOAD}: {PATCH_BASE_ENV} is not set beside {PATCH_CASE_ENV}: {e}")
-    });
-    let out = std::env::var_os(PATCH_OUT_ENV)
-        .unwrap_or_else(|| panic!("{PAYLOAD}: {PATCH_OUT_ENV} is not set beside {PATCH_CASE_ENV}"));
     let case = patch_case(&name);
-    let page = preview_page(
-        PreviewTheme::Traditional,
-        &render_body(&case.start, &[]),
-        &root_style(ColumnCap::uncapped(1.0), EDITOR_PADDING_PX, "", None),
-    );
+    let page = page_of(&case.start);
     let end_body = render_body(&case.end, &[]);
-    let script = wolf_gnome::pane_view::preview_patch_script(&end_body)
+    let script = wolf_gnome::pane_view::preview_patch_script(&end_body, case.cursor)
         .unwrap_or_else(|e| panic!("{PAYLOAD}: preview_patch_script did not encode the body: {e}"));
 
-    gtk::init().unwrap_or_else(|e| panic!("{PAYLOAD}: GTK did not initialise in the cage: {e}"));
-    wolf_gnome::app::pin_unset_xft_dpi();
-    let payload = Payload {
-        view: wolf_gnome::pane_view::new_preview_view(),
-        deadline: Instant::now() + PATCH_DEADLINE,
-    };
-    let window = gtk::Window::new();
-    window.set_child(Some(&payload.view));
-    window.present();
-    let tick = glib::timeout_add_local(PATCH_TICK, || glib::ControlFlow::Continue);
-
-    let loaded: Answer = Rc::default();
-    {
-        let loaded = Rc::clone(&loaded);
-        payload.view.connect_load_changed(move |_view, event| {
-            if event == webkit6::LoadEvent::Finished && loaded.borrow().is_none() {
-                loaded.replace(Some(Ok(String::new())));
-            }
-        });
-    }
-    {
-        let loaded = Rc::clone(&loaded);
-        payload
-            .view
-            .connect_load_failed(move |_view, _event, uri, error| {
-                loaded.replace(Some(Err(format!(
-                    "the page failed to load at {uri}: {error}"
-                ))));
-                false
-            });
-    }
-    payload.view.load_html(&page, Some(&base));
-    payload.wait("the start page's load", &loaded);
-
-    let settle_ms = PATCH_SETTLE.as_secs_f64() * 1000.0;
-    let prepare = glib::VariantDict::new(None);
-    let scroll = if case.scrolled { PATCH_SCROLL_Y } else { -1.0 };
-    prepare.insert_value("scroll", &scroll.to_variant());
-    prepare.insert_value("settle", &settle_ms.to_variant());
-    payload.call("the wait for the faces", PREPARE_SCRIPT, &prepare);
+    let payload = Payload::open(PAYLOAD);
+    payload.load(&page, &base);
+    payload.prepare(if case.scrolled { PATCH_SCROLL_Y } else { -1.0 });
 
     let mark = glib::VariantDict::new(None);
     mark.insert_value("locator", &case.locator.to_variant());
     let before = payload.call("the mark", MARK_SCRIPT, &mark);
 
-    let patched: Answer = Rc::default();
-    {
-        let patched = Rc::clone(&patched);
-        payload.view.evaluate_javascript(
-            &script,
-            None,
-            None,
-            gio::Cancellable::NONE,
-            move |result| {
-                patched.replace(Some(
-                    result
-                        .map(|_| String::new())
-                        .map_err(|e| format!("preview_patch_script's script failed: {e}")),
-                ));
-            },
-        );
-    }
-    payload.wait("the update", &patched);
+    payload.evaluate("the update", &script);
 
     let read = glib::VariantDict::new(None);
     read.insert_value("expected", &end_body.to_variant());
     read.insert_value("afterLocator", &case.after_locator.to_variant());
-    read.insert_value("settle", &settle_ms.to_variant());
+    read.insert_value("settle", &settle_ms().to_variant());
     let after = payload.call("the read", READ_SCRIPT, &read);
-    tick.remove();
+    payload.close();
 
-    let parse = |what: &str, text: &str| -> serde_json::Value {
-        serde_json::from_str(text)
-            .unwrap_or_else(|e| panic!("{PAYLOAD}: {what} returned no JSON ({e}): {text}"))
-    };
     let readings = serde_json::json!({
-        "before": parse("the mark", &before),
-        "after": parse("the read", &after),
+        "before": parse_answer(PAYLOAD, "the mark", &before),
+        "after": parse_answer(PAYLOAD, "the read", &after),
     });
-    std::fs::write(&out, readings.to_string()).unwrap_or_else(|e| {
-        panic!(
-            "{PAYLOAD}: failed to write the readings to {}: {e}",
-            Path::new(&out).display()
-        )
+    write_readings(PAYLOAD, &out, &readings);
+}
+
+/// The payload each anchor test runs inside its cage: builds a view as [`patch_page_payload`]
+/// does, keeps every scroll report the page posts to the app's handler, loads the long page
+/// under the base URI `WOLF_PATCH_BASE` and scrolls it to [`PATCH_SCROLL_Y`]. It then reads the
+/// page with [`ANCHOR_SCRIPT`], evaluates `preview_patch_script` over core's body of the grown
+/// source the case `WOLF_PATCH_CASE` names, reads again, evaluates it over the long page's own
+/// body, which shrinks the paragraph back, and reads a third time, each update handed the
+/// case's cursor. It writes `{"before", "grown", "shrunk"}` to `WOLF_PATCH_OUT`, each reading
+/// with `report`, the last scroll report the page posted from the update before it to the end
+/// of the reading's settle (`null` for none).
+///
+/// It returns at once when `WOLF_PATCH_CASE` is unset, as [`patch_page_payload`] does.
+#[test]
+#[ignore = "the anchor tests' payload, run inside their cage by anchor_readings"]
+fn anchor_page_payload() {
+    const PAYLOAD: &str = "preview_patch::anchor_page_payload";
+    let Some((name, base, out)) = payload_env(PAYLOAD) else {
+        return;
+    };
+    let case = anchor_case(&name);
+    let long = source_of(&long_lines());
+    let page = page_of(&long);
+    let grown_body = render_body(&case.grown, &[]);
+    let long_body = render_body(&long, &[]);
+    let encode = |body: &str| {
+        wolf_gnome::pane_view::preview_patch_script(body, case.cursor).unwrap_or_else(|e| {
+            panic!("{PAYLOAD}: preview_patch_script did not encode the body: {e}")
+        })
+    };
+    let grown_script = encode(&grown_body);
+    let shrunk_script = encode(&long_body);
+
+    let payload = Payload::open(PAYLOAD);
+    let reports: Rc<RefCell<Vec<f64>>> = Rc::default();
+    let content = payload.view.user_content_manager().unwrap_or_else(|| {
+        panic!("{PAYLOAD}: the preview view has no user content manager to report scrolls to")
     });
+    {
+        let reports = Rc::clone(&reports);
+        content.connect_script_message_received(
+            Some(SCROLL_REPORT_HANDLER),
+            move |_content, value| reports.borrow_mut().push(value.to_double()),
+        );
+    }
+    payload.load(&page, &base);
+    payload.prepare(PATCH_SCROLL_Y);
+
+    let read = |step: &str, since: usize| -> serde_json::Value {
+        let arguments = glib::VariantDict::new(None);
+        arguments.insert_value("line", &f64::from(ANCHOR_CURSOR_LINE).to_variant());
+        arguments.insert_value("grown", &f64::from(case.grown_line).to_variant());
+        arguments.insert_value("settle", &settle_ms().to_variant());
+        let text = payload.call(step, ANCHOR_SCRIPT, &arguments);
+        let mut reading = parse_answer(PAYLOAD, step, &text);
+        reading["report"] = serde_json::json!(reports.borrow()[since..].last().copied());
+        reading
+    };
+    let before = read("the read before the updates", 0);
+    let since = reports.borrow().len();
+    payload.evaluate("the grown update", &grown_script);
+    let grown = read("the read after the grown update", since);
+    let since = reports.borrow().len();
+    payload.evaluate("the shrunk update", &shrunk_script);
+    let shrunk = read("the read after the shrunk update", since);
+    payload.close();
+
+    let readings = serde_json::json!({ "before": before, "grown": grown, "shrunk": shrunk });
+    write_readings(PAYLOAD, &out, &readings);
 }
 
 /// Runs case `case` in its own cage through [`patch_page_payload`], prints the readings on a
-/// `<test> readings:` line and returns them. A cage that fails or writes no readings panics.
+/// `<test> readings:` line and returns them, as [`cage_readings`] does.
+fn patch_readings(test: &str, case: &str) -> serde_json::Value {
+    cage_readings(test, PATCH_SCENARIO, "patch", case)
+}
+
+/// Runs anchor case `case` in its own cage through [`anchor_page_payload`], prints the readings
+/// on a `<test> readings:` line and returns them, as [`cage_readings`] does.
+fn anchor_readings(test: &str, case: &str) -> serde_json::Value {
+    cage_readings(test, ANCHOR_SCENARIO, "anchor", case)
+}
+
+/// Runs `scenario`, which runs the payload `kind` names, in its own cage on case `case`, prints
+/// the readings on a `<test> readings:` line and returns them. A cage that fails or writes no
+/// readings panics.
 ///
 /// The page is the app's: `preview_page` around `render_body` of the case's start source, the
 /// root style an uncapped pane gives, under the base URI of a source in the test's temp cwd. The
 /// cage's slot is taken here and freed on return.
-fn patch_readings(test: &str, case: &str) -> serde_json::Value {
+fn cage_readings(test: &str, scenario: &str, kind: &str, case: &str) -> serde_json::Value {
     let runtime_dir = require_smoke_env();
     let cwd = make_temp_cwd();
     let source_path = cwd.join(PATCH_SOURCE_NAME);
@@ -464,16 +698,16 @@ fn patch_readings(test: &str, case: &str) -> serde_json::Value {
     let exe = std::env::current_exe()
         .unwrap_or_else(|e| panic!("{test}: this test binary's own path is unknown: {e}"));
 
-    let status = cage_command(PATCH_SCENARIO, &cwd, &runtime_dir)
+    let status = cage_command(scenario, &cwd, &runtime_dir)
         .env("PATCH_BIN", &exe)
         .env(PATCH_CASE_ENV, case)
         .env(PATCH_BASE_ENV, &base)
         .env(PATCH_OUT_ENV, &out)
         .status()
-        .unwrap_or_else(|e| panic!("{test}: failed to spawn `cage` for the patch payload: {e}"));
+        .unwrap_or_else(|e| panic!("{test}: failed to spawn `cage` for the {kind} payload: {e}"));
     assert!(
         status.success(),
-        "{test}: the cage running the patch payload on case {case:?} exited {status}. A 101 is \
+        "{test}: the cage running the {kind} payload on case {case:?} exited {status}. A 101 is \
          the payload panicking, and its message in the cage log names a failed load, the step \
          whose script failed, preview_patch_script's own error or the deadline; any other code is \
          the cage, its bus or the scenario failing before or around the payload."
@@ -623,9 +857,10 @@ fn an_edit_of_the_last_line_matches_cores_body_under_cage() {
     assert_body_equals_cores(TEST, &readings);
 }
 
-/// GP7. A paragraph wholly above the viewport that grows by many lines leaves the scroll offset
-/// where it was, both at once and after [`PATCH_SETTLE`], so the content below the edit moves
-/// down by the height it adds.
+/// GP7. With the cursor-unknown sentinel, under which no anchor resolves, a paragraph wholly
+/// above the viewport that grows by many lines leaves the scroll offset where it was, both at
+/// once and after [`PATCH_SETTLE`], so the content below the edit moves down by the height it
+/// adds.
 ///
 /// Premise, measured on the Linux worker: WebKitGTK's CSS scroll anchoring is on, so a page
 /// that keeps the nodes in view moves the offset by the added height unless the update holds
@@ -672,4 +907,151 @@ fn an_edit_above_the_viewport_keeps_the_scroll_offset_under_cage() {
         after["scroll_after"],
         after["scroll_settled"]
     );
+}
+
+/// Asserts the premises GP8 and GP9 share, on the reading before the updates: the page reached
+/// [`PATCH_SCROLL_Y`], and the cursor's anchor sits inside the viewport.
+fn assert_anchor_premises(test: &str, readings: &serde_json::Value) {
+    let before = &readings["before"];
+    assert_eq!(
+        before["scroll_y"].as_f64(),
+        Some(PATCH_SCROLL_Y),
+        "{test}: premise: the long page read `scrollY` {} after scrolling to {PATCH_SCROLL_Y}: a \
+         lower offset is a page too short in this window to reach it, which leaves the page at \
+         its bottom, where the offset cannot move down whatever the update does.",
+        before["scroll_y"]
+    );
+    let top = before["top"].as_f64();
+    let inner = before["inner_height"].as_f64();
+    assert!(
+        top.zip(inner).is_some_and(|(t, h)| (0.0..=h).contains(&t)),
+        "{test}: premise: the cursor's anchor wl-{ANCHOR_CURSOR_LINE}-0 read {} px from the \
+         viewport's top in a viewport {} px tall, against inside it: null is no such marker on \
+         the page, and a value outside the viewport an anchor the person could not see move.",
+        before["top"],
+        before["inner_height"]
+    );
+}
+
+/// Asserts what GP8 and GP9 share once their own premise holds: that the update grows the
+/// paragraph and the second update shrinks it back, then that the cursor's anchor keeps its
+/// viewport offset within [`ANCHOR_TOLERANCE_PX`] across each update, at once and after
+/// [`PATCH_SETTLE`], then that after each update the page's last scroll report is the fraction
+/// the page reads after the settle.
+///
+/// A report that is `null` is no scroll reported after the update, so the app keeps the offset
+/// the page had before it; a report that is a number off the fraction is the report of an
+/// offset the page no longer has.
+fn assert_anchor_holds(test: &str, readings: &serde_json::Value, line: u32) {
+    let height = |step: &str| {
+        readings[step]["grown_rect"]["height"]
+            .as_f64()
+            .unwrap_or(f64::NAN)
+    };
+    let (before, grown, shrunk) = (height("before"), height("grown"), height("shrunk"));
+    assert!(
+        grown - before > ANCHOR_TOLERANCE_PX,
+        "{test}: premise: line {line}'s paragraph is {grown} px tall after the grown update \
+         against {before} px before (NaN for none found): an edit that adds no more than \
+         {ANCHOR_TOLERANCE_PX} px cannot move the anchor past the tolerance, so the test would \
+         pass whatever the update does."
+    );
+    assert!(
+        (shrunk - before).abs() <= ANCHOR_TOLERANCE_PX,
+        "{test}: premise: line {line}'s paragraph is {shrunk} px tall after the shrunk update against \
+         {before} px before the grown one (NaN for none found): a shrink that does not undo the \
+         growth is not the edit the test reads the anchor across."
+    );
+    let anchor_before = readings["before"]["top"].as_f64().unwrap_or(f64::NAN);
+    for step in ["grown", "shrunk"] {
+        let reading = &readings[step];
+        let now = reading["top"].as_f64().unwrap_or(f64::NAN);
+        let settled = reading["top_settled"].as_f64().unwrap_or(f64::NAN);
+        assert!(
+            (now - anchor_before).abs() <= ANCHOR_TOLERANCE_PX
+                && (settled - anchor_before).abs() <= ANCHOR_TOLERANCE_PX,
+            "{test}: after the {step} update the cursor's anchor wl-{ANCHOR_CURSOR_LINE}-0 is \
+             {now} px from the viewport's top at once and {settled} px after {PATCH_SETTLE:?}, \
+             against {anchor_before} px before the updates and a tolerance of \
+             {ANCHOR_TOLERANCE_PX} px (NaN for no marker). The offset read {} before and {} \
+             just after, and line {line}'s paragraph went from {before} to {grown} px tall and \
+             back to {shrunk}.",
+            readings["before"]["scroll_y"],
+            reading["scroll_y"]
+        );
+    }
+    for step in ["grown", "shrunk"] {
+        let reading = &readings[step];
+        let fraction = reading["fraction_settled"].as_f64().unwrap_or(f64::NAN);
+        let report = reading["report"].as_f64();
+        assert!(
+            report.is_some_and(|r| (r - fraction).abs() <= REPORT_TOLERANCE),
+            "{test}: after the {step} update the page's last scroll report read {}, against the \
+             fraction {fraction} the page reads after {PATCH_SETTLE:?}, at `scrollY` {}, within \
+             {REPORT_TOLERANCE}. Null is no report after the update, and a number off the \
+             fraction the report of another offset.",
+            reading["report"],
+            reading["scroll_y_settled"]
+        );
+    }
+}
+
+/// GP8, the counterpart of PreviewPatchTests' PP7. With the cursor on a line in view, a
+/// paragraph wholly above the viewport that grows by many lines, and then shrinks back, leaves
+/// the cursor's anchor at its viewport offset within a pixel, at once and after
+/// [`PATCH_SETTLE`], and the page reports the offset each update leaves.
+///
+/// Premise, measured on the Linux worker: WebKitGTK's CSS scroll anchoring is on and, for an
+/// edit wholly above the viewport, keeps the nodes in view where they were by itself, so this
+/// test tells an update that keeps the anchor from one that restores the old offset, and GP9
+/// tells it from one that leaves the page to WebKit.
+#[test]
+fn an_edit_above_the_viewport_keeps_the_cursors_anchor_under_cage() {
+    const TEST: &str = "an_edit_above_the_viewport_keeps_the_cursors_anchor_under_cage";
+    const CASE: &str = "anchor-above";
+    let readings = anchor_readings(TEST, CASE);
+    assert_anchor_premises(TEST, &readings);
+    let line = anchor_case(CASE).grown_line;
+    let bottom = readings["before"]["grown_rect"]["bottom"].as_f64();
+    assert!(
+        bottom.is_some_and(|b| b <= 0.0),
+        "{TEST}: premise: line {line}'s paragraph's bottom read {} px from the viewport's top, \
+         against at most 0: a paragraph in or below the viewport, or none found, is not an edit \
+         above it.",
+        readings["before"]["grown_rect"]["bottom"]
+    );
+    assert_anchor_holds(TEST, &readings, line);
+}
+
+/// GP9. With the cursor on a line in view, a paragraph inside the viewport and above the
+/// cursor's line that grows by many lines, and then shrinks back, leaves the cursor's anchor at
+/// its viewport offset within a pixel, at once and after [`PATCH_SETTLE`], and the page reports
+/// the offset each update leaves.
+///
+/// Premise, measured on the Linux worker: WebKitGTK's CSS scroll anchoring keeps a node near the
+/// viewport's top in place, so an edit below that node and above the cursor's line moves the
+/// cursor's anchor down unless the update re-anchors it, whether or not the update restores the
+/// old offset.
+#[test]
+fn an_edit_above_the_cursor_in_view_keeps_its_anchor_under_cage() {
+    const TEST: &str = "an_edit_above_the_cursor_in_view_keeps_its_anchor_under_cage";
+    const CASE: &str = "anchor-inside";
+    let readings = anchor_readings(TEST, CASE);
+    assert_anchor_premises(TEST, &readings);
+    let line = anchor_case(CASE).grown_line;
+    let rect = &readings["before"]["grown_rect"];
+    let top = rect["top"].as_f64();
+    let bottom = rect["bottom"].as_f64();
+    let anchor = readings["before"]["top"].as_f64();
+    assert!(
+        top.is_some_and(|t| t > 0.0) && bottom.zip(anchor).is_some_and(|(b, a)| b < a),
+        "{TEST}: premise: line {line}'s paragraph spans {} to {} px from the viewport's top, \
+         against a top over 0 and a bottom short of the cursor's anchor at {} px: a paragraph \
+         reaching the viewport's top edge is where WebKit's own anchoring holds the page, one \
+         reaching the anchor is no edit above it, and null is none found.",
+        rect["top"],
+        rect["bottom"],
+        readings["before"]["top"]
+    );
+    assert_anchor_holds(TEST, &readings, line);
 }

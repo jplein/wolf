@@ -1065,6 +1065,7 @@ uint16_t __swift_bridge__$wolf_ffi_min_pane_cols(void);
 uint16_t __swift_bridge__$wolf_ffi_min_pane_rows(void);
 uint32_t __swift_bridge__$wolf_ffi_marker_column_stride(void);
 void* __swift_bridge__$wolf_ffi_preview_scheme(void);
+void* __swift_bridge__$wolf_ffi_preview_patch_js(void);
 void* __swift_bridge__$wolf_ffi_classify_preview_link(void* uri, void* source_path);
 void* __swift_bridge__$wolf_ffi_editor_cell_properties(void* theme, double font_size, double cell_height);
 void* __swift_bridge__$wolf_ffi_dom_measure_script(void);

@@ -152,6 +152,9 @@ public func wolf_ffi_marker_column_stride() -> UInt32 {
 public func wolf_ffi_preview_scheme() -> RustString {
     RustString(ptr: __swift_bridge__$wolf_ffi_preview_scheme())
 }
+public func wolf_ffi_preview_patch_js() -> RustString {
+    RustString(ptr: __swift_bridge__$wolf_ffi_preview_patch_js())
+}
 public func wolf_ffi_classify_preview_link<GenericIntoRustString: IntoRustString>(_ uri: GenericIntoRustString, _ source_path: GenericIntoRustString) -> FfiPreviewLink {
     FfiPreviewLink(ptr: __swift_bridge__$wolf_ffi_classify_preview_link({ let rustString = uri.intoRustString(); rustString.isOwned = false; return rustString.ptr }(), { let rustString = source_path.intoRustString(); rustString.isOwned = false; return rustString.ptr }()))
 }

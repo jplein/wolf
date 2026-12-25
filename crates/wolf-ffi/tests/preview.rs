@@ -4,8 +4,9 @@
 //! no new pane, no pane-hunting heuristic), the `previews()` snapshot of
 //! `FfiPreview` rows, the body core pushes for a previewed source (announced by a row's
 //! `body_version()`, read through `preview_body` and composed into a page by `preview_page`),
-//! a row's `wolf-preview:` base URI, the image call and the link classification and marker stride
-//! that cross the bridge, the `preview_file(win, path)` / `preview_buffer(win, bufnr)` binds, and
+//! a row's `wolf-preview:` base URI, the image call and the link classification, marker stride
+//! and patch rule that cross the bridge, the `preview_file(win, path)` /
+//! `preview_buffer(win, bufnr)` binds, and
 //! the buffer
 //! picker's per-file union listing (the preview scratch is UNLISTED, so no
 //! `Preview: <rel>` rows appear; a previewed source is made buflisted, so every
@@ -58,8 +59,8 @@ use common::{
     wait_for_previews, wait_for_pushed_body, wait_for_ranked, wait_for_window_count, POLL_INTERVAL,
 };
 use wolf_ffi::{
-    wolf_ffi_classify_preview_link, wolf_ffi_marker_column_stride, FfiBufferRow, FfiPreview,
-    WolfCoreHandle,
+    wolf_ffi_classify_preview_link, wolf_ffi_marker_column_stride, wolf_ffi_preview_patch_js,
+    FfiBufferRow, FfiPreview, WolfCoreHandle,
 };
 
 /// `preview_link_kind::OPEN_EXTERNALLY`, kept in sync by hand.
@@ -1445,6 +1446,19 @@ fn the_marker_stride_crosses_the_bridge() {
         Some(wolf_core::MARKER_COLUMN_STRIDE),
         "the bridge's marker stride {stride} must be core's MARKER_COLUMN_STRIDE, or a front-end \
          rounds a cursor column to a marker core never emits"
+    );
+}
+
+#[test]
+fn the_patch_rule_crosses_the_bridge() {
+    let rule = wolf_ffi_preview_patch_js();
+    assert!(
+        rule == wolf_core::markdown::PREVIEW_PATCH_JS,
+        "wolf_ffi_preview_patch_js() must answer core's PREVIEW_PATCH_JS: it answers {} byte(s) \
+         against core's {}. Empty is the call's neutral value, and any other length a rule of the \
+         bridge's own, which the macOS update would wrap while wolf-gnome embeds core's",
+        rule.len(),
+        wolf_core::markdown::PREVIEW_PATCH_JS.len()
     );
 }
 

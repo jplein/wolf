@@ -164,6 +164,11 @@ public enum PreviewScrollSeam {
   /// `wolf_core::markdown::MARKER_COLUMN_STRIDE`, read across the bridge.
   public static let markerColumnStride: UInt32 = UInt32(wolf_ffi_marker_column_stride())
 
+  /// The preview's patch rule, the JavaScript that declares `same` and `patch` for
+  /// `__wolfUpdate`: core's `wolf_core::markdown::PREVIEW_PATCH_JS`, read across the bridge, so
+  /// Swift keeps no copy of it.
+  public static let patchRuleJS: String = wolf_ffi_preview_patch_js().toString()
+
   /// The floor on the viewport-edge comfort band, in CSS pixels. Two rows of
   /// `base.css`'s 24px baseline grid — and the same 48px `scroll-margin-top`
   /// headings already use — so the band is grid-aligned and always at least two
@@ -518,17 +523,10 @@ public enum PreviewScrollSeam {
   ///     existing bounded backward scan to the preceding line. Reading
   ///     `getBoundingClientRect()` here also forces the pending layout, so `beforeTop`
   ///     is exact.
-  ///  2. **The parsed body is PATCHED into the live one.** The runs of top-level nodes at
-  ///     each end that equal the parsed body's stay, the same nodes with their images, math
-  ///     and selection, and only the nodes between them are removed and the parsed ones
-  ///     moved into their place. A node that equals its parsed counterpart once it takes
-  ///     that node's `.wolf-src` marker numbers, as every node below an added or removed
-  ///     line does, takes them and stays. Moving a parsed node with `appendChild` ADOPTS
-  ///     it into the live document, so no explicit `document.adoptNode` is needed. The
-  ///     loops index the live `childNodes` and never call `Function.prototype.apply` or
-  ///     `Array.from`: a long README has thousands of top-level children, and `apply`
-  ///     with a very large argument list can throw `RangeError`. The measurements behind
-  ///     patching are in `notes/preview-typing-path.md`.
+  ///  2. **The parsed body is PATCHED into the live one** by ``patchRuleJS``'s `patch`, core's
+  ///     rule, which keeps every top-level node the edit left alone, with its images, math and
+  ///     selection, and replaces only the others. `PREVIEW_PATCH_JS`'s doc comment in
+  ///     `crates/wolf-core/src/markdown.rs` states the rule.
   ///  3. **After the patch the anchor is resolved AGAIN and re-anchored to
   ///     `beforeTop`.** `getBoundingClientRect()` on the element forces the
   ///     post-patch layout (which also clamps `scrollTop` if the document shrank), and
@@ -561,11 +559,11 @@ public enum PreviewScrollSeam {
   /// fonts were never unloaded and layout is forced synchronously), so clearing it
   /// would buy nothing and would silently discard a genuine user scroll.
   ///
-  /// It and its `same` and `patch` helpers are defined AFTER `moveTo`/`__wolfRestore` and
-  /// BEFORE the scroll listener, and it reaches the viewport ONLY through `scrollAnchorTo` /
-  /// `moveTo` / `__wolfFollow` — it adds no second `scrollTo`, and none of `scrollBy`,
-  /// `scrollIntoView` or `scrollTop =`. Keep it that way (see the funnel invariant
-  /// below); a direct scroll here would fire an unarmed `scroll` event that the
+  /// It and the `same` and `patch` helpers ``patchRuleJS`` declares are defined AFTER
+  /// `moveTo`/`__wolfRestore` and BEFORE the scroll listener, and it reaches the viewport ONLY
+  /// through `scrollAnchorTo` / `moveTo` / `__wolfFollow` — it adds no second `scrollTo`, and
+  /// none of `scrollBy`, `scrollIntoView` or `scrollTop =`. Keep it that way (see the funnel
+  /// invariant below); a direct scroll here would fire an unarmed `scroll` event that the
   /// listener classifies as the USER's.
   ///
   /// Anchor resolution order: the rounded exact-column marker, then the line's
@@ -715,33 +713,7 @@ public enum PreviewScrollSeam {
           moveTo(f * Math.max(0, doc.scrollHeight - W.innerHeight));
           post();
         };
-        var same = function (x, y) {
-          if (x.isEqualNode(y)) { return true; }
-          if (x.nodeType !== 1 || x.nodeName !== y.nodeName) { return false; }
-          var xs = x.classList.contains('wolf-src') ? [x] : x.getElementsByClassName('wolf-src');
-          var ys = y.classList.contains('wolf-src') ? [y] : y.getElementsByClassName('wolf-src');
-          if (xs.length === 0 || xs.length !== ys.length) { return false; }
-          for (var k = 0; k < xs.length; k++) {
-            xs[k].setAttribute('id', ys[k].id);
-            xs[k].setAttribute('data-line', ys[k].getAttribute('data-line'));
-            xs[k].setAttribute('data-col', ys[k].getAttribute('data-col'));
-          }
-          return x.isEqualNode(y);
-        };
-        var patch = function (live, next) {
-          var a = live.childNodes;
-          var b = next.childNodes;
-          var n = a.length;
-          var m = b.length;
-          var i = 0;
-          var j = 0;
-          while (i < n && i < m && same(a[i], b[i])) { i++; }
-          while (j < n - i && j < m - i && same(a[n - 1 - j], b[m - 1 - j])) { j++; }
-          for (var k = n - i - j; k > 0; k--) { live.removeChild(a[i]); }
-          var frag = document.createDocumentFragment();
-          for (k = m - i - j; k > 0; k--) { frag.appendChild(b[i]); }
-          live.insertBefore(frag, a[i] || null);
-        };
+        \(patchRuleJS)
         W.__wolfUpdate = function (html, line, col) {
           if (!document.body) { return 0; }
           var beforeEl = resolve(line, col);

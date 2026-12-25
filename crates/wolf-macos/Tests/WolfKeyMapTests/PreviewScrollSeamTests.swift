@@ -98,6 +98,24 @@ final class PreviewScrollSeamTests: XCTestCase {
         + "it, \(cores); another value rounds a cursor column to a marker core never emits")
   }
 
+  // MARK: - the patch rule is core's, read across the bridge
+
+  /// `stateScriptJS` holds core's `PREVIEW_PATCH_JS` verbatim, the rule wolf-gnome's
+  /// `preview_patch_script` embeds too, so a rule of the script's own, which could drift from
+  /// core's, fails here.
+  func testStateScriptJSCarriesCoresPatchRule() {
+    let rule = wolf_ffi_preview_patch_js().toString()
+    XCTAssertTrue(
+      rule.contains("var patch = function"),
+      "premise: the bridge's patch rule must declare `patch`; an empty one is the bridge's"
+        + " neutral value, which every script holds: \(rule)")
+    let js = PreviewScrollSeam.stateScriptJS()
+    XCTAssertTrue(
+      js.contains(rule),
+      "stateScriptJS must hold core's patch rule verbatim, so __wolfUpdate patches by the rule"
+        + " wolf-gnome embeds; a copy of its own can drift from it: \(js)")
+  }
+
   // MARK: - anchorColumn rounds DOWN to a multiple of the marker stride
 
   func testAnchorColumnRoundsDownToStride() {

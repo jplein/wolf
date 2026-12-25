@@ -286,8 +286,8 @@ use super::*;
 ///   No rendered word is a colour, so no fixture filename can reach either half.
 /// * The `preview_dom` and `preview_patch` tests capture nothing and OCR nothing: their
 ///   observables are what their payloads' scripts return from a page each payload loads itself,
-///   the stylesheet's metrics and the typing path's node identities, body and scroll offset,
-///   with no app, sidebar or cwd listing on screen for a filename to reach.
+///   the stylesheet's metrics and the typing path's node identities, body, scroll offset and
+///   cursor anchor, with no app, sidebar or cwd listing on screen for a filename to reach.
 /// * `file_picker_covers_the_live_preview_under_cage` is another: two captures,
 ///   OCRed neither. Its observables are pixel counts inside one self-located
 ///   rectangle, read once with the picker closed and once with it open, and the

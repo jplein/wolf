@@ -200,15 +200,13 @@
 //!    source switch, a pending cross-file `#fragment`, a load already in flight) it
 //!    captures the anchor's viewport offset before the reload and restores it
 //!    afterward. On the TYPING path it does not navigate at all: it patches the body
-//!    core pushed ([`render_body`]) into the live page (`__wolfUpdate`), replacing only
-//!    the top-level nodes that differ from it, so a block the edit left alone keeps its
-//!    node, with its images, its math and the selection, and it re-anchors in the SAME
-//!    JavaScript task, so typing neither jumps the preview to the top nor flickers. A
-//!    top-level node that differs only in the line numbers of the markers it is or holds,
-//!    as every one below an added or removed line does, stays as well and takes the new
-//!    numbers. The measurements behind the patch are in `notes/preview-typing-path.md`.
-//!    GNOME's typing path patches by the same rule, renumbering the markers alike, in
-//!    `wolf_gnome::pane_view::preview_patch_script`, and follows no cursor.
+//!    core pushed ([`render_body`]) into the live page (`__wolfUpdate`) by the rule of
+//!    [`PREVIEW_PATCH_JS`], so a block the edit left alone keeps its node, with its
+//!    images, its math and the selection, and it re-anchors in the SAME JavaScript task,
+//!    so typing neither jumps the preview to the top nor flickers. GNOME's typing path
+//!    wraps the same rule in `wolf_gnome::pane_view::preview_patch_script`, which
+//!    re-anchors the cursor's line in the same task as `__wolfUpdate` does, and follows
+//!    no cursor.
 //!
 //!    That body-only update is sound because every page of a theme carries the one
 //!    head [`preview_head`] builds once: the [`PREVIEW_CSP`] policy, the CSS, the
@@ -294,6 +292,52 @@ pub const MARKDOWN_EXTENSIONS: &[&str] = &["md", "markdown", "mdown", "mkd", "mk
 /// (`100`, `200`, …). A named const so the "every 100 columns" rule is explicit
 /// (no magic number).
 pub const MARKER_COLUMN_STRIDE: usize = 100;
+
+/// The preview's patch rule: the JavaScript that declares `same` and `patch`, and runs nothing,
+/// for an in-place update of a loaded page to wrap. `__wolfUpdate` in WolfKeyMap's
+/// `PreviewScrollSeam` reads it through `wolf_ffi_preview_patch_js`, and
+/// `wolf_gnome::pane_view::preview_patch_script` embeds it.
+///
+/// `patch(live, next)` makes `live`, the page's body, equal `next`, the parsed body core pushed.
+/// The runs of top-level nodes at each end of `live` that equal `next`'s stay, the same nodes
+/// with their images, math and selection, and only the nodes between them are removed and
+/// `next`'s moved into their place, which adopts them into the page. Through `same(x, y)`, a node
+/// that differs from its partner only in the numbers of the `.wolf-src` markers it is or holds,
+/// as one below an added or removed line does, takes the new numbers and stays, so a node it
+/// mutates is either equal to its partner or removed.
+///
+/// The loops index the live `childNodes` and never call `Function.prototype.apply` or
+/// `Array.from`: a long README has thousands of top-level children, and `apply` with a very large
+/// argument list can throw `RangeError` on exactly the documents where the patch matters most.
+/// Nothing here reads or moves the viewport, which each wrapper measures before `patch` and
+/// re-anchors after it. The measurements behind the rule are in `notes/preview-typing-path.md`.
+pub const PREVIEW_PATCH_JS: &str = "var same = function (x, y) {
+  if (x.isEqualNode(y)) { return true; }
+  if (x.nodeType !== 1 || x.nodeName !== y.nodeName) { return false; }
+  var xs = x.classList.contains('wolf-src') ? [x] : x.getElementsByClassName('wolf-src');
+  var ys = y.classList.contains('wolf-src') ? [y] : y.getElementsByClassName('wolf-src');
+  if (xs.length === 0 || xs.length !== ys.length) { return false; }
+  for (var k = 0; k < xs.length; k++) {
+    xs[k].setAttribute('id', ys[k].id);
+    xs[k].setAttribute('data-line', ys[k].getAttribute('data-line'));
+    xs[k].setAttribute('data-col', ys[k].getAttribute('data-col'));
+  }
+  return x.isEqualNode(y);
+};
+var patch = function (live, next) {
+  var a = live.childNodes;
+  var b = next.childNodes;
+  var n = a.length;
+  var m = b.length;
+  var i = 0;
+  var j = 0;
+  while (i < n && i < m && same(a[i], b[i])) { i++; }
+  while (j < n - i && j < m - i && same(a[n - 1 - j], b[m - 1 - j])) { j++; }
+  for (var k = n - i - j; k > 0; k--) { live.removeChild(a[i]); }
+  var frag = document.createDocumentFragment();
+  for (k = m - i - j; k > 0; k--) { frag.appendChild(b[i]); }
+  live.insertBefore(frag, a[i] || null);
+};";
 
 /// How far (in BYTES, each way) an interior marker's inline split point may move
 /// to land on a word boundary instead of mid-word.

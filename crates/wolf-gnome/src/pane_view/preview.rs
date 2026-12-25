@@ -35,10 +35,10 @@ use gtk::{gio, glib};
 // with `adw::prelude::*` and makes every `WidgetExt` method ambiguous.
 use webkit6::prelude::{PolicyDecisionExt, WebViewExt};
 
-use wolf_core::markdown::{editor_cell_properties, preview_page};
+use wolf_core::markdown::{editor_cell_properties, preview_page, PREVIEW_PATCH_JS};
 use wolf_core::preview::link::{self, PreviewLink};
 use wolf_core::preview::PREVIEW_SCHEME;
-use wolf_core::Rgb;
+use wolf_core::{MarkdownCursor, Rgb, MARKER_COLUMN_STRIDE};
 
 use crate::editor_inset::EDITOR_PADDING_PX;
 use crate::frame_metrics;
@@ -242,7 +242,7 @@ impl PaneInner {
             carried,
         } in due
         {
-            let (body, recorded) = {
+            let (body, recorded, cursor) = {
                 let core_ref = self.core.borrow();
                 let Some(core) = core_ref.as_ref() else {
                     return;
@@ -255,7 +255,8 @@ impl PaneInner {
                 } else {
                     None
                 };
-                (body, recorded)
+                let cursor = core.read_snapshot().followed_cursor(load.source_bufnr);
+                (body, recorded, cursor)
             };
             // Gone since the join: core dropped it with the last preview of its source.
             let Some(body) = body else {
@@ -278,7 +279,8 @@ impl PaneInner {
             };
             let load_start = frame_metrics::begin();
             let source = source.to_string_lossy();
-            let loading = self.load_preview_document(id, &body.body, &source, update, handed);
+            let loading =
+                self.load_preview_document(id, &body.body, &source, update, handed, cursor);
             frame_metrics::end(Bucket::PrevLoad, load_start);
             if loading {
                 continue;
@@ -842,10 +844,12 @@ impl PaneInner {
     }
 
     /// Puts `body`, a body core pushed, on screen in pane `pane_id`'s web view: IN PLACE by
-    /// patching it into the loaded page with [`preview_patch_script`] where `update` allows, and
-    /// otherwise by a full `load_html` of core's page around it in `load`'s theme
-    /// ([`preview_page`]), which carries the pane's root style in its `<html>` tag, so it never
-    /// paints uncapped. `load` is the key of the body handed.
+    /// patching it into the loaded page with [`preview_patch_script`] where `update` allows, which
+    /// keeps `cursor`'s line where it was in the viewport, and otherwise by a full `load_html` of
+    /// core's page around it in `load`'s theme ([`preview_page`]), which carries the pane's root
+    /// style in its `<html>` tag, so it never paints uncapped. `load` is the key of the body
+    /// handed, and `cursor` the one [`wolf_core::Snapshot::followed_cursor`] answered for its
+    /// source with it.
     ///
     /// Returns `true` when it handed the view a full load, which is then in flight, and `false`
     /// when it patched the body in or the pane has no view.
@@ -935,6 +939,7 @@ impl PaneInner {
         source_path: &str,
         update: DocumentUpdate,
         load: PreviewLoad,
+        cursor: MarkdownCursor,
     ) -> bool {
         let Some((view, root_style)) = ({
             let panes = self.panes.borrow();
@@ -947,7 +952,7 @@ impl PaneInner {
         };
 
         if update == DocumentUpdate::InPlaceEligible {
-            match preview_patch_script(body) {
+            match preview_patch_script(body, cursor) {
                 Ok(script) => {
                     view.evaluate_javascript(
                         &script,
@@ -1020,61 +1025,67 @@ fn preview_swap_payload(body: &str) -> Result<String, serde_json::Error> {
         .replace('\u{2029}', "\\u2029"))
 }
 
+/// How many preceding lines [`preview_patch_script`]'s anchor lookup tries by id before it sweeps
+/// the column-0 markers, the bound WolfKeyMap's `PreviewScrollSeam.maxAnchorScanLines` sets.
+const ANCHOR_SCAN_LINES: u32 = 200;
+
 /// The script that patches `body`, a body core pushed, into a loaded preview page in place, its
-/// html encoded by [`preview_swap_payload`], whose failure is the `Err`.
+/// html encoded by [`preview_swap_payload`], whose failure is the `Err`, and keeps `cursor`'s
+/// line at the offset it had in the viewport, whatever grew or shrank above it.
 ///
-/// The runs of top-level nodes at each end of the live body that equal the parsed body's stay,
-/// the same nodes with their images and math, and only the nodes between them are removed and
-/// the parsed ones moved into their place. A node that differs from its parsed counterpart only
-/// in the numbers of the `.wolf-src` markers it is or holds, as one below an added or removed
-/// line can, takes the new numbers and stays, so a node it mutates is either equal to its
-/// partner or removed. The seam this rule is shared with is named in
-/// `crates/wolf-gnome/src/README.md#ports-of-wolfkeymap-seams`, and the measurements behind it
+/// The patch is core's rule, [`PREVIEW_PATCH_JS`]. Before it the script resolves `cursor`'s
+/// anchor and measures its viewport top, and after it resolves the anchor again and scrolls it
+/// back to that top. When the anchor does not resolve both before and after the patch, as for
+/// the cursor-unknown `line` of `0`, it scrolls back to the offset the page had before the patch.
+/// WebKitGTK's own scroll anchoring stays on and can move the page during the patch's layout,
+/// and the re-anchor reads the anchor's rect after it. The patch, the measures and the scroll
+/// run in one JavaScript task, so no frame between them is painted. The script follows no
+/// cursor, and the page's scroll listener reports the offset it leaves
+/// ([`preview_ui::SCROLL_REPORT_JS`]).
+///
+/// An anchor is the marker at `cursor`'s column rounded down to [`MARKER_COLUMN_STRIDE`], else
+/// its line's column-0 marker, else the nearest preceding line's within [`ANCHOR_SCAN_LINES`],
+/// else the last column-0 marker of a line at or before it. The seam this is shared with is named
+/// in `crates/wolf-gnome/src/README.md#ports-of-wolfkeymap-seams`, and the measurements behind it
 /// are in `notes/preview-typing-path.md`.
-///
-/// It then scrolls back to the offset the page had before the patch, so an edit above the
-/// viewport leaves the offset where it is and moves the content below the edit by the height it
-/// adds. WebKitGTK's own scroll anchoring, which is on, would otherwise move the offset with the
-/// nodes the patch keeps.
-///
-/// The loops index the live `childNodes` and never call `Function.prototype.apply` or
-/// `Array.from`: a long README has thousands of top-level children, and `apply` with a very
-/// large argument list can throw `RangeError` on exactly the documents where the patch matters
-/// most.
-pub fn preview_patch_script(body: &str) -> Result<String, serde_json::Error> {
+pub fn preview_patch_script(
+    body: &str,
+    cursor: MarkdownCursor,
+) -> Result<String, serde_json::Error> {
     let literal = preview_swap_payload(body)?;
+    let MarkdownCursor { line, col } = cursor;
     Ok(format!(
         "(function () {{
-  var same = function (x, y) {{
-    if (x.isEqualNode(y)) {{ return true; }}
-    if (x.nodeType !== 1 || x.nodeName !== y.nodeName) {{ return false; }}
-    var xs = x.classList.contains('wolf-src') ? [x] : x.getElementsByClassName('wolf-src');
-    var ys = y.classList.contains('wolf-src') ? [y] : y.getElementsByClassName('wolf-src');
-    if (xs.length === 0 || xs.length !== ys.length) {{ return false; }}
-    for (var k = 0; k < xs.length; k++) {{
-      xs[k].setAttribute('id', ys[k].id);
-      xs[k].setAttribute('data-line', ys[k].getAttribute('data-line'));
-      xs[k].setAttribute('data-col', ys[k].getAttribute('data-col'));
+{PREVIEW_PATCH_JS}
+  var resolve = function (line, col) {{
+    if (line < 1) {{ return null; }}
+    var c = Math.floor(col / {MARKER_COLUMN_STRIDE}) * {MARKER_COLUMN_STRIDE};
+    var e = c > 0 ? document.getElementById('wl-' + line + '-' + c) : null;
+    if (e) {{ return e; }}
+    e = document.getElementById('wl-' + line + '-0');
+    if (e) {{ return e; }}
+    for (var l = line - 1, s = 0; l >= 1 && s < {ANCHOR_SCAN_LINES}; l--, s++) {{
+      e = document.getElementById('wl-' + l + '-0');
+      if (e) {{ return e; }}
     }}
-    return x.isEqualNode(y);
+    var all = document.querySelectorAll('.wolf-src[data-col=\"0\"]');
+    for (var k = all.length - 1; k >= 0; k--) {{
+      if (+all[k].getAttribute('data-line') <= line) {{ return all[k]; }}
+    }}
+    return null;
   }};
   var doc = new DOMParser().parseFromString(JSON.parse({literal}), \"text/html\");
   if (!doc.body || !document.body) {{ return; }}
-  var offset = window.scrollY;
-  var live = document.body;
-  var a = live.childNodes;
-  var b = doc.body.childNodes;
-  var n = a.length;
-  var m = b.length;
-  var i = 0;
-  var j = 0;
-  while (i < n && i < m && same(a[i], b[i])) {{ i++; }}
-  while (j < n - i && j < m - i && same(a[n - 1 - j], b[m - 1 - j])) {{ j++; }}
-  for (var k = n - i - j; k > 0; k--) {{ live.removeChild(a[i]); }}
-  var frag = document.createDocumentFragment();
-  for (k = m - i - j; k > 0; k--) {{ frag.appendChild(b[i]); }}
-  live.insertBefore(frag, a[i] || null);
-  window.scrollTo(0, offset);
+  var before = resolve({line}, {col});
+  var beforeTop = before ? before.getBoundingClientRect().top : null;
+  var beforeY = window.scrollY;
+  patch(document.body, doc.body);
+  var after = resolve({line}, {col});
+  if (after && beforeTop !== null) {{
+    window.scrollTo(0, after.getBoundingClientRect().top + window.scrollY - beforeTop);
+  }} else {{
+    window.scrollTo(0, beforeY);
+  }}
 }})();"
     ))
 }
@@ -1257,7 +1268,8 @@ mod tests {
     fn preview_patch_script_parses_the_literal_it_is_given() {
         let body = "<p>she said \"go\"</p>";
         let payload = preview_swap_payload(body).expect("encoding a &str cannot fail");
-        let script = preview_patch_script(body).expect("encoding a &str cannot fail");
+        let script = preview_patch_script(body, MarkdownCursor::default())
+            .expect("encoding a &str cannot fail");
 
         assert!(
             script.contains(&format!("JSON.parse({payload})")),
