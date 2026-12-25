@@ -84,5 +84,5 @@ A file with `mod common;` never defines a name the module defines or re-exports,
 - A plain `:hi` fires no `ColorScheme`, so a case follows it with `:doautocmd ColorScheme`.
 - A script or binary that a case or the code under test runs, such as the core or Neovim, is written through `write_executable`, and the built `wolf` a case runs from a path of its own is linked there through `link_executable`, or, in `session_server.rs`'s bundle, whose metadata a case reads, cloned through `clone_executable`, as [Executables a test runs](../../wolf-test-support/README.md#executables-a-test-runs) requires.
 - A missing premise or staged tool panics rather than skipping. `search.rs`'s `rg_bin_or_skip` is the exception.
-- A file whose tests are not of the parts reads each body through `markdown::parts::without_parts`, by a function of the renderer's name that wraps it.
+- A file that compares a body's HTML, and whose tests are not of the parts, reads each body through `markdown::parts::without_parts`, by a function of the renderer's name that wraps it. `markdown_projection.rs` reads the parted body, on which the projection must hold, so no wrapper serves it.
 - A premise that checks a fixture against a `const`, such as `RATIO_BOUND`, works it out from the test's own values, because clippy's `assertions_on_constants` fails a comparison between literals.
