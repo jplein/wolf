@@ -15,9 +15,15 @@
 //!   that name does not stop the walk.
 //! - With `g:colors_name` set, `:set background=light` sources the colorscheme again, under the
 //!   new `background`.
+//! - `nvim_get_hl` reports at most one underline style: a group set to `underline` and
+//!   `undercurl` reads `undercurl` alone. `nvim_set_hl` replaces a group's whole definition.
+//! - The pinned Lighthouse, under `background=dark`, sets the link label's group to an underline
+//!   and an `sp` of its palette's `commentFG`, with no colour, and `Normal` to its `foreground`
+//!   on its `background`.
 //!
 //! [`install_scheme`] refuses a scheme that sets one colour twice, so a colour taken from the
-//! wrong group names that group in a failure. The `wolf_theme` notification arrives out of band,
+//! wrong group names that group in a failure. A link's face is the label group's alone, so the
+//! schemes that set `@markup.link.markdown_inline` give it a colour no link may take. The `wolf_theme` notification arrives out of band,
 //! so each case polls the snapshot ([`wait_for_colours`]).
 //!
 //! Each case runs in process and, as `<name>_through_server`, on a session client, whose replica
@@ -39,6 +45,10 @@
 //! | P12 | [`set_background_re_reports_the_colours_through_server`] |
 //! | P13 | [`a_code_block_group_linked_at_a_markdown_filetype_is_reported_through_server`] |
 //! | P14 | [`a_markdown_filetype_with_nothing_changed_sends_nothing_through_server`] |
+//! | P15 | [`lighthouse_gives_a_link_normals_colour_and_a_comment_underline`] |
+//! | P16 | [`lighthouse_gives_a_link_normals_colour_and_a_comment_underline_through_server`] |
+//! | P17 | [`reverse_strikethrough_and_each_underline_style_reach_a_link`] |
+//! | P18 | [`reverse_strikethrough_and_each_underline_style_reach_a_link_through_server`] |
 
 mod common;
 
@@ -47,10 +57,11 @@ use std::path::Path;
 use std::time::Instant;
 
 use common::{
-    count_notifications, ex_command, notification_count, probe_values, FlushWaiter, DEFAULT_COLS,
-    DEFAULT_ROWS, FLUSH_TIMEOUT, POLL_INTERVAL,
+    count_notifications, ex_command, notification_count, probe_values, resolve_test_runfile,
+    FlushWaiter, DEFAULT_COLS, DEFAULT_ROWS, FLUSH_TIMEOUT, POLL_INTERVAL,
 };
-use wolf_core::{CoreApi, PreviewColours, Rgb};
+use wolf_core::{CoreApi, LinkFace, PreviewColours, Rgb, ThemeFace, UnderlineStyle};
+use wolf_test_support::{Background, Lighthouse, LIGHTHOUSE_DIR_ENV};
 
 /// The heading groups, level 1 to 6.
 const HEADINGS: [&str; 6] = [
@@ -62,10 +73,10 @@ const HEADINGS: [&str; 6] = [
     "@markup.heading.6.markdown",
 ];
 
-/// The link chain's first group.
+/// The link label's group, which gives a link its face.
 const LINK_LABEL: &str = "@markup.link.label.markdown_inline";
 
-/// The link chain's second group.
+/// The group of a link's brackets and destination, which a link's face never reads.
 const LINK: &str = "@markup.link.markdown_inline";
 
 /// Inline code's group.
@@ -138,13 +149,25 @@ const CURSOR_LINE_BG: u32 = 0x0031_3a45;
 /// What [`light_tone`] flips in each colour of the dark scheme.
 const LIGHT_FLIP: u32 = 0x0080_8080;
 
-/// One group a scheme sets: its name, and its packed `fg` and `bg`, `None` for a channel it
-/// leaves unset. A group with neither is set to `{}`, defined and empty.
+/// P15's label foreground after Lighthouse, and its `sp`.
+const STYLED_LABEL: (u32, u32) = (0x003c_9a01, 0x00b3_2c02);
+
+/// P17's label foreground, which `reverse` makes the link's background.
+const REVERSED_LABEL_FG: u32 = 0x005e_a103;
+
+/// The key of Lighthouse's comment colour in its palettes, which its label's `sp` is.
+const LIGHTHOUSE_COMMENT: &str = "commentFG";
+
+/// One group a scheme sets: its name, its packed `fg`, `bg` and `sp`, `None` for a channel it
+/// leaves unset, and the boolean attributes it sets true. A group with none of them is set to
+/// `{}`, defined and empty.
 #[derive(Clone, Copy, Debug)]
 struct Def {
     group: &'static str,
     fg: Option<u32>,
     bg: Option<u32>,
+    sp: Option<u32>,
+    attrs: &'static [&'static str],
 }
 
 /// A group set to both colours.
@@ -153,6 +176,8 @@ const fn both(group: &'static str, (fg, bg): (u32, u32)) -> Def {
         group,
         fg: Some(fg),
         bg: Some(bg),
+        sp: None,
+        attrs: &[],
     }
 }
 
@@ -162,6 +187,35 @@ const fn unset(group: &'static str) -> Def {
         group,
         fg: None,
         bg: None,
+        sp: None,
+        attrs: &[],
+    }
+}
+
+/// A group set to a foreground alone.
+const fn fg_only(group: &'static str, fg: u32) -> Def {
+    Def {
+        fg: Some(fg),
+        ..unset(group)
+    }
+}
+
+/// The colour channels `def` sets, by name.
+fn channels(def: &Def) -> [(&'static str, Option<u32>); 3] {
+    [("fg", def.fg), ("bg", def.bg), ("sp", def.sp)]
+}
+
+/// A link in `text` with nothing set: no background, no weight or style of its own, a solid
+/// underline in its own colour and no strike.
+fn plain_link(text: Rgb) -> LinkFace {
+    LinkFace {
+        text,
+        background: None,
+        bold: false,
+        italic: false,
+        underline: UnderlineStyle::Solid,
+        underline_colour: text,
+        strikethrough: false,
     }
 }
 
@@ -198,15 +252,18 @@ fn full_scheme(tone: fn(u32) -> u32) -> Vec<Def> {
     defs
 }
 
-/// The colours [`full_scheme`] under `tone` gives a page: each chain's first group's.
+/// The colours [`full_scheme`] under `tone` gives a page: each chain's first group's, and a link
+/// in the label's colours with a solid underline in its text's.
 fn full_colours(tone: fn(u32) -> u32, dark: bool) -> PreviewColours {
     let colour = |packed: u32| Rgb::from_packed(tone(packed));
     PreviewColours {
         text: colour(NORMAL_COLOURS.0),
         background: colour(NORMAL_COLOURS.1),
         headings: HEADING_COLOURS.map(|(fg, _)| colour(fg)),
-        link: colour(LINK_LABEL_COLOURS.0),
-        link_underlined: false,
+        link: LinkFace {
+            background: Some(colour(LINK_LABEL_COLOURS.1)),
+            ..plain_link(colour(LINK_LABEL_COLOURS.0))
+        },
         code_text: colour(INLINE_CODE_COLOURS.0),
         code_background: colour(INLINE_CODE_COLOURS.1),
         block_background: colour(CODE_BLOCK_COLOURS.1),
@@ -235,9 +292,10 @@ fn replace(defs: &mut [Def], def: Def) {
 fn lua_defs(defs: &[Def]) -> String {
     defs.iter()
         .map(|def| {
-            let attrs: Vec<String> = [("fg", def.fg), ("bg", def.bg)]
+            let attrs: Vec<String> = channels(def)
                 .into_iter()
                 .filter_map(|(key, value)| value.map(|v| format!("{key} = {v:#08x}")))
+                .chain(def.attrs.iter().map(|attr| format!("{attr} = true")))
                 .collect();
             format!("\t{{ {:?}, {{ {} }} }},", def.group, attrs.join(", "))
         })
@@ -256,7 +314,7 @@ fn install_scheme<C: CoreApi + ?Sized>(
 ) -> tempfile::TempDir {
     let mut seen: BTreeMap<u32, String> = BTreeMap::new();
     for def in dark_defs.iter().chain(light_defs.unwrap_or_default()) {
-        for (channel, value) in [("fg", def.fg), ("bg", def.bg)] {
+        for (channel, value) in channels(def) {
             let Some(value) = value else { continue };
             let here = format!("{} {channel}", def.group);
             if let Some(first) = seen.insert(value, here.clone()) {
@@ -288,7 +346,7 @@ fn install_scheme<C: CoreApi + ?Sized>(
 fn named(colour: Rgb, defs: &[Def]) -> String {
     let packed = (u32::from(colour.r) << 16) | (u32::from(colour.g) << 8) | u32::from(colour.b);
     let owner = defs.iter().find_map(|def| {
-        [("fg", def.fg), ("bg", def.bg)]
+        channels(def)
             .into_iter()
             .find(|(_, value)| *value == Some(packed))
             .map(|(channel, _)| format!("{} {channel}", def.group))
@@ -300,6 +358,32 @@ fn named(colour: Rgb, defs: &[Def]) -> String {
     )
 }
 
+/// Each field of `link` by name under `link.`, every colour [`named`] against `defs`.
+fn link_fields(link: &LinkFace, defs: &[Def]) -> Vec<(String, String)> {
+    vec![
+        ("link.text".to_string(), named(link.text, defs)),
+        (
+            "link.background".to_string(),
+            link.background
+                .map_or_else(|| "none".to_string(), |bg| named(bg, defs)),
+        ),
+        ("link.bold".to_string(), link.bold.to_string()),
+        ("link.italic".to_string(), link.italic.to_string()),
+        (
+            "link.underline".to_string(),
+            format!("{:?}", link.underline),
+        ),
+        (
+            "link.underline_colour".to_string(),
+            named(link.underline_colour, defs),
+        ),
+        (
+            "link.strikethrough".to_string(),
+            link.strikethrough.to_string(),
+        ),
+    ]
+}
+
 /// Each field of `colours` by name, every colour [`named`] against `defs`.
 fn fields(colours: &PreviewColours, defs: &[Def]) -> Vec<(String, String)> {
     let mut out = vec![
@@ -309,12 +393,8 @@ fn fields(colours: &PreviewColours, defs: &[Def]) -> Vec<(String, String)> {
     for (level, heading) in colours.headings.iter().enumerate() {
         out.push((format!("headings[{level}]"), named(*heading, defs)));
     }
+    out.extend(link_fields(&colours.link, defs));
     out.extend([
-        ("link".to_string(), named(colours.link, defs)),
-        (
-            "link_underlined".to_string(),
-            colours.link_underlined.to_string(),
-        ),
         ("code_text".to_string(), named(colours.code_text, defs)),
         (
             "code_background".to_string(),
@@ -435,7 +515,8 @@ fn first_group_case<C: CoreApi>(core: C, waiter: FlushWaiter) {
 }
 
 /// P1. Every group of every chain set, the later links included: each colour is its chain's
-/// first group's, a link in its group's colour is not underlined, and the page is dark.
+/// first group's, a link takes its label's colours with a solid underline in its text's and
+/// nothing else, and the page is dark.
 #[test]
 fn the_first_group_of_each_chain_gives_its_colour() {
     let (core, waiter) = common::start_core_sized(DEFAULT_COLS, DEFAULT_ROWS);
@@ -449,23 +530,17 @@ fn the_first_group_of_each_chain_gives_its_colour_through_server() {
     first_group_case(client, waiter);
 }
 
-/// P2's body: with a chain's first group unset, its colour is the next group's.
+/// P2's body: with a chain's first group unset, its colour is the next group's, and a link with
+/// its label unset is `Normal`'s, whatever `@markup.link.markdown_inline` sets.
 fn next_group_case<C: CoreApi>(core: C, waiter: FlushWaiter) {
     let mut defs = full_scheme(dark_tone);
     replace(&mut defs, unset(LINK_LABEL));
     replace(&mut defs, unset(CODE_BLOCK));
-    replace(
-        &mut defs,
-        Def {
-            group: INLINE_CODE,
-            fg: Some(INLINE_CODE_COLOURS.0),
-            bg: None,
-        },
-    );
+    replace(&mut defs, fg_only(INLINE_CODE, INLINE_CODE_COLOURS.0));
     let _scheme = install_scheme(&core, &defs, None);
     let raw_block = Rgb::from_packed(RAW_BLOCK_COLOURS.1);
     let want = PreviewColours {
-        link: Rgb::from_packed(LINK_COLOURS.0),
+        link: plain_link(Rgb::from_packed(NORMAL_COLOURS.0)),
         block_background: raw_block,
         code_background: raw_block,
         ..full_colours(dark_tone, true)
@@ -481,8 +556,9 @@ fn next_group_case<C: CoreApi>(core: C, waiter: FlushWaiter) {
 }
 
 /// P2. With `@markup.link.label.markdown_inline` and `OrlandoCodeBlock` set `{}`, and inline code
-/// with a foreground only, the link takes `@markup.link.markdown_inline`'s colour, and both code
-/// backgrounds `@markup.raw.block.markdown`'s.
+/// with a foreground only, the link takes `Normal`'s foreground with a solid underline in it and no
+/// background, never `@markup.link.markdown_inline`'s colours, and both code backgrounds take
+/// `@markup.raw.block.markdown`'s.
 #[test]
 fn each_colour_falls_back_to_the_next_group_of_its_chain() {
     let (core, waiter) = common::start_core_sized(DEFAULT_COLS, DEFAULT_ROWS);
@@ -520,8 +596,7 @@ fn normal_case<C: CoreApi>(core: C, waiter: FlushWaiter) {
         text,
         background,
         headings: [text; 6],
-        link: text,
-        link_underlined: true,
+        link: plain_link(text),
         code_text: text,
         code_background: background,
         block_background: background,
@@ -541,7 +616,7 @@ fn normal_case<C: CoreApi>(core: C, waiter: FlushWaiter) {
 }
 
 /// P3. With every group a chain reads set `{}`, every text colour is `Normal`'s foreground, every
-/// background `Normal`'s background, and a link, in `Normal`'s colour, is underlined.
+/// background `Normal`'s background, and a link, in `Normal`'s colour, is underlined in it.
 #[test]
 fn each_colour_falls_back_to_normal() {
     let (core, waiter) = common::start_core_sized(DEFAULT_COLS, DEFAULT_ROWS);
@@ -562,23 +637,11 @@ fn parent_case<C: CoreApi>(core: C, waiter: FlushWaiter) {
         .filter(|def| def.group != QUOTE && !HEADINGS.contains(&def.group))
         .collect();
     defs.extend([
-        Def {
-            group: "@markup.heading",
-            fg: Some(HEADING_PARENT_FG),
-            bg: None,
-        },
-        Def {
-            group: "@markup.quote",
-            fg: Some(QUOTE_PARENT_FG),
-            bg: None,
-        },
+        fg_only("@markup.heading", HEADING_PARENT_FG),
+        fg_only("@markup.quote", QUOTE_PARENT_FG),
     ]);
     let mut all = defs.clone();
-    all.push(Def {
-        group: QUOTE,
-        fg: Some(QUOTE_OWN_FG),
-        bg: None,
-    });
+    all.push(fg_only(QUOTE, QUOTE_OWN_FG));
     let _scheme = install_scheme(&core, &defs, None);
     let parents = PreviewColours {
         headings: [Rgb::from_packed(HEADING_PARENT_FG); 6],
@@ -675,9 +738,8 @@ fn filetype_link_case<C: CoreApi>(core: C, waiter: FlushWaiter) {
         .filter(|def| def.group != CODE_BLOCK)
         .collect();
     defs.push(Def {
-        group: "CursorLine",
-        fg: None,
         bg: Some(CURSOR_LINE_BG),
+        ..unset("CursorLine")
     });
     let _scheme = install_scheme(&core, &defs, None);
     let before = PreviewColours {
@@ -796,4 +858,274 @@ fn a_markdown_filetype_with_nothing_changed_sends_nothing() {
 fn a_markdown_filetype_with_nothing_changed_sends_nothing_through_server() {
     let (client, waiter) = common::start_served_sized(DEFAULT_COLS, DEFAULT_ROWS);
     unchanged_filetype_case(client, waiter);
+}
+
+/// Polls `core`'s snapshot until `wolf_theme`'s report of the link label's group is `want`. After
+/// [`FLUSH_TIMEOUT`] it panics with `case`, the report and `want`.
+fn wait_for_label<C: CoreApi + ?Sized>(
+    core: &C,
+    waiter: &FlushWaiter,
+    case: &str,
+    want: ThemeFace,
+) {
+    let deadline = Instant::now() + FLUSH_TIMEOUT;
+    loop {
+        let got = core.read_snapshot().theme.preview.link_label;
+        if got == want {
+            return;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "{case}: after {FLUSH_TIMEOUT:?} the snapshot's report of {LINK_LABEL} is not the \
+             group Neovim holds, so init.lua reports or core decodes the label's colours or \
+             attributes wrongly.\n   got: {got:?}\n  want: {want:?}"
+        );
+        waiter.drain();
+        std::thread::sleep(POLL_INTERVAL);
+    }
+}
+
+/// Polls `core`'s snapshot until its preview colours give body text `text` and a link `want`.
+/// After [`FLUSH_TIMEOUT`] it panics with `case` and each field that differs, every colour named
+/// by the group of `defs` that sets it, or with the snapshot's `None`.
+fn wait_for_link<C: CoreApi + ?Sized>(
+    core: &C,
+    waiter: &FlushWaiter,
+    case: &str,
+    text: Rgb,
+    want: LinkFace,
+    defs: &[Def],
+) {
+    let deadline = Instant::now() + FLUSH_TIMEOUT;
+    loop {
+        let got = core.read_snapshot().preview_colours();
+        if got.is_some_and(|colours| colours.text == text && colours.link == want) {
+            return;
+        }
+        if Instant::now() >= deadline {
+            let Some(got) = got else {
+                panic!(
+                    "{case}: after {FLUSH_TIMEOUT:?} the snapshot still has no preview colours, \
+                     so Neovim's Normal or a wolf_theme with its background never reached it"
+                );
+            };
+            let mut wanted = vec![("text".to_string(), named(text, defs))];
+            wanted.extend(link_fields(&want, defs));
+            let mut found = vec![("text".to_string(), named(got.text, defs))];
+            found.extend(link_fields(&got.link, defs));
+            let differing: Vec<String> = found
+                .into_iter()
+                .zip(wanted)
+                .filter(|(g, w)| g != w)
+                .map(|((name, g), (_, w))| format!("{name}: got {g}; want {w}"))
+                .collect();
+            panic!(
+                "{case}: after {FLUSH_TIMEOUT:?} the snapshot's link face differs from the one \
+                 the label's group gives in {} field(s):\n{}",
+                differing.len(),
+                differing.join("\n")
+            );
+        }
+        waiter.drain();
+        std::thread::sleep(POLL_INTERVAL);
+    }
+}
+
+/// P15's body: Lighthouse's label gives a link `Normal`'s colour and a solid underline in its
+/// comment colour, and a scheme whose label sets more moves the face to it.
+fn lighthouse_case<C: CoreApi>(core: C, waiter: FlushWaiter) {
+    let tree = resolve_test_runfile(LIGHTHOUSE_DIR_ENV).unwrap_or_else(|| {
+        panic!(
+            "premise: {LIGHTHOUSE_DIR_ENV} names no Lighthouse tree; Bazel's preview_colours \
+             target stages //bazel/lighthouse:lighthouse_tree and the Linux devShell exports it"
+        )
+    });
+    let lighthouse = Lighthouse::load(&tree);
+    let colours = lighthouse.path().parent().and_then(Path::parent);
+    let colours = colours
+        .and_then(|root| root.canonicalize().ok())
+        .unwrap_or_else(|| {
+            panic!(
+                "premise: {} sits in no colors/ directory of a tree that resolves",
+                lighthouse.path().display()
+            )
+        });
+    let palette = |key: &str| lighthouse.colour(Background::Dark, key);
+    let (foreground, background) = (palette("foreground"), palette("background"));
+    let comment = palette(LIGHTHOUSE_COMMENT);
+    let defs = [
+        both("Normal", (foreground, background)),
+        Def {
+            sp: Some(comment),
+            ..unset(LINK_LABEL)
+        },
+    ];
+    ex_command(&core, "set background=dark");
+    ex_command(&core, &format!("set rtp^={}", colours.display()));
+    ex_command(&core, "colorscheme lighthouse");
+    wait_for_label(
+        &core,
+        &waiter,
+        "Lighthouse under background=dark",
+        ThemeFace {
+            sp: Some(Rgb::from_packed(comment)),
+            underline: Some(UnderlineStyle::Solid),
+            ..ThemeFace::default()
+        },
+    );
+    let text = Rgb::from_packed(foreground);
+    wait_for_link(
+        &core,
+        &waiter,
+        "Lighthouse under background=dark",
+        text,
+        LinkFace {
+            underline_colour: Rgb::from_packed(comment),
+            ..plain_link(text)
+        },
+        &defs,
+    );
+
+    let (label_fg, label_sp) = STYLED_LABEL;
+    let styled = [
+        both("Normal", NORMAL_COLOURS),
+        Def {
+            fg: Some(label_fg),
+            sp: Some(label_sp),
+            attrs: &["bold", "italic", "undercurl"],
+            ..unset(LINK_LABEL)
+        },
+    ];
+    let _scheme = install_scheme(&core, &styled, None);
+    let case = ":colorscheme wolftest, whose label is bold italic undercurl in its fg and sp";
+    wait_for_label(
+        &core,
+        &waiter,
+        case,
+        ThemeFace {
+            fg: Some(Rgb::from_packed(label_fg)),
+            sp: Some(Rgb::from_packed(label_sp)),
+            bold: true,
+            italic: true,
+            underline: Some(UnderlineStyle::Wavy),
+            ..ThemeFace::default()
+        },
+    );
+    wait_for_link(
+        &core,
+        &waiter,
+        case,
+        Rgb::from_packed(NORMAL_COLOURS.0),
+        LinkFace {
+            bold: true,
+            italic: true,
+            underline: UnderlineStyle::Wavy,
+            underline_colour: Rgb::from_packed(label_sp),
+            ..plain_link(Rgb::from_packed(label_fg))
+        },
+        &styled,
+    );
+    core.shutdown().expect("shutdown should be Ok");
+}
+
+/// P15. Under the pinned Lighthouse, whose label sets an underline and an `sp` but no colour, the
+/// label's report holds just those, and a link is in `Normal`'s foreground with a solid underline
+/// in Lighthouse's `commentFG`. After `:colorscheme` to a scheme whose label is bold, italic and
+/// undercurl in a colour and an `sp` of its own, the report and the link take each of them.
+#[test]
+fn lighthouse_gives_a_link_normals_colour_and_a_comment_underline() {
+    let (core, waiter) = common::start_core_sized(DEFAULT_COLS, DEFAULT_ROWS);
+    lighthouse_case(core, waiter);
+}
+
+/// P16. P15 through a session server.
+#[test]
+fn lighthouse_gives_a_link_normals_colour_and_a_comment_underline_through_server() {
+    let (client, waiter) = common::start_served_sized(DEFAULT_COLS, DEFAULT_ROWS);
+    lighthouse_case(client, waiter);
+}
+
+/// P17's body: `reverse` swaps a link's colours over `Normal`'s, `strikethrough` reaches it, and
+/// each underline style the label sets is the link's.
+fn attributes_case<C: CoreApi>(core: C, waiter: FlushWaiter) {
+    let defs = [
+        both("Normal", NORMAL_COLOURS),
+        Def {
+            fg: Some(REVERSED_LABEL_FG),
+            attrs: &["reverse", "strikethrough", "underdouble"],
+            ..unset(LINK_LABEL)
+        },
+    ];
+    let _scheme = install_scheme(&core, &defs, None);
+    let case = "wolftest's label reverse, struck through and underdouble in an fg of its own";
+    wait_for_label(
+        &core,
+        &waiter,
+        case,
+        ThemeFace {
+            fg: Some(Rgb::from_packed(REVERSED_LABEL_FG)),
+            underline: Some(UnderlineStyle::Double),
+            strikethrough: true,
+            reverse: true,
+            ..ThemeFace::default()
+        },
+    );
+    let (text, background) = (
+        Rgb::from_packed(NORMAL_COLOURS.0),
+        Rgb::from_packed(NORMAL_COLOURS.1),
+    );
+    wait_for_link(
+        &core,
+        &waiter,
+        case,
+        text,
+        LinkFace {
+            background: Some(Rgb::from_packed(REVERSED_LABEL_FG)),
+            underline: UnderlineStyle::Double,
+            strikethrough: true,
+            ..plain_link(background)
+        },
+        &defs,
+    );
+
+    for (attr, style) in [
+        ("underdotted", UnderlineStyle::Dotted),
+        ("underdashed", UnderlineStyle::Dashed),
+    ] {
+        ex_command(
+            &core,
+            &format!("lua vim.api.nvim_set_hl(0, '{LINK_LABEL}', {{ {attr} = true }})"),
+        );
+        ex_command(&core, "doautocmd ColorScheme");
+        wait_for_link(
+            &core,
+            &waiter,
+            &format!("the label then set to {attr} alone"),
+            text,
+            LinkFace {
+                underline: style,
+                ..plain_link(text)
+            },
+            &defs,
+        );
+    }
+    core.shutdown().expect("shutdown should be Ok");
+}
+
+/// P17. A label set to `reverse`, `strikethrough` and `underdouble` in a foreground of its own is
+/// reported with each, and gives a link `Normal`'s background as its colour, the label's
+/// foreground as its background, a double underline in its colour and a strike. Set to
+/// `underdotted` alone and then `underdashed` alone, it gives a link in `Normal`'s foreground with
+/// a dotted and then a dashed underline in it, and no background or strike.
+#[test]
+fn reverse_strikethrough_and_each_underline_style_reach_a_link() {
+    let (core, waiter) = common::start_core_sized(DEFAULT_COLS, DEFAULT_ROWS);
+    attributes_case(core, waiter);
+}
+
+/// P18. P17 through a session server.
+#[test]
+fn reverse_strikethrough_and_each_underline_style_reach_a_link_through_server() {
+    let (client, waiter) = common::start_served_sized(DEFAULT_COLS, DEFAULT_ROWS);
+    attributes_case(client, waiter);
 }

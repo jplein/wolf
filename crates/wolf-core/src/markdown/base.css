@@ -137,16 +137,6 @@ body.wolf-markdown p.wolf-scene-marker {
   text-align: center;
 }
 
-/* Underlined always when no link highlight group sets a foreground of its own.
- * See specs/markdown-stylesheet.md#colours */
-body.wolf-markdown a {
-  text-decoration: var(--wolf-link-decoration, none);
-}
-
-body.wolf-markdown a:hover {
-  text-decoration: underline;
-}
-
 body.wolf-markdown code {
   font-family:
     "Source Code Pro", ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas,

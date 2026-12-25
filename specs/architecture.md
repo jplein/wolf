@@ -290,7 +290,7 @@ Theming goes through Neovim's highlight groups rather than through a parallel st
 
 **Neovim to app chrome.** A colorscheme drives two app-level colors through the optional highlight groups `WolfCursor` (background is the cursor fill, foreground the glyph color) and `WolfTitlebar` (background is the titlebar). These are never painted on the grid, so the redraw stream never carries them.
 
-Core installs autocmds that notify [`wolf_theme`](init-lua-contract.md#wolf_setup_theme_trackingchan) with the groups' effective colors and `NormalFloat`'s at each `:colorscheme` and `background` change, folded into the snapshot's theme field. An unset `WolfCursor` falls back to the reverse-video logic, and the vendored Lighthouse colorscheme defines it.
+Core installs autocmds that notify [`wolf_theme`](init-lua-contract.md#wolf_setup_theme_trackingchan) with the groups' effective colors, `NormalFloat`'s and the preview's link label's attributes at each `:colorscheme` and `background` change, folded into the snapshot's theme field. An unset `WolfCursor` falls back to the reverse-video logic, and the vendored Lighthouse colorscheme defines it.
 
 On both front-ends the titlebar background is `WolfTitlebar`'s background when set, and otherwise the `Normal` background the grid fills with, so the two match; only before the first frame, when neither is known, does it keep the toolkit's own colour. It follows a live `:colorscheme` or `:set background`, and is the same whether or not the window is focused.
 

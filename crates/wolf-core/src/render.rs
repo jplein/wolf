@@ -524,16 +524,54 @@ pub struct ThemeGroup {
     pub bg: Option<Rgb>,
 }
 
-/// The highlight groups a preview page's colours come from, each as Neovim resolves it, links
-/// followed; [`Snapshot::preview_colours`] resolves the fallbacks between them.
+/// How a highlight group underlines its text, as the underline attribute `nvim_get_hl` reports
+/// names it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum UnderlineStyle {
+    /// `underline`: a solid line.
+    #[default]
+    Solid,
+    /// `undercurl`: a wavy line.
+    Wavy,
+    /// `underdouble`: a double line.
+    Double,
+    /// `underdotted`: a dotted line.
+    Dotted,
+    /// `underdashed`: a dashed line.
+    Dashed,
+}
+
+/// One highlight group the `wolf_theme` notification reports with the attributes a preview's link
+/// takes from it, as well as its colours, links followed; [`Snapshot::preview_colours`] resolves
+/// them into a [`LinkFace`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct ThemeFace {
+    /// Foreground color, if the group sets one.
+    pub fg: Option<Rgb>,
+    /// Background color, if the group sets one.
+    pub bg: Option<Rgb>,
+    /// Special color, `sp`, which colours an underline, if the group sets one.
+    pub sp: Option<Rgb>,
+    /// Bold text.
+    pub bold: bool,
+    /// Italic text.
+    pub italic: bool,
+    /// The group's underline, `None` when it sets none. Neovim reports at most one style.
+    pub underline: Option<UnderlineStyle>,
+    /// Strikethrough text.
+    pub strikethrough: bool,
+    /// Reverse video: the foreground and the background swapped.
+    pub reverse: bool,
+}
+
+/// The highlight groups a preview page's colours and its links' face come from, each as Neovim
+/// resolves it, links followed; [`Snapshot::preview_colours`] resolves the fallbacks between them.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct PreviewGroups {
     /// `@markup.heading.N.markdown`, for levels 1 to 6 in order.
     pub headings: [ThemeGroup; 6],
-    /// `@markup.link.label.markdown_inline`.
-    pub link_label: ThemeGroup,
-    /// `@markup.link.markdown_inline`.
-    pub link: ThemeGroup,
+    /// `@markup.link.label.markdown_inline`, the group the editor paints a link's label in.
+    pub link_label: ThemeFace,
     /// `@markup.raw.markdown_inline`.
     pub inline_code: ThemeGroup,
     /// `OrlandoCodeBlock`, the background the editor paints behind a fenced code block.
@@ -548,8 +586,28 @@ pub struct PreviewGroups {
     pub status_line: ThemeGroup,
 }
 
-/// A preview page's colours, each resolved down its fallback chain to `Normal`'s, as
-/// `specs/markdown-stylesheet.md#colours` gives them; see [`Snapshot::preview_colours`].
+/// A preview page's link, as `specs/markdown-stylesheet.md#colours` gives it from the link
+/// label's group: always underlined, whether or not the pointer is over it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LinkFace {
+    /// The link's text colour.
+    pub text: Rgb,
+    /// Its background, `None` for none.
+    pub background: Option<Rgb>,
+    /// Whether it is bold.
+    pub bold: bool,
+    /// Whether it is italic.
+    pub italic: bool,
+    /// Its underline's style.
+    pub underline: UnderlineStyle,
+    /// Its underline's colour: the group's `sp`, else the link's text colour.
+    pub underline_colour: Rgb,
+    /// Whether it is struck through as well as underlined.
+    pub strikethrough: bool,
+}
+
+/// A preview page's colours, each resolved down its fallback chain to `Normal`'s, and its links'
+/// face, as `specs/markdown-stylesheet.md#colours` gives them; see [`Snapshot::preview_colours`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PreviewColours {
     /// Body text.
@@ -558,10 +616,8 @@ pub struct PreviewColours {
     pub background: Rgb,
     /// Heading text, for levels 1 to 6 in order.
     pub headings: [Rgb; 6],
-    /// Link text.
-    pub link: Rgb,
-    /// Whether a link is always underlined, which it is when no link group sets a foreground.
-    pub link_underlined: bool,
+    /// Every link's face.
+    pub link: LinkFace,
     /// Inline code text.
     pub code_text: Rgb,
     /// Inline code background.
@@ -594,7 +650,8 @@ pub struct ThemeColors {
     /// `NormalFloat`, read through its links: the message toast's colours, as Neovim draws
     /// a message window, a float, in them; see [`Snapshot::toast_style`].
     pub normal_float: ThemeGroup,
-    /// The groups a preview page's colours come from; see [`Snapshot::preview_colours`].
+    /// The groups a preview page's colours and its links' face come from; see
+    /// [`Snapshot::preview_colours`].
     pub preview: PreviewGroups,
     /// `&background`: `Some(true)` for `dark`, `Some(false)` for `light`, and `None` until a
     /// `wolf_theme` reports it.
@@ -1273,24 +1330,38 @@ impl Snapshot {
             .resolve_over(attr_id, self.theme.normal_float)
     }
 
-    /// A preview page's colours, each resolved down its fallback chain to `Normal`'s, as
-    /// `specs/markdown-stylesheet.md#colours` gives them: `None` until Neovim has reported
-    /// `Normal`'s foreground and background and a `wolf_theme`.
+    /// A preview page's colours, each resolved down its fallback chain to `Normal`'s, and its
+    /// links' face, as `specs/markdown-stylesheet.md#colours` gives them: `None` until Neovim has
+    /// reported `Normal`'s foreground and background and a `wolf_theme`. A `reverse` label swaps
+    /// its colours over `Normal`'s, as the grid paints it.
     #[must_use]
     pub fn preview_colours(&self) -> Option<PreviewColours> {
         let text = self.highlights.defaults.fg?;
         let background = self.highlights.defaults.bg?;
         let dark = self.theme.dark?;
         let groups = &self.theme.preview;
-        let link = groups.link_label.fg.or(groups.link.fg);
+        let label = groups.link_label;
+        let (link_fg, link_bg) = if label.reverse {
+            (label.bg.or(Some(background)), label.fg.or(Some(text)))
+        } else {
+            (label.fg, label.bg)
+        };
+        let link = link_fg.unwrap_or(text);
         let code_block = groups.code_block.bg.or(groups.raw_block.bg);
         let block_background = code_block.unwrap_or(background);
         Some(PreviewColours {
             text,
             background,
             headings: groups.headings.map(|heading| heading.fg.unwrap_or(text)),
-            link: link.unwrap_or(text),
-            link_underlined: link.is_none(),
+            link: LinkFace {
+                text: link,
+                background: link_bg,
+                bold: label.bold,
+                italic: label.italic,
+                underline: label.underline.unwrap_or_default(),
+                underline_colour: label.sp.unwrap_or(link),
+                strikethrough: label.strikethrough,
+            },
             code_text: groups.inline_code.fg.unwrap_or(text),
             code_background: groups.inline_code.bg.unwrap_or(block_background),
             block_background,

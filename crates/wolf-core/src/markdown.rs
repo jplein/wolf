@@ -277,7 +277,7 @@ use pulldown_latex::{
     Parser as LatexParser, Storage,
 };
 
-use crate::render::{PreviewColours, Rgb};
+use crate::render::{PreviewColours, Rgb, UnderlineStyle};
 
 pub mod dom_metrics;
 
@@ -904,18 +904,32 @@ pub fn preview_page(theme: PreviewTheme, body: &str, root_style: &str) -> String
 
 /// The custom properties of a preview page's root style that carry `colours`, as
 /// `specs/markdown-stylesheet.md#colours` names them: `name:value` declarations joined by `;`,
-/// with no spaces and no trailing `;`, each colour written `#rrggbb` in lowercase.
+/// with no spaces and no trailing `;`, each colour written `#rrggbb` in lowercase. The link's
+/// weight and style are declared only for a bold or an italic link, so that any other keeps the
+/// theme's own.
 #[must_use]
 pub fn preview_colour_properties(colours: &PreviewColours) -> String {
     let hex = |Rgb { r, g, b }: Rgb| format!("#{r:02x}{g:02x}{b:02x}");
     let [h1, h2, h3, h4, h5, h6] = colours.headings.map(hex);
-    let decoration = if colours.link_underlined {
-        "underline"
+    let link = &colours.link;
+    let background = link
+        .background
+        .map_or_else(|| "transparent".to_string(), hex);
+    let underline_colour = hex(link.underline_colour);
+    let line = if link.strikethrough {
+        "underline line-through"
     } else {
-        "none"
+        "underline"
+    };
+    let style = match link.underline {
+        UnderlineStyle::Solid => "solid",
+        UnderlineStyle::Wavy => "wavy",
+        UnderlineStyle::Double => "double",
+        UnderlineStyle::Dotted => "dotted",
+        UnderlineStyle::Dashed => "dashed",
     };
     let scheme = if colours.dark { "dark" } else { "light" };
-    [
+    let mut properties = vec![
         format!("--wolf-normal-fg:{}", hex(colours.text)),
         format!("--wolf-normal-bg:{}", hex(colours.background)),
         format!("--wolf-h1:{h1}"),
@@ -924,8 +938,19 @@ pub fn preview_colour_properties(colours: &PreviewColours) -> String {
         format!("--wolf-h4:{h4}"),
         format!("--wolf-h5:{h5}"),
         format!("--wolf-h6:{h6}"),
-        format!("--wolf-link:{}", hex(colours.link)),
-        format!("--wolf-link-decoration:{decoration}"),
+        format!("--wolf-link:{}", hex(link.text)),
+        format!("--wolf-link-bg:{background}"),
+    ];
+    if link.bold {
+        properties.push("--wolf-link-font-weight:bold".to_string());
+    }
+    if link.italic {
+        properties.push("--wolf-link-font-style:italic".to_string());
+    }
+    properties.extend([
+        format!("--wolf-link-decoration-line:{line}"),
+        format!("--wolf-link-decoration-style:{style}"),
+        format!("--wolf-link-decoration-color:{underline_colour}"),
         format!("--wolf-code-fg:{}", hex(colours.code_text)),
         format!("--wolf-code-bg:{}", hex(colours.code_background)),
         format!("--wolf-pre-bg:{}", hex(colours.block_background)),
@@ -933,8 +958,8 @@ pub fn preview_colour_properties(colours: &PreviewColours) -> String {
         format!("--wolf-rule:{}", hex(colours.rule)),
         format!("--wolf-th-bg:{}", hex(colours.header_background)),
         format!("--wolf-color-scheme:{scheme}"),
-    ]
-    .join(";")
+    ]);
+    properties.join(";")
 }
 
 /// The custom properties of a preview page's root style that carry the editor's cells to a page

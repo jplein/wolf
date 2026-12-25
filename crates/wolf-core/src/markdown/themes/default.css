@@ -1,4 +1,4 @@
-/* PreviewTheme::Traditional: colors only, over base.css. `hr` is painted by `border-top-color`,
+/* PreviewTheme::Traditional: colours and link face over base.css. `hr` takes `border-top-color`,
  * never `background-color`. See specs/markdown-stylesheet.md#border-compensation */
 
 /* Each colour is Neovim's, from a custom property on the root element, else this palette's own.
@@ -46,8 +46,16 @@ body.wolf-markdown h6 {
   color: var(--wolf-h6, var(--wolf-theme-heading));
 }
 
+/* No fallback for the weight or the style: without its property each inherits the theme's own.
+ * See specs/markdown-stylesheet.md#colours */
 body.wolf-markdown a {
   color: var(--wolf-link, var(--wolf-theme-link));
+  background-color: var(--wolf-link-bg, transparent);
+  font-weight: var(--wolf-link-font-weight);
+  font-style: var(--wolf-link-font-style);
+  text-decoration-line: var(--wolf-link-decoration-line, underline);
+  text-decoration-style: var(--wolf-link-decoration-style, solid);
+  text-decoration-color: var(--wolf-link-decoration-color, currentcolor);
 }
 
 body.wolf-markdown code {

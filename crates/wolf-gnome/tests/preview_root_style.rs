@@ -24,7 +24,7 @@
 use std::collections::HashMap;
 
 use wolf_core::markdown::{editor_cell_properties, preview_colour_properties};
-use wolf_core::{PreviewColours, PreviewTheme, Rgb};
+use wolf_core::{LinkFace, PreviewColours, PreviewTheme, Rgb, UnderlineStyle};
 use wolf_gnome::editor_inset::{column_cap, grid_rect, GridRect, EDITOR_PADDING_PX, MAX_GRID_COLS};
 use wolf_gnome::preview_width::{apply_root_style_js, root_style, style_update};
 
@@ -60,8 +60,15 @@ const COLOURS: PreviewColours = PreviewColours {
         rgb(0xf5, 0x05, 0x05),
         rgb(0xf6, 0x06, 0x06),
     ],
-    link: rgb(0x4e, 0xa1, 0xff),
-    link_underlined: false,
+    link: LinkFace {
+        text: rgb(0x4e, 0xa1, 0xff),
+        background: None,
+        bold: false,
+        italic: false,
+        underline: UnderlineStyle::Solid,
+        underline_colour: rgb(0x4e, 0xa2, 0xfe),
+        strikethrough: false,
+    },
     code_text: rgb(0x6d, 0xce, 0xeb),
     code_background: rgb(0x2b, 0x2b, 0x2c),
     block_background: rgb(0x25, 0x25, 0x26),

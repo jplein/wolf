@@ -3673,7 +3673,7 @@ pub fn wolf_ffi_editor_cell_properties(theme: String, font_size: f64, cell_heigh
 
 /// The stylesheet fixtures of wolf-core's `tests/testdata/stylesheet/`, each by its file stem,
 /// which [`wolf_ffi_dom_fixture`] and [`wolf_ffi_dom_check`] serve.
-const DOM_FIXTURES: [(&str, &str); 9] = [
+const DOM_FIXTURES: [(&str, &str); 12] = [
     (
         "headings",
         include_str!("../../wolf-core/tests/testdata/stylesheet/headings.markdown"),
@@ -3709,6 +3709,18 @@ const DOM_FIXTURES: [(&str, &str); 9] = [
     (
         "manuscript",
         include_str!("../../wolf-core/tests/testdata/stylesheet/manuscript.markdown"),
+    ),
+    (
+        "links",
+        include_str!("../../wolf-core/tests/testdata/stylesheet/links.markdown"),
+    ),
+    (
+        "links-modern",
+        include_str!("../../wolf-core/tests/testdata/stylesheet/links-modern.markdown"),
+    ),
+    (
+        "links-manuscript",
+        include_str!("../../wolf-core/tests/testdata/stylesheet/links-manuscript.markdown"),
     ),
 ];
 

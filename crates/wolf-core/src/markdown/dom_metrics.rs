@@ -27,13 +27,16 @@ use crate::markdown::PreviewTheme;
 /// It walks the body's blocks in pre-order, ignoring the `.wolf-src` position markers and
 /// descending into block quotes, lists and list items, and reports each block's border box,
 /// margins, paddings, indent, alignment, leading, face, first code element and line boxes. It
-/// reports every declared face's `FontFace` status beside `document.fonts.check()`, the
+/// reports every declared face's `FontFace` status beside `document.fonts.check()` at the face's
+/// own style and lowest weight, since a page may use a family's style at one weight alone; the
 /// (first family, style) pairs computed for elements holding text of their own, and as `scheme`
 /// whether the page renders in its `light` or its `dark` colour scheme. It reports the root's
 /// `style` attribute; as the body's `cellWidth` the advance of `0` in the body's computed font,
-/// which a canvas measures; and under `colours` each element [`COLOUR_READINGS`] names, its first
+/// which a canvas measures; under `colours` each element [`COLOUR_READINGS`] names, its first
 /// on the page, or `null`, with the computed properties that table reads; its list of elements
-/// and properties is that table's, re-typed.
+/// and properties is that table's, re-typed. Under `links` it reports each link's computed face,
+/// its parent's weight and style, its width, its characters, its client rects, and as `hovered`
+/// whether the pointer is over it, which only a front-end's test reads.
 pub const MEASURE_SCRIPT: &str = r#"await document.fonts.ready;
 const px = (value) => {
   const n = parseFloat(value);
@@ -144,7 +147,9 @@ document.fonts.forEach((face) => {
     family,
     style: face.style,
     status: face.status,
-    check: document.fonts.check(face.style + ' 16px "' + family + '"'),
+    check: document.fonts.check(
+      face.style + ' ' + face.weight.split(' ')[0] + ' 16px "' + family + '"',
+    ),
   });
 });
 const root = getComputedStyle(document.documentElement);
@@ -162,7 +167,6 @@ for (const [name, prop] of [
   ['h5', 'color'],
   ['h6', 'color'],
   ['a', 'color'],
-  ['a', 'textDecorationLine'],
   ['code', 'color'],
   ['code', 'backgroundColor'],
   ['pre', 'backgroundColor'],
@@ -184,6 +188,25 @@ for (const [name, prop] of [
     colours[name][prop] = getComputedStyle(el)[prop];
   }
 }
+const links = Array.from(document.body.querySelectorAll('a')).map((el) => {
+  const style = getComputedStyle(el);
+  const parent = getComputedStyle(el.parentElement);
+  return {
+    color: style.color,
+    backgroundColor: style.backgroundColor,
+    fontWeight: px(style.fontWeight),
+    fontStyle: style.fontStyle,
+    textDecorationLine: style.textDecorationLine,
+    textDecorationStyle: style.textDecorationStyle,
+    textDecorationColor: style.textDecorationColor,
+    parentWeight: px(parent.fontWeight),
+    parentStyle: parent.fontStyle,
+    width: el.getBoundingClientRect().width,
+    chars: Array.from(el.textContent).length,
+    rects: el.getClientRects().length,
+    hovered: el.matches(':hover'),
+  };
+});
 return JSON.stringify({
   root: {
     top: box(document.documentElement).top,
@@ -204,6 +227,7 @@ return JSON.stringify({
   used: Array.from(used.values()),
   scheme: matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark',
   colours,
+  links,
 });
 "#;
 
@@ -288,7 +312,7 @@ const EVERY_COLOUR: &str = "every-colour";
 /// Each colour [`Rule::Colours`] judges: the element as [`MEASURE_SCRIPT`] names it under
 /// `colours`, its computed style property, and the custom property of the page's root that gives
 /// it.
-const COLOUR_READINGS: [(&str, &str, &str); 19] = [
+const COLOUR_READINGS: [(&str, &str, &str); 18] = [
     ("root", "colorScheme", "--wolf-color-scheme"),
     ("body", "color", "--wolf-normal-fg"),
     ("body", "backgroundColor", "--wolf-normal-bg"),
@@ -299,7 +323,6 @@ const COLOUR_READINGS: [(&str, &str, &str); 19] = [
     ("h5", "color", "--wolf-h5"),
     ("h6", "color", "--wolf-h6"),
     ("a", "color", "--wolf-link"),
-    ("a", "textDecorationLine", "--wolf-link-decoration"),
     ("code", "color", "--wolf-code-fg"),
     ("code", "backgroundColor", "--wolf-code-bg"),
     ("pre", "backgroundColor", "--wolf-pre-bg"),
@@ -312,8 +335,8 @@ const COLOUR_READINGS: [(&str, &str, &str); 19] = [
 
 /// Each custom property's value in the theme's dark and light palettes, as WebKit computes it:
 /// what a page whose root carries none of them shows. Re-typed from `themes/default.css`, never
-/// read from it.
-const PALETTE: [(&str, &str, &str); 17] = [
+/// read from it. A link's underline is in its own colour there, `currentcolor`.
+const PALETTE: [(&str, &str, &str); 20] = [
     ("--wolf-color-scheme", "light dark", "light dark"),
     ("--wolf-normal-fg", "rgb(212, 212, 212)", "rgb(31, 31, 31)"),
     ("--wolf-normal-bg", "rgb(27, 27, 27)", "rgb(244, 244, 244)"),
@@ -324,7 +347,14 @@ const PALETTE: [(&str, &str, &str); 17] = [
     ("--wolf-h5", "rgb(255, 255, 255)", "rgb(17, 17, 17)"),
     ("--wolf-h6", "rgb(255, 255, 255)", "rgb(17, 17, 17)"),
     ("--wolf-link", "rgb(78, 161, 255)", "rgb(9, 105, 218)"),
-    ("--wolf-link-decoration", "none", "none"),
+    ("--wolf-link-bg", "rgba(0, 0, 0, 0)", "rgba(0, 0, 0, 0)"),
+    ("--wolf-link-decoration-line", "underline", "underline"),
+    ("--wolf-link-decoration-style", "solid", "solid"),
+    (
+        "--wolf-link-decoration-color",
+        "rgb(78, 161, 255)",
+        "rgb(9, 105, 218)",
+    ),
     ("--wolf-code-fg", "rgb(230, 230, 230)", "rgb(31, 31, 31)"),
     ("--wolf-code-bg", "rgb(43, 43, 43)", "rgb(232, 232, 232)"),
     ("--wolf-pre-bg", "rgb(37, 37, 37)", "rgb(255, 255, 255)"),
@@ -526,12 +556,14 @@ pub enum Rule {
     EdgeRules,
     /// § Faces: each block's family and weight, and each bundled face the page uses loaded.
     Faces,
-    /// § Colours: each coloured element in its root custom property's colour, or its palette's.
+    /// § Colours: each coloured element in its root custom property's colour, or its palette's,
+    /// and each link in the face they give it.
     Colours,
     /// § Modern: Modern's faces, its zero indents and the line after each regular paragraph.
     Modern,
     /// § Manuscript: Manuscript's face for every element, its lines of the editor's cell height,
-    /// its whole-line margins, paddings and heights, and its indent of whole cells.
+    /// its whole-line margins, paddings and heights, its indent of whole cells, and a cell for
+    /// each character of a link.
     Manuscript,
 }
 
@@ -632,6 +664,26 @@ struct Metrics {
     used: Vec<Used>,
     scheme: String,
     colours: BTreeMap<String, Option<BTreeMap<String, String>>>,
+    links: Vec<Link>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Link {
+    color: String,
+    background_color: String,
+    #[serde(deserialize_with = "Option::deserialize")]
+    font_weight: Option<f64>,
+    font_style: String,
+    text_decoration_line: String,
+    text_decoration_style: String,
+    text_decoration_color: String,
+    #[serde(deserialize_with = "Option::deserialize")]
+    parent_weight: Option<f64>,
+    parent_style: String,
+    width: f64,
+    chars: u32,
+    rects: u32,
 }
 
 #[derive(Deserialize)]
@@ -826,14 +878,24 @@ impl Wants {
     }
 }
 
+/// The value that the declaration of `property` in `style`, a root's `style` attribute, gives, if
+/// it gives one.
+fn root_value<'a>(style: &'a str, property: &str) -> Option<&'a str> {
+    style
+        .split(';')
+        .filter_map(|declaration| declaration.split_once(':'))
+        .find(|(name, _)| name.trim() == property)
+        .map(|(_, value)| value.trim())
+}
+
 /// The px length that the declaration of `property` in `style`, a root's `style` attribute,
 /// gives, if it gives one.
 fn root_px(style: &str, property: &str) -> Option<f64> {
-    let (_, value) = style
-        .split(';')
-        .filter_map(|declaration| declaration.split_once(':'))
-        .find(|(name, _)| name.trim() == property)?;
-    value.trim().strip_suffix("px")?.trim().parse().ok()
+    root_value(style, property)?
+        .strip_suffix("px")?
+        .trim()
+        .parse()
+        .ok()
 }
 
 fn eq(a: f64, b: f64) -> bool {
@@ -966,6 +1028,7 @@ pub fn check(fixture: &Fixture, metrics: &str) -> Result<Vec<Violation>, CheckEr
     }
     check_page_faces(&mut judge, &wants, fixture);
     check_colours(&mut judge, fixture);
+    check_links(&mut judge, &wants);
     Ok(judge.found)
 }
 
@@ -1426,14 +1489,25 @@ fn check_page_faces(judge: &mut Judge, wants: &Wants, fixture: &Fixture) {
 }
 
 /// A custom property's value as WebKit computes the colour it gives: `#rrggbb` as
-/// `rgb(r, g, b)`, and any other value as it is.
+/// `rgb(r, g, b)`, `transparent` as `rgba(0, 0, 0, 0)`, and any other value as it is.
 fn computed(value: &str) -> String {
     let hex = value.len() == 7 && value.starts_with('#');
     let channel = |at: usize| u8::from_str_radix(value.get(at..at + 2)?, 16).ok();
     match (hex, channel(1), channel(3), channel(5)) {
         (true, Some(r), Some(g), Some(b)) => format!("rgb({r}, {g}, {b})"),
+        _ if value == "transparent" => "rgba(0, 0, 0, 0)".to_string(),
         _ => value.to_string(),
     }
+}
+
+/// `property`'s value in the palette of the page's scheme, the dark one when `dark`.
+fn palette(property: &str, dark: bool) -> String {
+    PALETTE
+        .iter()
+        .find(|(name, _, _)| *name == property)
+        .map(|&(_, dark_value, light_value)| if dark { dark_value } else { light_value })
+        .unwrap_or_default()
+        .to_string()
 }
 
 /// `Colours`: each element [`COLOUR_READINGS`] names computes the colour its root's custom
@@ -1470,17 +1544,92 @@ fn check_colours(judge: &mut Judge, fixture: &Fixture) {
         };
         let want = match carried.get(property) {
             Some(value) => computed(value),
-            None => PALETTE
-                .iter()
-                .find(|(name, _, _)| *name == property)
-                .map(|&(_, dark_value, light_value)| if dark { dark_value } else { light_value })
-                .unwrap_or_default()
-                .to_string(),
+            None => palette(property, dark),
         };
         let got = reading.get(style).map(String::as_str);
         if got != Some(want.as_str()) {
             let detail = format!("{style} reads {got:?}, wants {want}");
             judge.fail(rule, element.to_string(), detail);
+        }
+    }
+}
+
+/// The custom property of a page's root that makes its links bold, as `bold`, when it carries it.
+const LINK_WEIGHT: &str = "--wolf-link-font-weight";
+
+/// The custom property of a page's root that makes its links italic, as `italic`, when it carries
+/// it.
+const LINK_STYLE: &str = "--wolf-link-font-style";
+
+/// The weight [`LINK_WEIGHT`]'s `bold` computes to.
+const BOLD_WEIGHT: f64 = 700.0;
+
+/// `Colours`: every link computes the colours and the decoration its root's custom properties give
+/// it, or its palette's for the page's scheme where the root carries none, and the weight and the
+/// style [`LINK_WEIGHT`] and [`LINK_STYLE`] give it, or its parent's where the root carries
+/// neither. `Manuscript`: a link on one line is as wide as a cell for each of its characters.
+fn check_links(judge: &mut Judge, wants: &Wants) {
+    let metrics = judge.metrics;
+    let root = metrics.root.style.as_str();
+    let dark = metrics.scheme == "dark";
+    let want = |property: &str| match root_value(root, property) {
+        Some(value) => computed(value),
+        None => palette(property, dark),
+    };
+    let cell = metrics.body.cell_width.filter(|cell| *cell > 0.0);
+    for (i, link) in metrics.links.iter().enumerate() {
+        let name = format!("a #{i}");
+        for (what, got, wanted) in [
+            ("color", &link.color, want("--wolf-link")),
+            (
+                "background-color",
+                &link.background_color,
+                want("--wolf-link-bg"),
+            ),
+            (
+                "text-decoration-line",
+                &link.text_decoration_line,
+                want("--wolf-link-decoration-line"),
+            ),
+            (
+                "text-decoration-style",
+                &link.text_decoration_style,
+                want("--wolf-link-decoration-style"),
+            ),
+            (
+                "text-decoration-color",
+                &link.text_decoration_color,
+                want("--wolf-link-decoration-color"),
+            ),
+        ] {
+            if *got != wanted {
+                let detail = format!("{what} reads {got:?}, wants {wanted}");
+                judge.fail(Rule::Colours, name.clone(), detail);
+            }
+        }
+        let weight = match root_value(root, LINK_WEIGHT) {
+            Some(_) => Some(BOLD_WEIGHT),
+            None => link.parent_weight,
+        };
+        if !weight.is_some_and(|weight| reads(link.font_weight, weight)) {
+            let detail = format!("font-weight reads {:?}, wants {weight:?}", link.font_weight);
+            judge.fail(Rule::Colours, name.clone(), detail);
+        }
+        let style = root_value(root, LINK_STYLE).unwrap_or(&link.parent_style);
+        if link.font_style != style {
+            let detail = format!("font-style reads {:?}, wants {style}", link.font_style);
+            judge.fail(Rule::Colours, name.clone(), detail);
+        }
+        if wants.theme != PreviewTheme::Manuscript || link.rects != 1 {
+            continue;
+        }
+        let cells = cell.map(|cell| link.width / cell);
+        if !cells.is_some_and(|n| (n - f64::from(link.chars)).abs() <= CELL_TOLERANCE) {
+            let detail = format!(
+                "{} character(s) are {} px wide, {cells:?} cells of {cell:?} px, wants one each",
+                link.chars, link.width
+            );
+            judge.fail(Rule::Manuscript, name, detail);
         }
     }
 }

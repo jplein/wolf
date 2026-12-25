@@ -14,8 +14,8 @@ use crate::command::Command;
 use crate::layout::{LayoutIntent, SplitOrientation};
 use crate::render::{
     Cmdline, CmdlineChunk, CursorShape, DefaultColors, HlAttr, MarkdownCursor, ModeInfo,
-    PreviewGroups, PreviewInfo, Pum, PumItem, Rgb, ScrollRows, TabFiles, ThemeColors, ThemeGroup,
-    Viewport, WinBuffer,
+    PreviewGroups, PreviewInfo, Pum, PumItem, Rgb, ScrollRows, TabFiles, ThemeColors, ThemeFace,
+    ThemeGroup, UnderlineStyle, Viewport, WinBuffer,
 };
 use crate::terminal::TerminalId;
 
@@ -67,20 +67,39 @@ const CWD_EVENT: &str = "wolf_cwd";
 /// optional `WolfCursor` / `WolfTitlebar` app-theme highlight groups, of `NormalFloat` and of
 /// the preview's groups, emitted by the `WolfTheme` `ColorScheme` and `OptionSet background`
 /// autocmds in `runtime/nvim/init.lua` (once immediately at setup, and at a markdown buffer's
-/// `FileType` when the payload changed). The payload is flat integers
+/// `FileType` when the payload changed). The payload is flat scalars
 /// (`cursor_fg, cursor_bg, titlebar_fg, titlebar_bg, float_fg, float_bg`, then
 /// `g:terminal_color_0` to `_15`, then each preview group's `fg, bg` in the field order of
-/// [`PreviewGroups`]), each a packed `0xRRGGBB` color or `-1` for an unset channel, and last
-/// `&background`. It lands in [`Snapshot::theme`](crate::render::Snapshot::theme); the cursor
-/// background and the sixteen terminal colours also go to the terminal sessions.
+/// [`PreviewGroups`], then the link label's `sp`), each a packed `0xRRGGBB` color or `-1` for an
+/// unset channel, then the link label's attributes as booleans in [`THEME_LABEL_FLAGS`]'s order,
+/// and last `&background`. It lands in [`Snapshot::theme`](crate::render::Snapshot::theme); the
+/// cursor background and the sixteen terminal colours also go to the terminal sessions.
 const THEME_EVENT: &str = "wolf_theme";
 
 /// The [`THEME_EVENT`] argument holding the first preview group's foreground, after the Wolf
 /// groups' channels and the terminal colours.
 const THEME_PREVIEW_AT: usize = 22;
 
-/// The [`THEME_EVENT`] argument holding `&background`, after the preview groups' channels.
-const THEME_BACKGROUND_AT: usize = 50;
+/// The [`THEME_EVENT`] argument holding the link label's `sp`, after the preview groups'
+/// channels.
+const THEME_LABEL_AT: usize = 48;
+
+/// The link label's attributes, in the order the [`THEME_EVENT`] arguments after its `sp` carry
+/// them.
+const THEME_LABEL_FLAGS: [&str; 9] = [
+    "bold",
+    "italic",
+    "underline",
+    "undercurl",
+    "underdouble",
+    "underdotted",
+    "underdashed",
+    "strikethrough",
+    "reverse",
+];
+
+/// The [`THEME_EVENT`] argument holding `&background`, after the link label's attributes.
+const THEME_BACKGROUND_AT: usize = THEME_LABEL_AT + 1 + THEME_LABEL_FLAGS.len();
 
 /// Name of the out-of-band notification carrying a `[source_bufnr, changedtick]`
 /// pair for a previewed Markdown source buffer, sent by the
@@ -799,6 +818,25 @@ fn theme(args: &[Value]) -> Event {
         bg: channel(args.get(at + 1)),
     };
     let preview = |n: usize| group(THEME_PREVIEW_AT + 2 * n);
+    let flag = |name: &str| {
+        THEME_LABEL_FLAGS
+            .iter()
+            .position(|known| *known == name)
+            .and_then(|n| args.get(THEME_LABEL_AT + 1 + n))
+            .and_then(Value::as_bool)
+            .unwrap_or(false)
+    };
+    let underline = [
+        ("underline", UnderlineStyle::Solid),
+        ("undercurl", UnderlineStyle::Wavy),
+        ("underdouble", UnderlineStyle::Double),
+        ("underdotted", UnderlineStyle::Dotted),
+        ("underdashed", UnderlineStyle::Dashed),
+    ]
+    .into_iter()
+    .find(|(name, _)| flag(name))
+    .map(|(_, style)| style);
+    let label = preview(6);
     Event::Theme {
         theme: ThemeColors {
             cursor: group(0),
@@ -806,14 +844,22 @@ fn theme(args: &[Value]) -> Event {
             normal_float: group(4),
             preview: PreviewGroups {
                 headings: std::array::from_fn(preview),
-                link_label: preview(6),
-                link: preview(7),
-                inline_code: preview(8),
-                code_block: preview(9),
-                raw_block: preview(10),
-                quote: preview(11),
-                separator: preview(12),
-                status_line: preview(13),
+                link_label: ThemeFace {
+                    fg: label.fg,
+                    bg: label.bg,
+                    sp: channel(args.get(THEME_LABEL_AT)),
+                    bold: flag("bold"),
+                    italic: flag("italic"),
+                    underline,
+                    strikethrough: flag("strikethrough"),
+                    reverse: flag("reverse"),
+                },
+                inline_code: preview(7),
+                code_block: preview(8),
+                raw_block: preview(9),
+                quote: preview(10),
+                separator: preview(11),
+                status_line: preview(12),
             },
             dark: match args.get(THEME_BACKGROUND_AT).and_then(Value::as_str) {
                 Some("dark") => Some(true),

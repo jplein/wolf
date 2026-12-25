@@ -37,7 +37,7 @@ final class PreviewWidthSeamTests: XCTestCase {
   /// its declarations, which the seam carries without reading them.
   private let colours =
     "--wolf-normal-fg:#e0e2ea;--wolf-normal-bg:#14161b;--wolf-link:#4a7001;"
-    + "--wolf-link-decoration:none;--wolf-color-scheme:dark"
+    + "--wolf-link-decoration-line:underline;--wolf-color-scheme:dark"
   /// The names specs/markdown-stylesheet.md#manuscript gives the editor's font size and cell
   /// height on the root, re-typed, and the prefix they share.
   private let editorFontSizeProperty = "--wolf-editor-font-size"

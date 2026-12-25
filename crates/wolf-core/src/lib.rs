@@ -193,9 +193,10 @@ pub use recent_dirs::{RecentDirs, RecentFolder, RECENT_DIRS_LIMIT};
 pub use redraw::{LuaNotification, LuaRequest};
 pub use render::{
     Cell, Cmdline, CmdlineChunk, Cursor, CursorShape, DefaultColors, Grid, GridFrame,
-    HighlightTable, HlAttr, MarkdownCursor, Message, ModeInfo, PreviewBody, PreviewColours,
-    PreviewGroups, PreviewInfo, Pum, PumItem, ResolvedStyle, Rgb, ScrollRows, SharedSnapshot,
-    Snapshot, TabFiles, ThemeColors, ThemeGroup, Toast, ToastChunk, Viewport, WinBuffer, WinInfo,
+    HighlightTable, HlAttr, LinkFace, MarkdownCursor, Message, ModeInfo, PreviewBody,
+    PreviewColours, PreviewGroups, PreviewInfo, Pum, PumItem, ResolvedStyle, Rgb, ScrollRows,
+    SharedSnapshot, Snapshot, TabFiles, ThemeColors, ThemeFace, ThemeGroup, Toast, ToastChunk,
+    UnderlineStyle, Viewport, WinBuffer, WinInfo,
 };
 pub use restart_budget::{RestartBudget, AUTO_RESTART_LIMIT, AUTO_RESTART_WINDOW};
 pub use search::{

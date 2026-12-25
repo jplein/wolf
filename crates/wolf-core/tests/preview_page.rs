@@ -13,12 +13,13 @@
 //! | H4 | [`a_body_carries_none_of_the_head`] |
 //! | H5 | [`two_bodies_share_one_head`] |
 //! | H6 | [`the_colour_properties_carry_each_colour_by_name`] |
-//! | H7 | [`the_link_decoration_and_the_scheme_follow_the_colours`] |
+//! | H7 | [`the_link_face_and_the_scheme_follow_the_colours`] |
 //! | H9 | [`each_theme_carries_its_own_sheet_and_faces`] |
 //! | H10 | [`a_theme_is_found_by_its_name_and_any_other_name_is_traditional`] |
 //! | H11 | [`each_theme_has_a_display_name_and_the_layout_lists_every_theme`] |
 //! | H12 | [`the_editor_cells_cross_to_manuscript_alone`] |
 //! | H13 | [`each_head_carries_the_licence_notices_in_a_comment_before_its_style`] |
+//! | H14 | [`each_underline_style_writes_its_keyword`] |
 
 use std::io::Write as _;
 
@@ -26,7 +27,7 @@ use wolf_core::markdown::{
     editor_cell_properties, preview_colour_properties, preview_head, preview_page, render_body,
     render_html, theme_css, PreviewTheme,
 };
-use wolf_core::{PaneLayout, PreviewColours, Rgb, FONT_LICENSE_NOTICES};
+use wolf_core::{LinkFace, PaneLayout, PreviewColours, Rgb, UnderlineStyle, FONT_LICENSE_NOTICES};
 
 /// The tag a page's body opens with.
 const BODY_TAG: &str = "<body class=\"wolf-markdown\">";
@@ -38,7 +39,8 @@ const SOURCE: &str = "# Probe Heading\n\nOne paragraph.\n";
 const PLAIN_STYLE: &str = "box-sizing:border-box;padding:16px;max-width:800px";
 
 /// Page colours each distinct from every other, with channels that need a leading zero and
-/// channels with hex letters.
+/// channels with hex letters, and a link with no background, weight, style or strike of its own
+/// and a solid underline in a colour other than its text's.
 const COLOURS: PreviewColours = PreviewColours {
     text: rgb(0x01, 0x02, 0x0a),
     background: rgb(0x0b, 0x0c, 0x0d),
@@ -50,8 +52,15 @@ const COLOURS: PreviewColours = PreviewColours {
         rgb(0x50, 0x0a, 0x05),
         rgb(0x60, 0x0a, 0x06),
     ],
-    link: rgb(0x0a, 0x70, 0x01),
-    link_underlined: false,
+    link: LinkFace {
+        text: rgb(0x0a, 0x70, 0x01),
+        background: None,
+        bold: false,
+        italic: false,
+        underline: UnderlineStyle::Solid,
+        underline_colour: rgb(0x0a, 0x75, 0x0e),
+        strikethrough: false,
+    },
     code_text: rgb(0x0a, 0x80, 0x02),
     code_background: rgb(0x0a, 0x90, 0x03),
     block_background: rgb(0x0a, 0xa0, 0x04),
@@ -65,8 +74,9 @@ const COLOURS: PreviewColours = PreviewColours {
 /// specs/markdown-stylesheet.md#colours maps it to.
 const COLOURS_PROPERTIES: &str = "--wolf-normal-fg:#01020a;--wolf-normal-bg:#0b0c0d;\
      --wolf-h1:#100a01;--wolf-h2:#200a02;--wolf-h3:#300a03;--wolf-h4:#400a04;--wolf-h5:#500a05;\
-     --wolf-h6:#600a06;--wolf-link:#0a7001;--wolf-link-decoration:none;--wolf-code-fg:#0a8002;\
-     --wolf-code-bg:#0a9003;--wolf-pre-bg:#0aa004;--wolf-quote:#0ab005;--wolf-rule:#0ac006;\
+     --wolf-h6:#600a06;--wolf-link:#0a7001;--wolf-link-bg:transparent;\
+     --wolf-link-decoration-line:underline;--wolf-link-decoration-style:solid;\
+     --wolf-link-decoration-color:#0a750e;--wolf-code-fg:#0a8002;--wolf-code-bg:#0a9003;--wolf-pre-bg:#0aa004;--wolf-quote:#0ab005;--wolf-rule:#0ac006;\
      --wolf-th-bg:#0ad007;--wolf-color-scheme:dark";
 
 /// An [`Rgb`] of three channels.
@@ -255,7 +265,8 @@ fn two_bodies_share_one_head() {
     );
 }
 
-/// H6.
+/// H6. The colours are written as exactly [`COLOURS_PROPERTIES`], in its order: a link neither
+/// bold nor italic declares no weight or style, and one with no background `transparent`.
 #[test]
 fn the_colour_properties_carry_each_colour_by_name() {
     let properties = preview_colour_properties(&COLOURS);
@@ -273,27 +284,77 @@ fn the_colour_properties_carry_each_colour_by_name() {
     );
 }
 
-/// H7.
+/// The declarations of `properties` that name `property`.
+fn declared<'a>(properties: &'a str, property: &str) -> Vec<&'a str> {
+    properties
+        .split(';')
+        .filter(|declaration| declaration.split_once(':').map(|(name, _)| name) == Some(property))
+        .collect()
+}
+
+/// H7. A link with a background, bold, italic, struck through and with a wavy underline in a
+/// colour of its own, on a light page, declares each, and no property of it declares H6's value.
 #[test]
-fn the_link_decoration_and_the_scheme_follow_the_colours() {
+fn the_link_face_and_the_scheme_follow_the_colours() {
     let colours = PreviewColours {
-        link_underlined: true,
+        link: LinkFace {
+            background: Some(rgb(0x0a, 0x7a, 0x0f)),
+            bold: true,
+            italic: true,
+            underline: UnderlineStyle::Wavy,
+            underline_colour: rgb(0x0a, 0x7b, 0x0c),
+            strikethrough: true,
+            ..COLOURS.link
+        },
         dark: false,
         ..COLOURS
     };
     let properties = preview_colour_properties(&colours);
-    let declared: Vec<&str> = properties.split(';').collect();
-    for (want, other) in [
-        (
-            "--wolf-link-decoration:underline",
-            "--wolf-link-decoration:none",
-        ),
-        ("--wolf-color-scheme:light", "--wolf-color-scheme:dark"),
+    for want in [
+        "--wolf-link-bg:#0a7a0f",
+        "--wolf-link-font-weight:bold",
+        "--wolf-link-font-style:italic",
+        "--wolf-link-decoration-line:underline line-through",
+        "--wolf-link-decoration-style:wavy",
+        "--wolf-link-decoration-color:#0a7b0c",
+        "--wolf-color-scheme:light",
     ] {
+        let (property, _) = want.split_once(':').expect("a declaration holds a colon");
+        let found = declared(&properties, property);
         assert!(
-            declared.contains(&want) && !declared.contains(&other),
-            "colours with `link_underlined: true` and `dark: false` must declare {want:?} and not \
-             {other:?}; the declarations are {declared:?}"
+            found == [want],
+            "colours with a link {:?} and `dark: false` must declare {property} once, as {want:?}; \
+             it declares {found:?}, where H6's colours declare {:?}. The declarations are \
+             {properties}",
+            colours.link,
+            declared(COLOURS_PROPERTIES, property)
+        );
+    }
+}
+
+/// H14. Each underline style a link takes writes its own keyword as the decoration style, once.
+#[test]
+fn each_underline_style_writes_its_keyword() {
+    for (style, keyword) in [
+        (UnderlineStyle::Solid, "solid"),
+        (UnderlineStyle::Wavy, "wavy"),
+        (UnderlineStyle::Double, "double"),
+        (UnderlineStyle::Dotted, "dotted"),
+        (UnderlineStyle::Dashed, "dashed"),
+    ] {
+        let colours = PreviewColours {
+            link: LinkFace {
+                underline: style,
+                ..COLOURS.link
+            },
+            ..COLOURS
+        };
+        let properties = preview_colour_properties(&colours);
+        let found = declared(&properties, "--wolf-link-decoration-style");
+        let want = format!("--wolf-link-decoration-style:{keyword}");
+        assert!(
+            found == [want.as_str()],
+            "a link underlined {style:?} must declare {want:?} once; it declares {found:?}"
         );
     }
 }

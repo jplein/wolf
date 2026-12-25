@@ -60,6 +60,11 @@
 //! | K45 | [`a_block_off_whole_lines_breaks_manuscript`] |
 //! | K46 | [`an_element_off_the_face_breaks_manuscript`] |
 //! | K47 | [`a_two_line_table_row_breaks_manuscript`] |
+//! | K48 | [`a_link_off_its_root_properties_breaks_the_colour_rule`] |
+//! | K49 | [`a_links_weight_and_style_are_its_roots_else_its_parents`] |
+//! | K50 | [`a_page_whose_root_carries_no_colour_gives_its_links_the_palettes_face`] |
+//! | K51 | [`a_manuscript_link_off_its_cells_breaks_the_manuscript_rule`] |
+//! | K52 | [`every_link_on_the_page_is_judged`] |
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -120,7 +125,7 @@ fn fixtures() -> Vec<(String, String)> {
 /// Each colour the colour rule judges, re-typed from the spec's Colours table: the element as
 /// `MEASURE_SCRIPT` names it under `colours`, its computed style property, and the root's custom
 /// property that gives it.
-const COLOUR_READINGS: [(&str, &str, &str); 19] = [
+const COLOUR_READINGS: [(&str, &str, &str); 18] = [
     ("root", "colorScheme", "--wolf-color-scheme"),
     ("body", "color", "--wolf-normal-fg"),
     ("body", "backgroundColor", "--wolf-normal-bg"),
@@ -131,7 +136,6 @@ const COLOUR_READINGS: [(&str, &str, &str); 19] = [
     ("h5", "color", "--wolf-h5"),
     ("h6", "color", "--wolf-h6"),
     ("a", "color", "--wolf-link"),
-    ("a", "textDecorationLine", "--wolf-link-decoration"),
     ("code", "color", "--wolf-code-fg"),
     ("code", "backgroundColor", "--wolf-code-bg"),
     ("pre", "backgroundColor", "--wolf-pre-bg"),
@@ -143,9 +147,9 @@ const COLOUR_READINGS: [(&str, &str, &str); 19] = [
 ];
 
 /// The colour custom properties [`conforming_page`]'s root carries, each distinct from every
-/// other and from its palette value: the property, its value on the root, and what WebKit
-/// computes from it.
-const CARRIED: [Row; 17] = [
+/// other and from its palette value but `--wolf-link-bg`, a link's lack of a background: the
+/// property, its value on the root, and what WebKit computes from it.
+const CARRIED: [Row; 20] = [
     ("--wolf-color-scheme", "dark", "dark"),
     ("--wolf-normal-fg", "#d0d1d2", "rgb(208, 209, 210)"),
     ("--wolf-normal-bg", "#101112", "rgb(16, 17, 18)"),
@@ -156,7 +160,18 @@ const CARRIED: [Row; 17] = [
     ("--wolf-h5", "#e50505", "rgb(229, 5, 5)"),
     ("--wolf-h6", "#e60606", "rgb(230, 6, 6)"),
     ("--wolf-link", "#4a7001", "rgb(74, 112, 1)"),
-    ("--wolf-link-decoration", "underline", "underline"),
+    ("--wolf-link-bg", "transparent", "rgba(0, 0, 0, 0)"),
+    (
+        "--wolf-link-decoration-line",
+        "underline line-through",
+        "underline line-through",
+    ),
+    ("--wolf-link-decoration-style", "dotted", "dotted"),
+    (
+        "--wolf-link-decoration-color",
+        "#4a7021",
+        "rgb(74, 112, 33)",
+    ),
     ("--wolf-code-fg", "#6dce01", "rgb(109, 206, 1)"),
     ("--wolf-code-bg", "#2d2e01", "rgb(45, 46, 1)"),
     ("--wolf-pre-bg", "#252501", "rgb(37, 37, 1)"),
@@ -166,8 +181,9 @@ const CARRIED: [Row; 17] = [
 ];
 
 /// Each colour property's palette value as WebKit computes it, dark then light: what a page
-/// whose root carries none of them shows. Re-typed from `themes/default.css`.
-const PALETTE: [Row; 17] = [
+/// whose root carries none of them shows. Re-typed from `themes/default.css`, where a link's
+/// underline is in its own colour.
+const PALETTE: [Row; 20] = [
     ("--wolf-color-scheme", "light dark", "light dark"),
     ("--wolf-normal-fg", "rgb(212, 212, 212)", "rgb(31, 31, 31)"),
     ("--wolf-normal-bg", "rgb(27, 27, 27)", "rgb(244, 244, 244)"),
@@ -178,7 +194,14 @@ const PALETTE: [Row; 17] = [
     ("--wolf-h5", "rgb(255, 255, 255)", "rgb(17, 17, 17)"),
     ("--wolf-h6", "rgb(255, 255, 255)", "rgb(17, 17, 17)"),
     ("--wolf-link", "rgb(78, 161, 255)", "rgb(9, 105, 218)"),
-    ("--wolf-link-decoration", "none", "none"),
+    ("--wolf-link-bg", "rgba(0, 0, 0, 0)", "rgba(0, 0, 0, 0)"),
+    ("--wolf-link-decoration-line", "underline", "underline"),
+    ("--wolf-link-decoration-style", "solid", "solid"),
+    (
+        "--wolf-link-decoration-color",
+        "rgb(78, 161, 255)",
+        "rgb(9, 105, 218)",
+    ),
     ("--wolf-code-fg", "rgb(230, 230, 230)", "rgb(31, 31, 31)"),
     ("--wolf-code-bg", "rgb(43, 43, 43)", "rgb(232, 232, 232)"),
     ("--wolf-pre-bg", "rgb(37, 37, 37)", "rgb(255, 255, 255)"),
@@ -215,6 +238,46 @@ fn colour_readings(reading: impl Fn(&str) -> String) -> Value {
     json!(elements)
 }
 
+/// Each reading of a link that the colour rule judges against a root property: its computed style
+/// property, as `MEASURE_SCRIPT` names it under `links`, and the custom property that gives it,
+/// re-typed from the spec's Colours section.
+const LINK_READINGS: [(&str, &str); 5] = [
+    ("color", "--wolf-link"),
+    ("backgroundColor", "--wolf-link-bg"),
+    ("textDecorationLine", "--wolf-link-decoration-line"),
+    ("textDecorationStyle", "--wolf-link-decoration-style"),
+    ("textDecorationColor", "--wolf-link-decoration-color"),
+];
+
+/// One link of `MEASURE_SCRIPT`'s `links`, off the pointer and on one line: `chars` characters
+/// `width` px wide in a parent at `parent_weight` and set `normal`, whose weight and style it
+/// takes, and each reading of [`LINK_READINGS`] given by `reading` from its property.
+fn link(parent_weight: f64, chars: u32, width: f64, reading: impl Fn(&str) -> String) -> Value {
+    let mut link = json!({
+        "fontWeight": parent_weight,
+        "fontStyle": "normal",
+        "parentWeight": parent_weight,
+        "parentStyle": "normal",
+        "width": width,
+        "chars": chars,
+        "rects": 1,
+        "hovered": false,
+    });
+    for (style, property) in LINK_READINGS {
+        link[style] = json!(reading(property));
+    }
+    link
+}
+
+/// Gives each link of `page` the readings of [`LINK_READINGS`] that `reading` gives.
+fn set_link_readings(page: &mut Value, reading: impl Fn(&str) -> String) {
+    for link in page["links"].as_array_mut().expect("links is an array") {
+        for (style, property) in LINK_READINGS {
+            link[style] = json!(reading(property));
+        }
+    }
+}
+
 /// A row of [`CARRIED`] or [`PALETTE`]: a property and two values.
 type Row = (&'static str, &'static str, &'static str);
 
@@ -245,6 +308,7 @@ fn palette_page(scheme: &str, style: &str) -> Value {
     page["root"]["style"] = json!(style);
     page["scheme"] = json!(scheme);
     page["colours"] = colour_readings(|property| value_of(&PALETTE, property, pick));
+    set_link_readings(&mut page, |property| value_of(&PALETTE, property, pick));
     page
 }
 
@@ -332,7 +396,8 @@ fn block(
 /// top (the table's bottom 1 px past, as its compensation wants), every bundled face used and
 /// loaded, and the math face declared but unused. Its root carries every colour property of
 /// [`CARRIED`], under the dark scheme, and every coloured element is on it in its property's
-/// colour.
+/// colour. Its links, one in a paragraph at weight 400 and one in the h2 at 600, take their
+/// faces from the same properties and their weights and styles from their parents.
 fn conforming_page() -> Value {
     let (faces, used) = theme_faces(PreviewTheme::Traditional);
     let blocks = vec![
@@ -488,6 +553,10 @@ fn conforming_page() -> Value {
         "used": used,
         "scheme": "dark",
         "colours": colour_readings(|property| value_of(&CARRIED, property, second)),
+        "links": [
+            link(400.0, 13, 100.0, |property| value_of(&CARRIED, property, second)),
+            link(600.0, 13, 160.0, |property| value_of(&CARRIED, property, second)),
+        ],
     })
 }
 
@@ -548,8 +617,8 @@ fn bundled_faces_are_the_heads_text_faces() {
 }
 
 /// K2: every fixture of `testdata/stylesheet/` parses whole, only the faces fixture asks for
-/// every face, only the colours fixture for every coloured element, and the modern and manuscript
-/// fixtures name their themes while every other fixture renders in Traditional.
+/// every face, only the colours fixture for every coloured element, and each fixture whose stem
+/// ends in `modern` or `manuscript` names that theme while every other renders in Traditional.
 #[test]
 fn every_fixture_parses() {
     for (name, text) in fixtures() {
@@ -575,10 +644,12 @@ fn every_fixture_parses() {
              `every-colour`.",
             fixture.every_colour()
         );
-        let theme = match name.as_str() {
-            "modern" => PreviewTheme::Modern,
-            "manuscript" => PreviewTheme::Manuscript,
-            _ => PreviewTheme::Traditional,
+        let theme = if name.ends_with("modern") {
+            PreviewTheme::Modern
+        } else if name.ends_with("manuscript") {
+            PreviewTheme::Manuscript
+        } else {
+            PreviewTheme::Traditional
         };
         assert_eq!(
             fixture.theme(),
@@ -1293,7 +1364,8 @@ fn manuscript_fixture() -> Fixture {
 /// four cells, a list of two items, a code block with a line of padding above and below its
 /// line, a two-row table of one line per row and its compensating margin, then `juliett`, a rule
 /// and the closing `kilo`, whose inline code keeps inside its line. Both of iA Writer Mono S's
-/// (family, style) pairs are used and loaded.
+/// (family, style) pairs are used and loaded. Its one link, in a paragraph, is a cell wide for
+/// each of its characters.
 fn manuscript_page(line_px: f64, size: f64, cell: f64, cells: &str) -> Value {
     let y = |lines: f64| BODY_TOP + lines * line_px;
     let text = |top: f64| json!([line(top + 1.0, top + line_px - 1.0, 20.0, 300.0)]);
@@ -1442,6 +1514,7 @@ fn manuscript_page(line_px: f64, size: f64, cell: f64, cells: &str) -> Value {
         "used": used,
         "scheme": "dark",
         "colours": colour_readings(|property| value_of(&CARRIED, property, second)),
+        "links": [link(400.0, 13, 13.0 * cell, |property| value_of(&CARRIED, property, second))],
     })
 }
 
@@ -1698,5 +1771,170 @@ fn a_two_line_table_row_breaks_manuscript() {
         "K47, the table 2 × 2 × 21 + 1 px tall",
         &page,
         &[(Rule::Manuscript, "body>table #7 \"india\"")],
+    );
+}
+
+/// K48: each reading of a link that its root's properties give, set to what a link ignoring its
+/// property shows, breaks the colour rule at that link alone. The conforming page's links, whose
+/// `transparent` background computes to `rgba(0, 0, 0, 0)`, break nothing (K4).
+#[test]
+fn a_link_off_its_root_properties_breaks_the_colour_rule() {
+    for (style, wrong) in [
+        ("color", "rgb(78, 161, 255)"),
+        ("backgroundColor", "rgb(74, 112, 17)"),
+        ("textDecorationLine", "underline"),
+        ("textDecorationStyle", "solid"),
+        ("textDecorationColor", "rgb(74, 112, 1)"),
+    ] {
+        let mut page = conforming_page();
+        page["links"][0][style] = json!(wrong);
+        assert_breaks(
+            &format!("K48, the first link's {style} read {wrong} where its root gives another"),
+            &page,
+            &[(Rule::Colours, "a #0")],
+        );
+    }
+}
+
+/// K49: with no weight on the root a link takes its parent's, and with
+/// `--wolf-link-font-weight:bold` there it is 700 in any parent; with no style on the root it
+/// takes its parent's, and with `--wolf-link-font-style:italic` there it is italic. A link off
+/// either breaks the colour rule at that link.
+#[test]
+fn a_links_weight_and_style_are_its_roots_else_its_parents() {
+    let mut page = conforming_page();
+    page["links"][1]["fontWeight"] = json!(400.0);
+    assert_breaks(
+        "K49 (a), no weight on the root and the h2's link at 400 in its parent's 600",
+        &page,
+        &[(Rule::Colours, "a #1")],
+    );
+
+    let mut bold = conforming_page();
+    let style = format!("{};--wolf-link-font-weight:bold", root_style(&CARRIED));
+    bold["root"]["style"] = json!(style);
+    for i in 0..2 {
+        bold["links"][i]["fontWeight"] = json!(700.0);
+    }
+    assert_breaks(
+        "K49 (b), --wolf-link-font-weight:bold on the root and both links at 700",
+        &bold,
+        &[],
+    );
+    bold["links"][0]["fontWeight"] = json!(400.0);
+    assert_breaks(
+        "K49 (c), --wolf-link-font-weight:bold on the root and the first link at its parent's 400",
+        &bold,
+        &[(Rule::Colours, "a #0")],
+    );
+
+    let mut italic_parent = conforming_page();
+    italic_parent["links"][0]["parentStyle"] = json!("italic");
+    italic_parent["links"][0]["fontStyle"] = json!("italic");
+    assert_breaks(
+        "K49 (d), no style on the root and a link italic in its italic parent",
+        &italic_parent,
+        &[],
+    );
+    italic_parent["links"][0]["fontStyle"] = json!("normal");
+    assert_breaks(
+        "K49 (e), no style on the root and a link normal in its italic parent",
+        &italic_parent,
+        &[(Rule::Colours, "a #0")],
+    );
+
+    let mut italic = conforming_page();
+    let style = format!("{};--wolf-link-font-style:italic", root_style(&CARRIED));
+    italic["root"]["style"] = json!(style);
+    for i in 0..2 {
+        italic["links"][i]["fontStyle"] = json!("italic");
+    }
+    assert_breaks(
+        "K49 (f), --wolf-link-font-style:italic on the root and both links italic",
+        &italic,
+        &[],
+    );
+    italic["links"][0]["fontStyle"] = json!("normal");
+    assert_breaks(
+        "K49 (g), --wolf-link-font-style:italic on the root and the first link normal",
+        &italic,
+        &[(Rule::Colours, "a #0")],
+    );
+}
+
+/// K50: on a page whose root carries no colour property, links in the palette's face of the
+/// page's scheme break nothing, dark or light, and a light page's link underlined in the dark
+/// palette's colour breaks the colour rule at that link.
+#[test]
+fn a_page_whose_root_carries_no_colour_gives_its_links_the_palettes_face() {
+    assert_breaks(
+        "K50, an empty root style and links in the dark palette's face",
+        &palette_page("dark", ""),
+        &[],
+    );
+    let light = palette_page("light", LAYOUT_STYLE);
+    assert_breaks(
+        "K50, a root style of layout alone and links in the light palette's face",
+        &light,
+        &[],
+    );
+    let mut off = light.clone();
+    off["links"][0]["textDecorationColor"] =
+        json!(value_of(&PALETTE, "--wolf-link-decoration-color", first));
+    assert_breaks(
+        "K50, a light page's link underlined in the dark palette's colour",
+        &off,
+        &[(Rule::Colours, "a #0")],
+    );
+}
+
+/// K51: under Manuscript, a link on one line is a cell wide for each of its characters: 13
+/// characters at 8.4 px cells, 109.2 px, break nothing, and 114.26 px, the width macOS WebKit
+/// lays them out at in a synthesized bold of iA Writer Mono S, breaks Manuscript at that link. The
+/// same width breaks nothing on a link over two lines, nor under Traditional.
+#[test]
+fn a_manuscript_link_off_its_cells_breaks_the_manuscript_rule() {
+    let (size, line_px, cell) = MANUSCRIPT_DEFAULTS;
+    let on_cells = manuscript_page(line_px, size, cell, "");
+    assert_breaks_in(
+        &manuscript_fixture(),
+        "K51 (a), 13 characters 109.2 px wide on 8.4 px cells",
+        &on_cells,
+        &[],
+    );
+    let mut wide = on_cells.clone();
+    wide["links"][0]["width"] = json!(114.26);
+    assert_breaks_in(
+        &manuscript_fixture(),
+        "K51 (b), 13 characters 114.26 px wide on 8.4 px cells",
+        &wide,
+        &[(Rule::Manuscript, "a #0")],
+    );
+    wide["links"][0]["rects"] = json!(2);
+    assert_breaks_in(
+        &manuscript_fixture(),
+        "K51 (c), 13 characters 114.26 px wide over two lines",
+        &wide,
+        &[],
+    );
+    let mut traditional = conforming_page();
+    traditional["links"][0]["width"] = json!(114.26);
+    assert_breaks(
+        "K51 (d), 13 characters 114.26 px wide on 9 px cells under Traditional",
+        &traditional,
+        &[],
+    );
+}
+
+/// K52: a second link off its root property breaks the colour rule at that link, so every link
+/// is judged and not the first alone.
+#[test]
+fn every_link_on_the_page_is_judged() {
+    let mut page = conforming_page();
+    page["links"][1]["color"] = json!(value_of(&PALETTE, "--wolf-link", first));
+    assert_breaks(
+        "K52, the second link in the dark palette's colour where its root gives another",
+        &page,
+        &[(Rule::Colours, "a #1")],
     );
 }

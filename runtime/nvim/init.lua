@@ -662,13 +662,25 @@ function _G.wolf_setup_theme_tracking(chan)
 		"@markup.heading.5.markdown",
 		"@markup.heading.6.markdown",
 		"@markup.link.label.markdown_inline",
-		"@markup.link.markdown_inline",
 		"@markup.raw.markdown_inline",
 		"OrlandoCodeBlock",
 		"@markup.raw.block.markdown",
 		"@markup.quote.markdown",
 		"WinSeparator",
 		"StatusLine",
+	}
+
+	-- The link label's attributes, after its sp, in the order core decodes them.
+	local label_attributes = {
+		"bold",
+		"italic",
+		"underline",
+		"undercurl",
+		"underdouble",
+		"underdotted",
+		"underdashed",
+		"strikethrough",
+		"reverse",
 	}
 
 	local last_sent = nil
@@ -692,8 +704,13 @@ function _G.wolf_setup_theme_tracking(chan)
 			payload[#payload + 1] = h.fg or -1
 			payload[#payload + 1] = h.bg or -1
 		end
+		local label = group("@markup.link.label.markdown_inline")
+		payload[#payload + 1] = label.sp or -1
+		for _, name in ipairs(label_attributes) do
+			payload[#payload + 1] = label[name] == true
+		end
 		payload[#payload + 1] = vim.o.background
-		local key = table.concat(payload, ",")
+		local key = table.concat(vim.tbl_map(tostring, payload), ",")
 		if changed_only and key == last_sent then
 			return
 		end

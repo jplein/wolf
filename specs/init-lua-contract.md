@@ -56,11 +56,13 @@ The one-shot startup emit carries a distinguishing second argument `true`; `DirC
 
 #### `wolf_setup_theme_tracking(chan)`
 
-Notifies **`wolf_theme`** with flat integers, never a table, on `ColorScheme` and on `OptionSet` for `background`: `cursor_fg`, `cursor_bg`, `titlebar_fg`, `titlebar_bg`, `float_fg` and `float_bg`, read from the optional `WolfCursor` and `WolfTitlebar` highlight groups and from `NormalFloat`, then `g:terminal_color_0` to `g:terminal_color_15`, each through `nvim_get_color_by_name`, then the `fg` and `bg` of each group a preview's colours fall back through, and last `&background`, a string.
+Notifies **`wolf_theme`** with flat scalars, never a table, on `ColorScheme` and on `OptionSet` for `background`: `cursor_fg`, `cursor_bg`, `titlebar_fg`, `titlebar_bg`, `float_fg` and `float_bg`, read from the optional `WolfCursor` and `WolfTitlebar` highlight groups and from `NormalFloat`, then `g:terminal_color_0` to `g:terminal_color_15`, each through `nvim_get_color_by_name`, then the `fg` and `bg` of each group a preview's colours fall back through, then the link label's face, and last `&background`, a string.
 
 A `:set background=…` re-sources a named colorscheme, which fires both events, while Neovim's built-in colorscheme recolors its groups and fires only `OptionSet`. Each integer is a packed `0xRRGGBB` color or `-1` for an unset channel.
 
-The preview's groups are `@markup.heading.1.markdown` to `@markup.heading.6.markdown`, `@markup.link.label.markdown_inline`, `@markup.link.markdown_inline`, `@markup.raw.markdown_inline`, `OrlandoCodeBlock`, `@markup.raw.block.markdown`, `@markup.quote.markdown`, `WinSeparator` and `StatusLine`, in that order. `init.lua` resolves no fallback between them: core resolves each colour's chain, down to `Normal`'s, as [Colours](markdown-stylesheet.md#colours) gives.
+The link label's face is `@markup.link.label.markdown_inline`'s `sp`, an integer, then its `bold`, `italic`, `underline`, `undercurl`, `underdouble`, `underdotted`, `underdashed`, `strikethrough` and `reverse`, each a boolean, `false` when the group leaves it unset. Core resolves the link's face from them and the group's colours, as [Colours](markdown-stylesheet.md#colours) gives.
+
+The preview's groups are `@markup.heading.1.markdown` to `@markup.heading.6.markdown`, `@markup.link.label.markdown_inline`, `@markup.raw.markdown_inline`, `OrlandoCodeBlock`, `@markup.raw.block.markdown`, `@markup.quote.markdown`, `WinSeparator` and `StatusLine`, in that order. `init.lua` resolves no fallback between them: core resolves each colour's chain, down to `Normal`'s, as [Colours](markdown-stylesheet.md#colours) gives.
 
 It also notifies on `FileType` for `markdown`, through `vim.schedule`, unless its payload equals the last one it sent, because the vendored orlando defines `OrlandoCodeBlock`'s default link only when it attaches to a markdown buffer. A session server sends its clients this notification as core decoded it, so a change to its payload raises `PROTOCOL_VERSION`.
 

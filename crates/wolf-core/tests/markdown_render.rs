@@ -49,6 +49,7 @@
 
 use std::collections::{HashMap, HashSet};
 
+use wolf_core::markdown::preview_head;
 use wolf_core::{
     code_blocks, render_html, render_html_with_highlights, theme_css, BlockHighlight,
     HighlightSpan, HighlightStyle, PreviewTheme,
@@ -599,6 +600,105 @@ fn code_block_background_is_slight_highlight_in_both_palettes() {
     );
 }
 
+/// The declarations every theme's links take, re-typed from `themes/default.css`: the link's
+/// face from the root's custom properties, with no fallback for the weight or the style.
+const LINK_FACE_DECLARATIONS: [(&str, &str); 7] = [
+    ("color", "var(--wolf-link, var(--wolf-theme-link))"),
+    ("background-color", "var(--wolf-link-bg, transparent)"),
+    ("font-weight", "var(--wolf-link-font-weight)"),
+    ("font-style", "var(--wolf-link-font-style)"),
+    (
+        "text-decoration-line",
+        "var(--wolf-link-decoration-line, underline)",
+    ),
+    (
+        "text-decoration-style",
+        "var(--wolf-link-decoration-style, solid)",
+    ),
+    (
+        "text-decoration-color",
+        "var(--wolf-link-decoration-color, currentcolor)",
+    ),
+];
+
+/// `theme`'s head style, comments stripped, with [`LIGHT_MEDIA`]'s block cut out and the rules
+/// on both sides of it kept, so the rest is flat for [`rule_decls`], as [`style_block`] requires.
+fn head_style_without_light_media(theme: PreviewTheme) -> String {
+    let css = strip_comments(style_block(preview_head(theme)));
+    let at = css.find(LIGHT_MEDIA).unwrap_or_else(|| {
+        panic!("premise: {theme:?}'s head style carries no `{LIGHT_MEDIA}` block to cut out")
+    });
+    let mut depth = 0_usize;
+    for (offset, c) in css[at..].char_indices() {
+        match c {
+            '{' => depth += 1,
+            '}' if depth == 1 => {
+                return format!("{}{}", &css[..at], &css[at + offset + 1..]);
+            }
+            '}' => depth = depth.saturating_sub(1),
+            _ => {}
+        }
+    }
+    panic!("premise: {theme:?}'s `{LIGHT_MEDIA}` block in its head style never closes")
+}
+
+/// Every theme's links read their whole face from the root's custom properties, as
+/// specs/markdown-stylesheet.md#colours gives it: the declarations every rule for `a` in the
+/// theme's head merges to are exactly [`LINK_FACE_DECLARATIONS`], so no theme's own rule
+/// overrides one, adds a decoration or gives the weight or the style a fallback.
+#[test]
+fn every_theme_reads_the_link_face_from_the_root() {
+    let want: HashMap<String, String> = LINK_FACE_DECLARATIONS
+        .iter()
+        .map(|&(property, value)| (property.to_string(), value.to_string()))
+        .collect();
+    for theme in PreviewTheme::ALL {
+        let got = rule_decls(&head_style_without_light_media(theme), "a");
+        let mut differing: Vec<String> = want
+            .keys()
+            .chain(got.keys().filter(|property| !want.contains_key(*property)))
+            .filter(|property| got.get(*property) != want.get(*property))
+            .map(|property| {
+                format!(
+                    "{property}: got {:?}, want {:?}",
+                    got.get(property),
+                    want.get(property)
+                )
+            })
+            .collect();
+        differing.sort();
+        assert!(
+            differing.is_empty(),
+            "{theme:?}'s head style must give `a` exactly the link face's declarations, merged \
+             across every rule for it; it differs in each property below, `None` for one it \
+             does not declare:\n{}",
+            differing.join("\n")
+        );
+    }
+}
+
+/// No theme's head style holds a rule for an element under the pointer, so hovering a link
+/// changes nothing about its look.
+#[test]
+fn no_theme_styles_a_link_under_the_pointer() {
+    for theme in PreviewTheme::ALL {
+        let css = strip_comments(style_block(preview_head(theme)));
+        let found: Vec<&str> = css
+            .match_indices(":hover")
+            .map(|(at, _)| {
+                let start = css[..at].rfind('}').map_or(0, |close| close + 1);
+                css[start..at + ":hover".len()].trim()
+            })
+            .collect();
+        assert!(
+            found.is_empty(),
+            "{theme:?}'s head style must hold no `:hover` rule, yet it holds {} at the \
+             selectors {found:?}",
+            found.len()
+        );
+    }
+}
+
 // --- Baseline-grid assertions: base.css is `include_str!`'d verbatim, so these audit the
 // shipped stylesheet through the public `render_html` surface.
 
@@ -668,7 +768,6 @@ const HEADING_MARGINS: &[(&str, i32, i32)] = &[
 ///   accepted residuals in notes/crates-wolf-core-src-markdown-decisions.md#accepted-residuals).
 ///   It is unparseable as px by construction, and there is no CSS-only way to snap
 ///   it. Sweeping it would fail permanently for a drift the design accepts.
-/// - **`a` / `a:hover`** — `text-decoration` only. No vertical dimension.
 /// - **`.wolf-src`** — deliberately ZERO height. Its `line-height: 0` and
 ///   `font-size: 0` are load-bearing (the body's LENGTH line-height would
 ///   otherwise inherit a hard 24px into every marker and inject visible blank

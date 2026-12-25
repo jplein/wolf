@@ -673,7 +673,13 @@ wolf_nvim_test(name = "tabpages")
 
 wolf_nvim_test(name = "theme")
 
-wolf_nvim_test(name = "preview_colours")
+wolf_nvim_test(
+    name = "preview_colours",
+    data = ["//bazel/lighthouse:lighthouse_tree"],
+    env = {
+        "WOLF_TEST_LIGHTHOUSE_DIR": "$(rootpath //bazel/lighthouse:lighthouse_tree)",
+    },
+)
 
 wolf_nvim_test(name = "appearance")
 

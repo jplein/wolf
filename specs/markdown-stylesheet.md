@@ -104,24 +104,30 @@ The naive `> *:last-child` also ships, ahead of the general rule, as a partial f
 
 Every colour the theme declares is the live Neovim colorscheme's, so a preview matches the editor beside it. Each takes the first group of its chain below that sets the channel, and every chain ends at a `Normal` channel, so a colorscheme defines the whole page. Core resolves the chains in one place, `Snapshot::preview_colours` in [`render.rs`](../crates/wolf-core/src/render.rs), from the groups [`wolf_theme`](init-lua-contract.md#wolf_setup_theme_trackingchan) reports and the `Normal` colours the grid fills with.
 
-| Colour                          | Chain                                                                                   | Custom property    |
-| ------------------------------- | --------------------------------------------------------------------------------------- | ------------------ |
-| Body text                       | `Normal` fg                                                                             | `--wolf-normal-fg` |
-| Page background                 | `Normal` bg                                                                             | `--wolf-normal-bg` |
-| Heading level N, 1 to 6         | `@markup.heading.N.markdown` fg, `Normal` fg                                            | `--wolf-hN`        |
-| Link                            | `@markup.link.label.markdown_inline` fg, `@markup.link.markdown_inline` fg, `Normal` fg | `--wolf-link`      |
-| Inline code text                | `@markup.raw.markdown_inline` fg, `Normal` fg                                           | `--wolf-code-fg`   |
-| Inline code background          | `@markup.raw.markdown_inline` bg, then the code block background's chain                | `--wolf-code-bg`   |
-| Code block background           | `OrlandoCodeBlock` bg, `@markup.raw.block.markdown` bg, `Normal` bg                     | `--wolf-pre-bg`    |
-| Block quote text                | `@markup.quote.markdown` fg, `Normal` fg                                                | `--wolf-quote`     |
-| Table cell borders and the rule | `WinSeparator` fg, `Normal` fg                                                          | `--wolf-rule`      |
-| Table header background         | `StatusLine` bg, `Normal` bg                                                            | `--wolf-th-bg`     |
+| Colour                          | Chain                                                                    | Custom property    |
+| ------------------------------- | ------------------------------------------------------------------------ | ------------------ |
+| Body text                       | `Normal` fg                                                              | `--wolf-normal-fg` |
+| Page background                 | `Normal` bg                                                              | `--wolf-normal-bg` |
+| Heading level N, 1 to 6         | `@markup.heading.N.markdown` fg, `Normal` fg                             | `--wolf-hN`        |
+| Link text                       | `@markup.link.label.markdown_inline` fg, `Normal` fg                     | `--wolf-link`      |
+| Inline code text                | `@markup.raw.markdown_inline` fg, `Normal` fg                            | `--wolf-code-fg`   |
+| Inline code background          | `@markup.raw.markdown_inline` bg, then the code block background's chain | `--wolf-code-bg`   |
+| Code block background           | `OrlandoCodeBlock` bg, `@markup.raw.block.markdown` bg, `Normal` bg      | `--wolf-pre-bg`    |
+| Block quote text                | `@markup.quote.markdown` fg, `Normal` fg                                 | `--wolf-quote`     |
+| Table cell borders and the rule | `WinSeparator` fg, `Normal` fg                                           | `--wolf-rule`      |
+| Table header background         | `StatusLine` bg, `Normal` bg                                             | `--wolf-th-bg`     |
 
 A group is read as Neovim's highlighter reads a capture: through its links, and a treesitter group by the most specific name the colorscheme defines, so `@markup.quote.markdown` falls back to `@markup.quote`. `OrlandoCodeBlock` is the group the vendored orlando plugin paints a fenced block's background in, so code in the preview matches code in the editor, and orlando links it to `CursorLine` when a colorscheme leaves it unset.
 
-A link in `Normal`'s foreground, because no link group sets one, is always underlined, as `--wolf-link-decoration` says; a link in a group's colour keeps `base.css`'s decoration, underlined only on hover. The page's `color-scheme`, which colours its scrollbars, is Neovim's `background`, carried as `--wolf-color-scheme`.
+Every link the page renders, inline, reference or autolink, takes the face the editor paints a link's label in, `@markup.link.label.markdown_inline`, read as the other groups are. Its colour is the Link text row's. Its background is the group's bg, carried as `--wolf-link-bg`, and `transparent` when the group sets none. A group that sets `reverse` swaps the two over `Normal`'s, as the grid paints it: the link's text takes the group's bg, else `Normal` bg, and its background the group's fg, else `Normal` fg.
 
-Each front-end puts the properties, as `preview_colour_properties` in [`markdown.rs`](../crates/wolf-core/src/markdown.rs) writes them, on the page's root element in the root style it sends, never in the head every page shares. It sends the style again by script on a change, so a `:colorscheme` restyles an open page without reloading it. The theme reads each property with its palette's own colour as the fallback: a dark palette and a `prefers-color-scheme: light` one, which a page shows only before Neovim's first report.
+The group's `bold` declares `--wolf-link-font-weight` as `bold`, weight 700, which every theme's faces carry, and its `italic` declares `--wolf-link-font-style` as `italic`. Without `bold` or `italic` its property is not declared, so the link keeps the weight or the style its theme gives it, as in a heading. No other attribute `nvim_get_hl` reports, such as `standout` or `overline`, reaches a link.
+
+A link is always underlined, and hovering it changes nothing about its look, since no theme has a rule for a link under the pointer. `--wolf-link-decoration-style` is `wavy` for the group's `undercurl`, `double`, `dotted` or `dashed` for `underdouble`, `underdotted` or `underdashed`, and `solid` otherwise. `--wolf-link-decoration-line` is `underline`, or `underline line-through` when the group sets `strikethrough`, and `--wolf-link-decoration-color` is the group's `sp`, else the link's text colour. Before Neovim's first report the underline is solid and in the link's palette colour.
+
+The page's `color-scheme`, which colours its scrollbars, is Neovim's `background`, carried as `--wolf-color-scheme`.
+
+Each front-end puts the properties, as `preview_colour_properties` in [`markdown.rs`](../crates/wolf-core/src/markdown.rs) writes them, on the page's root element in the root style it sends, never in the head every page shares. It sends the style again by script on a change, so a `:colorscheme` restyles an open page without reloading it. The theme reads each colour property with its palette's own colour as the fallback: a dark palette and a `prefers-color-scheme: light` one, which a page shows only before Neovim's first report.
 
 ## Modern
 
