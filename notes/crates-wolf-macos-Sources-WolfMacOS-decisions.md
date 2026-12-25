@@ -104,13 +104,15 @@ The style goes on `<html>`, never `<body>`, because `base.css` owns the body's b
 
 The statusbar strip stays chrome rather than a margin: the view starts below it, so a wheel or press there never reaches the page. Two consequences are accepted. Content wider than the cap, such as a wide table, spills into the right margin instead of scrolling inside the cap, and scrolled content passes under the top padding gutter up to the strip.
 
-## Key equivalents over a preview
+## Keys over a preview
 
-A click in a preview leaves its `WKWebView` the window's first responder, and while it is, WebKit claims every key equivalent and sends it to the page. When the page leaves the key unhandled, WebKit sends the binding's command up the web view's responder chain with its own sink, `WKResponderChainSink`, at the end. An unbound ⌘ or ⌃ chord's command is `noop:`. Only when the sink receives the command does WebKit resend the event through `NSApp.sendEvent`, where the main menu sees a ⌘ chord and `PaneContainerView.keyDown` passes an unbound ⌃ chord to Neovim.
+A preview's `WKWebView` never takes the keys: `PreviewWebView.acceptsFirstResponder` is `false`, so a click in it leaves `PaneContainerView` first responder, as a preview made active with `<C-w>l` does. Every key typed in a preview pane then reaches `PaneContainerView.keyDown` and Neovim as an editor pane's does, after the menu has seen the chords it binds, and keys follow the active pane wherever a chord, a click or a placed file moves it.
 
-So `PaneContainerView`, the web view's next responder, and any responder placed between the web view and the window must pass every command it does not handle on to `super`. One that returns without passing it on drops every shortcut over a clicked preview, Close Pane and Command Palette… among them, while a preview made active with `<C-w>l` keeps them, because the container stays first responder.
+A first-responder `WKWebView` offers every key to its page. Measured offscreen, with the web view first responder, space, the down arrow, ⌃W and ⌘W all reached the page and none reached the container, and the web view's `performKeyEquivalent(with:)` claimed ⌃W and ⌘W. WebKit hands the window back only a key its page leaves unhandled, so such a web view passes printable keys on and keeps space and the arrows, which scroll its page.
 
-Arrow keys and space scroll the page through WebCore's own key handlers and never reach the chain, so the preview keeps them whatever the chain does. ⌘C is not among them: Edit > Copy is a menu item, and over a clicked preview ⌘C reaches it only through the same resend, so Copy depends on this rule as Close Pane and Command Palette… do.
+Taking first responder back after the click would cost the selection Edit > Copy reads: measured, a `WKWebView` that resigns first responder clears its page's selection. A `WKWebView` that never took first responder, as a `PreviewWebView` never does, still selects text under a drag, keeps that selection while another view holds the keys, follows a clicked link and scrolls on the wheel, all measured offscreen.
+
+Should an explicit `makeFirstResponder(_:)` make the web view first responder all the same, WebKit claims every key equivalent and sends the binding's command up the web view's responder chain to its own sink, `WKResponderChainSink`, resending the event through `NSApp.sendEvent` only when the sink receives it. So `PaneContainerView`, the web view's next responder, and any responder placed between it and the window pass every command they do not handle on to `super`.
 
 ## Zoom Pane
 
