@@ -57,9 +57,77 @@ In WebKitGTK they printed, in the same order, `[[29.328125,29.1875],3,2.987]`, `
 
 The [footnote labels](../specs/markdown-stylesheet.md#footnote-labels) float, because a float one line tall takes the label out of the line it stood on alone and shortens only the paragraph's first line, so the later lines start under it. A float is a block, which `vertical-align` does not reach, so its line needs a height and a baseline of its own. The strut gives it the body's, so the label's baseline follows from a reference's arithmetic, not from a length fitted to one engine's font metrics, as the `line-height: 18px` float below is, 0.2 px from a reference's place in `WKWebView`.
 
-The strut is a `::before` of every label, so the markup stays pulldown-cmark's, which numbers the footnotes, and a label that stays inline, above a list, a code block or nothing, keeps a line one B tall with it, which the [DOM tests](../specs/markdown-stylesheet.md#tests) judge. Its values are literal px, as [Literal px values](crates-wolf-core-src-markdown-decisions.md#literal-px-values) has the grid's: the body's `16px` and `24px`, and the sup's `0.35em` at the label's 12 px, `4.2px`; spelled with `calc()` over `em`, as the last candidate below is, they read the same.
+The strut is a `::before` of every label, so the label's markup is pulldown-cmark's but for the class that floats it, and a label that stays inline, above a list, a code block or nothing, keeps a line one B tall with it, which the [DOM tests](../specs/markdown-stylesheet.md#tests) judge. Its values are literal px, as [Literal px values](crates-wolf-core-src-markdown-decisions.md#literal-px-values) has the grid's: the body's `16px` and `24px`, and the sup's `0.35em` at the label's 12 px, `4.2px`; spelled with `calc()` over `em`, as the last candidate below is, they read the same.
 
-The float's selector skips the position markers with `:has()` and a `:not()` of the label's later siblings that are not markers, as the [edge selectors](crates-wolf-core-src-markdown-decisions.md#the-edge-selectors) skip theirs, because a long label puts one there: a marker at a column inside the label waits for the paragraph and stands before its opening tag, as `MarkerInjector`'s placement in `markdown.rs` has it, which `footnotes.markdown`'s long label exercises. The person chose that a definition opening with any other block, or with none, keeps its label on a line of its own.
+The renderer classes the label of a definition that opens with a paragraph, because a selector that finds that paragraph must skip the position markers, since a long label puts one there: a marker at a column inside the label waits for the paragraph and stands before its opening tag, as `MarkerInjector`'s placement in `markdown.rs` has it, which `footnotes.markdown`'s long label exercises.
+
+The selector that skips them, `:has()` with a `:not()` of the label's later siblings that are not markers, makes every change to the body's children cost time in proportion to their count, as the command below reads.
+
+From the repository root this printed the smaller body's children and the larger's, and under each set of rules each body's least swap time in milliseconds and their ratio, `[4001,16002,[["the label rule on its class",10,42,4.2],["and the label rule as a selector",161,2508,15.58],["neither that nor the last-block rule",11,46,4.18],["no rule with :has()",10,43,4.3]]]` in `WKWebView`.
+
+In WebKitGTK it printed `[4001,16002,[["the label rule on its class",23,114,4.96],["and the label rule as a selector",216,4410,20.42],["neither that nor the last-block rule",28,122,4.36],["no rule with :has()",25,110,4.4]]]`.
+
+```sh
+p=$(mktemp -d "${TMPDIR:-/tmp}/p.XXXXXX")
+seq 1 4000 | sed 's/.*/Paragraph *&* of *the* **body**, *a* _short_ *line* of *plain* **words**./' | awk '{print; print ""}' >"$p/body.md"
+cat >"$p/swap.js" <<'END'
+// The least of three swaps of the body's first quarter, and of the whole body, each over itself
+// with a layout after each, and their ratio, under each set of rules in turn.
+const wolf = window.__wolfInPlace;
+const nodes = Array.from(document.body.childNodes);
+const html = (list) =>
+  list.map((n) => (n.nodeType === 1 ? n.outerHTML : n.nodeType === 3 ? n.data : '')).join('');
+const large = html(nodes);
+const small = html(nodes.slice(0, 1 + (nodes.length - 1) / 4));
+const best = (body) => {
+  wolf.swap(body);
+  void document.body.offsetHeight;
+  let least = Infinity;
+  for (let i = 0; i < 3; i += 1) {
+    const start = performance.now();
+    wolf.swap(body);
+    least = Math.min(least, performance.now() - start);
+    void document.body.offsetHeight;
+  }
+  return least;
+};
+const sheet = document.styleSheets[0];
+const drop = (pattern) => {
+  for (const each of document.styleSheets) {
+    for (let i = each.cssRules.length - 1; i >= 0; i -= 1) {
+      if (pattern.test(each.cssRules[i].selectorText ?? '')) {
+        each.deleteRule(i);
+      }
+    }
+  }
+};
+const LABEL = 'body.wolf-markdown .footnote-definition > .footnote-definition-label';
+const FLOAT = '{ float: left; margin-right: 0.31em; }';
+const readings = [];
+for (const [name, change] of [
+  ['the label rule on its class', () => {
+    drop(/footnote-definition-label(:has\(|\.wolf-beside-p)/);
+    sheet.insertRule(`${LABEL}.wolf-beside-p ${FLOAT}`, sheet.cssRules.length);
+  }],
+  ['and the label rule as a selector', () => {
+    sheet.insertRule(`${LABEL}:has(~ p:not(.footnote-definition-label ~ :not(.wolf-src) ~ *)) ${FLOAT}`, sheet.cssRules.length);
+  }],
+  ['neither that nor the last-block rule', () => drop(/:has\(~/)],
+  ['no rule with :has()', () => drop(/:has\(/)],
+]) {
+  change();
+  const [s, l] = [best(small), best(large)];
+  readings.push([name, s, l, Math.round((l / s) * 100) / 100]);
+}
+const count = (body) => new DOMParser().parseFromString(body, 'text/html').body.childNodes.length;
+return [count(small), count(large), readings];
+END
+nix develop --command tools/webview-probe.sh --markdown "$p/body.md" --js-file "$p/swap.js"
+```
+
+The person chose that a definition opening with any other block, or with none, keeps its label on a line of its own. `paragraph_neighbours` passes over an HTML block of comments alone, as it does for the paragraph classes, so a comment before a note's paragraph keeps the label beside it, and a raw `p` is raw HTML, whose label stands on a line of its own.
+
+pulldown-cmark's writer writes a definition's `div` and its label in one start tag, and numbers a footnote where it first sees one, so `FootnoteWriter` writes every definition's start tag and every reference, numbered in the writer's order by `FootnoteNumbers`: writing only the classed definitions would leave the writer numbering the rest without them. `footnotes_render_as_pulldown_cmark_writes_them` compares the two renders.
 
 The gap is `0.31em` of the label: a space's advance in Source Serif 4 at the body's 16 px reads 3.765 px by `measureText`, as the command below prints, which is 0.314em at the label's 12 px, and `0.3em` and `0.32em` stand farther from it.
 

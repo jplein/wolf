@@ -27,6 +27,8 @@ Each file's `//!` doc says what its smokes cover, and each smoke's doc its scena
 
 A new fixture needs no test of its own here, and holds no image or link but a `data:` image or a link to a fragment.
 
+`preview_dom.rs` also runs wolf-core's swap check in a cage of its own, which times the page logic's `swap()` of two bodies and asserts that the sheets keep their [selector cost](../../../../specs/markdown-stylesheet.md#selector-cost).
+
 ## The active range's DOM tests
 
 `preview_active_range.rs` runs every fixture of wolf-core's `tests/testdata/active-range/` the same way, and asserts that [`check`](../../../wolf-core/src/markdown/README.md) finds no violation of [Active range](../../../../specs/edit-in-place-page.md#active-range) in its scenario's readings ([why](../../../../notes/crates-wolf-gnome-tests-smoke_headless-decisions.md#the-stylesheets-dom-tests)). `-- preview_active_range::` runs them.

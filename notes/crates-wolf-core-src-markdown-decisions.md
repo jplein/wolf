@@ -130,6 +130,16 @@ The script runs through each front-end's call-async API, `call_async_javascript_
 
 Positions are compared to within `TOLERANCE_PX`, below WebKit's 1/64 px layout unit, because a grown line shifts every block below it by a fraction. Measured on WebKitGTK 2.54.1, every block of a conforming page read a whole multiple of 24px from the body's top, and with `line-height: 24px` on inline code a one-line paragraph with code read 25px tall and the blocks below it shifted by half pixels.
 
+## The swap check
+
+The [swap check](../specs/markdown-stylesheet.md#selector-cost) compares two swap times taken one after the other in one page, never a time against a bound, so a slow or busy machine moves both and leaves their ratio.
+
+A body of `PARAGRAPHS` paragraphs and one of four times as many put the ratio near four when a swap costs in proportion to the body's children, and near sixteen when it costs in proportion to their square, and `RATIO_BOUND` sits between the two, apart from each by the margins the readings in [Footnote labels](crates-wolf-core-src-markdown-decisions-superscripts.md#footnote-labels) show.
+
+Each time is the least of `RUNS` swaps of a body over itself, after one it does not time, with a layout after each, as a front-end swaps a body over the one before it. `performance.now()` answers whole milliseconds in `WKWebView` ([measured](tools-decisions.md#the-web-view-probe)), so each paragraph is one short line whose emphasized words add nodes inside it but no child of the body: the smaller body's swap reads 10 or 11 ms there with no costly rule, against 4 ms for plain words.
+
+With the label's selector rule the larger body took about 2.5 s a swap in `WKWebView` and 4.4 s in WebKitGTK, so `RUNS` swaps of each body keep a check with that rule within `PreviewViewFixture.pageTimeout`, which bounds the macOS test's script, and wolf-gnome's `DOM_DEADLINE`.
+
 ## Face loading
 
 A face counts as loaded only when its `FontFaceSet` entry's `status` reads `loaded` and `document.fonts.check()` agrees, because `check()` alone proves nothing. Measured on WebKitGTK 2.54.1, it answered true for a family no rule declares, for the italic of a family with only a normal face, with Source Serif 4's italic `@font-face` removed, and with Source Code Pro's italic given a corrupt payload, whose `status` read `error`.

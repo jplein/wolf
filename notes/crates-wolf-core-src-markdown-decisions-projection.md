@@ -30,7 +30,7 @@ Text maps byte for byte where pulldown-cmark's payload is its source slice, whic
 
 Math renders MathML, which the page leaves out of a unit's text, and a failed render the `Text` the page shows, which maps. An image's alt text becomes an attribute, which holds no text node, and a raw-markup block is the author's markup, which core does not parse, so neither maps. pulldown-cmark gives the line end after a task list's checkbox and a tab's spaces in a code block's indentation an empty source range, so each sits at a point and is covered only by a range across it.
 
-The `Projector` numbers footnotes as pulldown-cmark 0.12.2's `HtmlWriter` does, in order of first appearance among references, definitions and references in an image's alt text, because the number is the writer's state and no event carries it. A bump of pulldown-cmark checks that order against its `html.rs`.
+The `Projector` numbers footnotes with `FootnoteNumbers`, as `FootnoteWriter` writes them, because no event carries a number. Both take pulldown-cmark 0.12.2's `HtmlWriter`'s order, first appearance among references, definitions and references in an image's alt text, so a page numbers its notes as the writer would, and a bump of pulldown-cmark checks that order against its `html.rs`.
 
 ## The adapter's place
 
