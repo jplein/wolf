@@ -48,6 +48,10 @@ A `new-` command answers once its window has opened ([§3](../specs/wolf-command
 
 `wait_nvim_count` cannot stand in for the readback, since it counts only the app's own Neovim children, and a tab on a session server process has none. So the readback names its Neovim, as `sc_type_until`'s `getcwd()` reads back the `--dir` session's directory, and is retried until it lands.
 
+A timer armed in a tab's Neovim before the click that selects another tab races that click: should it fire while its own tab is still selected, its commands drain at once. On regina's Linux worker on 2026-12-24, with a `sleep 3` put between the arming line and the click, the `close_tab` batch smoke on a fixed timer exited 166 in 3 of 3 runs, its tab 1 closed alone, and on the go file passed 3 of 3. On the timer, it had passed 20 of 20 runs beside the gate's whole-suite `cargo nextest run`, so the race needs a delay of seconds, which that load seldom gives.
+
+So the trigger waits on conditions: a readback from tab 2 proves its click selected it, a go file the scenario creates only then releases the trigger, and a marker the trigger writes after both commands proves they queued. A settle still stands before the premise check, because what it waits for is an absence, a third Neovim that a queue drained before its selection would start, which no file can signal.
+
 A one-window app's Quit commits the tree its last window's close would, so a relaunch smoke may end its first run with `quit_app`.
 
 A smoke resizes the window only through the output because `cage` maximizes every parentless toplevel to the output, and injects no pointer event after a resize because every pixel model here holds at the launch size only.

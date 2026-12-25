@@ -1,6 +1,6 @@
 # Known flakes
 
-Last verified at commit `832ce9bd249f5e317aa5bb053690e4f51fe61b10`.
+Last verified at commit `07fc8788736cbddd48933a99056f218f414ed3b1`.
 
 The tests that still fail intermittently, with what is known of each; an entry leaves this file when its flake is fixed.
 
@@ -9,7 +9,9 @@ The tests that still fail intermittently, with what is known of each; an entry l
 - Target: `cargo test -p wolf-gnome --test smoke_headless`, Linux.
 - Signature: run 1's tab 2 saves `tbravo.md` and not `tcharlie.md`.
 - Rate: it failed once in a Linux gate in [round-3-11](retrospectives/round-3-11.md), then passed 5 of 5 runs alone. On 2026-11-27 it failed 0 of 20 with `pick_initial_window`'s lowest-grid fallback and 0 of 20 without it, 4 test processes at a time.
-- Cause: unknown. round-3-11's lead, a first pane binding the previous tab's window after `:tabnew`, cannot occur here: each GNOME tab runs its own Neovim, and no `wolf-gnome` code opens a Neovim tabpage.
+- Rate under load: on 2026-12-24, in flakes-and-followups task 5, it passed 20 of 20 on the tree that task started from and 20 of 20 on its change, under `cargo nextest run --locked -p wolf-gnome --test smoke_headless --no-fail-fast --stress-count 10`, its `-E` selecting it with the `close_tab` batch smoke and `terminal_colours`' smoke, beside a loop of the gate's `cargo nextest run --locked --workspace --no-fail-fast`. It passed too in each of those whole-suite runs that reached its summary.
+- Cause: unknown. round-3-11's lead, a first pane binding the previous tab's window after `:tabnew`, cannot occur here: each GNOME tab runs its own Neovim, and no `wolf-gnome` code opens a Neovim tabpage. Reading the code finds no other path to two tabs saving one fixture: tab IDs are random, `shell.rs`'s `new_tab` plans an empty tab at home and takes nothing from the selected tab, and `:cd` inside Neovim reads no project state ([§6](../specs/application-state.md#6-opening-a-folder)).
+- On failure, assertion 1's message quotes `wolf_gnome_tabs_run1_swaps.txt`, the swap files each of run 1's Neovims held before its quit, one `<pid> <swap file>` per line. In a run whose Neovims loaded their fixtures, each holds two, its fixture's and an `Untitled*.md` one.
 
 ## `editorconfig`: `a_text_file_is_still_trimmed_on_save`
 
@@ -18,13 +20,6 @@ The tests that still fail intermittently, with what is known of each; an entry l
 - Rate: it failed once under a whole `cargo test --workspace --no-fail-fast` on 2026-12-07, in a task that touched neither the test nor the code it runs, then passed 3 of 3 runs alone and the Linux gate's `test` step after it.
 - Rate under load: on 2026-12-24, in flakes-and-followups task 4, every test of `wolf-core` and `wolf-ffi` passed in 3 runs of `cargo build --locked -p wolf-core -p wolf-ffi --all-targets && sync && cargo nextest run --locked -p wolf-core -p wolf-ffi --no-fail-fast`. Its binary's tests, with those of `commands`, `buffer_picker` and `drawer_last_pane`, also passed in 2 runs of `cargo nextest run` straight after a relinking build, with no `sync`.
 - Cause: unknown; it did not recur under that load. The lead is the writeback stall that [the Linux gates](gates.sh.md#linux-gates) measured after a relink, since each recorded failure came under a `cargo test` or `cargo nextest run` outside the gate, which builds and then tests with no `sync` between. On that day the worker's `vm.dirty_bytes` was 1 GiB, and after a relink with no `sync` a file create, chmod and unlink in `TMPDIR`, timed every 0.2 s for 90 s, took at most 20 ms, so no such stall occurred.
-
-## `paint_golden`: a crash before any test reports
-
-- Target: `cargo test -p wolf-gnome --test paint_golden`, Linux.
-- Signature: the test binary dies with `signal: 11, SIGSEGV` before any of its tests reports.
-- Rate: it failed once in a Linux gate in [review-2-13](retrospectives/review-2-13.md). The binary then failed 0 of 2,360 runs alone, and the whole Linux gate passed once after it.
-- Cause: unknown. A `SIGSEGV` gives no Rust backtrace, and none was taken; review-2-13 records a guess, fontconfig's first initialisation on parallel test threads.
 
 ## `TerminalPaneFlowTests`: `testFocusMovesInAndOutOfATerminalPaneAndASplitMakesANewSession`
 
@@ -58,13 +53,6 @@ The tests that still fail intermittently, with what is known of each; an entry l
 - Rate under load: neither test failed in the runs of 2026-12-24 under `editorconfig` above.
 - Cause: unknown, as for `commands` above.
 
-## `close_tab`: `a_drained_close_tab_closes_the_tab_that_queued_it_under_cage`
-
-- Target: `cargo test -p wolf-gnome --test smoke_headless`, Linux.
-- Signature: the assertion at `close_tab.rs:652` that the cage Close Tab batch scenario did not exit with one of its own codes fails; which code it exited with was not recorded.
-- Rate: it failed once under a whole `cargo test --locked -p wolf-gnome --no-fail-fast` in version-restart task 3 on 2026-12-12, a task whose change reaches the scenario only through cell painting, which none of its assertions reads. It then passed 3 of 3 runs alone, and the Linux gate's `test` step after it.
-- Cause: unknown. A guess, not measured: the whole crate's load delayed the scenario's timer-driven tab-bar clicks.
-
 ## `many_cores`: watcher threads past the settle
 
 - Target: `//crates/wolf-core:many_cores`, macOS: `many_cores_return_threads_descriptors_and_children_to_baseline`.
@@ -79,4 +67,6 @@ The tests that still fail intermittently, with what is known of each; an entry l
 - Target: `cargo nextest run --locked --workspace` under the Linux gate, `wolf-gnome::smoke_headless`.
 - Signature: the scenario exits 22 after run 2's `wolf-ready`, and the cage log's last line is `wolf-gnome terminal-colours smoke: readback file …/wolf_gnome_tc_theme_light.txt never appeared (or stayed empty).`
 - Rate: it failed once, after 24.455 s, under the Linux implementation gate in preview-themes task 9 on 2026-12-24, a task whose change reaches the scenario only through the `preview_theme` table its startup connection to `wolf.sqlite` opens and the Preview Theme commands GNOME installs as actions. It then passed 10 of 10 runs alone, each in about 4.8 s, and the Linux gate's next run.
-- Cause: unknown. A guess, not measured: the rest of the suite, running beside it, delayed the light launch's readback past `wait_file`'s tries.
+- Rate under load: in the runs of 2026-12-24 under `restore` above, it passed 20 of 20 on the tree that task started from and 20 of 20 on its change, each in about 5 s, and in each whole-suite run that reached its summary.
+- Cause: unknown. An inference from the recorded run's timing, not measured: its wait for the light readback ran out `wait_file`'s `FILE_TRIES` tries of `WAIT_INTERVAL`, at least 20 s, so its other steps took at most about 4.5 s, against about 4.8 s for a whole passing run alone. Those steps ran at an unloaded pace, which tells against load delaying the readback, and suggests that the readback's keys or its command failed outright.
+- On failure, a readback wait that runs out prints the screen's `tesseract` words to the cage log on one line, `the screen reads: …`, beside the failure line in the log's tail.

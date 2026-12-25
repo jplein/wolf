@@ -53,6 +53,7 @@ Their images are `data:` URIs, since a view that belongs to no pane gets no imag
 - A palette query meant to select one command alone is checked before launch through `main.rs`'s `assert_palette_queries_are_unique`.
 - `cage_command` removes `WOLF_INIT_LUA`, so every tab's core runs in a session server inside the app. A smoke that sets it again, or runs the package, starts servers for its folder tabs: it keeps their state directories inside its cage's runtime directory through `sessions.rs`'s `server_state_dir`, and ends them before it waits for `cage` through `wait_for_cage` ([why](../../../../notes/crates-wolf-gnome-tests-smoke_headless-decisions.md#launching)).
 - A scenario typing into a tab a `wolf new-window` or `new-tab` opened retries a typed readback that only that tab's Neovim can write until it lands, as `session_commands.rs`'s `sc_type_until` does.
+- A Neovim step that must wait for another tab's selection, such as a background tab queueing a command, waits for a file the scenario creates once a readback from the selected tab lands, never for a timer, as `close_tab.rs`'s batch smoke does ([why](../../../../notes/crates-wolf-gnome-tests-smoke_headless-decisions.md#launching)).
 - A scenario whose quit only ends its run, a one-window relaunch's first run included, calls `quit_app "<label>"`.
 
 ### Fixtures and OCR
