@@ -40,6 +40,9 @@ use super::preview::{
     UNSAVED_COVER_FILE, UNSAVED_COVER_HEADING, UNSAVED_MARKER, UNSAVED_OCR_COVER,
     UNSAVED_OCR_MARKER, UNSAVED_READBACK_NAME,
 };
+use super::preview_in_flight::{
+    IF_FIRST_FILE, IF_OCR_AFTER_END, IF_OCR_EDIT, IF_OCR_SWITCHED, IF_SECOND_FILE, IF_THIRD_FILE,
+};
 use super::preview_theme_label::{
     TL_FILE, TL_G0_NAME, TL_G1_NAME, TL_OCR_MANUSCRIPT, TL_OCR_TRADITIONAL,
 };
@@ -347,6 +350,8 @@ use super::*;
 ///   over the case smoke's fixtures, so it is covered through that smoke's rows.
 /// * `preview_margins_frame_and_scroll_the_page_under_cage` captures three PNGs and OCRs none:
 ///   its observables are colour extents and a frozen state's scroll.
+/// * `an_edit_beside_a_scrolled_preview_keeps_its_scroll_under_cage` captures nothing it reads:
+///   its observables are a Neovim readback and a frozen state's scroll.
 /// * The New Tab smokes in `new_tab.rs` assert on [`EMPTY_STATE_OCR`] and
 ///   [`TG_OCR_TREE_ROW`], covered through their owners' rows, and on the empty tab's title,
 ///   `new_tab::NT_OCR_TITLE`, which has no row: [`TEMP_CWD_PREFIX`] spells it, so the
@@ -910,6 +915,21 @@ const ASSERTED_OCR_TERMS: &[(&str, &str, &str)] = &[
         "TL_OCR_MANUSCRIPT",
         "preview_theme_label_chooses_a_theme_under_cage",
     ),
+    (
+        IF_OCR_SWITCHED,
+        "IF_OCR_SWITCHED",
+        "a_body_pushed_during_a_full_load_shows_once_the_load_finishes_under_cage",
+    ),
+    (
+        IF_OCR_EDIT,
+        "IF_OCR_EDIT",
+        "a_body_pushed_during_a_full_load_shows_once_the_load_finishes_under_cage",
+    ),
+    (
+        IF_OCR_AFTER_END,
+        "IF_OCR_AFTER_END",
+        "a_body_pushed_during_a_full_load_shows_once_the_load_finishes_under_cage",
+    ),
 ];
 
 /// Turns `"owner" => [CONST, …]` groups into `(CONST, stringify!(CONST), "owner")` rows, so a
@@ -1095,6 +1115,11 @@ const RELAUNCH_FIXTURE_NAMES: &[(&str, &str, &str)] = fixture_rows! {
         TL_FILE,
         TL_G0_NAME,
         TL_G1_NAME,
+    ],
+    "a_body_pushed_during_a_full_load_shows_once_the_load_finishes_under_cage" => [
+        IF_FIRST_FILE,
+        IF_SECOND_FILE,
+        IF_THIRD_FILE,
     ],
 };
 

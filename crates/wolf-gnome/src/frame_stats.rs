@@ -34,8 +34,8 @@
 //! | `draw.pane` | `draw.read`, `draw.grid`, `draw.status` |
 //! | `draw.cmdline` | none; a sibling of `draw.pane` |
 //!
-//! A `pane.prev` region is opened by a pane wake, which is what keeps `prev.render` from
-//! ever having no parent.
+//! A `pane.prev` region is opened by a pane wake and by each preview refresh outside one, which
+//! keeps `prev.render` from ever having no parent.
 //!
 //! # The double-count trap
 //!
@@ -67,9 +67,10 @@
 //!   restart arrives from a deferred one-shot timer or the crash overlay's Restart
 //!   button, so it is outside every `wake` region and its `pane.wake` samples have
 //!   no parent at all — not a `wake.tabs` and not a `wake`.
-//! - `count(pane.prev)` may exceed `count(pane.wake)`: a trailing preview render
-//!   runs from a one-shot timer outside every `wake` region, so it opens a
-//!   `pane.prev` of its own with no `pane.wake` parent.
+//! - `count(pane.prev)` may exceed `count(pane.wake)`: a theme chosen from a preview's theme
+//!   label, a preview load's finish and the reissue after a refused navigation each refresh a
+//!   preview outside every `wake` region, opening a `pane.prev` of their own with no
+//!   `pane.wake` parent.
 //! - `count(draw.status) >= count(draw.grid)`: the strip is never skipped, and the
 //!   grid is skipped for a preview or a terminal pane.
 //! - `count(draw.pane)` is NOT `count(wake) * panes`: GTK coalesces frames, and a wake

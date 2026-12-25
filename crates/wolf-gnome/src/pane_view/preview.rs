@@ -35,7 +35,7 @@ use gtk::{gio, glib};
 // with `adw::prelude::*` and makes every `WidgetExt` method ambiguous.
 use webkit6::prelude::{PolicyDecisionExt, WebViewExt};
 
-use wolf_core::markdown::{editor_cell_properties, preview_page, PreviewTheme};
+use wolf_core::markdown::{editor_cell_properties, preview_page};
 use wolf_core::preview::link::{self, PreviewLink};
 use wolf_core::preview::PREVIEW_SCHEME;
 use wolf_core::Rgb;
@@ -45,7 +45,9 @@ use crate::frame_metrics;
 use crate::frame_stats::Bucket;
 use crate::layout::PaneId;
 use crate::preview_link;
-use crate::preview_ui::{self, AppLoads, DocumentUpdate, PreviewFilePress, PreviewLoad};
+use crate::preview_ui::{
+    self, AppLoads, DocumentUpdate, LoadInFlight, PreviewFilePress, PreviewLoad,
+};
 use crate::preview_width;
 use crate::refusal;
 
@@ -155,7 +157,7 @@ struct DueRender {
     /// for a nameless buffer, which is exactly the case that yields no base URI.
     source: PathBuf,
     /// Whether this body may be patched into the loaded page or must go through a full
-    /// `load_html` ([`preview_ui::document_update`]).
+    /// `load_html` ([`preview_ui::pushed_body_update`]).
     update: DocumentUpdate,
     /// Whether this load brings the view a document it did not hold ([`preview_ui::arrives`]),
     /// which restores the scroll the pane's history recorded for the preview.
@@ -188,12 +190,13 @@ impl PaneInner {
 
     /// Loads each due pane's pushed body into that pane's web view.
     ///
-    /// A pane is due when the body core pushed for its source, or its pane's theme, is not the
-    /// one its view holds. Reading a body is a snapshot read and loading it hands WebKit a string, so
-    /// this runs on every wake with no gate: core rendered the body on its own runtime.
+    /// A pane is due when the body core pushed for its source, or its pane's theme, is not what its
+    /// view's document holds, and no full load is in flight to the view. Reading a body is a
+    /// snapshot read and loading it hands WebKit a string, so this runs on every wake with no gate,
+    /// and from [`Self::catch_up_pushed_bodies`]: core rendered the body on its own runtime.
     fn apply_pushed_bodies(&self) {
-        // Every field is read in this one borrow, at one instant: `update` depends on `loaded` and a
-        // pending fragment.
+        // Every field is read in this one borrow, at one instant: `update` depends on `loaded`, the
+        // load in flight and a pending fragment.
         let due: Vec<DueRender> = {
             let panes = self.panes.borrow();
             panes
@@ -201,25 +204,28 @@ impl PaneInner {
                 .filter_map(|(id, p)| {
                     let current = p.current_load.get()?;
                     let loaded = p.loaded.get();
-                    if !preview_ui::needs_reload(Some(current), loaded) {
-                        return None;
-                    }
                     // Each `RefCell` read is its own statement, so no borrow outlives
                     // the value it produces.
+                    let fragment_pending = p.pending_fragment.borrow().is_some();
+                    let update = preview_ui::pushed_body_update(
+                        current,
+                        loaded,
+                        p.load_in_flight.get(),
+                        fragment_pending,
+                    )?;
                     let source = p
                         .preview
                         .borrow()
                         .as_ref()
                         .map(|info| info.source_path.clone())
                         .unwrap_or_default();
-                    let fragment_pending = p.pending_fragment.borrow().is_some();
                     let carried = preview_ui::changes_theme(current, loaded, fragment_pending);
                     Some(DueRender {
                         id: *id,
                         win: p.win,
                         load: current,
                         source,
-                        update: preview_ui::document_update(current, loaded, fragment_pending),
+                        update,
                         arrives: preview_ui::arrives(current, loaded, fragment_pending),
                         carried: if carried { p.last_scroll.get() } else { None },
                     })
@@ -265,20 +271,31 @@ impl PaneInner {
                     p.last_scroll.set(recorded);
                 }
             }
+            let handed = PreviewLoad {
+                source_bufnr: load.source_bufnr,
+                body_version: body.version,
+                theme: load.theme,
+            };
             let load_start = frame_metrics::begin();
             let source = source.to_string_lossy();
-            self.load_preview_document(id, &body.body, &source, update, load.theme);
+            let loading = self.load_preview_document(id, &body.body, &source, update, handed);
             frame_metrics::end(Bucket::PrevLoad, load_start);
+            if loading {
+                continue;
+            }
             // Recorded even on the load's no-view return; sound only because every due pane has a view.
             // See notes/crates/wolf-gnome/src/pane_view/preview.rs.md#every-due-pane-has-a-view
             if let Some(p) = self.panes.borrow().get(&id) {
-                p.loaded.set(Some(PreviewLoad {
-                    source_bufnr: load.source_bufnr,
-                    body_version: body.version,
-                    theme: load.theme,
-                }));
+                p.loaded.set(Some(handed));
             }
         }
+    }
+
+    /// Runs [`Self::apply_pushed_bodies`] outside a wake, for a preview load's finish and for the
+    /// reissue after a refused navigation, under a `pane.prev` region of its own.
+    fn catch_up_pushed_bodies(&self) {
+        let _guard = frame_metrics::scope(Bucket::PanePrev);
+        self.apply_pushed_bodies();
     }
 
     /// The image `uri` core serves to pane `pane_id`'s preview, or `None` when it serves
@@ -309,8 +326,12 @@ impl PaneInner {
     /// a view can never exist without them: `decide-policy` routes a clicked link
     /// through [`Self::on_preview_link`] and cancels every other navigation the pane
     /// did not issue, as [`Self::admit_preview_navigation`] decides
-    /// (`specs/preview-trust.md`), `load-changed` applies a waiting cross-file fragment
-    /// or saved scroll through [`Self::on_preview_load_finished`], and the view's own
+    /// (`specs/preview-trust.md`), and reports each refusal to
+    /// [`Self::on_preview_navigation_refused`], `load-changed` records a load's start through
+    /// [`Self::on_preview_load_started`] and its finish through
+    /// [`Self::on_preview_load_finished`], which catches the pane up and applies a waiting
+    /// cross-file fragment or saved scroll, `web-process-terminated` drops the load in flight
+    /// through [`Self::on_preview_web_process_terminated`], and the view's own
     /// `webkit6::UserContentManager` runs [`preview_ui::SCROLL_REPORT_JS`] and hands
     /// each report to [`Self::on_scroll_report`], and a capture-phase primary
     /// `gtk::GestureClick` runs [`Self::on_pane_clicked`] on a press in the page (see
@@ -353,13 +374,20 @@ impl PaneInner {
                     if decision_type != webkit6::PolicyDecisionType::NavigationAction {
                         return false;
                     }
+                    let refused = || {
+                        if let Some(inner) = weak.upgrade() {
+                            inner.on_preview_navigation_refused(pane_id);
+                        }
+                    };
                     let Some(nav) = decision.downcast_ref::<webkit6::NavigationPolicyDecision>()
                     else {
                         decision.ignore();
+                        refused();
                         return true;
                     };
                     let Some(action) = nav.navigation_action() else {
                         decision.ignore();
+                        refused();
                         return true;
                     };
                     let kind = action.navigation_type();
@@ -374,6 +402,7 @@ impl PaneInner {
                         // `preview_file`, which would hold WebKit's signal emission open.
                         decision.ignore();
                         if let Some(inner) = weak.upgrade() {
+                            inner.on_preview_navigation_refused(pane_id);
                             inner.on_preview_link(pane_id, &uri, user_gesture);
                         }
                         return true;
@@ -391,17 +420,28 @@ impl PaneInner {
                     }
                     // `true` means this handler answered the decision.
                     decision.ignore();
+                    refused();
                     true
                 });
             }
             {
                 let weak = Rc::downgrade(self);
                 view.connect_load_changed(move |_view, event| {
-                    if event != webkit6::LoadEvent::Finished {
+                    let Some(inner) = weak.upgrade() else {
                         return;
+                    };
+                    match event {
+                        webkit6::LoadEvent::Started => inner.on_preview_load_started(pane_id),
+                        webkit6::LoadEvent::Finished => inner.on_preview_load_finished(pane_id),
+                        _ => {}
                     }
+                });
+            }
+            {
+                let weak = Rc::downgrade(self);
+                view.connect_web_process_terminated(move |_view, _reason| {
                     if let Some(inner) = weak.upgrade() {
-                        inner.on_preview_load_finished(pane_id);
+                        inner.on_preview_web_process_terminated(pane_id);
                     }
                 });
             }
@@ -443,6 +483,7 @@ impl PaneInner {
                 // These belong to the view: a fresh view has an empty document, so a stale `loaded` would
                 // patch an empty page and a stale fragment or scroll apply to another page.
                 p.loaded.set(None);
+                p.load_in_flight.set(LoadInFlight::default());
                 p.root_style.borrow_mut().clear();
                 *p.app_loads.borrow_mut() = AppLoads::default();
                 *p.pending_fragment.borrow_mut() = None;
@@ -550,12 +591,15 @@ impl PaneInner {
         }
     }
 
-    /// Sends the pane's root style again, then applies a waiting cross-file fragment, else a
-    /// waiting saved scroll, a restored pane's or the one its history recorded for the preview
-    /// it arrived at, once pane `pane_id`'s new document has finished loading.
+    /// Records the finished load as the body pane `pane_id`'s view holds, sends the pane's root
+    /// style again, catches the pane up with the body core pushed while the load was in flight,
+    /// then applies a waiting cross-file fragment, else a waiting saved scroll, a restored pane's
+    /// or the one its history recorded for the preview it arrived at.
     ///
     /// The style goes first, because one changed while the load was in flight is not in
     /// the loaded document's `<html>` tag, and a scroll must land on the capped layout.
+    /// When the catch-up hands the view another full load, this returns before the fragment
+    /// and the scroll, which belong to that load's own `LoadEvent::Finished`.
     ///
     /// Connected to `load-changed` and reached on [`webkit6::LoadEvent::Finished`]
     /// alone. That edge is produced by a real `load_html` and NEVER by an in-place
@@ -567,6 +611,13 @@ impl PaneInner {
     /// Each slot is TAKEN in a statement of its own, so the scroll runs once and a
     /// later unrelated load — the next edit's re-render — does not repeat it.
     fn on_preview_load_finished(&self, pane_id: PaneId) {
+        if let Some(p) = self.panes.borrow().get(&pane_id) {
+            let mut in_flight = p.load_in_flight.get();
+            if let Some(finished) = in_flight.finish() {
+                p.loaded.set(Some(finished));
+            }
+            p.load_in_flight.set(in_flight);
+        }
         let restyle = self.panes.borrow().get(&pane_id).and_then(|p| {
             let style = p.root_style.borrow();
             if style.is_empty() {
@@ -583,6 +634,15 @@ impl PaneInner {
                     stderr_line!("wolf-gnome: preview root style failed: {err}");
                 }
             });
+        }
+        self.catch_up_pushed_bodies();
+        let reloading = self
+            .panes
+            .borrow()
+            .get(&pane_id)
+            .is_some_and(|p| p.load_in_flight.get().is_pending());
+        if reloading {
+            return;
         }
         let fragment = self
             .panes
@@ -607,6 +667,46 @@ impl PaneInner {
                 stderr_line!("wolf-gnome: preview scroll restore failed: {err}");
             }
         });
+    }
+
+    /// Records pane `pane_id`'s `LoadEvent::Started`, after which a refused navigation keeps the
+    /// load in flight ([`LoadInFlight::start`]).
+    fn on_preview_load_started(&self, pane_id: PaneId) {
+        if let Some(p) = self.panes.borrow().get(&pane_id) {
+            let mut in_flight = p.load_in_flight.get();
+            in_flight.start();
+            p.load_in_flight.set(in_flight);
+        }
+    }
+
+    /// Answers a navigation pane `pane_id`'s view refused. One refused before the pane's own load
+    /// has started cancels that load, and WebKitGTK reports no event for it, so the load is
+    /// dropped ([`LoadInFlight::refuse`]) and a pass from an idle callback issues it again.
+    fn on_preview_navigation_refused(self: &Rc<Self>, pane_id: PaneId) {
+        let dropped = self.panes.borrow().get(&pane_id).is_some_and(|p| {
+            let mut in_flight = p.load_in_flight.get();
+            let dropped = in_flight.refuse();
+            p.load_in_flight.set(in_flight);
+            dropped
+        });
+        if !dropped {
+            return;
+        }
+        let weak = Rc::downgrade(self);
+        glib::idle_add_local_once(move || {
+            if let Some(inner) = weak.upgrade() {
+                inner.catch_up_pushed_bodies();
+            }
+        });
+    }
+
+    /// Drops pane `pane_id`'s load in flight when its view's web process ends, which sends that
+    /// load no `LoadEvent::Finished`. It issues nothing: the next pass's full load starts a new
+    /// web process.
+    fn on_preview_web_process_terminated(&self, pane_id: PaneId) {
+        if let Some(p) = self.panes.borrow().get(&pane_id) {
+            p.load_in_flight.set(LoadInFlight::default());
+        }
     }
 
     /// Hands core the scroll fraction pane `pane_id`'s page reported, when
@@ -743,8 +843,12 @@ impl PaneInner {
 
     /// Puts `body`, a body core pushed, on screen in pane `pane_id`'s web view: IN PLACE by
     /// patching it into the loaded page with [`preview_patch_script`] where `update` allows, and
-    /// otherwise by a full `load_html` of core's page around it in `theme` ([`preview_page`]),
-    /// which carries the pane's root style in its `<html>` tag, so it never paints uncapped.
+    /// otherwise by a full `load_html` of core's page around it in `load`'s theme
+    /// ([`preview_page`]), which carries the pane's root style in its `<html>` tag, so it never
+    /// paints uncapped. `load` is the key of the body handed.
+    ///
+    /// Returns `true` when it handed the view a full load, which is then in flight, and `false`
+    /// when it patched the body in or the pane has no view.
     ///
     /// ## The scroll measurement — do NOT simplify this back to `load_html`
     ///
@@ -765,6 +869,11 @@ impl PaneInner {
     /// `LoadEvent::Finished` edge, and a theme change, which needs the theme's head. A theme
     /// change of one source carries the scroll the page last reported across that load, as a
     /// pending scroll. A JSON encoding that fails falls back to a full load too.
+    ///
+    /// A full load is in flight from `load_html` until its `LoadEvent::Finished`, recorded in the
+    /// pane's `LoadInFlight`. The caller hands the view no body meanwhile
+    /// ([`preview_ui::pushed_body_update`]), because one patched in before the commit lands in the
+    /// outgoing document, and the finish catches the pane up ([`Self::on_preview_load_finished`]).
     ///
     /// ## The base URI
     ///
@@ -825,8 +934,8 @@ impl PaneInner {
         body: &str,
         source_path: &str,
         update: DocumentUpdate,
-        theme: PreviewTheme,
-    ) {
+        load: PreviewLoad,
+    ) -> bool {
         let Some((view, root_style)) = ({
             let panes = self.panes.borrow();
             panes.get(&pane_id).and_then(|p| {
@@ -834,7 +943,7 @@ impl PaneInner {
                 Some((view, p.root_style.borrow().clone()))
             })
         }) else {
-            return;
+            return false;
         };
 
         if update == DocumentUpdate::InPlaceEligible {
@@ -852,7 +961,7 @@ impl PaneInner {
                             }
                         },
                     );
-                    return;
+                    return false;
                 }
                 Err(err) => {
                     stderr_line!(
@@ -867,8 +976,15 @@ impl PaneInner {
         // Recorded before the load, so the `decide-policy` it raises finds it pending.
         if let Some(p) = self.panes.borrow().get(&pane_id) {
             p.app_loads.borrow_mut().issue(base.as_deref());
+            let mut in_flight = p.load_in_flight.get();
+            in_flight.issue(load);
+            p.load_in_flight.set(in_flight);
         }
-        view.load_html(&preview_page(theme, body, &root_style), base.as_deref());
+        view.load_html(
+            &preview_page(load.theme, body, &root_style),
+            base.as_deref(),
+        );
+        true
     }
 }
 

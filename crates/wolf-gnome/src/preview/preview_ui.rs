@@ -10,8 +10,9 @@
 //! of carrying the answers out lives in [`crate::pane_view`].
 //!
 //! Its pure seams are `preview_press`, `edit_press`, `preview_file_press`,
-//! `document_update`, `needs_reload`, `arrives`, `changes_theme`, `preview_status`,
-//! `reported_scroll`, `scroll_to_fraction_js`, `PreviewLoad` and `AppLoads`.
+//! `document_update`, `needs_reload`, `arrives`, `changes_theme`, `pushed_body_update`,
+//! `preview_status`, `reported_scroll`, `scroll_to_fraction_js`, `PreviewLoad`, `AppLoads` and
+//! `LoadInFlight`.
 //!
 //! ## What a previewed document may do
 //!
@@ -100,6 +101,14 @@
 //! A CHANGED THEME forces a full load because the page's head is its theme's, and a body swap
 //! keeps the head the page loaded with. Such a load of the same source carries the scroll the
 //! page last reported across ([`changes_theme`]), since a `load_html` leaves it at the top.
+//!
+//! ## A full load in flight takes no body
+//!
+//! A body patched into a view while a full load is in flight lands in the outgoing document, and
+//! the load's commit then shows its own older body. [`pushed_body_update`] therefore hands the
+//! view nothing until the load's `LoadEvent::Finished`, which catches the pane up with a patch or
+//! a load of its own, so the pane never hands a view two loads at once ([`LoadInFlight`]). The
+//! measurements are in `notes/preview-typing-path.md#gnome`.
 //!
 //! ## The saved scroll is pushed by the page, never read
 //!
@@ -416,6 +425,25 @@ pub fn arrives(current: PreviewLoad, loaded: Option<PreviewLoad>, fragment_pendi
     !fragment_pending && loaded.is_none_or(|loaded| loaded.source_bufnr != current.source_bufnr)
 }
 
+/// How the body core pushed for `current` reaches the view on this pass: `None` when the view's
+/// document holds it already, or while `in_flight` is pending, whose `LoadEvent::Finished`
+/// catches the pane up; otherwise [`document_update`]'s answer.
+///
+/// `loaded` is the load of the body the view's document holds, never one in flight. See the
+/// module docs for why a load in flight takes no body.
+#[must_use]
+pub fn pushed_body_update(
+    current: PreviewLoad,
+    loaded: Option<PreviewLoad>,
+    in_flight: LoadInFlight,
+    fragment_pending: bool,
+) -> Option<DocumentUpdate> {
+    if in_flight.is_pending() || !needs_reload(Some(current), loaded) {
+        return None;
+    }
+    Some(document_update(current, loaded, fragment_pending))
+}
+
 /// A preview pane's two statusbar lines, built from its source path rather than
 /// from `WolfCore::pane_status` (see the module docs).
 ///
@@ -480,6 +508,52 @@ impl AppLoads {
         };
         self.pending.remove(at);
         true
+    }
+}
+
+/// The full load a preview view was handed that has not reached `LoadEvent::Finished`, and
+/// whether its `LoadEvent::Started` has arrived since.
+///
+/// WebKitGTK reports no load-changed event for a load that a navigation cancels before it starts,
+/// whether the pane issued that navigation or refused it, so the pane never issues a second load
+/// while one is pending, and [`Self::refuse`] drops one that a refused navigation has cancelled.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct LoadInFlight {
+    load: Option<PreviewLoad>,
+    started: bool,
+}
+
+impl LoadInFlight {
+    /// Records `load`, a full load just handed to the view, as pending and not started.
+    pub fn issue(&mut self, load: PreviewLoad) {
+        self.load = Some(load);
+        self.started = false;
+    }
+
+    /// Records the view's `LoadEvent::Started`, after which [`Self::refuse`] keeps the load.
+    pub fn start(&mut self) {
+        self.started = true;
+    }
+
+    /// Takes the pending load, at its `LoadEvent::Finished` the load of the body the view's
+    /// document holds.
+    pub fn finish(&mut self) -> Option<PreviewLoad> {
+        self.load.take()
+    }
+
+    /// Answers a navigation the pane refused: drops a pending load that has not started, which
+    /// that navigation cancelled, and returns whether it dropped one for the pane to issue again.
+    pub fn refuse(&mut self) -> bool {
+        if self.started {
+            return false;
+        }
+        self.load.take().is_some()
+    }
+
+    /// Whether a full load is pending, during which the view takes no pushed body.
+    #[must_use]
+    pub fn is_pending(&self) -> bool {
+        self.load.is_some()
     }
 }
 

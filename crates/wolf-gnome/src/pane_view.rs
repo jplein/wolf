@@ -120,7 +120,7 @@ use crate::layout::{self, PaneId};
 use crate::mouse::{PaneScroll, ScrollAccumulator};
 use crate::pane_drag::PaneDrag;
 use crate::preview_theme_label::PreviewThemeLabel;
-use crate::preview_ui::{self, AppLoads, PreviewLoad};
+use crate::preview_ui::{self, AppLoads, LoadInFlight, PreviewLoad};
 use crate::ready_seam;
 use crate::refusal;
 use crate::statusbar_layout::{
@@ -160,7 +160,8 @@ const RGB_MAX: f64 = 255.0;
 /// grid (pending until `win_pos` is observed), its host overlay and drawing area
 /// (both reused across rebuilds by id), the per-pane mouse/scroll bookkeeping, the
 /// statusbar text cached on the last wake, and — for a preview pane — its bound
-/// source, its web view and what that view was last loaded from.
+/// source, its web view, the body that view's document holds and the full load in flight to
+/// it.
 ///
 /// Every mutable field is a `Cell` where its type allows, because all access is on
 /// the single GTK main thread and a `Cell` cannot have a borrow accidentally held
@@ -245,10 +246,14 @@ struct PaneWidgets {
     /// Lazily rather than eagerly: a `WebView` spawns its own WebProcess, and N of
     /// them at launch would move every existing cage smoke's timing budget.
     web: RefCell<Option<webkit6::WebView>>,
-    /// The load, its source, body version and theme, this pane's view was last loaded from,
-    /// for [`preview_ui::needs_reload`]. `None` for a view that has never been
-    /// loaded, and cleared with the view itself.
+    /// The load, its source, body version and theme, of the body this pane's view's document
+    /// holds, read by [`preview_ui::pushed_body_update`]. It is set when a body is patched in or a
+    /// full load finishes, `None` for a view that holds none, and cleared with the view itself.
     loaded: Cell<Option<PreviewLoad>>,
+    /// The full load [`PaneInner::load_preview_document`] handed the view that has not reached
+    /// `LoadEvent::Finished` ([`preview_ui::LoadInFlight`]). The view takes no pushed body while
+    /// it is pending. It belongs to the view and is cleared with it.
+    load_in_flight: Cell<LoadInFlight>,
     /// The join of `Snapshot::previews` and `Snapshot::preview_bodies` for THIS
     /// wake, filled beside `preview` by [`PaneInner::refresh_pane_state`] and
     /// compared against `loaded` by [`PaneInner::apply_pushed_bodies`]. `None` while
@@ -341,6 +346,7 @@ impl PaneWidgets {
             preview: RefCell::new(None),
             web: RefCell::new(None),
             loaded: Cell::new(None),
+            load_in_flight: Cell::new(LoadInFlight::default()),
             current_load: Cell::new(None),
             root_style: RefCell::new(String::new()),
             app_loads: RefCell::new(AppLoads::default()),

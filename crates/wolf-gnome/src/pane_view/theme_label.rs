@@ -14,6 +14,8 @@ use gtk::{gio, glib};
 
 use wolf_core::{PaneOp, PreviewTheme};
 
+use crate::frame_metrics;
+use crate::frame_stats::Bucket;
 use crate::layout::PaneId;
 use crate::preview_theme_label::ThemeLabelHit;
 
@@ -93,6 +95,7 @@ impl PaneInner {
     fn choose_theme(self: &Rc<Self>, pane: PaneId, theme: PreviewTheme) {
         self.pane_op(PaneOp::SetTheme { pane, theme });
         self.refresh_pane_state();
+        let _guard = frame_metrics::scope(Bucket::PanePrev);
         self.refresh_previews();
     }
 }

@@ -200,6 +200,7 @@ mod preview;
 mod preview_appearance;
 mod preview_click;
 mod preview_dom;
+mod preview_in_flight;
 mod preview_link;
 mod preview_margins;
 mod preview_new_view;
@@ -755,6 +756,11 @@ exit_bands! {
     /// The exit codes `preview_theme_label::TL_BODY` adds to [`POINTER_PREAMBLE`]'s 11-15 and 40,
     /// past `quit_app`'s 241 and 242, which end it.
     TL_EXITS = 29..=30;
+    /// The exit codes of `preview_in_flight::IF_BODY`, past its 11 and 40.
+    IF_EXITS = 16..=17;
+    /// The exit codes `preview_in_flight::IF_SCROLL_BODY` adds to [`POINTER_PREAMBLE`]'s 11-15
+    /// and 40, past `quit_app`'s 241 and 242.
+    IF_SCROLL_EXITS = 18..=19;
 }
 
 /// No two scenario exit bands share a code, so an exit code names one scenario's leg.

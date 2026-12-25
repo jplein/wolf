@@ -249,7 +249,12 @@ fn extent_text(extent: Option<SampleRect>) -> String {
 }
 
 /// Records `failure` under `id` unless `holds`.
-fn check(failures: &mut Vec<String>, id: &str, holds: bool, failure: impl FnOnce() -> String) {
+pub(crate) fn check(
+    failures: &mut Vec<String>,
+    id: &str,
+    holds: bool,
+    failure: impl FnOnce() -> String,
+) {
     if !holds {
         failures.push(format!("{id}: {}", failure()));
     }
