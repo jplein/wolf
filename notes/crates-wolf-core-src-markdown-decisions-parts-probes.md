@@ -228,7 +228,7 @@ return window.__form;
 END_OF_SCRIPT
 cat >"$d/append.js" <<'END_OF_SCRIPT'
 // A node joining the body's children as its last child: a fixed box as the second slot was, and
-// the cell's probe as measure() makes it, each appended, laid out and removed, as the best of
+// the cell's probe as measure() made it, each appended, laid out and removed, as the best of
 // RUNS runs of LOOP, with how far each moved the last tagged element and the page's height.
 const RUNS = 5;
 const LOOP = 20;

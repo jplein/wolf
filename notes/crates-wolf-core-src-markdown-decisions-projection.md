@@ -42,9 +42,164 @@ Authored markup inside a unit that writes a `math` element, or a raw-text elemen
 
 ## The page's ranges
 
-`paint()` finds a unit by its keyed tags, as `activate()` does, so authored markup that copies a unit's tag without the key takes no highlight ([The key in each tag](crates-wolf-core-src-markdown-decisions.md#the-key-in-each-tag)); `paint.markdown` holds such a `div`. Its ranges are live `Range`s from `document.createRange()`, never `StaticRange`s, because the check reads each registered range's `toString()`, which a `StaticRange` lacks.
+`paint()` finds a unit by its keyed tags, as `activate()` does, so authored markup that copies a unit's tag without the key takes no highlight ([The key in each tag](crates-wolf-core-src-markdown-decisions.md#the-key-in-each-tag)); `paint.markdown` holds such a `div`.
 
 The page keeps the latest string and paints it again in the task of every call that changes the body or the active range, so a released unit is painted with no string from core, and no frame shows a swapped body without its ranges. `present()` skips that repaint when the body it shows and its active range are those it painted last, since it would paint the same ranges.
+
+Its ranges are `StaticRange`s, because every live range a document holds makes each change to the body's children dearer and lives until the engine collects it, so a live range for each match would make each later `swap()` cost more. The check and both front-ends' search tests read a registered range's text through one live range each keeps, since a `StaticRange` has no `toString()`.
+
+WebKitGTK draws a `StaticRange`'s highlight, as `a_painted_range_draws_its_colours_under_cage` in wolf-gnome's `preview_dom.rs` reads from the view's snapshot.
+
+In `WKWebView` the program below drew a `StaticRange`'s highlight as it drew a live `Range`'s when a page script registered both as the page parsed. Registered by a page script 500 ms later, or after the load from a content world with page script off, as the app registers its ranges, neither drew in the view's snapshot. So no macOS test reads a painted range's pixels, and whether the app's view draws one on screen is unmeasured.
+
+On macOS, in `p=$(mktemp -d "${TMPDIR:-/tmp}/p.XXXXXX")` with the program as `$p/late.swift`, `xcrun swiftc -module-cache-path "$p/mc" -o "$p/late" "$p/late.swift"` built it and `"$p/late"` printed `a page script as the page parses, registry [live,stat]: row a 10656 red 0 blue, row b 0 red 10656 blue, row c 0 red 0 blue`. Its lines for `a page script 500 ms after` and `page script off, a world's script after the load` each ended `row a 0 red 0 blue, row b 0 red 0 blue, row c 0 red 0 blue`.
+
+```swift
+// Scratch probe: does WKWebView's snapshot draw a Highlight registered after the first rendering?
+// Each case loads three rows of text, puts row a under a live Range's highlight (red) and row b
+// under a StaticRange's (blue), takes a snapshot, and prints the red and blue pixels of each row.
+import AppKit
+import WebKit
+
+let page = """
+<!doctype html><html><head><meta charset="utf-8"><style>
+html, body { margin: 0; background: rgb(255, 255, 255); }
+p { margin: 0; height: 100px; line-height: 100px; font: 60px Menlo; color: rgb(0, 0, 0); }
+::highlight(live) { background-color: rgb(255, 0, 0); color: rgb(0, 0, 0); }
+::highlight(stat) { background-color: rgb(0, 0, 255); color: rgb(0, 0, 0); }
+</style></head><body><p id="a">MMMMMMMMMM</p><p id="b">MMMMMMMMMM</p><p id="c">MMMMMMMMMM</p>
+"""
+let register = """
+const a = document.getElementById('a').firstChild;
+const b = document.getElementById('b').firstChild;
+const r = document.createRange();
+r.setStart(a, 0);
+r.setEnd(a, 10);
+CSS.highlights.set('live', new Highlight(r));
+const s = new StaticRange({ startContainer: b, startOffset: 0, endContainer: b, endOffset: 10 });
+CSS.highlights.set('stat', new Highlight(s));
+"""
+
+final class Delegate: NSObject, WKNavigationDelegate {
+  var loaded = false
+  func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) { loaded = true }
+}
+
+func spin(_ done: () -> Bool) {
+  let deadline = Date().addingTimeInterval(20)
+  while !done() && Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }
+}
+
+// `script` goes into the page; `later`, when given, runs 300 ms after the load in `world`.
+@MainActor
+func run(_ name: String, pageScript: Bool, script: String, later: String?, world: WKContentWorld) {
+  let config = WKWebViewConfiguration()
+  config.defaultWebpagePreferences.allowsContentJavaScript = pageScript
+  let frame = NSRect(x: 0, y: 0, width: 600, height: 300)
+  let view = WKWebView(frame: frame, configuration: config)
+  let window = NSWindow(contentRect: frame, styleMask: .borderless, backing: .buffered, defer: false)
+  window.contentView = view
+  let delegate = Delegate()
+  view.navigationDelegate = delegate
+  view.loadHTMLString(page + "<script>" + script + "</script></body></html>", baseURL: nil)
+  spin { delegate.loaded }
+  var answer: Any?
+  var answered = false
+  let wait = "await new Promise((done) => setTimeout(done, 300));\n"
+  let body = wait + (later ?? "") + "\n" + wait + "return Array.from(CSS.highlights.keys()).join();"
+  view.callAsyncJavaScript(body, arguments: [:], in: nil, in: world) { result in
+    answer = (try? result.get()) ?? "error"
+    answered = true
+  }
+  spin { answered }
+  var image: NSImage?
+  var done = false
+  view.takeSnapshot(with: WKSnapshotConfiguration()) { snapshot, _ in
+    image = snapshot
+    done = true
+  }
+  spin { done }
+  guard let image, let tiff = image.tiffRepresentation, let rep = NSBitmapImageRep(data: tiff) else {
+    print("\(name): no snapshot")
+    return
+  }
+  let scale = Double(rep.pixelsHigh) / 300.0
+  var rows: [String] = []
+  for (row, label) in ["a", "b", "c"].enumerated() {
+    var red = 0, blue = 0
+    let top = Int(Double(row * 100 + 10) * scale), bottom = Int(Double(row * 100 + 90) * scale)
+    for y in top..<bottom {
+      for x in Int(10 * scale)..<Int(300 * scale) {
+        guard let c = rep.colorAt(x: x, y: y)?.usingColorSpace(.sRGB) else { continue }
+        if c.redComponent > 0.8 && c.greenComponent < 0.25 && c.blueComponent < 0.25 { red += 1 }
+        if c.blueComponent > 0.8 && c.greenComponent < 0.25 && c.redComponent < 0.25 { blue += 1 }
+      }
+    }
+    rows.append("row \(label) \(red) red \(blue) blue")
+  }
+  print("\(name), registry [\(answer ?? "none")]: " + rows.joined(separator: ", "))
+  _ = window
+}
+
+_ = NSApplication.shared
+MainActor.assumeIsolated {
+  let world = WKContentWorld.world(name: "probe")
+  run("a page script as the page parses", pageScript: true, script: register, later: nil, world: .page)
+  run(
+    "a page script 500 ms after", pageScript: true,
+    script: "setTimeout(() => {\n" + register + "\n}, 500);", later: nil, world: .page)
+  run("page script off, a world's script after the load", pageScript: false, script: "", later: register, world: world)
+}
+```
+
+What held ranges cost a swap, over the long document with its parts: three `swap()`s in ms, the first before the ranges were made and two after, on 2026-12-25 on the workers [Typing in a long document](edit-in-place-measurements-typing.md#the-readings) names. A live range costs a swap in proportion to the count held, and a static one nothing that reads.
+
+| Held while the body is swapped | `WKWebView`  | WebKitGTK    |
+| ------------------------------ | ------------ | ------------ |
+| nothing                        | 39, 39, 37   | 92, 89, 94   |
+| one live `Range`               | 43, 43, 42   | 91, 90, 95   |
+| 5,000 live `Range`s            | 38, 217, 210 | 91, 511, 510 |
+| 5,000 live, registered         | 38, 214, 206 | 90, 508, 513 |
+| 5,000 `StaticRange`s           | 38, 41, 37   | 91, 89, 96   |
+| 5,000 static, registered       | 38, 38, 36   | 91, 91, 96   |
+| 50,000 static, registered      | 38, 39, 36   | 91, 90, 98   |
+
+Each row ran as this command, with `$style`, `doc.md` and `swap-once.js` as [Live ranges from `view()`](edit-in-place-measurements-typing.md#live-ranges-from-view) gives them, `KIND` one of `live` and `static`, `REGISTERED` one of `true` and `false`, and `N` the count:
+
+```sh
+nix develop --command tools/webview-probe.sh --size 900x800 --root-style "$style" --markdown "$p/doc.md" --js "window.__kind = 'KIND'; window.__registered = REGISTERED; window.__n = N; return 1" --js-file "$p/swap-once.js" --js-file "$p/hold-kind.js" --js-file "$p/swap-once.js" --js-file "$p/swap-once.js"
+```
+
+`hold-kind.js`:
+
+```js
+// Holds window.__n ranges of window.__kind, each over one paragraph's contents, in a registered Highlight or bare.
+const items = [...document.querySelectorAll("p[data-wolf-unit]")];
+const make = (el) => {
+  if (window.__kind === "static") {
+    return new StaticRange({ startContainer: el, startOffset: 0, endContainer: el, endOffset: el.childNodes.length });
+  }
+  const r = document.createRange();
+  r.selectNodeContents(el);
+  return r;
+};
+let error = null;
+try {
+  window.__held = Array.from({ length: window.__n }, (_, i) => make(items[i % items.length]));
+  if (window.__registered) {
+    const h = new Highlight();
+    for (const r of window.__held) {
+      h.add(r);
+    }
+    CSS.highlights.set("probe", h);
+  }
+} catch (e) {
+  error = String(e);
+}
+return [window.__kind, window.__registered, window.__held ? window.__held.length : 0, items.length, error];
+```
+
+It answered no error in any row.
 
 ## One swap
 

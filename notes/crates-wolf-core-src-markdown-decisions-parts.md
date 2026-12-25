@@ -1,6 +1,6 @@
 # wolf-core/src/markdown decisions: the parts
 
-Last verified at commit `0cdcf2df6d451bf88164cf32d2401b50e2946f0d`.
+Last verified at commit `6fa12c883b64f8af6ffc1261ce765e8dde2333ab`.
 
 A part of [the decisions of `src/markdown/`](crates-wolf-core-src-markdown-decisions.md), the rationale behind the decisions of [`crates/wolf-core/src/markdown/README.md`](../crates/wolf-core/src/markdown/README.md) that concern the [parts](../specs/markdown-stylesheet.md#parts) of a body.
 
@@ -59,4 +59,4 @@ The classes stay where the renderer writes them, so a slot in a part of comments
 
 By the probe's `append` steps, a box fixed over the viewport, appended to the body and removed with a layout after each, took 61 ms flat in `WKWebView` and 149.3 ms in WebKitGTK, moving the page's end by a line, since the last block's edge rule stopped matching, and 8.2 ms and 17.2 ms with parts, moving nothing.
 
-The cell's probe, which `measure()` appends to the body at each `present()` and is a marker the edge rules pass over, took 2.55 ms flat and 8.2 ms with parts in `WKWebView`, and 6.9 ms and 17.35 ms in WebKitGTK. So with parts a `present()` of a typed character pays more for its probe than it did flat, as [the page's costs](edit-in-place-measurements-typing.md#the-readings) show.
+The cell's probe as `measure()` appended it to the body at each `present()`, a marker the edge rules pass over, took 2.55 ms flat and 8.2 ms with parts in `WKWebView`, and 6.9 ms and 17.35 ms in WebKitGTK. So with parts a `present()` of a typed character paid more for that probe than it did flat, as [the page's costs](edit-in-place-measurements-typing.md#the-readings) show, and the page keeps its probe out of the body's children ([Measuring the cell](crates-wolf-core-src-markdown-decisions-active-range.md#measuring-the-cell)).

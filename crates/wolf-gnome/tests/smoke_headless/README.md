@@ -29,6 +29,8 @@ A new fixture needs no test of its own here, and holds no image or link but a `d
 
 `preview_dom.rs` also runs wolf-core's swap check in a cage of its own, which times the page logic's `swap()` of two bodies and asserts that the sheets keep their [selector cost](../../../../specs/markdown-stylesheet.md#selector-cost). It also runs wolf-core's [parts](../../../../specs/markdown-stylesheet.md#parts) checks, each in a cage of its own: the tree check over every fixture of wolf-core's stylesheet, active-range and parts directories, and the layout and cost checks on the long document.
 
+It runs wolf-core's [call checks](../../../../specs/edit-in-place-page.md#active-range), each in a cage of its own, reads the cell across a `present()` and a root style, loads every stylesheet fixture with the cell's probe in place, and reads a painted range's colour from the view's snapshot, which no wolf-macos test can ([why](../../../../notes/crates-wolf-core-src-markdown-decisions-projection.md#the-pages-ranges)).
+
 ## The active range's DOM tests
 
 `preview_active_range.rs` runs every fixture of wolf-core's `tests/testdata/active-range/` the same way, and asserts that [`check`](../../../wolf-core/src/markdown/README.md) finds no violation of [Active range](../../../../specs/edit-in-place-page.md#active-range) in its scenario's readings ([why](../../../../notes/crates-wolf-gnome-tests-smoke_headless-decisions.md#the-stylesheets-dom-tests)). `-- preview_active_range::` runs them.

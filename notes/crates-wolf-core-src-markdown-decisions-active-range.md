@@ -1,6 +1,6 @@
 # wolf-core/src/markdown decisions: the active range
 
-Last verified at commit `81580b08a835de115ca36befff675437b863839c`.
+Last verified at commit `6fa12c883b64f8af6ffc1261ce765e8dde2333ab`.
 
 A part of [the decisions of `src/markdown/`](crates-wolf-core-src-markdown-decisions.md), the rationale behind the decisions of [`crates/wolf-core/src/markdown/README.md`](../crates/wolf-core/src/markdown/README.md) that concern the page logic of an edit pane that edits in place and its check.
 
@@ -23,6 +23,18 @@ A holder stops before the first node that is or holds another unit's tag, becaus
 Measured in an offscreen `WKWebView`, a `<details>` opened in one raw-markup block and closed in a later one put the first block's closing comment inside the `details`, after its `summary` and before the units it holds. An unclosed inline `<span>` in a tight item put that item's end span and its nested list inside the author's `span`, and left the item's sibling untouched. The fixture [`unbalanced.markdown`](../crates/wolf-core/tests/testdata/active-range/unbalanced.markdown) holds both.
 
 ## Reading through the parts
+
+A walk of the body at each key, frame and click costs the document's length: with walks, most calls of [the cost check](crates-wolf-core-src-markdown-decisions-active-range-costs.md#the-cost-check) took five to forty times as long in the long document as in a tenth of it. So each function reads only the parts its range, the viewport or its point reaches, found among the body's children by halves.
+
+The page indexes the body's children once for each change to them, and keeps the index until a `MutationObserver` on the body's child list holds records, which each call takes, so a change any script makes is seen at the next call, in the same task. A part's line is the first line of its first tag, kept with the index. A script that removes that tag, as a fixture's `cut` step does, leaves the kept line below the part's own, and since units do not overlap the search still reaches the part for each range its tags share.
+
+A part counts only as a `wolf-part` that carries the key, and a part's line comes only from a tag, never from a position marker, so a document's own part element or `wl-` marker misleads no search.
+
+[`authored-part.markdown`](../crates/wolf-core/tests/testdata/active-range/authored-part.markdown) leaves blocks among the body's children and a part with no key, so every function reads that body whole, and [`authored-marker.markdown`](../crates/wolf-core/tests/testdata/active-range/authored-marker.markdown) writes a marker's `id` ahead of the real one. In [`long-part.markdown`](../crates/wolf-core/tests/testdata/active-range/long-part.markdown) a `div` nothing closes holds every block after it in one long part.
+
+`apply()` and `paint()` read the last part whose line is at most the range's first and each later part whose line is at most its last, since a unit's tags stand in one part. `hit()` reads first the part that holds the node of the engine's caret position, then later parts only while no form after the point has rendered text, and earlier ones only while none before it has, so it answers what a reading of every tag answers. How `view()` finds its parts is in [What the view shows](#what-the-view-shows).
+
+A change still moves every part below it, so a call that changes the page costs more in a longer document though it reads only its own parts, and one bound for every call could not tell a walk from that layout. So each call of the cost check has its own bound in `call_metrics.rs`' `BOUNDS`. No call leaves a live range behind it ([The page's ranges](crates-wolf-core-src-markdown-decisions-projection.md#the-pages-ranges)), which the [swap check](crates-wolf-core-src-markdown-decisions-active-range-costs.md#the-swap-check) reads.
 
 ## The scroll hold
 
@@ -68,7 +80,11 @@ So `metrics()` answers `null` while a `normal` face of the probe's first family 
 
 Measured in an offscreen `WKWebView`, a `swap` face read `error` with the set `loading` while its load was in progress, and a failed one read `error` with the set `loaded` after `document.fonts.ready`. A face's own `load()` promise is no signal: after `document.fonts.ready`, most failed faces' rejection handlers had not yet run. Counting every `error` as settled let a pane's grid take the fallback face's cell, 93 columns where the page answered 96.
 
-The probe is a `pre > code` holding a hundred characters, so the width is a code block's advance to a hundredth, and its computed face and size are the rows', so the script never names a face. It is out of flow and under a `.wolf-src` holder, whose zero size extends nothing and which both [edge rules](crates-wolf-core-src-markdown-decisions.md#the-edge-selectors) pass over, and it is removed in the same call. Measured in the same view, `documentElement.scrollHeight` read 600 with the probe and without it.
+The probe is a `pre > code` holding a hundred characters, so the width is a code block's advance to a hundredth, and its computed face and size are the rows', so the script never names a face.
+
+The page keeps the probe in the key's span, under a `.wolf-src` holder out of flow, of no size and clipping, so a measurement changes no node. A probe appended to the body at each measurement would change the body's children at each `present()`, which costs more with parts than in a flat body ([A node that joins the body's children](crates-wolf-core-src-markdown-decisions-parts.md#a-node-that-joins-the-bodys-children)). It is placed when the page first measures a body and in `swap()`, since a swap replaces the key's span.
+
+The clip keeps the probe out of the scroll overflow whatever the sheets give `pre`. Nothing keeps the cell, so whatever changes the code face's advance, a face that finishes loading or a root style, changes the next measurement, as wolf-gnome's DG9 and wolf-macos's D17 read with a root `letter-spacing`. Once placed, the probe's `pre` is the page's first, so `MEASURE_SCRIPT` reads `pre`'s colours from it, and the probe takes no colour the sheets do not give every `pre`, as DG10 and D18 check with the probe in place.
 
 ## A cell's box
 
@@ -92,7 +108,7 @@ A `present()` whose range the body lacks places no slot, and it drops the rows i
 
 Every reading asks `cell()` for the first cell of each run of the latest presentation composed, and for the row below its last, and records the document's origin. The check moves each answer into the document's coordinates and compares it with the run element's box, cut to that cell. A step that leaves no presentation drawn, such as an `activate`, asks the same cells and wants `null`.
 
-A paint step declares the text each match paints in each unit it covers, as data in the fixture like the stylesheet fixtures' data, since the checker could read it from the source only by re-implementing the projection. Each reading lists the highlight registry's ranges by their `toString()` against those texts, and a `MutationObserver` on the body during a paint step shows any node or style the paint changed ([The page's ranges](crates-wolf-core-src-markdown-decisions-projection.md#the-pages-ranges)).
+A paint step declares the text each match paints in each unit it covers, as data in the fixture like the stylesheet fixtures' data, since the checker could read it from the source only by re-implementing the projection. Each reading lists the highlight registry's ranges by their text against those texts, read through one live range the reading keeps, and a `MutationObserver` on the body during a paint step shows any node or style the paint changed ([The page's ranges](crates-wolf-core-src-markdown-decisions-projection.md#the-pages-ranges)).
 
 The `fail-face` step's face has `font-display: swap`, as the page's own faces do. The step asks `metrics()` again in the task that started the load, where its premise is a face reading `error` with `document.fonts.status` reading `loading`, and the check wants `null` there. After `document.fonts.ready` the premise is a face reading `error`, and the check wants the cell.
 
@@ -112,7 +128,7 @@ A search line's landing follows whether or not its frame counts an act, since `<
 
 The second slot stands inside the active range's slot, the one place that lays out nothing of the document and takes the theme's colour ([measurement](edit-in-place-measurements-whole-page.md#where-the-second-slot-can-stand)). As the body's last child it laid out a long document each way and moved the last block's margin by the [edge rules](crates-wolf-core-src-markdown-decisions.md#the-edge-selectors). The theme's `.wolf-slot` rule misses a child of `<html>`, and an inline colour would go stale ([The slot colour](#the-slot-colour)).
 
-The range, its slot's height and every unit stay as they stand under the second slot, so neither turn hides or shows a unit, which lays out the blocks below it. A turn to or from the window shown whole takes the cell `present()` last drew with, because `measure()` adds its probe to the body's children ([Both turns](edit-in-place-measurements-whole-page.md#both-turns)).
+The range, its slot's height and every unit stay as they stand under the second slot, so neither turn hides or shows a unit, which lays out the blocks below it. A turn measures the cell as every presentation does, since a measurement changes no node ([Measuring the cell](#measuring-the-cell)).
 
 `view()` and `hit()` answer `null` while the window is shown whole, so neither front-end forwards a view or a click. A view would ask for a slice of a window no slice may move, and a point on the second slot lies on rows no frame places among the units.
 
@@ -136,36 +152,7 @@ It names a row by the units' boxes and never by the `wl-` markers, because `mark
 
 The units of the active range are left out of the boxes, since an active empty item's `li` stays laid out around the slot. A height below every box's bottom names the box whose top is greatest, the last on the page.
 
-Reading every unit's box is cheap: a 1,591-unit page took a median of 1 ms and at most 2 ms in `WKWebView`, whose clock reads whole milliseconds, and WebKitGTK is unmeasured. Nothing rests on either figure:
-
-````sh
-p=$(mktemp -d "${TMPDIR:-/tmp}/m7.XXXXXX") && { printf '# Cost\n\n'; for i in $(seq 1 1500); do printf 'Paragraph %04d is one line of prose that runs a little.\n\n' $i; if [ $((i % 50)) = 0 ]; then printf -- '- item a\n- item b\n\n```text\ncode\n```\n\n'; fi; done; } > "$p/big.md" && cat > "$p/cost.js" <<'EOF'
-const key = document.body.firstChild.getAttribute('data-wolf-key');
-const NAMED = /^(\d+)-(\d+) (\S+)$/;
-const pass = () => {
-  const out = [];
-  const w = document.createTreeWalker(document.body, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_COMMENT);
-  for (let n = w.currentNode; n; n = w.nextNode()) {
-    if (n.nodeType !== Node.ELEMENT_NODE || !n.hasAttribute('data-wolf-unit')) continue;
-    const m = NAMED.exec(n.getAttribute('data-wolf-unit'));
-    if (!m || m[3] !== key) continue;
-    let r;
-    if (n.tagName === 'SPAN') { const g = document.createRange(); g.setStartAfter(n); g.setEndAfter(n.parentNode.lastChild); r = g.getBoundingClientRect(); }
-    else r = n.getBoundingClientRect();
-    out.push([+m[1], r.top]);
-  }
-  return out;
-};
-const t = [];
-let count = 0;
-for (let i = 0; i < 10; i++) { window.scrollTo(0, i * 500); const s = performance.now(); count = pass().length; t.push(performance.now() - s); }
-t.sort((a, b) => a - b);
-return { units: count, median: t[5], max: t[9], height: document.documentElement.scrollHeight };
-EOF
-nix develop --command tools/webview-probe.sh --size 800x1000 --markdown "$p/big.md" --js-file "$p/cost.js"
-````
-
-It printed `{"units":1591,"median":1,"max":2,"height":41808}`.
+`view()` reads the units of the parts from the first whose bottom lies below a viewport above it to the first that holds a box below a viewport under it. That answers what a reading of every box answers, since parts stack in document order and a unit's box lies inside its part's: a box in an earlier part ends above every height `view()` names, and one in a later part starts below a box already read. Past the last part it reads parts back until one holds a box, the last on the page ([Reading through the parts](#reading-through-the-parts)).
 
 `grown` lets Neovim place a step's target below the slot where the unit will stand once the retarget renders the range left ([The step keys](runtime-nvim-decisions-scroll-commands.md#the-step-keys)). The page measures it as the change the slot made to the body's height when `apply()` places the slot, because the range's rendered form lays out no box while it is hidden, and so cannot be read once the slot stands.
 

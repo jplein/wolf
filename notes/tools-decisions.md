@@ -55,6 +55,6 @@ On macOS, `nix develop --command tools/webview-probe.sh --markdown README.md --j
 
 ## The page-cost command
 
-`page-cost.sh` runs `page-cost.js` as the probe's first step and each group of costs as a step of its own, since the probe's step timeout bounds each step, and a slower machine or engine takes longer over the long document than the macOS worker. It runs the `typed` group last, because the ranges its `view()` calls leave make every `swap()` after them cost seconds on the long document ([Live ranges from `view()`](edit-in-place-measurements-typing.md#live-ranges-from-view)).
+`page-cost.sh` runs `page-cost.js` as the probe's first step and each group of costs as a step of its own, since the probe's step timeout bounds each step, and a slower machine or engine takes longer over the long document than the macOS worker. It runs the `swapAgain` group after the `typed` group, so that a range the page logic left behind its calls would show as a dearer `swap()` ([Live ranges from `view()`](edit-in-place-measurements-typing.md#live-ranges-from-view)).
 
 A cost holds the layout after its calls, which a read of `scrollHeight` forces, since what a block that changes height costs is the layout of the blocks below it. The view's size and the root style are those of the orchestrator's readings, so that a reading compares with them, and the scenario builds its presentations by hand, so that it needs no core. Its test, `page_cost_test.sh`, checks that every cost prints a time, and never a bound.
