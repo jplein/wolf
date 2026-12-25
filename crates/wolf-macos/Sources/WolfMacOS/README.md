@@ -32,7 +32,7 @@ Its subdirectories are folders of this module, not modules, and this README cove
 - A divider or drawer-edge drag floors each side by `DividerDragSeam` and `DrawerLayout.draggedWeight` ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions.md#the-view-renders-cores-layout)).
 - A new per-window map is cleared in `resetAfterRestart()`, or it survives a crash-restart.
 - A new input to `draw` joins `PanePaintKey` or `ViewPaintKey`, or a render wake leaves it stale on screen ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions.md#what-a-render-wake-repaints)).
-- A painter fills a whole row's backgrounds before it draws the row's glyphs ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions.md#nerd-font-icons)), and a drawing subview of `PaneContainerView` clips to its bounds ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions.md#terminal-panes)).
+- A painter fills a whole row's backgrounds before it draws the row's glyphs ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions.md#nerd-font-icons)), and a drawing subview of `PaneContainerView` clips to its bounds ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions-terminal-panes.md#terminal-panes)).
 - A terminal view or a preview web view a [zoom](../../../../specs/pane-model.md#zoom) hides is kept with `isHidden` set, never removed ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions.md#zoom-pane)).
 - A click that focuses a pane goes through `focusClickedPane`, which sends `pane_focus` ([Focus](../../../../specs/pane-model.md#focus), [why](../../../../notes/wolf-core/pane-model.md#a-focus-request-ends-on-its-answer)).
 - A pane drag starts from a left press that `may_drag_pane` allows, on a pane's title strip or with Command anywhere in it, but never on its scrollbar's strip or a preview's theme label, moved past `PaneDragSeam.threshold` ([Moving a pane](../../../../specs/pane-model.md#moving-a-pane)). The view holds the press back until then, and delivers it as a click when the button comes up short, so no mouse event of a drag, a wheel's or another button's included, reaches Neovim or a terminal ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions.md#a-pane-drag)).
@@ -43,9 +43,9 @@ Its subdirectories are folders of this module, not modules, and this README cove
 
 ## Terminal panes
 
-- A terminal pane's content is painted by its own `TerminalPaneView`, a subview of `PaneContainerView`, which still paints the pane's statusbar and scrollbar ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions.md#terminal-panes)).
+- A terminal pane's content is painted by its own `TerminalPaneView`, a subview of `PaneContainerView`, which still paints the pane's statusbar and scrollbar ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions-terminal-panes.md#terminal-panes)).
 - A terminal pane's keys go through the input method, and an editor pane's never do ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions.md#text-input)).
-- The terminal drawer is a full-width strip below core's published tree, and no leaf, neighbour or split of it ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions.md#terminal-panes)).
+- The terminal drawer is a full-width strip below core's published tree, and no leaf, neighbour or split of it ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions-terminal-panes.md#terminal-panes)).
 
 ## Previews
 

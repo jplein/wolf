@@ -11,7 +11,8 @@ The parts under `notes/wolf-core/` hold the rest:
 - [Search](wolf-core/search.md): the content-search ceiling, the file-search rescan and the repository-state poll, publishing a file search, and what a project contains: reading a repository with gix, nested repositories, the fall to the walk, the uncapped git listing, and the walk's rules that `rg` shares.
 - [Content search over the list](wolf-core/content-search-over-the-list.md): why a content search in a git working tree runs `rg` over the listed files, and what the pinned `rg` does with a path it is given.
 - [FSEvents under disk churn](wolf-core/fsevents.md): what FSEvents delivers, and when, while other processes churn the volume, and what wolf's watcher waits on.
-- [What a large list costs](wolf-core/large-lists.md): the cost of a file search of hundreds of thousands of files through a session server, by `file_list_session_probe`, a watch's time to go live and the one listing per search, and the changes those figures weigh.
+- [What a large list costs](wolf-core/large-lists.md): the cost of a file search of hundreds of thousands of files through a session server, by `file_list_session_probe`, and the changes those figures weigh.
+- [One listing per search](wolf-core/one-listing-per-search.md): a watch's time to go live and the one listing per search.
 - [Preview](wolf-core/preview.md): the preview position-marker contract, the licence notices in the document head, the code-block highlight cache, the pushed body and its render's budget, link classification, and the image root and its guard.
 - [Layout and state](wolf-core/layout-and-state.md): the rebuild-layout wire format, saved views, the persisted zoom mark, the application-state store, the recency stores' connection and their records' transaction, and the heal guard.
 - [Opening files](wolf-core/opening-files.md): the decisions behind the `wolf` command line and core's half of the channel and of opening files.

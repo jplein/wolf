@@ -8,6 +8,8 @@ Its parts hold the rest:
 
 - [Closing tabs and windows](crates-wolf-gnome-src-decisions-closing.md)
 - [Sessions](crates-wolf-gnome-src-decisions-sessions.md)
+- [Cells drawn from code](crates-wolf-gnome-src-decisions-cells.md)
+- [Stderr writes](crates-wolf-gnome-src-decisions-stderr.md)
 - [The coordinator and its windows](wolf-gnome/the-coordinator-and-its-windows.md)
 - [Window structure](wolf-gnome/window-structure.md)
 - [Terminal panes](wolf-gnome/terminal-panes.md)
@@ -149,16 +151,6 @@ fontconfig comes last, so other scripts still fall back, and a configured family
 
 The desktop font's point size is parsed and discarded deliberately: `statusbar_layout` reserves the band's height from the two sizes alone, so adopting it would move the strip height, and with it the grid rect's origin, the pane content floor and every measured constant the compositor smokes carry.
 
-## Cells drawn from code
-
-The hook for [the characters drawn from code](../specs/architecture.md#cells-drawn-from-code) is at the top of `GlyphPainter::draw`, because every painted cell passes there: the grid rows, the terminal rows, the command line, toast and popup that `draw_cells` paints, and both cursors' glyphs. Core's rationale for drawing them at all is [its own](crates-wolf-core-src-decisions.md#cells-drawn-from-code).
-
-The cell's size and underline thickness go to core in `render.rs`'s device units, which this crate takes for pixels under its 96-dpi assumption (`PANGO_DEFAULT_DPI`). The edges snap through the context's own `user_to_device` and back, so they land on device pixels whatever the transform. Each cell's drawing is clipped to its snapped rect, so a diagonal's overshoot cannot leak into a neighbour.
-
-A shaped cell's underline and undercurl are Pango's, laid out over a space in the cell's face, and its strikethrough is a band filled at the face's own strikethrough metrics. Measured on the Linux worker against the pinned pangocairo, Pango 1.57.1: a lone space draws Pango's single underline and its error underline, but a strikethrough drew no pixel over a space, a no-break space, a figure space or U+2800, in DejaVu Sans Mono, iA Writer Mono S and JetBrains Mono. A cell the font draws keeps the Pango-attribute path.
-
-The shapes are not cached: the call runs in process and costs less than the Pango layout it replaces.
-
 ## Application state
 
 Each tab's core captures and posts its own tab, and every window names its tabs in page order on every render wake. Every tab restores at its own directory with its own sidebar preference and empty state. Its extras restore too: its focus, its sidebar page, query and toggles, its drawer and share, and each pane's cursor, top line or preview scroll, captured only when focus leaves a pane, a tab is switched away from, a window closes, and at quit.
@@ -200,9 +192,3 @@ The selected tab also waits for a drawer its restore reopened to bind, and for e
 **Triggers.** The predicate is checked at the end of each wake, on the seat's `device-added` and after each frame-clock paint, all wired only in a window built while the probe is pending; there is no timer. Each change of the unmet condition is reported on stderr as `wolf-ready: waiting on <condition>`, through the same never-panic write the frame-time instrument uses.
 
 **Lifetime and format.** The probe fires once per process and is never re-armed, so a Neovim restart or a later New Window is not covered. The file holds the pid and a newline, written through a `.tmp` and a rename, so a reader never sees a partial pid and a scenario's two launches can share one path. There is no margin after the write: a keystroke still lost means a condition is missing, and a sleep would hide which.
-
-## Stderr writes
-
-Rust's runtime ignores `SIGPIPE` before `main`, and core ignores it for the whole process ([Liveness and restart](wolf-core/threading.md#liveness-and-restart)), so a write to a stderr whose reader is gone fails with `EPIPE` rather than killing the app. `eprintln!` and `println!` turn that failure into a panic. gtk4 0.11.3 runs a callback, such as a `set_draw_func` closure, behind an `extern "C"` trampoline with no `catch_unwind`, so a panic there aborts the process, and glib 0.22.7 catches one inside a future it polls and ends that future. A lost diagnostic costs less than either.
-
-The rule is clippy's `print_stderr` and `print_stdout` rather than a script under `tools/lint/`, because they match the expanded macro: a comment or a string naming one passes, and `std::eprintln!` fails. They are attributes of the crate roots rather than a `[lints]` table in `Cargo.toml`, which would reach `tests/`, whose harness prints through libtest's capture.

@@ -1,6 +1,6 @@
 # wolf-core/src
 
-The modules of [`wolf-core`](../README.md): the captive Neovim, its input and the render state folded from it; the sessions a front-end reads by snapshot and wake; the session protocol in [`session/`](session/README.md); each tab's pane model; the state under `state_dir()`; the Markdown preview; the `wolf` command's channel; and the shapes the front-ends draw in place of the font. They draw nothing.
+The modules of [`wolf-core`](../README.md): the captive Neovim, its input and the render state folded from it; the sessions a front-end reads by snapshot and wake; the session protocol in [`session/`](session/README.md); each tab's pane model; the state under `state_dir()`; the Markdown preview; the `wolf` command's channel; and the shapes the front-ends draw in place of the font.
 
 The rationale for the decisions below, and the present limitations, are in [the decisions of wolf-core's `src/`](../../../notes/crates-wolf-core-src-decisions.md) and its parts.
 
@@ -11,7 +11,7 @@ The rationale for the decisions below, and the present limitations, are in [the 
 ## The front-end surface
 
 - `WolfCore::start` ignores `SIGPIPE` and raises the soft `RLIMIT_NOFILE` for the whole process ([why](../../../notes/wolf-core/threading.md#liveness-and-restart), [why](../../../notes/crates-wolf-core-src-decisions.md#the-descriptor-limit)).
-- `Command`, `PaletteRowKind` and `Liveness` cross the FFI by discriminant, so each is append-only, but for a retired `Command` ([discriminants](../../wolf-ffi/src/README.md#discriminants)).
+- `Command`, `PaletteRowKind` and `Liveness` cross the FFI by discriminant, so each is append-only ([discriminants](../../wolf-ffi/src/README.md#discriminants)).
 - The `redraw` module's decode and fold types, `redraw::publish`, `LuaHelper`, `LuaNotification` and `LuaRequest` are public for the tests alone.
 - `config.rs` reads `wolf-config.yaml` and touches neither `WolfCore`, the snapshot nor Neovim.
 
@@ -20,7 +20,6 @@ The rationale for the decisions below, and the present limitations, are in [the 
 - Nothing holds a core's tokio worker for long: blocking work runs on the blocking pool, and long-lived work on threads of its own ([why](../../../notes/wolf-core/threading.md#threading-and-locking)).
 - The snapshot's one lock is never held across an `.await`, and the wake fires only after it drops.
 - The nav-history mutex is never held with the snapshot lock.
-- A front-end's read guard held across a queued query can cost the query its budget while a toast shows.
 
 ## Input and blocking queries
 
@@ -69,12 +68,12 @@ The rationale for the decisions below, and the present limitations, are in [the 
 
 - File search, content search and terminal sessions follow the snapshot-and-wake pattern, which a new streaming capability adopts ([why](../../../notes/crates-wolf-core-src-decisions.md#the-snapshot-and-wake-session-pattern)).
 - A file search lists by [Project files](../../../specs/project-files.md): its first listing and each rescan take the git rule or the walk rule. `WatchFilter` replays the walk's rules under either, so a change to the walk's options needs the same change to the filter ([the gitignore chain](../../../notes/crates/wolf-core/src/files.rs.md#the-gitignore-chain), [the rescan](../../../notes/wolf-core/search.md#the-file-search-rescan-a-watcher-and-nvim-events-walk-then-swap)).
-- A file search keeps its entries in path order, `files::entry_order`, at every publish ([§5](../../../specs/project-files.md#5-one-list-for-the-picker-and-the-sidebar)), and holds its recently-opened files' ranks beside them, in `FileSearchState::ranks`, by position in `entries`. A rescan takes its `ListChange` against the entries, which a served search sends; one that lists the same files keeps the entries and their tree and replaces only the ranks ([why](../../../notes/wolf-core/search.md#the-file-search-rescan-a-watcher-and-nvim-events-walk-then-swap)).
-- Core reads a repository with `gix` and runs no `git` ([why](../../../notes/wolf-core/search.md#reading-a-repository-with-gix)). A session the git rule lists is listed again when the `wolf-repo-poll` thread finds that a repository-state file its listing recorded changed, never on the watcher's events under `.git/` ([why](../../../notes/wolf-core/search.md#the-file-search-rescan-a-watcher-and-nvim-events-walk-then-swap)).
-- A watched file search's first listing waits for its root's watch on macOS, for at most `files::FS_WATCH_WAIT_DEFAULT`. One that starts first is listed again once the watch is live, but for a truncated walk and, off macOS, a git listing, which the repository-state poll covers. Off macOS, the inotify overflow a new watch's own add causes is left to that catch-up ([why](../../../notes/wolf-core/search.md#the-file-search-rescan-a-watcher-and-nvim-events-walk-then-swap)).
-- In a git working tree, content search runs `rg` over the files a file search lists, so it searches what the list holds; elsewhere one `rg` walks the root under the walk's rules, `files::PROJECT_IGNORE` ([§6](../../../specs/project-files.md#6-content-search)). The Markdown-only search takes its extensions from `markdown::MARKDOWN_EXTENSIONS` ([why](../../../notes/wolf-core/search.md#the-walk-and-content-search)).
-- `rg` applies no glob, size limit or binary skip to a path it is given, so for a listed file core applies the Markdown-only filter and `SEARCH_MAX_FILESIZE` itself, and drops the matches of a file whose `end` event reports a binary offset ([why](../../../notes/wolf-core/content-search-over-the-list.md)).
-- A file search publishes on the `SearchBounds::flush` timer. Its listing, a rescan and a session client apply each change to the tree index rather than build it, and each version of the index shares every directory a change leaves untouched ([why](../../../notes/wolf-core/search.md#publishing-a-file-search)).
+- A file search keeps its entries in `files::entry_order` ([§5](../../../specs/project-files.md#5-one-list-for-the-picker-and-the-sidebar)), and its recently-opened files' ranks beside them in `FileSearchState::ranks`, so a rescan that lists the same files replaces only the ranks ([why](../../../notes/wolf-core/search.md#the-file-search-rescan-a-watcher-and-nvim-events-walk-then-swap)).
+- A session the git rule lists is listed again when the `wolf-repo-poll` thread finds that a repository-state file its listing recorded changed, never on the watcher's events under `.git/` ([why](../../../notes/wolf-core/search.md#the-file-search-rescan-a-watcher-and-nvim-events-walk-then-swap)).
+- A watched file search's first listing waits for its root's watch on macOS alone. One that starts first is listed again once the watch is live, but for a truncated walk and, off macOS, a git listing ([why](../../../notes/wolf-core/search.md#the-file-search-rescan-a-watcher-and-nvim-events-walk-then-swap)).
+- In a git working tree content search runs `rg` over the files a file search lists, and elsewhere one `rg` walks the root under `files::PROJECT_IGNORE` ([§6](../../../specs/project-files.md#6-content-search)). The Markdown-only search takes its extensions from `markdown::MARKDOWN_EXTENSIONS` ([why](../../../notes/wolf-core/search.md#the-walk-and-content-search)).
+- For a listed file core applies the Markdown-only filter and `SEARCH_MAX_FILESIZE` itself, and drops the matches of a file whose `end` event reports a binary offset ([why](../../../notes/wolf-core/content-search-over-the-list.md)).
+- A file search publishes on the `SearchBounds::flush` timer, and applies each change to its tree index rather than build it ([why](../../../notes/wolf-core/search.md#publishing-a-file-search)).
 - `rg` runs with `--no-config`, the query after `-e` and the root or the listed paths after `--` ([why](../../../notes/crates-wolf-core-src-decisions.md#ripgrep-arguments)), and core bounds what it holds by [the content-search ceiling](../../../notes/wolf-core/search.md#the-content-search-ceiling).
 - [Terminal panes](../../../specs/terminal-panes.md) owns the terminal contract. The session registry reaches Neovim over the pump's current handle, never a captured one ([why](../../../notes/crates-wolf-core-src-decisions.md#the-session-registry-follows-the-current-handle)).
 - A session's reader thread builds every frame but the first at spawn ([why](../../../notes/wolf-core/terminal-sessions.md#terminal-sessions)).
@@ -84,17 +83,17 @@ The rationale for the decisions below, and the present limitations, are in [the 
 - One matcher, `rank.rs`'s, ranks the file pickers, the buffer picker and the palette.
 - A tree view reads the published `FileSearchState::tree`, never the free `children_of`.
 - A pane drag takes whether it may start from `may_drag_pane` and its drop target from `drop_target`, and a front-end tests no pane's edges itself ([Moving a pane](../../../specs/pane-model.md#moving-a-pane)).
-- `cell_shapes` defines the shapes of [the characters drawn from code](../../../specs/architecture.md#cells-drawn-from-code) once, in pixels relative to the cell; its sextant and octant tables follow the characters' Unicode names ([why](../../../notes/crates-wolf-core-src-decisions.md#cells-drawn-from-code)).
+- `cell_shapes` defines the shapes of [the characters drawn from code](../../../specs/architecture.md#cells-drawn-from-code) in pixels relative to the cell, and its sextant and octant tables follow the characters' Unicode names ([why](../../../notes/crates-wolf-core-src-decisions.md#cells-drawn-from-code)).
 
 ## Preview
 
 - `markdown.rs` purely renders a preview's body and its page, whose head, built once, carries the licence notices as a constant comment, never in the body ([why](../../../notes/wolf-core/preview.md#notices-in-the-head)). Its position markers follow [one contract](../../../notes/wolf-core/preview.md#the-preview-position-marker-contract).
-- `markdown.rs` finds a document's front matter itself, never through pulldown-cmark's metadata options, renders it as a `yaml` or `toml` code block holding its delimiter lines, and parses the rest of the document on its own ([why](../../../notes/wolf-core/preview.md#front-matter)).
+- `markdown.rs` finds a document's front matter itself, never through pulldown-cmark's metadata options ([why](../../../notes/wolf-core/preview.md#front-matter)).
 - `highlight_cache.rs` keeps code-block highlights until a `wolf_theme` or new default colours ([why](../../../notes/wolf-core/preview.md#the-code-block-highlight-cache)).
 - `preview.rs` pushes each previewed body, rendered outside the liveness accounting; a failure publishes nothing ([why](../../../notes/wolf-core/preview.md#the-pushed-body)). `preview/link.rs` classifies a clicked link for both front-ends ([why](../../../notes/wolf-core/preview.md#link-classification)).
 
 ## Opening files from outside Wolf
 
-- `bin/wolf/` is the command, and `wolf internal-server`, outside its tables, a session server, run on macOS from a per-version copy ([why](../../../notes/crates-wolf-core-src-decisions.md#the-per-version-copy)). Its parser, help and reserved words read one table of flags and one of commands, so a command or a flag is added there alone ([why](../../../notes/wolf-core/opening-files.md#the-command-line)).
+- The `wolf` command's parser, help and reserved words read one table of flags and one of commands, so a command or a flag is added there alone ([why](../../../notes/wolf-core/opening-files.md#the-command-line)). `wolf internal-server` lies outside those tables and runs on macOS from a per-version copy ([why](../../../notes/crates-wolf-core-src-decisions.md#the-per-version-copy)).
 - One `OpenListener` serves an app process, on std threads rather than a core's runtime ([why](../../../notes/wolf-core/opening-files.md#window-and-tab-commands)).
 - `file_open` compares paths lexically, in the form `OpenTarget::of` gives, and recognises a linked worktree by reading `.git`, never by running `git`.

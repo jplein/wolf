@@ -6,7 +6,7 @@ The rationale behind the decisions of [`crates/wolf-macos/Sources/WolfMacOS/READ
 
 Parts hold sections of their own: [the coordinator's decisions](crates-wolf-macos-Sources-WolfMacOS-decisions-coordinator.md), on closing a tab, a window and the app, the window state and the per-tab extras, Open Folder, files from outside Wolf and new windows; [the sessions' decisions](crates-wolf-macos-Sources-WolfMacOS-decisions-sessions.md), on tabs attached to session servers; and [the scrollbar's](crates-wolf-macos-Sources-WolfMacOS-decisions-scrollbar.md), on a pane's scrollbar as a control. The pickers' are [their own](crates-wolf-macos-Sources-WolfMacOS-Pickers-decisions.md).
 
-[The theme label's part](crates-wolf-macos-Sources-WolfMacOS-decisions-theme-label.md) holds the sections on a preview's theme label and on its page following the editor's cells.
+[The theme label's part](crates-wolf-macos-Sources-WolfMacOS-decisions-theme-label.md) holds the sections on a preview's theme label and on its page following the editor's cells, [the terminal panes' part](crates-wolf-macos-Sources-WolfMacOS-decisions-terminal-panes.md) the macOS choices behind terminal panes, and [the limitations' part](crates-wolf-macos-Sources-WolfMacOS-decisions-present-limitations.md) the module's present limitations.
 
 ## Text input
 
@@ -112,26 +112,6 @@ So `PaneContainerView`, the web view's next responder, and any responder placed 
 
 Arrow keys and space scroll the page through WebCore's own key handlers and never reach the chain, so the preview keeps them whatever the chain does. ⌘C is not among them: Edit > Copy is a menu item, and over a clicked preview ⌘C reaches it only through the same resend, so Copy depends on this rule as Close Pane and Command Palette… do.
 
-## Terminal panes
-
-[Terminal panes](../specs/terminal-panes.md) owns the contract. These are the macOS choices behind it that reach past one site in `PaneContainerView` and the seams it calls.
-
-A terminal pane's content is painted by its own [`TerminalPaneView`](../crates/wolf-macos/Sources/WolfMacOS/Terminal/TerminalPaneView.swift) subview, so a terminal publish, which shares the render wake, repaints only the rows its session frame's versions name, through `TerminalDamage`: the container damages by Neovim's grid frames, which a publish leaves unchanged. The container still paints the pane's statusbar and scrollbar and never reads its placeholder grid.
-
-Any drawing subview of `PaneContainerView` must clip to its bounds or fill only its bounds: under the SDK's default `clipsToBounds == false` a dirty-rect fill reaches past the view and covers the panes the container painted, so an unclipped terminal pane blanks every Neovim pane beside it.
-
-A terminal pane's keys reach the input method by `TerminalInputSeam`'s rules, and an editor pane's do not ([Text input](#text-input)). A terminal's size takes `fullWidth(forWin:)` rather than `fullWidth(forGrid:)`, because the pane's grid may still be pending. `syncTerminalSizes` resends a session's size while its frame shows another, by [Sizing a session](../specs/terminal-panes.md#sizing-a-session), so a program's `DECCOLM` grid lasts only until the next render wake.
-
-`syncTerminalFocus` sets each `TerminalPaneView`'s `focused`, which picks the cursor's shape under [the render contract](../specs/terminal-panes.md#the-render-contract). The painter decides rather than core, because focus belongs to a pane and a frame to a session, and the container knows its active pane at once, where core would learn it a wake late and publish a frame although no cell changed.
-
-A terminal pane's focus loss is what makes core rescan the project ([The file-tree rescan](../specs/terminal-panes.md#the-file-tree-rescan)), so `resetAfterRestart()` ends with `syncTerminalFocus()`, though no terminal view is left: it reports the loss of the session whose pane the restart dropped.
-
-Close Pane's menu item is always enabled, because on the tree's last leaf, even beside the drawer, only Neovim knows whether to close the tab or refuse unsaved changes ([`wolf_close_pane`](../specs/init-lua-contract.md#wolf_close_pane)). `closeActivePane()` and `splitActivePane(_:)` send no `focus_win` of their own: core's pane model queues a focus of the active pane's window first ([Layout operations](../specs/pane-model.md#layout-operations)), so they act on the pane the view shows active even while a focus move is in flight.
-
-A picked file goes through `openPickedFile`, which sends it to `openFile` while the drawer is active, because `open` edits in Neovim's current window, the drawer's ([The drawer](../specs/terminal-panes.md#the-drawer)).
-
-The drawer is outside core's tree, so the container hit-tests its top edge itself and lays it out with `DrawerLayout` at the share core publishes. Core keeps the share across a restart and puts the tab's terminals and drawer back after one ([After a Neovim restart](../specs/pane-model.md#after-a-neovim-restart)), so the view captures nothing for it.
-
 ## Zoom Pane
 
 [The pane model's zoom](../specs/pane-model.md#zoom) owns what Zoom Pane does, and core's model decides which pane is zoomed. The view applies [`PaneZoom`](../crates/wolf-macos/Sources/WolfKeyMap/PaneZoom.swift)'s geometry to it: the dividers freeze, and the zoomed pane alone fills the pane area.
@@ -173,25 +153,3 @@ An empty tab's empty state covers the whole editor area, and a refusal of a rout
 Terminal and preview web views then go below `overlayFloor`, the empty state when there is one, and not below the toast. AppKit puts a view inserted below a sibling directly under it: in a scratch program, after the toast, the empty state below it, a terminal below the empty state and a web view below the toast, `subviews` read `terminal, empty, web, toast`, a web view over the empty state.
 
 A pane drag's fill, `PaneDropOverlayView`, is inserted below `overlayFloor` each time it shows, so it lies above every terminal and web view, one added since the last drag included. Its ghost, `PaneDragGhostView`, is inserted below `overlayFloor` after the fill at each motion, so it lies above the fill too. AppKit moves a subview inserted again to directly under the sibling it names: in a scratch program, the fill and then the ghost inserted again below the floor read `fill, ghost, floor`.
-
-## Present limitations
-
-- Only windows Wolf opens itself become panes, as [Split panes — present limitations](../specs/architecture.md#split-panes--present-limitations) says.
-- Content is capped at `PaneContainerView.maxGridCols` columns and centered in a wider pane, with an editor's margins painted in the grid's own background and a preview's in the page's.
-- Under "Jump to the next page", a press held on a scrollbar's track pages once, and pages no further while the button stays down.
-- Appearance flows one way only: the colorscheme reaches the cursor, the titlebar, the message toast and a preview page's colours, but no OS colour reaches Neovim's highlight groups, and the OS reaches Neovim only as the resolved `background` ([Theming](../specs/architecture.md#theming)).
-- Cursor-follow anchors to the containing block's top inside a code block, front matter included, an HTML block or a table, and inside a paragraph hard-wrapped across several short source lines; an image's alt text collapses to a single anchor just after the image. The marker rules are in [the preview position-marker contract](wolf-core/preview.md#the-preview-position-marker-contract).
-- A symbols-face icon draws unscaled, about one em wide, over part of the cell after it, rather than fitted to its own cell as Ghostty fits it.
-- The command line, the completion popup and the toasts draw a Private Use Area icon from `LastResort`, not the symbols face. `overlayFont(metrics:)` builds a plain `NSFont` of the grid's family, without the symbols cascade `CellMetrics` gives the grid's faces, and AppKit's fallback does not reach the process-registered face.
-- An input method cannot compose in an editor pane, because its keys never reach the input context ([Text input](#text-input)), so Chinese, Japanese and Korean input work only in a terminal pane. Dead keys are not part of the gap in the default option-as-option mode: they compose there through `KeyComposer`.
-- In a terminal pane, the cursor and blinking text draw steady, and double, dotted and dashed underlines draw as the single straight line.
-- The empty state's "no folder open" view (`EmptyStateView`) draws in the window background colour, where `wolf-gnome`'s takes its tab's `Normal` background ([its limitations](wolf-gnome/present-limitations.md)), so the colorscheme does not reach it.
-- `gtk-titlebar-style` is a configured key this front-end ignores, as the GNOME front-end ignores `macos-option-as-alt`: one config file is shared across both, and the key's name says which platform it is for.
-- A Neovim crash restart reopens the tab's open files into one pane, so its splits collapse and its zoom is dropped, and the next commit records that. Restoring the pane topology across a restart would change the restart model.
-- Only what a pane shows persists: the window state carries buffer paths only as panes, so a file the user switched away from in its pane is not reopened at launch.
-- The toolbar's search segment seeds the search toggles from Neovim each time it shows the search panel, replacing restored or user-set toggles, while the sidebar commands do not seed. Seeding once would save a never-seeded panel's all-off toggles as if chosen, which needs a design of its own.
-- A fill discards an unsaved buffer typed into the empty tab.
-- A file opened into an empty tab is not restored at launch: the tab has no folder, so it persists as an empty tab.
-- A crash restart drops every capture with its panes, beyond the movement since the last capture that [§4](../specs/application-state.md#cursor-and-scroll-capture) gives up.
-- Per-pane navigation history is not persisted across launches, and is not cursor-position history — Neovim's own jumplist (`<C-o>` / `<C-i>`) is untouched. Navigating back to a file deleted from disk opens an empty `[New]` buffer, exactly as `:e missing.md` would.
-- A tab of another machine's preview loads each image by a request to its server from `PreviewAssetHandler`'s `webView(_:start:)`, on the main thread, so a large image over a slow link holds the window for its transfer ([Images as a binary](crates-wolf-core-src-session-decisions.md#images-as-a-binary)).
