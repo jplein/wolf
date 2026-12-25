@@ -4,7 +4,7 @@ Last verified at commit `8d3e512d993baf3476e9dd46094378220946342e`.
 
 The rationale behind the decisions of [`crates/wolf-core/src/markdown/README.md`](../crates/wolf-core/src/markdown/README.md). The [stylesheet spec](../specs/markdown-stylesheet.md) owns the vertical arithmetic, and the module's own decisions are in [wolf-core's `src/` decisions](crates-wolf-core-src-decisions.md).
 
-Parts of their own hold the decisions of [the active range's page logic and its check](crates-wolf-core-src-markdown-decisions-active-range.md), of [the projection](crates-wolf-core-src-markdown-decisions-projection.md), and of [the superscripts and the footnote labels](crates-wolf-core-src-markdown-decisions-superscripts.md).
+Parts of their own hold the decisions of [the active range's page logic and its check](crates-wolf-core-src-markdown-decisions-active-range.md), of [the projection](crates-wolf-core-src-markdown-decisions-projection.md), of [the superscripts and the footnote labels](crates-wolf-core-src-markdown-decisions-superscripts.md), and of [the parts of a body](crates-wolf-core-src-markdown-decisions-parts.md).
 
 ## The marker rule
 
@@ -25,7 +25,7 @@ The rule is `visibility: hidden` because a hidden element still generates a box 
 
 Every face is embedded as a base64 `data:` URI rather than linked, so the document depends on no host-installed font and no external request. The base64 is a committed sidecar folded in at compile time, so there is no runtime encoding and no base64 crate in the dependency tree.
 
-A sidecar is one line with no trailing newline because `include_str!` copies it verbatim into a CSS `url('…')` string, where a newline breaks the data URI. The committed raw woff2 is what makes the sidecar reproducible, and what lets its bytes be checked against upstream.
+A sidecar is one line with no trailing newline because `include_str!` copies it verbatim into a CSS `url('…')` string, where a newline breaks the data URI. The committed raw woff2 is what makes the sidecar reproducible, and what lets its bytes be checked against upstream. Regenerate one with `base64 -i f.woff2 | tr -d '\n' > f.woff2.b64`.
 
 Latin Modern Math is pulldown-latex's `font/latinmodern-math.woff2`, and the text faces' sources are under [The text faces](#the-text-faces).
 
@@ -114,7 +114,7 @@ Values are literal px, not `calc()` over `--wolf-baseline`, because the grid swe
 
 The [edge rules](../specs/markdown-stylesheet.md#edge-rules) look simplifiable and are not. Each lives in its own rule, so an engine lacking the Selectors 4 forms it uses drops that rule alone rather than the whole selector list. Each is unbounded in the length of the anchor run it skips.
 
-Each is a `body.wolf-markdown > *` child selector, so an anchor placed inside a block is a descendant and can never match one. Leading and trailing anchor runs come only from column-zero markers and from markers flushed at a block boundary.
+Each is a child selector of a part the renderer classes, or of the body for a block among its children, so an anchor placed inside a block is a descendant and can never match one. Leading and trailing anchor runs come only from column-zero markers and from markers flushed at a block boundary.
 
 No fix comes from the `.wolf-src` side: `:first-child` is structural, so nothing done to the anchor helps. The licence notices stay out of the body for the same reason ([Notices in the head](wolf-core/preview.md#notices-in-the-head)).
 
@@ -122,7 +122,7 @@ No fix comes from the `.wolf-src` side: `:first-child` is structural, so nothing
 
 Screenshot smokes that count pixels of a colour per row test the stylesheet only indirectly: a face or theme change moves their counts with no rule broken, and every reading they quote has to be measured again. A page reports its own layout, through `getBoundingClientRect()`, `getComputedStyle()` and its `FontFaceSet`, so `MEASURE_SCRIPT` reads the boxes, styles and faces the rules constrain, and `check` compares them with what the rules say. `check` is pure and in wolf-core so that the rules are written once, for both front-ends, and its own tests can feed it hand-built metrics.
 
-What a rule needs to know about the source, such as which paragraph is indented, tight or centred, is data in the fixture, since deriving it in the checker would re-implement `markdown.rs`'s [paragraph classes](#the-paragraph-classes). The data sits in a comment-only HTML block, which the renderer treats as no block, so it moves nothing on the page it describes. It also lists the tags of the page's top-level blocks, which `check` compares before any rule, since a page with an empty body, an extra wrapper or a missing block may break no rule.
+What a rule needs to know about the source, such as which paragraph is indented, tight or centred, is data in the fixture, since deriving it in the checker would re-implement `markdown.rs`'s [paragraph classes](#the-paragraph-classes). The data sits in a comment-only HTML block, which the renderer treats as no block, so it moves nothing on the page it describes. It also lists the tags of the page's top-level blocks, which `check` compares before any rule, since a page with an empty body, a wrapper that is no part or a missing block may break no rule.
 
 A table cell's superscript or subscript reaches `check` with its table, beside its cell's top, top border, top padding and leading, rather than through a walk into the table. A walk would make each row group, row and cell of a table a block the rules judge, and move the index of every block after a table, for a reading only the scripts need. So `check` finds a cell's line from those readings as it finds a paragraph's from its own.
 
@@ -136,7 +136,9 @@ The [swap check](../specs/markdown-stylesheet.md#selector-cost) compares two swa
 
 A body of `PARAGRAPHS` paragraphs and one of four times as many put the ratio near four when a swap costs in proportion to the body's children, and near sixteen when it costs in proportion to their square, and `RATIO_BOUND` sits between the two, apart from each by the margins the readings in [Footnote labels](crates-wolf-core-src-markdown-decisions-superscripts.md#footnote-labels) show.
 
-Each time is the least of `RUNS` swaps of a body over itself, after one it does not time, with a layout after each, as a front-end swaps a body over the one before it. `performance.now()` answers whole milliseconds in `WKWebView` ([measured](tools-decisions.md#the-web-view-probe)), so each paragraph is one short line whose emphasized words add nodes inside it but no child of the body: the smaller body's swap reads 10 or 11 ms there with no costly rule.
+Each time is the least of `RUNS` swaps of a body over itself, after one it does not time, with a layout after each, as a front-end swaps a body over the one before it. `performance.now()` answers whole milliseconds in `WKWebView` ([measured](tools-decisions.md#the-web-view-probe)), so each paragraph is one short line whose emphasized words add nodes inside it but no child of the body: the smaller body's swap reads 10 or 11 ms there with no costly rule, with a part for each paragraph or with none.
+
+With a part for each paragraph the larger body's swap read 4.2 to 4.3 times the smaller's in `WKWebView`, against 4.4 to 4.5 flat, and 4.2 to 4.4 in WebKitGTK, against 4.6 to 4.7 flat, by [the parts' probe](crates-wolf-core-src-markdown-decisions-parts-probes.md#the-probe). In the Linux gate's parallel run, five runs of `cargo nextest run --locked --workspace --no-fail-fast --success-output final`, each with its output searched for `a_swap_costs_in_proportion_to_its_body_under_cage readings:`, read 4.50, 4.48, 4.27, 4.10 and 4.32.
 
 With the label's selector rule the larger body took about 2.5 s a swap in `WKWebView` and 4.4 s in WebKitGTK, so `RUNS` swaps of each body keep a check with that rule within `PreviewViewFixture.pageTimeout`, which bounds the macOS test's script, and wolf-gnome's `DOM_DEADLINE`.
 

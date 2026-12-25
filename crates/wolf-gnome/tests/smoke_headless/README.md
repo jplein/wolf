@@ -27,7 +27,7 @@ Each file's `//!` doc says what its smokes cover, and each smoke's doc its scena
 
 A new fixture needs no test of its own here, and holds no image or link but a `data:` image or a link to a fragment.
 
-`preview_dom.rs` also runs wolf-core's swap check in a cage of its own, which times the page logic's `swap()` of two bodies and asserts that the sheets keep their [selector cost](../../../../specs/markdown-stylesheet.md#selector-cost).
+`preview_dom.rs` also runs wolf-core's swap check in a cage of its own, which times the page logic's `swap()` of two bodies and asserts that the sheets keep their [selector cost](../../../../specs/markdown-stylesheet.md#selector-cost). It also runs wolf-core's [parts](../../../../specs/markdown-stylesheet.md#parts) checks, each in a cage of its own: the tree check over every fixture of wolf-core's stylesheet, active-range and parts directories, and the layout and cost checks on the long document.
 
 ## The active range's DOM tests
 

@@ -99,10 +99,11 @@ The tests that still fail intermittently, with what is known of each; an entry l
 
 ## `WolfMacOSTests`: an edit-in-place page that does not finish loading
 
-- Target: `//crates/wolf-macos:WolfMacOSTests`, macOS: `EditInPlaceClickTests/testAPressOnThePanesStripSendsNeovimNothing` and `EditInPlaceScrollCommandTests/testZtPutsTheCursorsRowAtTheViewportsTop`.
-- Signature: `waitForLoadedPage` in `PreviewViewFixture.swift` fails with "premise: the page in window 1000 did not finish loading within 30.0 s" before the test acts: through `EditInPlaceClickTests`' `loadedFixture()` at the click tests' `probe.md`, and through `Fixture.loaded` at `EditInPlaceScrollCommandTests.swift:182`.
+- Target: `//crates/wolf-macos:WolfMacOSTests`, macOS: `EditInPlaceClickTests/testAPressOnThePanesStripSendsNeovimNothing`, `EditInPlaceScrollCommandTests/testZtPutsTheCursorsRowAtTheViewportsTop` and `PreviewActiveRangeDomTests/testEveryActiveRangeFixtureHoldsInThePreview`.
+- Signature: `waitForLoadedPage` in `PreviewViewFixture.swift` fails with "premise: the page in window 1000 did not finish loading within 30.0 s" before the test acts: through `EditInPlaceClickTests`' `loadedFixture()` at the click tests' `probe.md`, through `Fixture.loaded` at `EditInPlaceScrollCommandTests.swift:182`, and through `PreviewViewFixture.waitForPage` in `PreviewActiveRangeDomTests`' `testEveryActiveRangeFixtureHoldsInThePreview`.
 - Rate: `EditInPlaceClickTests` failed once in the coder's first run of the macOS implementation gate in in-place-rest task 30 on 2026-12-23, then passed alone, 12 of 12 in its class, and in the gate's second run with the tree unchanged. That task reached the page only through `base.css` and `ACTIVE_RANGE_SCRIPT`, and the page holds no footnote.
 - `EditInPlaceScrollCommandTests` failed once in the coder's first run of the macOS implementation gate in raw-cmdline task 2 on 2026-12-24, then passed alone with `--nocache_test_results`, 3 of 3 in its class, and in the gate's second run with the tree unchanged. That task changed `ACTIVE_RANGE_SCRIPT`, which the page runs, so its run is not clear of the change.
+- `PreviewActiveRangeDomTests` failed once in a coder's run of its class with `PreviewStylesheetDomTests` and `EditInPlaceWholeTests` in raw-cmdline task 6 on 2026-12-24, then passed in the next coder's run of the same classes. That task changed `base.css`'s rules and the body every page loads, so its run is not clear of the change.
 - Cause: unknown. A guess, not measured: under the whole suite's load, the navigation failed or WebKit's content process started late.
 
 ## `terminal_show`: `showing_a_terminal_with_the_drawer_active_puts_it_in_the_drawer`

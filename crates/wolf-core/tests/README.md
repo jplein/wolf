@@ -34,6 +34,7 @@ They also cover the pure modules, the pane model's tree and rules, the redraw fo
 
   The harnesses lay a fixture's page out at different sizes, so what a step reads where it rests on the viewport's size or the root's margins can differ between them. [A point in the root's margin](../../../notes/edit-in-place-measurements-clicks.md#a-point-in-the-roots-margin) gives each one's page width, height and root.
 
+- `markdown_parts.rs` tests the [parts](../../../specs/markdown-stylesheet.md#parts) `render_body` writes, on the fixtures under `testdata/parts/`, each a source of raw markup with the units each part holds in its table, and `markdown_part_metrics.rs` tests the parts' checks on hand-written readings; wolf-gnome's [stylesheet DOM tests](../../wolf-gnome/tests/smoke_headless/README.md#the-stylesheets-dom-tests) and wolf-macos's `PreviewStylesheetDomTests` run the checks. A new parts fixture joins wolf-ffi's `PART_FIXTURES` and the table of `markdown_parts.rs`.
 - `spawn.rs` is the suite's smoke test: when it fails, nothing else in the real-nvim set is meaningful.
 - The in-source `#[cfg(test)]` tests, `db.rs`'s state-table migration among them, run in `//crates/wolf-core:wolf_core_lib_test`.
 - `many_cores.rs` prints its per-core costs, and `markdown_render_scale.rs` its render times, on stderr even on a pass; under Bazel, `--test_output=all` shows them. A test whose timings are read on a pass writes them to `std::io::stderr()` through `writeln!`, as these do, because libtest captures `eprintln!` on a pass.
@@ -83,3 +84,5 @@ A file with `mod common;` never defines a name the module defines or re-exports,
 - A plain `:hi` fires no `ColorScheme`, so a case follows it with `:doautocmd ColorScheme`.
 - A script or binary that a case or the code under test runs, such as the core or Neovim, is written through `write_executable`, and the built `wolf` a case runs from a path of its own is linked there through `link_executable`, or, in `session_server.rs`'s bundle, whose metadata a case reads, cloned through `clone_executable`, as [Executables a test runs](../../wolf-test-support/README.md#executables-a-test-runs) requires.
 - A missing premise or staged tool panics rather than skipping. `search.rs`'s `rg_bin_or_skip` is the exception.
+- A file whose tests are not of the parts reads each body through `markdown::parts::without_parts`, by a function of the renderer's name that wraps it.
+- A premise that checks a fixture against a `const`, such as `RATIO_BOUND`, works it out from the test's own values, because clippy's `assertions_on_constants` fails a comparison between literals.

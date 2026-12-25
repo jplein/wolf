@@ -125,6 +125,96 @@ presentation::build with a search highlighted: n=200 least=0.012ms median=0.012m
 search_paint with a search highlighted: n=200 least=0.322ms median=0.327ms p90=0.331ms, 5000 matches, a string of 107483 bytes
 ```
 
+### With the parts
+
+The readings above are of a body with no part, and these of one whose [parts](../specs/markdown-stylesheet.md#parts) wrap each top-level block, on the same workers. A `present()` of a typed character pays more there for the cell's probe, as [A node that joins the body's children](crates-wolf-core-src-markdown-decisions-parts.md#a-node-that-joins-the-bodys-children) reads.
+
+`tools/page-cost.sh` on macOS:
+
+```text
+the document: 21700 lines, 1199126 bytes
+the body: 2666 child nodes, 2666 elements, 3289200 characters of HTML; the page 396680 px tall
+cost                                               best ms median ms
+swap() of the whole body                              36.0      37.0
+the layout after the swap                            330.0     330.0
+a new body: swap() and present()                     380.0     381.0
+a new body: the layout after them                      0.0       0.0
+present() of the unit after the active one            12.0      14.0
+present() of the unit before it                       13.0      14.0
+the slot loses a row, near the top                     9.0       9.0
+the slot gains a row, near the top                     9.0       9.0
+the slot loses a row, in the middle                    8.0       9.0
+the slot gains a row, in the middle                    9.0       9.0
+a paragraph replaced by a copy, near the top           1.0       2.0
+a paragraph replaced by half, near the top             3.0       3.0
+a paragraph replaced by a copy, in the middle          1.0       2.0
+a paragraph replaced by half, in the middle            2.0       2.0
+the turn to the window shown whole                     0.8       0.8
+a typed redraw shown whole                             0.1       0.3
+the turn back                                          0.4       0.5
+a landing with a row                                   5.0       5.0
+a layout of the whole body                           286.0     287.0
+present() of a typed character                         8.9       9.8
+view() after it                                        3.5       3.8
+```
+
+On Linux:
+
+```text
+the document: 21700 lines, 1199126 bytes
+the body: 2666 child nodes, 2666 elements, 3289200 characters of HTML; the page 383192 px tall
+cost                                               best ms median ms
+swap() of the whole body                              93.0     101.0
+the layout after the swap                            743.0     743.0
+a new body: swap() and present()                     865.0     876.0
+a new body: the layout after them                      0.0       0.0
+present() of the unit after the active one            34.0      39.0
+present() of the unit before it                       36.0      38.0
+the slot loses a row, near the top                    23.0      24.0
+the slot gains a row, near the top                    23.0      24.0
+the slot loses a row, in the middle                   24.0      30.0
+the slot gains a row, in the middle                   23.0      29.0
+a paragraph replaced by a copy, near the top           3.0       4.0
+a paragraph replaced by half, near the top            11.0      11.0
+a paragraph replaced by a copy, in the middle          3.0       4.0
+a paragraph replaced by half, in the middle            6.0       6.0
+the turn to the window shown whole                     2.2       2.3
+a typed redraw shown whole                             0.5       0.6
+the turn back                                          1.3       1.4
+a landing with a row                                  12.0      12.0
+a layout of the whole body                           622.0     622.5
+present() of a typed character                        23.0      24.1
+view() after it                                        6.4       7.7
+```
+
+`typing_cost` at `-c opt` on macOS:
+
+```text
+the document: 21700 lines, 1199126 bytes
+a typed character to its presentation: n=100 least=10.733ms median=14.292ms p90=17.010ms
+a backspace that joins two lines to its presentation: n=100 least=10.602ms median=14.233ms p90=18.845ms
+a move to the next unit to its presentation: n=100 least=10.537ms median=16.886ms p90=20.395ms
+render_body_with_projection of the text: n=20 least=14.615ms median=15.168ms p90=15.234ms, a body of 3289202 bytes
+an edit after a pause to its body's publication: n=20 least=85.057ms median=92.939ms p90=96.342ms
+that publication to the frame that names the body: n=20 least=3.288ms median=4.421ms p90=5.399ms
+presentation::build with a search highlighted: n=200 least=0.011ms median=0.012ms p90=0.013ms, a string of 5949 bytes over a body of 3289202
+search_paint with a search highlighted: n=200 least=0.286ms median=0.302ms p90=0.322ms, 5000 matches, a string of 107483 bytes
+```
+
+`cargo run --release` on Linux:
+
+```text
+the document: 21700 lines, 1199126 bytes
+a typed character to its presentation: n=100 least=11.061ms median=15.096ms p90=21.717ms
+a backspace that joins two lines to its presentation: n=100 least=11.478ms median=15.601ms p90=22.111ms
+a move to the next unit to its presentation: n=100 least=11.048ms median=12.477ms p90=14.322ms
+render_body_with_projection of the text: n=20 least=18.474ms median=18.655ms p90=18.857ms, a body of 3289202 bytes
+an edit after a pause to its body's publication: n=20 least=77.910ms median=83.174ms p90=87.359ms
+that publication to the frame that names the body: n=20 least=5.939ms median=8.278ms p90=10.033ms
+presentation::build with a search highlighted: n=200 least=0.012ms median=0.012ms p90=0.012ms, a string of 5949 bytes over a body of 3289202
+search_paint with a search highlighted: n=200 least=0.328ms median=0.334ms p90=0.336ms, 5000 matches, a string of 107483 bytes
+```
+
 ## Live ranges from `view()`
 
 After `page-cost.js`'s `typed` group, whose `view()` calls the group's runs repeat, a `swap()` of the body costs many times what it cost before it. Each `view()` makes a live `Range` for each unit outside the range that a run or a raw-markup block tags, in `formOf` of `ACTIVE_RANGE_SCRIPT`, and holding such ranges alone makes a `swap()` cost in proportion to their count. A swap after the references were dropped cost about as much, so the ranges outlived the step that dropped them. Whether `present()` costs more while they live is unmeasured.
@@ -289,6 +379,8 @@ A sample of the web content process during a loop of hiding and showing `paras[4
 The orchestrator's reading of why, from WebKit's source as it remembers it, is unmeasured. `layoutBlockChild` marks a child for layout when the greatest old top of the children before it lies below the child's new top, a check meant for floats, and a run of position markers between two blocks is a line box of no height, so the block after it trips the check whenever it moves up at all.
 
 With the markers out of the layout only a block that moves up by more than the height of the block before it trips it, and a wrapper's children do not move against their wrapper, so the blocks in every wrapper after the first are not laid out.
+
+The renderer writes such wrappers as parts of one block each ([the parts' decisions](crates-wolf-core-src-markdown-decisions-parts.md#a-part-for-each-block)).
 
 ## The turns
 
