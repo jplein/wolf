@@ -15,6 +15,7 @@ For workspace context see [`architecture.md`](../../specs/architecture.md) and [
 - Core compiles with no GUI toolkit in its dependency tree, which the `wolf-core-deps` gate checks. A new capability prefers a subprocess or a hand-rolled implementation over a crate that might pull one in ([why](../../notes/crates-wolf-core-decisions.md#the-one-hard-rule)).
 - Every public item but `app_state`'s and `session`'s is re-exported at the crate root, so a consumer writes `wolf_core::Snapshot`. `app_state` is reached as `wolf_core::app_state::…`, and `session` as `wolf_core::session::…` but for `SessionClient`, `SessionServer`, `ClientOptions`, `ServerOptions` and `SessionError` ([why](../../notes/crates-wolf-core-decisions.md#re-exports-at-the-crate-root)).
 - The `wolf` command is a binary of this crate, `src/bin/wolf/` ([why](../../notes/crates-wolf-core-decisions.md#the-wolf-command-lives-in-this-crate)).
+- A test or a measurement that needs a long document takes the one `markdown::long_document::generate` writes, never a committed file or a generator of its own, and a Swift test takes it through a free fn of wolf-ffi, as the stylesheet tests take `swap_metrics`' script ([why](../../notes/crates-wolf-core-decisions.md#the-long-document)).
 
 ## Layout
 
@@ -27,7 +28,7 @@ For workspace context see [`architecture.md`](../../specs/architecture.md) and [
 | [`src/session/`](src/session/README.md) | The session protocol, its server endpoint, the registry of the servers' sockets, the daemon, the servers' saved state, the client, and its channels to another machine with the broker that answers them. |
 | [`src/bin/`](src/README.md#opening-files-from-outside-wolf) | The `wolf` command; `wolf internal-server`, a session server's process; and `wolf internal-broker` and `wolf internal-attach`, the remote ends of a client's channels. |
 | [`tests/`](tests/README.md) | Integration tests, most against a real Neovim process, and how to add one. |
-| `examples/` | `grid_dump`, a headless smoke dump of a core against the pinned nvim; `local_hop`, run by the gates, which times keystroke to flush in process and through a session server and exits non-zero over `HOP_LIMIT`; `search_paint_cost`, run optimized by a person, which times one `projection::search_paint` call over a buffer whose matches are at `MATCH_LIMIT`; and `remote_probe`, a person's timed run against a real machine over `ssh`. |
+| `examples/` | `grid_dump`, a headless smoke dump of a core against the pinned nvim; `local_hop`, run by the gates, which times keystroke to flush in process and through a session server and exits non-zero over `HOP_LIMIT`; `search_paint_cost`, run optimized by a person, which times one `projection::search_paint` call over a buffer whose matches are at `MATCH_LIMIT`; `long_document`, which prints the long document for `tools/page-cost.sh`; `typing_cost`, run optimized by a person, which times what typing in the long document costs Neovim and core; and `remote_probe`, a person's timed run against a real machine over `ssh`. |
 
 ## The public surface
 

@@ -44,3 +44,11 @@ The `wolf` command's channel and content search are the pattern to follow when a
 ## The wolf command lives in this crate
 
 The `wolf` command is `src/bin/wolf/main.rs` in this crate, not a crate of its own. The client and the listener share one protocol module, `open_channel.rs`, so the two sides cannot drift, and the command links no GUI toolkit because core has none. The same binary is the session server, as `wolf internal-server`, and the remote end of a client's channels, as `wolf internal-broker` and `wolf internal-attach`, since a remote machine needs only `wolf` on its `PATH` ([Processes](session-implementation-plan.md#processes)).
+
+## The long document
+
+One generator writes the long document, so that a reading of a test, a command or a platform and another's are of the same text, and a later reading compares with an earlier one. It writes the same bytes on every platform and at every run, from a word list and a SplitMix64 generator of its own, never a library's random numbers, whose sequence a new version can change, and `markdown_long_document.rs` pins the default document's byte count and hash.
+
+It is generated and never committed, since the repository commits no generated file over 100,000 bytes, and its line count is an argument, so that a check times a cost on a short document and on a long one. Its shape is that of the user's file it stands for, which [Typing in a long document](edit-in-place-measurements-typing.md) compares.
+
+It lives in wolf-core's library, beside `swap_metrics`, so that wolf-core's tests and examples and wolf-gnome's tests call it, and wolf-ffi can hand it to a Swift test as a free fn, as it hands `swap_metrics`' script. `wolf-test-support` could not hold it, since no shipped crate may depend on that one.

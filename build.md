@@ -57,10 +57,12 @@ cargo test                                    # every crate
 cargo test -p wolf-core                       # one crate
 cargo run -p wolf-core --example grid_dump    # headless dump of the rendered grid
 cargo run --release --locked -p wolf-core --example local_hop  # keystroke to flush, in process and through a server
+cargo run --release --locked -p wolf-core --example search_paint_cost  # one search_paint call at the match cap
+cargo run --release --locked -p wolf-core --example typing_cost  # typing in the long document, or in -- FILE
 nix develop --command cargo run -p wolf-gnome # the GTK application, unoptimized
 ```
 
-On macOS the same examples run as `bazel run //crates/wolf-core:grid_dump` and `bazel run -c opt //crates/wolf-core:local_hop`, staged with the pinned nvim and `init.lua` like the real-nvim tests.
+On macOS the same examples run as `bazel run //crates/wolf-core:grid_dump`, `bazel run -c opt //crates/wolf-core:local_hop`, `bazel run -c opt //crates/wolf-core:search_paint_cost` and `bazel run -c opt //crates/wolf-core:typing_cost`, staged with the pinned nvim and `init.lua` like the real-nvim tests.
 
 These select cargo's default profiles — `dev` for a build or a run, `test` for a test target — and write into `target/debug`; [the optimized build](#the-optimized-build) is a separate command and a separate output directory.
 

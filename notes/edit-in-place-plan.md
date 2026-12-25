@@ -4,7 +4,7 @@ Last verified at commit `8d3e512d993baf3476e9dd46094378220946342e`.
 
 A plan for editing Markdown in place: the document is shown rendered, and the block under the cursor is shown as raw source, which the page draws from a Neovim character grid. It is a planning report. No source file changes with it, and each claim about the code was checked against the commit above.
 
-It records the decisions taken, the design that follows from them and what is still open, and [Edit in place measurements](edit-in-place-measurements.md) holds the measurements behind them. It names modules and not line numbers, and changes no spec.
+It records the decisions taken, the design that follows from them and what is still open, and [Edit in place measurements](edit-in-place-measurements.md) holds the measurements behind them, with [Typing in a long document](edit-in-place-measurements-typing.md) those of what typing in a long document costs. It names modules and not line numbers, and changes no spec.
 
 ## Goal
 

@@ -10,7 +10,7 @@ A Bazel test action cannot run git on the checkout, write into the source tree, 
 
 - `markdown_size_check.sh` runs git ([more](gates.sh.md#gate-order)). Its base size is `git cat-file -s`'s blob size, which equals `wc -c` of the checked-out file, as `big-file` and `big-readme` measure it, only while no `.gitattributes` filter rewrites the file.
 - `bazelignore_check.sh` writes a probe package under `.worktrees/` of the checkout and runs `bazel query` over `//...`.
-- On macOS, `nvim_probe_test.sh`'s probe builds and queries the pinned Neovim through Bazel, and `webview_probe_test.sh`'s builds and locates its program through Bazel.
+- On macOS, `nvim_probe_test.sh`'s probe builds and queries the pinned Neovim through Bazel, and `webview_probe_test.sh`'s and `page_cost_test.sh`'s subjects build and locate their programs through Bazel.
 - `wolf_core_deps_check.sh` reads the listing `gates.sh` pipes in from a `bazel query` of the workspace, or on Linux from `cargo tree`.
 - `regina_sections_check.sh`, `rust_version_check.sh` and `prettier_claude.sh` have none for the reasons [the macOS gates](gates.sh.md#macos-gates) give, and `rustdoc_links.sh` and its test run on Linux alone, for the reason [the Linux gates](gates.sh.md#linux-gates) give.
 

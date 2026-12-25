@@ -177,6 +177,14 @@ It sent the whole frame `wolf_refit [1000,2,3,5,6,5,6,24,5,0,0,1,0,0,0,"",0,0,fa
 
 The same command with `:%s/nomatch/X` landed back, `…,false,false,1,-1]`, with the cursor on line 5. With `--keys 'vl' --keys ':s/a/b'` it sent the Visual mode's refits and no whole frame, and with `vjj` the selection's frame of `5-8`, one of `5-6` as the line opened, then a whole one of `5-6`, and after `<Esc>` landed back. `:%s/zeta`, then `<C-u>` and `w`, stayed whole until `<Esc>`, which landed back.
 
+A line whose range and pattern arrive in one change turns as well. With `'incsearch'` on and `'inccommand'` empty, `:<Up>` recalling `51s/zeta/X`, on the runtime of commit `789cfe14183f3949c7ec23fe23dd0acae1eff99b`, on macOS and on the Linux worker on 2026-12-24, Neovim v0.12.6 on both:
+
+```sh
+nix develop --command tools/nvim-probe.sh --ui 80x24 --wolf --only wolf_refit,win_viewport --lua "$p/zeta.lua" --lua "$p/zetatable.lua" --ex 'set inccommand= incsearch' --ex 'call histadd(":", "51s/zeta/X")' --keys 5G --eval '"go"' --keys ':<Up>' --eval '"esc"' --keys '<Esc>'
+```
+
+Between `"go"` and `"esc"` both printed `wolf_refit [1000,2,3,5,6,5,6,24,1,0,0,1,0,0,0,"",0,0,false,true,0,-1]`, the window shown whole, and `win_viewport [2,1000,0,25,4,0,61,-4]`. With `grid_line` added to `--only`, both drew the window's rows of lines 38 to 61, `grid_line 2 13 0 "para 25 zeta"` among them, then those of lines 1 to 24, before `"esc"`. So the window turned whole and drew the match's row, and the view it reported last before `"esc"` stood at the buffer's top.
+
 ## A preview's rows
 
 `seen.lua` notifies `probe_seen` with the rows lines 5 and 6 take, and line 5, at each `CmdlineChanged` and at each `on_win` of a decoration provider:
