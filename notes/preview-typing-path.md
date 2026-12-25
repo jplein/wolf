@@ -1,12 +1,12 @@
 # The preview's typing path
 
-Last verified at commit `0ca8c66433bb2cd381aa2ac0305a49b21e0b87a6`.
+Last verified at commit `d4b9ce2f2ab729e1d6f0cddd9fa2b522f6277ebe`.
 
 What a keystroke does to a preview's page on each platform, what made the macOS preview reload its page while the user typed, and why both typing paths patch the body. The macOS decisions are in [How a preview reaches its web view](crates-wolf-macos-Sources-WolfMacOS-decisions.md#how-a-preview-reaches-its-web-view).
 
-The macOS code is `__wolfUpdate` in [`PreviewScrollSeam.swift`](../crates/wolf-macos/Sources/WolfKeyMap/PreviewScrollSeam.swift), whose ordering contract says how the patch works, and step 4 of [`markdown.rs`](../crates/wolf-core/src/markdown.rs)'s module doc. GNOME's is `preview_patch_script` in [`pane_view/preview.rs`](../crates/wolf-gnome/src/pane_view/preview.rs), whose `on_preview_load_finished` catches a pane up with the body `preview_ui::pushed_body_update` held back while a full load was in flight.
+Both wrap the patch rule `PREVIEW_PATCH_JS` of [`markdown.rs`](../crates/wolf-core/src/markdown.rs), whose doc comment states it. The macOS code is `__wolfUpdate` in [`PreviewScrollSeam.swift`](../crates/wolf-macos/Sources/WolfKeyMap/PreviewScrollSeam.swift), whose ordering contract says how the update works. GNOME's is `preview_patch_script` in [`pane_view/preview.rs`](../crates/wolf-gnome/src/pane_view/preview.rs), whose `on_preview_load_finished` catches a pane up with the body `preview_ui::pushed_body_update` held back while a full load was in flight.
 
-The GNOME load probes ran on 2026-12-24 and every other probe on 2026-12-23. [How it was measured](#how-it-was-measured) gives their setup.
+The GNOME load probes ran on 2026-12-24, the GNOME re-anchor probe on 2026-12-25 and every other probe on 2026-12-23. [How it was measured](#how-it-was-measured) gives their setup.
 
 ## A superseded navigation gets no callback
 
@@ -49,9 +49,11 @@ The swap still replaces every node, which loses each element's identity and the 
 - **Its reissue.** So `LoadInFlight::refuse` drops a load that has not started, and the pane issues it again from an idle callback; such a reissue finished in 3 of 3 runs. A started load is kept, since dropping one could reissue it forever under a page whose own meta refresh the pane refuses.
 - **An ended web process sends no `Finished`.** With the process stopped, a `load_html` and then a `SIGKILL` brought `web-process-terminated` with reason `CRASHED` and no `Finished`. The next `load_html` started a new web process and finished, so `on_preview_web_process_terminated` drops the load in flight and issues nothing.
 - **Typing never full-loads.** `preview_ui::document_update` answers `InPlaceEligible` for every push of the source and theme the view's document holds, since `loaded` is set when a body is patched in or a full load finishes, and nothing counts navigations. A full load happens only for a first load, a source switch, a theme change, a pending fragment or a JSON encoding failure. `preview_in_flight.rs`'s `an_edit_beside_a_scrolled_preview_keeps_its_scroll_under_cage` shows that an edit with no load in flight keeps the page's scroll, which a full load resets to the top.
-- **No re-anchoring.** `preview_patch_script` does not re-anchor: it scrolls back to the offset the page had before the patch, so an edit above the viewport moves the visible content by the height it adds. At `scrollY` 1500 on a 182-element page, growing a paragraph far above the viewport by 216 px left `scrollY` at 1500 under the whole-body swap, at 1716 under the bare patch, which WebKit's anchoring moves, and at 1500 with the scroll-back, each still so 500 ms later. Shrinking it as much gave 1500, 1284 and 1500 in the same order.
+- **WebKitGTK's own anchoring.** At `scrollY` 1500 on a 182-element page, growing a paragraph far above the viewport by 216 px left `scrollY` at 1500 under the whole-body swap and at 1716 under the bare patch, which WebKit's anchoring moves, each still so 500 ms later. Shrinking it as much gave 1500 and 1284.
+- **The re-anchor.** `preview_patch_script` keeps the cursor's anchor at its viewport offset as `__wolfUpdate` does, which WebKit's anchoring alone does only for an edit wholly above the viewport. At `scrollY` 600 in a 681 px viewport, with the anchor at 384 px, a paragraph above the viewport growing from 24 to 264 px left it at 384 under the re-anchor and the bare patch, and at 624 under a scroll-back. One inside the viewport above the anchor, growing from 24 to 288 px, left it at 384 under the re-anchor, at `scrollY` 864, and at 648 under the other two.
+- **What the re-anchor leaves.** Each case held 500 ms later, and shrinking the paragraph back returned each to its offset before the edit. After every re-anchor the page's scroll listener reported the new fraction, 864 / 2535 for the edit inside the viewport, while the scroll-back and the bare patch of that edit reported nothing, though the fraction moved from 600 / 2271 to 600 / 2535. On core's page, `preview_patch.rs`'s GP8 and GP9 assert the anchor and the report.
 
-So typing does not flicker on GNOME, by these measurements. What it lacks beside macOS is the re-anchoring.
+So typing does not flicker on GNOME, by these measurements, and the cursor's line keeps its place in the viewport as on macOS. What it lacks beside macOS is the cursor follow and the selection post.
 
 On a 31-element body with a heading, two 200×150 images, display math and a code block, the whole-body swap kept none of the top-level elements and made both images new nodes. The patch kept 30 for an edit to one paragraph, to the first line or to the last, replacing only the edited element, and kept all 31, adding 3, for an insertion or an append. It kept 28 for a deletion and 27 for a join of two paragraphs.
 
@@ -63,7 +65,7 @@ The GNOME numbers came from WebKitGTK 2.54.1 and GTK 4.22.4. The first full load
 
 - **Renumbering.** An added or removed line renumbers every `.wolf-src` marker below it, so a patch that compared nodes only by `isEqualNode` would rebuild every node below an Enter. With `same`'s renumbering disabled, an insertion kept 41 of 139 nodes on the probe.
 - **Correctness.** `same` mutates only a node that is then either equal to its parsed partner or removed, so the patched body always equals the parsed one.
-- **In each front-end, not core.** On macOS the patch sits between the ordering contract's measure and re-anchor steps, which only macOS has. GNOME ports `same` and `patch` into the page-world script `load_preview_document` evaluates, and scrolls back instead of re-anchoring, so its offset under an edit above the viewport stays where the whole-body swap left it.
+- **The rule in core, the wrapping in each front-end.** `same` and `patch` are core's `PREVIEW_PATCH_JS`, which `__wolfUpdate` reads through `wolf_ffi_preview_patch_js` and `preview_patch_script` embeds, so a change to the rule is made once, and `preview_patch_rule.rs` and `testStateScriptJSCarriesCoresPatchRule` fail a script without it. Each front-end keeps what it measures before the patch, what it does after and how it reports: macOS through the ordering contract's `moveTo`, `__wolfFollow` and selection post, GNOME through a `scrollTo` and its scroll listener.
 - **Rejected: keys core gives each block.** They change core's HTML and every test of it.
 - **Rejected: a diff in core.** It would be relative to the last body core published, which a window's page may not hold.
 - **The selection.** The container clears its selection cache before every update, and the patch can keep the page's selection, so `__wolfUpdate` ends by calling the selection script's push, `__wolfSelectionPost`. Without it Copy would see no selection while text stays selected.
@@ -85,7 +87,7 @@ With the cursor's anchor `wl-75-0` at 205.44 px in the viewport, making a paragr
 
 ## WebKit's own scroll anchoring
 
-WebKit's CSS scroll anchoring is on in the preview: with `overflow-anchor: auto`, inserting a 500 px block above the viewport moved `scrollY` from 2500 to 3024 by itself. It is left on, and the re-anchor reads the anchor's rect after it, which the probe confirmed.
+WebKit's CSS scroll anchoring is on in the preview: with `overflow-anchor: auto`, inserting a 500 px block above the viewport moved `scrollY` from 2500 to 3024 by itself. It is left on, and the re-anchor reads the anchor's rect after it, which the probes confirmed on both platforms.
 
 One consequence is unmeasured, since `requestAnimationFrame` never fires in a never-shown window. When WebKit's anchoring has already placed the anchor, `moveTo` arms nothing, so the page's `scroll` listener can count WebKit's own scroll as the user's. That only gates `restoreJS`'s late re-applies, which belong to a full load.
 
@@ -100,6 +102,8 @@ One consequence is unmeasured, since `requestAnimationFrame` never fires in a ne
 **GNOME's loads.** The load probes were C programs of the same build, run under the smokes' bus configuration and `GSETTINGS_BACKEND=memory`, with a registered `wolf-preview` scheme. Each loaded a page of 2,203,130 or 5,911,879 bytes, a head built the same way and a body of filler paragraphs, with `load_html` on a `wolf-preview:///probe/<name>.md` base. They logged every `load-changed`, `load-failed`, `decide-policy` and `web-process-terminated`, and refused navigations as the pane does.
 
 A probe held a load in flight by sending the web process `SIGSTOP`, as [`preview_in_flight.rs`](../crates/wolf-gnome/tests/smoke_headless/preview_in_flight.rs)'s first smoke does across a source switch and an edit; a 4 s stop left the load to finish after `SIGCONT`.
+
+**GNOME's re-anchor.** A C program of the same build hosted a view in a window under `cage`, with the smokes' bus configuration and `preview_ui::SCROLL_REPORT_JS`'s text as its user script, and logged each report. Its page was a heading and sixty one-line paragraphs, with core's marker placement and a stylesheet of its own, in which the probe ran `preview_patch_script`'s resolve, patch and re-anchor, the patch followed by a scroll-back to the old offset, and the bare patch, each with the cursor on paragraph 20's line.
 
 **Neovim.** `PreviewPatchTests` edit from the source's own window, because a buffer changed from another window fires no `TextChanged` for it, and core would never re-render. With a Lua probe recording `TextChanged` and `TextChangedI`, `tools/nvim-probe.sh` printed these after `setbufline(1, 3, …)` from another window, then `setline`, `append` and `:delete` from the source's own:
 
