@@ -106,7 +106,9 @@ The statusbar strip stays chrome rather than a margin: the view starts below it,
 
 ## Keys over a preview
 
-A preview's `WKWebView` never takes the keys: `PreviewWebView.acceptsFirstResponder` is `false`, so a click in it leaves `PaneContainerView` first responder, as a preview made active with `<C-w>l` does. Every key typed in a preview pane then reaches `PaneContainerView.keyDown` and Neovim as an editor pane's does, after the menu has seen the chords it binds, and keys follow the active pane wherever a chord, a click or a placed file moves it.
+A preview's `WKWebView` never takes the keys: `PreviewWebView.acceptsFirstResponder` is `false`, so no click makes it first responder, and `PreviewWebView.mouseDown(with:)` makes `PaneContainerView` first responder at the press, as AppKit does for a press in an editor pane. Every key typed in a preview pane then reaches `PaneContainerView.keyDown` and Neovim as an editor pane's does, after the menu has seen the chords it binds, and keys follow the active pane wherever a chord, a click or a placed file moves it.
+
+The press takes the keys from any view that holds them, such as the sidebar's search field or file tree: measured offscreen, a click in a refusing web view alone left them with a text field. It takes them before WebKit's own `mouseDown(with:)` sees the press, and not on the page's click-focus message, which comes back from the page's process after it. The refusal keeps the press from moving first responder at all while the container holds it, since the container's resign resets its dead-key composer.
 
 A first-responder `WKWebView` offers every key to its page. Measured offscreen, with the web view first responder, space, the down arrow, ⌃W and ⌘W all reached the page and none reached the container, and the web view's `performKeyEquivalent(with:)` claimed ⌃W and ⌘W. WebKit hands the window back only a key its page leaves unhandled, so such a web view passes printable keys on and keeps space and the arrows, which scroll its page.
 
