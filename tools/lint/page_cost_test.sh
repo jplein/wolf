@@ -19,6 +19,8 @@ costs=(
   'the layout after the swap'
   'a new body: swap() and present()'
   'a new body: the layout after them'
+  'a new body by a patch: patch() and present()'
+  'a split by a patch: patch() and present()'
   'present() of the unit after the active one'
   'present() of the unit before it'
   'the slot loses a row, near the top'

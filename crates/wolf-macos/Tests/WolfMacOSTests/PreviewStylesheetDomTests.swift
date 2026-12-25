@@ -35,6 +35,13 @@ import XCTest
 /// cell across a `present()` and a root style, and D18 measures every fixture with the cell's
 /// probe in place.
 ///
+/// D19 to D25 run wolf-core's patch checks (specs/edit-in-place-page.md#the-patch) through the
+/// same bridge, as `patch-<group>` and `patch-cost`: D19 to D24 each play a group of cases by
+/// `patch()` and by `swap()` of the same newer body and judge that the patch left the page as the
+/// swap did, or that the page refused a patch it cannot apply and changed nothing, and D25 times
+/// a patch against a swap in the long document. No test here reads a painted range's pixels
+/// (notes/crates-wolf-core-src-markdown-decisions-projection.md#the-pages-ranges).
+///
 /// | ID | Test | Fixture |
 /// | --- | --- | --- |
 /// | D1 | `testEveryFixtureHoldsInThePreview` | each `wolf_ffi_dom_fixture_names()` gives |
@@ -50,6 +57,13 @@ import XCTest
 /// | D16 | `testASwapAfterTheCallsCostsWhatOneBeforeDoes` | `paragraphs` |
 /// | D17 | `testTheCellHoldsAcrossAPresentAndFollowsTheRootStyle` | `paragraphs` |
 /// | D18 | `testEveryFixtureHoldsWithTheCellsProbe` | each `wolf_ffi_dom_fixture_names()` gives |
+/// | D19 | `testAPatchLeavesThePageAsASwapDoes` | `paragraphs` |
+/// | D20 | `testAPatchKeepsTheNodesOfThePartsItKeeps` | `paragraphs` |
+/// | D21 | `testAPageRefusesAPatchForAnotherBody` | `paragraphs` |
+/// | D22 | `testAPatchAtEitherEndKeepsTheEdgeMargins` | `paragraphs` |
+/// | D23 | `testAPatchedRunParsesAsTheWholeBodyDoes` | `paragraphs` |
+/// | D24 | `testAPatchedPagePaintsAsASwappedOne` | `paragraphs` |
+/// | D25 | `testAPatchCostsAFractionOfASwap` | `paragraphs` |
 @MainActor
 final class PreviewStylesheetDomTests: XCTestCase {
 
@@ -255,6 +269,54 @@ final class PreviewStylesheetDomTests: XCTestCase {
     assertCallCheck("swap")
   }
 
+  /// D19. Each edit of wolf-core's `equal` group, with the range in a part the patch replaces,
+  /// keeps or moves, or none, and with the window shown whole, leaves the page by `patch()` and
+  /// its present as `swap()` of the newer body and the same present leave it.
+  func testAPatchLeavesThePageAsASwapDoes() {
+    assertCallCheck("patch-equal")
+  }
+
+  /// D20. A node marked in a part a patch keeps, or keeps and moves, is the same node after the
+  /// patch, and another after the swap of the same body.
+  func testAPatchKeepsTheNodesOfThePartsItKeeps() {
+    assertCallCheck("patch-kept")
+  }
+
+  /// D21. The page refuses, and leaves its body as it was, a patch from another version, one
+  /// applied twice, one for another count of parts, one to a body whose markup nests a part, and
+  /// one to a body of which a part carries another key.
+  func testAPageRefusesAPatchForAnotherBody() {
+    assertCallCheck("patch-refused")
+  }
+
+  /// D22. A block added after the last, one added before the first, the last deleted, and an edit
+  /// inside a last part the markup leaves open each leave the page by a patch as a swap does, the
+  /// edge blocks' margins included.
+  func testAPatchAtEitherEndKeepsTheEdgeMargins() {
+    assertCallCheck("patch-edges")
+  }
+
+  /// D23. A run of parts whose raw markup holds a `<frameset>`, a `</body>` or an
+  /// `<html lang="x">` patches the page as a swap of the whole body parses it.
+  func testAPatchedRunParsesAsTheWholeBodyDoes() {
+    assertCallCheck("patch-parser")
+  }
+
+  /// D24. The ranges `paint()` registers after a patch and its present, in a part the patch
+  /// replaced, kept or moved, are those it registers after a swap of the same body, read from
+  /// `CSS.highlights`.
+  func testAPatchedPagePaintsAsASwappedOne() {
+    assertCallCheck("patch-painted")
+  }
+
+  /// D25. `patch()` of one paragraph near the long document's top with its present and a layout,
+  /// the same with the lines of every later part moved, and the first with a string of thousands
+  /// of ranges painted again each take at most `patch_metrics::FRACTION` of `swap()` of the same
+  /// newer body with the same present, paint and layout.
+  func testAPatchCostsAFractionOfASwap() {
+    assertCallCheck("patch-cost")
+  }
+
   /// D17. `metrics()` answers the same cell before and after a `present()`, a cell 2 px wider
   /// under a root `letter-spacing` of 2px, and the first cell again once it is gone, and a
   /// presentation drawn whole under it draws with the wider cell: the page measures the cell at
@@ -325,8 +387,9 @@ final class PreviewStylesheetDomTests: XCTestCase {
     print("PreviewStylesheetDomTests calls \(name) readings: \(reading)")
     XCTAssertTrue(
       lines.isEmpty,
-      "WebKit's page logic breaks the call check \(name), specs/edit-in-place-page.md#active-range."
-        + " Each line names a call or a swap past its bound, or why the check judged nothing:\n"
+      "WebKit's page logic breaks the call check \(name), specs/edit-in-place-page.md#active-range"
+        + " or #the-patch. Each line names a call, a swap or a patch past its bound, a case the"
+        + " patch left otherwise than the swap, or why the check judged nothing:\n"
         + lines.joined(separator: "\n"), file: file, line: line)
   }
 

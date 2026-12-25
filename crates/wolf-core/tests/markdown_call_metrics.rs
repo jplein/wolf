@@ -4,9 +4,15 @@
 //! swap within `SWAP_BOUND` times the swap before the calls passes and one past it fails naming
 //! it, and a reading that gives nothing to judge fails saying why.
 //!
+//! It tests the patch checks too (specs/edit-in-place-page.md#the-patch): each group of
+//! `patch_metrics::GROUPS` has a script and no other name does, `patch_metrics::check` passes a
+//! case the patch left as the swap did and fails each way a case can part from it, judges a
+//! refused case by its answer and its body and each group's own premises, and
+//! `patch_metrics::cost_check` judges each share against `FRACTION`.
+//!
 //! Pure: no Neovim and no web view. wolf-gnome's `preview_dom.rs` and wolf-macos's
-//! `PreviewStylesheetDomTests.swift` run `cost_script` and `swap_script` in a real page and judge
-//! what they answer.
+//! `PreviewStylesheetDomTests.swift` run `cost_script`, `swap_script` and the patch scripts in a
+//! real page and judge what they answer.
 //!
 //! | ID | Test |
 //! | --- | --- |
@@ -16,8 +22,18 @@
 //! | CM4 | [`the_swap_check_passes_swaps_at_its_bound`] |
 //! | CM5 | [`the_swap_check_fails_each_swap_past_its_bound`] |
 //! | CM6 | [`the_swap_check_judges_nothing_it_cannot_read`] |
+//! | PJ1 | [`each_patch_group_has_a_script_and_no_other_name_does`] |
+//! | PJ2 | [`the_patch_check_passes_a_case_the_patch_left_as_the_swap`] |
+//! | PJ3 | [`the_patch_check_fails_each_way_a_patch_can_part_from_the_swap`] |
+//! | PJ4 | [`the_patch_check_judges_a_refused_case_by_its_answer_and_body`] |
+//! | PJ5 | [`the_kept_and_painted_groups_judge_their_own_premises`] |
+//! | PJ6 | [`the_patch_check_names_a_reading_it_cannot_judge`] |
+//! | PJ7 | [`the_cost_check_judges_each_share_against_the_fraction`] |
 
+use serde_json::{json, Value};
+use wolf_core::markdown::active_range::ACTIVE_RANGE_SCRIPT;
 use wolf_core::markdown::call_metrics::{cost_check, swap_check, BOUNDS, SWAP_BOUND};
+use wolf_core::markdown::patch_metrics::{self, FRACTION, GROUPS};
 
 /// What a cost check's failing line holds before the line of every call, which names only the
 /// calls past their bounds.
@@ -79,7 +95,7 @@ fn swaps(before: f64, after: [f64; 3], answered: bool, painted: usize) -> String
 }
 
 /// The line `check` fails `reading` with; panics, naming `what`, when it passes the reading.
-fn failure(check: fn(&str) -> Result<String, String>, reading: &str, what: &str) -> String {
+fn failure(check: impl Fn(&str) -> Result<String, String>, reading: &str, what: &str) -> String {
     match check(reading) {
         Err(line) => line,
         Ok(line) => panic!("the check must fail {what}, {reading}: it passed it with {line:?}"),
@@ -266,6 +282,357 @@ fn the_swap_check_judges_nothing_it_cannot_read() {
             line.contains("nothing reads") && !line.contains("costs more"),
             "swap_check's line failing {what}, {reading}, must hold \"nothing reads\" and not \
              \"costs more\", which only a judgement of the swaps' times writes: it reads {line:?}"
+        );
+    }
+}
+
+/// A played case of the patch harness's reading, named `name`, that the patch left as the swap
+/// did, with `fields` over it.
+fn played(name: &str, fields: &Value) -> Value {
+    let mut case = json!({
+        "name": name, "answered": [true, true], "equal": true, "apart": null, "differs": {},
+        "second": [null, null], "viewport": [0, 0, 800, 600], "recorded": [null, null],
+        "landed": [null, null], "kept": [], "painted": [0, 0],
+    });
+    if let (Some(case), Some(fields)) = (case.as_object_mut(), fields.as_object()) {
+        case.extend(fields.clone());
+    }
+    case
+}
+
+/// A refused case of the patch harness's reading, named `name`, that the page refused and left
+/// untouched, with `fields` over it.
+fn refused(name: &str, fields: &Value) -> Value {
+    let mut case = json!({
+        "name": name, "refuse": true, "first": null, "answered": false, "untouched": true,
+    });
+    if let (Some(case), Some(fields)) = (case.as_object_mut(), fields.as_object()) {
+        case.extend(fields.clone());
+    }
+    case
+}
+
+/// The patch harness's reading of `cases`, in order.
+fn reading(cases: &[Value]) -> String {
+    Value::from(cases.to_vec()).to_string()
+}
+
+/// The name of the passing case each failing reading holds beside its failing one.
+const SOUND: &str = "a sound case";
+
+/// Asserts that `patch_metrics::check(group, …)` fails a reading of a [`SOUND`] case and
+/// `failing`, with a line that names `failing`'s case and holds `needle`, the fault's own words,
+/// and never names the sound case.
+fn assert_fails(group: &str, sound: &Value, failing: &Value, needle: &str) {
+    let name = failing["name"].as_str().unwrap_or_default().to_owned();
+    let read = reading(&[sound.clone(), failing.clone()]);
+    let line = failure(
+        |r| patch_metrics::check(group, r),
+        &read,
+        &format!("{name} in group {group}"),
+    );
+    assert!(
+        line.contains(&name) && line.contains(needle),
+        "patch_metrics::check({group:?}) failing {read} must name the case {name:?} and hold \
+         {needle:?}, the words of its fault: it reads {line:?}. Without the name the line points at \
+         no case; without the words another fault failed it"
+    );
+    assert!(
+        !line.contains(SOUND),
+        "patch_metrics::check({group:?}) failing {read} must not name {SOUND:?}, which the patch \
+         left as the swap did: it reads {line:?}"
+    );
+}
+
+/// PJ1. Each group of `GROUPS` has a script that installs the page logic first, the cost check
+/// has one, and a name that is no group's, `cost` among them, has none.
+#[test]
+fn each_patch_group_has_a_script_and_no_other_name_does() {
+    for &group in GROUPS {
+        let script = patch_metrics::script(group).unwrap_or_else(|| {
+            panic!(
+                "patch_metrics::script({group:?}) must answer the script of a group GROUPS holds"
+            )
+        });
+        assert!(
+            script.starts_with(ACTIVE_RANGE_SCRIPT),
+            "patch_metrics::script({group:?}) must start with ACTIVE_RANGE_SCRIPT, which installs \
+             the page logic it plays its cases on: it starts {:?}",
+            script.chars().take(60).collect::<String>()
+        );
+    }
+    assert!(
+        patch_metrics::cost_script().is_some(),
+        "patch_metrics::cost_script() must answer a script: None means the long document holds no \
+         paragraph it can edit near the top"
+    );
+    for other in ["cost", "other"] {
+        let script = patch_metrics::script(other);
+        assert!(
+            script.is_none(),
+            "patch_metrics::script({other:?}) must answer None, since GROUPS holds no group of that \
+             name: it answers {} byte(s)",
+            script.map_or(0, |s| s.len())
+        );
+    }
+}
+
+/// PJ2. A played case both ways answered true, with equal bodies, nothing apart, no second slot
+/// and no marked node passes.
+#[test]
+fn the_patch_check_passes_a_case_the_patch_left_as_the_swap() {
+    let read = reading(&[played(SOUND, &json!({}))]);
+    let line = patch_metrics::check("equal", &read).unwrap_or_else(|line| {
+        panic!(
+            "patch_metrics::check(\"equal\") must pass {read}, a case both ways answered true with \
+             equal bodies and nothing differing: it failed it with {line:?}"
+        )
+    });
+    assert!(
+        line.contains("1 case(s)"),
+        "patch_metrics::check(\"equal\")'s line passing {read} must count the 1 case it judged: it \
+         reads {line:?}"
+    );
+}
+
+/// PJ3. A played case whose bodies differ, whose readings differ, whose patch was refused, whose
+/// second slot is not the viewport or whose landing missed the recorded position fails, naming
+/// it and not a sound case beside it.
+#[test]
+fn the_patch_check_fails_each_way_a_patch_can_part_from_the_swap() {
+    let sound = played(SOUND, &json!({}));
+    let whole = json!([[0, 0, 9, 9], [0, 0, 9, 9]]);
+    let cases = [
+        (
+            played(
+                "the case of unequal bodies",
+                &json!({ "equal": false, "apart": { "child": 3 } }),
+            ),
+            "the bodies differ",
+        ),
+        (
+            played(
+                "the case of another slot",
+                &json!({ "differs": { "slot": [1, 2] } }),
+            ),
+            "differ in",
+        ),
+        (
+            played(
+                "the case of a refused patch",
+                &json!({ "answered": [false, true] }),
+            ),
+            "the patch and the swap answered",
+        ),
+        (
+            played(
+                "the case of a small second slot",
+                &json!({ "second": [[0, 0, 1, 1], [0, 0, 1, 1]], "viewport": [0, 0, 9, 9] }),
+            ),
+            "the second slots stand at",
+        ),
+        (
+            played(
+                "the case of a missed landing",
+                &json!({
+                    "second": whole, "viewport": [0, 0, 9, 9], "landed": [5, 5],
+                    "recorded": [0, 0],
+                }),
+            ),
+            "the landings scrolled to",
+        ),
+    ];
+    for (failing, needle) in &cases {
+        assert_fails("equal", &sound, failing, needle);
+    }
+}
+
+/// PJ4. A refused case that answered false and left the body as it was passes, and one the page
+/// took, one whose body changed and one the page refused the first of two times fails.
+#[test]
+fn the_patch_check_judges_a_refused_case_by_its_answer_and_body() {
+    let sound = refused(SOUND, &json!({}));
+    let read = reading(std::slice::from_ref(&sound));
+    let passed = patch_metrics::check("refused", &read);
+    assert!(
+        passed.is_ok(),
+        "patch_metrics::check(\"refused\") must pass {read}, a patch the page refused, answering \
+         false, with its body untouched: it answers {passed:?}"
+    );
+    let cases = [
+        (
+            refused("the case the page took", &json!({ "answered": true })),
+            "took a patch it must refuse",
+        ),
+        (
+            refused("the case that changed", &json!({ "untouched": false })),
+            "a refused patch changed the body",
+        ),
+        (
+            refused("the case refused at once", &json!({ "first": false })),
+            "refused the patch the first time",
+        ),
+    ];
+    for (failing, needle) in &cases {
+        assert_fails("refused", &sound, failing, needle);
+    }
+}
+
+/// PJ5. The kept group passes a mark the patch kept and the swap lost, and fails a mark the
+/// patch lost, one the swap kept too, which is the premise, and no mark at all; the painted group
+/// fails a patched page that painted no range and passes one that painted.
+#[test]
+fn the_kept_and_painted_groups_judge_their_own_premises() {
+    let sound = played(SOUND, &json!({ "kept": [["kept", true, false]] }));
+    let read = reading(std::slice::from_ref(&sound));
+    let passed = patch_metrics::check("kept", &read);
+    assert!(
+        passed.is_ok(),
+        "patch_metrics::check(\"kept\") must pass {read}, a node the patch kept and the swap \
+         replaced: it answers {passed:?}"
+    );
+    let cases = [
+        (
+            played(
+                "the case of a lost mark",
+                &json!({ "kept": [["kept", false, false]] }),
+            ),
+            "is another node after the patch",
+        ),
+        (
+            played(
+                "the case of a mark both kept",
+                &json!({ "kept": [["kept", true, true]] }),
+            ),
+            "survived the swap",
+        ),
+        (
+            played("the case of no mark", &json!({ "kept": [] })),
+            "no node was marked",
+        ),
+    ];
+    for (failing, needle) in &cases {
+        assert_fails("kept", &sound, failing, needle);
+    }
+    let sound = played(SOUND, &json!({ "painted": [2, 2] }));
+    let read = reading(std::slice::from_ref(&sound));
+    let passed = patch_metrics::check("painted", &read);
+    assert!(
+        passed.is_ok(),
+        "patch_metrics::check(\"painted\") must pass {read}, a patched page that painted 2 \
+         ranges as the swapped one did: it answers {passed:?}"
+    );
+    assert_fails(
+        "painted",
+        &sound,
+        &played("the case of no paint", &json!({ "painted": [0, 0] })),
+        "painted no range",
+    );
+}
+
+/// PJ6. A reading that is not JSON, one whose every case was skipped, and a group `GROUPS` does
+/// not hold each fail saying why nothing was judged.
+#[test]
+fn the_patch_check_names_a_reading_it_cannot_judge() {
+    let skipped = reading(&[json!({ "name": "a skipped case", "skipped": true })]);
+    let sound = reading(&[played(SOUND, &json!({}))]);
+    let cases = [
+        ("equal", "not json".to_owned(), "is not the patch script's"),
+        ("equal", skipped, "holds no case it played"),
+        ("other", sound, "no patch check is named"),
+    ];
+    for (group, read, needle) in &cases {
+        let line = failure(
+            |r| patch_metrics::check(group, r),
+            read,
+            &format!("group {group:?}"),
+        );
+        assert!(
+            line.contains(needle),
+            "patch_metrics::check({group:?}) failing {read} must say {needle:?}, why it judged \
+             nothing: it reads {line:?}"
+        );
+    }
+}
+
+/// What a patch cost check's failing line holds before the line of every cost, which names only
+/// the costs past the fraction.
+const EVERY_COST: &str = "; every cost:";
+
+/// The costs `patch_metrics::cost_check` judges, by the names its reading gives them.
+const COSTS: [&str; 3] = ["replaced", "moved", "painted"];
+
+/// The reading `patch_metrics::cost_script` returns for a body of `parts` parts whose paint left
+/// `ranges` ranges, with each cost of [`COSTS`] at `shares` of a 400 ms swap.
+fn patch_costs(parts: u64, ranges: u64, shares: [f64; 3]) -> String {
+    let swap = 400.0;
+    let cost = |share: f64| json!({ "patch": share * swap, "swap": swap });
+    let mut painted = cost(shares[2]);
+    painted["painting"] = json!(1.0);
+    painted["ranges"] = json!(ranges);
+    json!({
+        "parts": parts, "replaced": cost(shares[0]), "moved": cost(shares[1]), "painted": painted,
+    })
+    .to_string()
+}
+
+/// PJ7. A reading whose every patch takes half `FRACTION` of its swap passes, one with a cost at
+/// twice `FRACTION` fails naming that cost alone among those past it, and a body of few parts or
+/// a paint that left no range fails saying nothing reads.
+#[test]
+fn the_cost_check_judges_each_share_against_the_fraction() {
+    let within = 0.5 * FRACTION;
+    let past = 2.0 * FRACTION;
+    let read = patch_costs(2000, 5000, [within; 3]);
+    let line = patch_metrics::cost_check(&read).unwrap_or_else(|line| {
+        panic!(
+            "patch_metrics::cost_check must pass {read}, whose every patch takes {within} of its \
+             swap against FRACTION {FRACTION}: it failed it with {line:?}"
+        )
+    });
+    for name in COSTS {
+        assert!(
+            line.contains(&format!("`{name}`")),
+            "patch_metrics::cost_check's line passing {read} must give the cost `{name}`: it reads \
+             {line:?}"
+        );
+    }
+    for (i, name) in COSTS.into_iter().enumerate() {
+        let mut shares = [within; 3];
+        shares[i] = past;
+        let read = patch_costs(2000, 5000, shares);
+        let line = failure(
+            patch_metrics::cost_check,
+            &read,
+            &format!("`{name}` at {past} of its swap"),
+        );
+        let named = line.split(EVERY_COST).next().unwrap_or_default();
+        assert!(
+            line.contains(EVERY_COST) && named.contains(&format!("`{name}`")),
+            "patch_metrics::cost_check's line failing {read} must name `{name}`, at {past} of its \
+             swap against FRACTION {FRACTION}, before {EVERY_COST:?}: it reads {line:?}"
+        );
+        for other in COSTS.into_iter().filter(|&o| o != name) {
+            assert!(
+                !named.contains(&format!("`{other}`")),
+                "patch_metrics::cost_check's line failing {read} must name only `{name}` among the \
+                 costs past FRACTION, and `{other}` takes {within} of its swap: the part before \
+                 {EVERY_COST:?} reads {named:?}"
+            );
+        }
+    }
+    for (read, what) in [
+        (patch_costs(10, 5000, [within; 3]), "a body of 10 parts"),
+        (
+            patch_costs(2000, 0, [within; 3]),
+            "a paint that left 0 ranges",
+        ),
+    ] {
+        let line = failure(patch_metrics::cost_check, &read, what);
+        assert!(
+            line.contains("nothing reads") && !line.contains(EVERY_COST),
+            "patch_metrics::cost_check's line failing {what}, {read}, must hold \"nothing reads\" \
+             and not {EVERY_COST:?}, which only a judgement of the shares writes: it reads {line:?}"
         );
     }
 }

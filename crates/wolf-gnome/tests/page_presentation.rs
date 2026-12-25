@@ -32,14 +32,19 @@
 //! | GP7 | [`one_hit_ask_is_out_and_a_drag_waiting_last_gives_way_to_the_next`] | mouse |
 //! | GP8 | [`the_mouse_script_posts_to_its_own_handler`] | script |
 //! | GP9 | [`a_mouse_log_line_names_the_event_and_the_hit`] | mouse |
+//! | GP10 | [`a_frames_body_comes_by_a_patch_only_from_a_kept_body_with_one`] | step |
+//! | GP11 | [`the_patch_script_patches_then_presents_and_paints_in_one_task`] | script |
+//! | GP12 | [`a_patch_answer_says_whether_the_page_took_the_patch`] | patch |
+//! | GP13 | [`the_patch_log_reading_follows_the_answer`] | script |
 
 use wolf_core::{InputEvent, MouseAction, MouseButton};
 use wolf_gnome::layout::PaneId;
 use wolf_gnome::page_presentation::{
-    cell_box, cell_js, grid_size, hit_js, is_focused, menu_origin, mouse_log_line, page_mouse,
-    paint_due, paint_js, present_js, resize, step, swap_and_present_js, swap_js, CellAnchor,
-    CellBox, GridSize, HitAsks, PageMouse, Step, ViewAsks, ASK_GRID_JS, DEACTIVATE_JS,
-    PAGE_GRID_HANDLER, PAGE_MOUSE_HANDLER, PAGE_MOUSE_JS,
+    cell_box, cell_js, delivery, grid_size, hit_js, is_focused, menu_origin, mouse_log_line,
+    page_mouse, paint_due, paint_js, patch_and_present_js, patch_answer, present_js, resize, step,
+    swap_and_present_js, swap_js, with_answer_reading, CellAnchor, CellBox, Delivery, GridSize,
+    HitAsks, PageMouse, Step, ViewAsks, ASK_GRID_JS, DEACTIVATE_JS, PAGE_GRID_HANDLER,
+    PAGE_MOUSE_HANDLER, PAGE_MOUSE_JS, PAGE_READING_JS,
 };
 use wolf_gnome::preview_ui::SCROLL_REPORT_HANDLER;
 
@@ -755,5 +760,79 @@ fn a_mouse_log_line_names_the_event_and_the_hit() {
         "wolf-page-mouse: win=1000 action=drag clicks=2 ctrl=false shift=true alt=false hit=null",
         "the mouse log line must name the window, the action, the click count, each modifier and \
          the hit forwarded, in that order, which the smokes parse"
+    );
+}
+
+#[test]
+fn a_frames_body_comes_by_a_patch_only_from_a_kept_body_with_one() {
+    let patch = r#"{"from":1}"#;
+    assert_eq!(
+        delivery(true, Some(patch)),
+        Delivery::Patch(patch),
+        "a pane that keeps the page's body and has core's patch from it must hand the page that \
+         patch; a swap there sends the whole body a patch would spare"
+    );
+    assert_eq!(
+        delivery(true, None),
+        Delivery::Swap,
+        "a pane that keeps the page's body but has no patch from core must swap the body in"
+    );
+    assert_eq!(
+        delivery(false, Some(patch)),
+        Delivery::Swap,
+        "a pane that keeps no body for the page must swap, whatever patch it holds, since the \
+         page may hold any body; a patch there leads from a body the pane cannot name"
+    );
+}
+
+#[test]
+fn the_patch_script_patches_then_presents_and_paints_in_one_task() {
+    assert_eq!(
+        patch_and_present_js("PATCH", PRESENTATION, Some("PAINT;")),
+        r#"(function () { var logic = window.__wolfInPlace; if (!logic) { return 'missing'; } var y = window.scrollY; var patched = logic.patch(PATCH); if (patched) { logic.present({"p":1}, y); } PAINT; return patched ? 'patched' : 'refused'; })()"#,
+        "the patch script must read the scroll before the patch, patch, present with the position \
+         it read only when the page took the patch, then paint whether or not it did, and answer \
+         the word for what the page did, in one function. A present after a refusal draws the \
+         newer body's presentation on the older one"
+    );
+    assert_eq!(
+        patch_and_present_js("PATCH", PRESENTATION, None),
+        r#"(function () { var logic = window.__wolfInPlace; if (!logic) { return 'missing'; } var y = window.scrollY; var patched = logic.patch(PATCH); if (patched) { logic.present({"p":1}, y); }  return patched ? 'patched' : 'refused'; })()"#,
+        "the patch script with no match string must leave the paint out and keep the rest as it \
+         is with one"
+    );
+}
+
+#[test]
+fn a_patch_answer_says_whether_the_page_took_the_patch() {
+    assert_eq!(
+        patch_answer("patched"),
+        Some(true),
+        "the answer 'patched' is a patch the page took"
+    );
+    assert_eq!(
+        patch_answer(r#"refused {"slot":null}"#),
+        Some(false),
+        "the answer 'refused' followed by a reading is a patch the page refused, which the pane \
+         then swaps in"
+    );
+    for answer in ["missing", "", "patchedx"] {
+        assert_eq!(
+            patch_answer(answer),
+            None,
+            "the answer {answer:?} names neither a patch taken nor one refused, so the pane must \
+             read it as a failed patch and neither record nor swap on it"
+        );
+    }
+}
+
+#[test]
+fn the_patch_log_reading_follows_the_answer() {
+    assert_eq!(
+        with_answer_reading("S"),
+        format!("(function () {{ var answer = S; return answer + ' ' + {PAGE_READING_JS}; }})()"),
+        "the logged patch script must evaluate the script first, then read the page in the same \
+         task, and answer the script's word, a space and the reading, which the pane splits at \
+         its first space"
     );
 }

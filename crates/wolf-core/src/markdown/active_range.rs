@@ -25,9 +25,11 @@ pub const OVERSCAN_ROWS: u32 = overscan_rows!();
 ///
 /// - `activate(first, last, height)` makes a range of source lines active behind an empty slot.
 /// - `deactivate()` releases the active range.
-/// - `swap(html)` replaces the body's children with those of `html` parsed as a body, and answers
-///   whether it did.
-/// - `reapply(y)` applies the active range to a body a front-end swapped in.
+/// - `swap(html, version)` replaces the body's children with those of `html` parsed as a body, as
+///   the body of version `version`, and answers whether it did.
+/// - `patch(p)` turns the body into a later one by the patch `p` that [`super::patch::patch`]
+///   answers, and answers whether it did.
+/// - `reapply(y)` applies the active range to a body a front-end swapped or patched in.
 /// - `present(presentation, y)` makes a presentation's range active and draws its rows, for a
 ///   presentation [`super::presentation::build`] answers, or draws the window whole over the
 ///   viewport while its frame says so, and runs its frame's scroll commands.
@@ -105,16 +107,20 @@ pub const ACTIVE_RANGE_SCRIPT: &str = concat!(
   // after the key's span are not all keyed parts. See specs/edit-in-place-page.md#active-range
   let index = null;
   let watcher = null;
+  // The version of the body the page holds, which only `swap()` and `patch()` set.
+  // See specs/edit-in-place-page.md#the-patch
+  let held = null;
+  const isPart = (node, key) =>
+    node.nodeType === Node.ELEMENT_NODE &&
+    node.localName === 'wolf-part' &&
+    node.getAttribute('data-wolf-part') === key;
   const reindex = () => {
     const key = keyOf();
     const head = document.body.firstChild;
     const parts = [];
     let all = key !== null;
     for (let node = head && head.nextSibling; all && node; node = node.nextSibling) {
-      all =
-        node.nodeType === Node.ELEMENT_NODE &&
-        node.localName === 'wolf-part' &&
-        node.getAttribute('data-wolf-part') === key;
+      all = isPart(node, key);
       parts.push(node);
     }
     if (!all || parts.length === 0) {
@@ -134,6 +140,50 @@ pub const ACTIVE_RANGE_SCRIPT: &str = concat!(
       index = reindex();
     }
     return index;
+  };
+  // The nodes of a run of a later body's parts, parsed after a `wbr` as `swap()` parses them after
+  // the key's span, which holds one. See specs/markdown-stylesheet.md#the-key
+  const parsedRun = (html) => {
+    const parsed = new DOMParser().parseFromString('<wbr>' + html, 'text/html').body;
+    return Array.from(parsed.childNodes).slice(1);
+  };
+  const MARKER_ID = /^wl-(\d+)-(\d+)$/;
+  const UNIT_COMMENT = /^(\/?wolf-unit )(\d+)-(\d+) (\S+)$/;
+  // A position marker as core writes it has these attributes, in this order.
+  const MARKER_NAMES = 'class id data-line data-col';
+  // Moves by `by` each line core wrote in `part`: a marker's `id` and `data-line`, and both lines
+  // of each tag that carries the key. See specs/edit-in-place-page.md#the-patch
+  const moveLines = (part, by, key) => {
+    for (const el of part.querySelectorAll('span[id^="wl-"]')) {
+      const m = MARKER_ID.exec(el.id);
+      const marker =
+        m !== null &&
+        el.firstChild === null &&
+        el.getAttributeNames().join(' ') === MARKER_NAMES &&
+        el.getAttribute('class') === 'wolf-src' &&
+        el.getAttribute('data-line') === m[1] &&
+        el.getAttribute('data-col') === m[2];
+      if (marker) {
+        const moved = String(Number(m[1]) + by);
+        el.id = 'wl-' + moved + '-' + m[2];
+        el.setAttribute('data-line', moved);
+      }
+    }
+    for (const el of part.querySelectorAll('[data-wolf-unit], [data-wolf-unit-end]')) {
+      for (const name of ['data-wolf-unit', 'data-wolf-unit-end']) {
+        const tag = nameOf(el.getAttribute(name), key);
+        if (tag) {
+          el.setAttribute(name, tag.lines[0] + by + '-' + (tag.lines[1] + by) + ' ' + key);
+        }
+      }
+    }
+    const walker = document.createTreeWalker(part, NodeFilter.SHOW_COMMENT);
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      const m = UNIT_COMMENT.exec(node.data);
+      if (m && m[4] === key) {
+        node.data = m[1] + (Number(m[2]) + by) + '-' + (Number(m[3]) + by) + ' ' + key;
+      }
+    }
   };
   // The first line of part `i`'s first tag, or null when it holds none.
   const lineAt = (i) => {
@@ -1004,7 +1054,7 @@ pub const ACTIVE_RANGE_SCRIPT: &str = concat!(
       repaint();
       settle(y, null);
     },
-    swap(html) {
+    swap(html, version) {
       const parsed = document.body ? new DOMParser().parseFromString(html, 'text/html').body : null;
       if (!parsed) {
         return false;
@@ -1018,6 +1068,76 @@ pub const ACTIVE_RANGE_SCRIPT: &str = concat!(
       document.body.replaceChildren(frag);
       parted();
       heldProbe();
+      held = Number.isFinite(version) ? version : null;
+      shown = null;
+      repaint();
+      return true;
+    },
+    patch(p) {
+      // A patch for another body, or one the body's children do not fit, changes nothing.
+      // See specs/edit-in-place-page.md#the-patch
+      const fits = p !== null && Array.isArray(p.replace) && Array.isArray(p.moves);
+      if (!document.body || held === null || !fits || p.from !== held) {
+        return false;
+      }
+      const { parts } = parted();
+      if (parts === null || parts.length !== p.parts) {
+        return false;
+      }
+      const key = keyOf();
+      const n = parts.length;
+      const runs = [];
+      let end = 0;
+      for (const run of p.replace) {
+        if (run.at < end || run.at + run.count > n) {
+          return false;
+        }
+        const nodes = run.html === '' ? [] : parsedRun(run.html);
+        if (!nodes.every((node) => isPart(node, key))) {
+          return false;
+        }
+        runs.push({ at: run.at, count: run.count, nodes });
+        end = run.at + run.count;
+      }
+      end = 0;
+      for (const move of p.moves) {
+        if (move.at < end || move.count < 1 || move.at + move.count > n) {
+          return false;
+        }
+        end = move.at + move.count;
+      }
+      release();
+      for (const move of p.moves) {
+        for (let i = move.at; i < move.at + move.count; i += 1) {
+          moveLines(parts[i], move.by, key);
+        }
+      }
+      const next = [];
+      let i = 0;
+      for (const run of runs) {
+        while (i < run.at) {
+          next.push(parts[i]);
+          i += 1;
+        }
+        const frag = document.createDocumentFragment();
+        for (const node of run.nodes) {
+          frag.appendChild(node);
+          next.push(node);
+        }
+        document.body.insertBefore(frag, run.at < n ? parts[run.at] : null);
+        for (let k = 0; k < run.count; k += 1) {
+          parts[i].remove();
+          i += 1;
+        }
+      }
+      while (i < n) {
+        next.push(parts[i]);
+        i += 1;
+      }
+      // The index follows the change, so no later call reads every child again.
+      watcher.takeRecords();
+      index = { parts: next, at: new Map(next.map((part, k) => [part, k])), lines: [] };
+      held = p.to;
       shown = null;
       repaint();
       return true;

@@ -60,6 +60,7 @@ extension PaneContainerView {
     previewLoadedWins.removeAll()
     pageKinds.removeAll()
     pageBodyVersions.removeAll()
+    pageBodies.removeAll()
     presentedFrames.removeAll()
     pagePaints.removeAll()
     pageViews.removeAll()

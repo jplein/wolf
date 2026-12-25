@@ -44,7 +44,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
 use std::path::PathBuf;
 use std::rc::{Rc, Weak};
-use std::sync::{Arc, OnceLock};
+use std::sync::OnceLock;
 
 use adw::prelude::*;
 use gtk::{gio, glib};
@@ -53,7 +53,7 @@ use gtk::{gio, glib};
 use webkit6::prelude::{PolicyDecisionExt, WebViewExt};
 
 use wolf_core::markdown::active_range::ACTIVE_RANGE_SCRIPT;
-use wolf_core::markdown::{presentation, preview_page, projection, PreviewTheme};
+use wolf_core::markdown::{patch, presentation, preview_page, projection, PreviewTheme};
 use wolf_core::preview::link::{self, PreviewLink};
 use wolf_core::preview::PREVIEW_SCHEME;
 use wolf_core::{InputEvent, Rgb};
@@ -63,7 +63,7 @@ use crate::frame_metrics;
 use crate::frame_stats::Bucket;
 use crate::layout::PaneId;
 use crate::page_host::PageKind;
-use crate::page_presentation::{self, GridSize, HitAsks, PageMouse, Step};
+use crate::page_presentation::{self, Delivery, GridSize, HitAsks, PageMouse, Step};
 use crate::preview_link;
 use crate::preview_ui::{self, AppLoads, DocumentUpdate, FullLoad, PreviewFilePress, PreviewLoad};
 use crate::preview_width;
@@ -720,7 +720,7 @@ impl PaneInner {
                 p.pending_scroll.set(None);
                 *p.presented.borrow_mut() = None;
             }
-            self.present_page_frame(pane_id);
+            self.present_page_frame(pane_id, false);
             self.ask_page_grid(pane_id);
             return;
         }
@@ -786,7 +786,7 @@ impl PaneInner {
                     }
                 }
                 PageKind::EditInPlace => {
-                    self.present_page_frame(id);
+                    self.present_page_frame(id, false);
                     let asked = self
                         .panes
                         .borrow()
@@ -802,7 +802,12 @@ impl PaneInner {
 
     /// Presents pane `pane_id`'s page its window's frame, as [`page_presentation::step`] decides
     /// from the body the page shows and the presentation it was last given: the presentation
-    /// alone, or the body the frame names swapped in and then the presentation, in one task.
+    /// alone, or the body the frame names brought in and then the presentation, in one task.
+    ///
+    /// The body comes by core's patch from the body the pane keeps for the page, where
+    /// [`page_presentation::delivery`] says so, and by a swap with its version otherwise. A
+    /// patch the page refuses changes nothing, and its answer presents the frame again with
+    /// `swap` ([`evaluate_patch`]), which swaps whatever the step and patches from no kept body.
     ///
     /// The frame, its body and the presentation, built by [`presentation::build`] for the
     /// pane's focus ([`page_presentation::is_focused`]), come from one snapshot read with the
@@ -811,16 +816,17 @@ impl PaneInner {
     ///
     /// The string goes after the present or the swap in the same script when
     /// [`page_presentation::paint_due`] says so against the one last handed, and alone otherwise.
-    fn present_page_frame(&self, pane_id: PaneId) {
+    fn present_page_frame(&self, pane_id: PaneId, swap: bool) {
         let focused =
             page_presentation::is_focused(self.tab_focused.get(), pane_id, self.active_pane());
         let target = self.panes.borrow().get(&pane_id).and_then(|p| {
             let view = p.web.borrow().clone()?;
             let presented = p.presented.borrow().clone();
             let held = p.page_paint.borrow().clone();
-            Some((view, p.win, p.loaded.get(), presented, held))
+            let kept = p.held_body.borrow().clone().filter(|_| !swap);
+            Some((view, p.win, p.loaded.get(), presented, held, kept))
         });
-        let Some((view, win, loaded, presented, held)) = target else {
+        let Some((view, win, loaded, presented, held, kept)) = target else {
             return;
         };
         let read = self.core.borrow().as_ref().and_then(|core| {
@@ -830,16 +836,15 @@ impl PaneInner {
                 source_bufnr: frame.source_bufnr,
                 body_version: frame.body_version,
             };
-            let html = Arc::clone(&body.body);
             let paint = projection::search_paint(&snap, win);
             Some((
                 named,
-                html,
+                body.clone(),
                 presentation::build(&snap, win, focused)?,
                 paint,
             ))
         });
-        let Some((named, html, p, paint)) = read else {
+        let Some((named, body, p, paint)) = read else {
             return;
         };
         let due = page_presentation::paint_due(held.as_deref(), paint.as_deref());
@@ -849,7 +854,11 @@ impl PaneInner {
             None => script,
         };
         let shown = loaded.map(|load| load.body_version);
-        let step = page_presentation::step(shown, presented.as_deref(), named.body_version, &p);
+        let step = if swap {
+            Step::SwapAndPresent
+        } else {
+            page_presentation::step(shown, presented.as_deref(), named.body_version, &p)
+        };
         let handed = match step {
             Step::None => {
                 if let Some(script) = &paint_js {
@@ -876,28 +885,46 @@ impl PaneInner {
                 self.ask_menu_cell_again(win, &view);
                 true
             }
-            Step::SwapAndPresent => match preview_swap_payload(&html) {
-                Ok(literal) => {
-                    let script = with_paint(page_presentation::swap_and_present_js(
-                        &preview_swap_script(&literal),
-                        &p,
-                    ));
-                    if let Some(widgets) = self.panes.borrow().get(&pane_id) {
-                        *widgets.presented.borrow_mut() = Some(p);
-                        widgets.loaded.set(Some(named));
+            Step::SwapAndPresent => {
+                let patch = kept.as_ref().and_then(|older| patch::patch(older, &body));
+                match page_presentation::delivery(kept.is_some(), patch.as_deref()) {
+                    Delivery::Patch(patch) => {
+                        let script =
+                            page_presentation::patch_and_present_js(patch, &p, paint_js.as_deref());
+                        if let Some(widgets) = self.panes.borrow().get(&pane_id) {
+                            *widgets.presented.borrow_mut() = Some(p);
+                            widgets.loaded.set(Some(named));
+                            *widgets.held_body.borrow_mut() = Some(body);
+                        }
+                        evaluate_patch(&view, pane_id, win, &script);
+                        self.ask_menu_cell_again(win, &view);
+                        true
                     }
-                    evaluate_active_range(&view, win, "swap-present", &script);
-                    self.ask_menu_cell_again(win, &view);
-                    true
+                    Delivery::Swap => match preview_swap_payload(&body.body) {
+                        Ok(literal) => {
+                            let script = with_paint(page_presentation::swap_and_present_js(
+                                &preview_swap_script(&literal, Some(named.body_version)),
+                                &p,
+                            ));
+                            if let Some(widgets) = self.panes.borrow().get(&pane_id) {
+                                *widgets.presented.borrow_mut() = Some(p);
+                                widgets.loaded.set(Some(named));
+                                *widgets.held_body.borrow_mut() = Some(body);
+                            }
+                            evaluate_active_range(&view, win, "swap-present", &script);
+                            self.ask_menu_cell_again(win, &view);
+                            true
+                        }
+                        Err(err) => {
+                            stderr_line!(
+                                "wolf-gnome: the body of window {win}'s frame could not be \
+                                 encoded ({err}); nothing presented"
+                            );
+                            false
+                        }
+                    },
                 }
-                Err(err) => {
-                    stderr_line!(
-                        "wolf-gnome: the body of window {win}'s frame could not be encoded \
-                         ({err}); nothing presented"
-                    );
-                    false
-                }
-            },
+            }
         };
         if let Some(due) = due.filter(|_| handed) {
             if let Some(widgets) = self.panes.borrow().get(&pane_id) {
@@ -1471,7 +1498,10 @@ impl PaneInner {
         if update == DocumentUpdate::InPlaceEligible {
             match preview_swap_payload(body) {
                 Ok(literal) => {
-                    let script = preview_swap_script(&literal);
+                    let script = preview_swap_script(&literal, None);
+                    if let Some(p) = self.panes.borrow().get(&pane_id) {
+                        *p.held_body.borrow_mut() = None;
+                    }
                     if in_place {
                         let script = page_presentation::swap_js(&script);
                         evaluate_active_range(&view, win, "swap", &script);
@@ -1565,6 +1595,52 @@ fn evaluate_active_range(view: &webkit6::WebView, win: i64, call: &'static str, 
     );
 }
 
+/// Evaluates `script`, a [`page_presentation::patch_and_present_js`], in `view`, the view of pane
+/// `pane_id` and window `win`. With the active-range log on, the page also answers its reading
+/// ([`page_presentation::with_answer_reading`]), logged as `patch-present` or `patch-refused`.
+///
+/// A patch the page refused presents the pane's frame again by a swap
+/// ([`PaneInner::present_page_frame`]), since the page holds a body the pane did not count.
+fn evaluate_patch(view: &webkit6::WebView, pane_id: PaneId, win: i64, script: &str) {
+    let log = active_range_log();
+    let script = if log {
+        page_presentation::with_answer_reading(script)
+    } else {
+        script.to_owned()
+    };
+    let weak = registered_pane(view);
+    view.evaluate_javascript(&script, None, None, gio::Cancellable::NONE, move |result| {
+        let answer = match result {
+            Ok(answer) => answer.to_str().to_string(),
+            Err(err) => {
+                stderr_line!("wolf-gnome: page patch failed: {err}");
+                return;
+            }
+        };
+        let taken = page_presentation::patch_answer(&answer);
+        if log {
+            if let Some(taken) = taken {
+                let call = if taken {
+                    "patch-present"
+                } else {
+                    "patch-refused"
+                };
+                let reading = answer.split_once(' ').map_or("", |(_, reading)| reading);
+                stderr_line!("{}", page_presentation::log_line(win, call, reading));
+            }
+        }
+        match taken {
+            Some(true) => {}
+            Some(false) => {
+                if let Some(inner) = weak.as_ref().and_then(Weak::upgrade) {
+                    inner.present_page_frame(pane_id, true);
+                }
+            }
+            None => stderr_line!("wolf-gnome: page patch failed: the page answered {answer:?}"),
+        }
+    });
+}
+
 /// `body` as a JavaScript string literal whose VALUE is `body`'s JSON text, ready to
 /// embed in [`preview_swap_script`]'s `JSON.parse(…)`.
 ///
@@ -1600,13 +1676,15 @@ fn preview_swap_payload(body: &str) -> Result<String, serde_json::Error> {
 /// The body-swap script, over an already-encoded `literal` carrying the new body's
 /// inner html (see [`preview_swap_payload`]): it hands the decoded body to the page logic's
 /// `swap()`, [`ACTIVE_RANGE_SCRIPT`]'s, which every page web view carries, so the parse is
-/// core's (specs/edit-in-place-page.md#active-range).
-fn preview_swap_script(literal: &str) -> String {
+/// core's (specs/edit-in-place-page.md#active-range). With `version`, the page records it as
+/// the version of the body it holds, from which it takes a patch, and with `None` it holds none.
+fn preview_swap_script(literal: &str, version: Option<u64>) -> String {
+    let version = version.map(|v| format!(", {v}")).unwrap_or_default();
     format!(
         "(function () {{ \
            var logic = window.__wolfInPlace; \
            if (!logic) {{ return; }} \
-           logic.swap(JSON.parse({literal})); \
+           logic.swap(JSON.parse({literal}){version}); \
          }})();"
     )
 }
@@ -1789,7 +1867,7 @@ mod tests {
     fn preview_swap_script_parses_the_literal_it_is_given() {
         let body = "<p>she said \"go\"</p>";
         let payload = preview_swap_payload(body).expect("encoding a &str cannot fail");
-        let script = preview_swap_script(&payload);
+        let script = preview_swap_script(&payload, None);
 
         assert!(
             script.contains(&format!("JSON.parse({payload})")),
@@ -1806,6 +1884,13 @@ mod tests {
              preserved in 24 of 24 against 0 in 24 of 24 for a full `load_html`); this assertion \
              is what keeps this test from passing against a script that merely parses the payload \
              and drops it. Script was:\n{script}"
+        );
+        let versioned = preview_swap_script(&payload, Some(7));
+        assert!(
+            versioned.contains(&format!("JSON.parse({payload}), 7);")),
+            "preview_swap_script(_, Some(7)) did not hand `swap()` the version 7 after the body. \
+             The page records that version as the body it holds, and refuses every patch from \
+             another (specs/edit-in-place-page.md#the-patch). Script was:\n{versioned}"
         );
     }
 }

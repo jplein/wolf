@@ -70,13 +70,15 @@ The page of an `in_place` window takes the body its window's frame names, and th
 
 A presentation says the user acted when its frame's `act` differs from that of the presentation the page drew before, and `present()` follows the cursor only then ([Page rules](edit-in-place-page.md#page-rules)).
 
-Before the window's first frame its page joins `preview_bodies` as a preview's does ([Loading a page](preview.md#loading-a-page)), with nothing active. Once it has a frame, the front-end swaps no body into the page but one a frame names: when the page shows another body, one script swaps the named body in and presents, in one JavaScript task.
+Before the window's first frame its page joins `preview_bodies` as a preview's does ([Loading a page](preview.md#loading-a-page)), with nothing active. Once it has a frame, the front-end brings no body into the page but one a frame names: when the page shows another body, one script brings the named body in and presents, in one JavaScript task.
 
-It hands the page's [`paint()`](edit-in-place-page.md#painting) the match string when core answers one that differs from the string it last handed that page, in the script that swaps a body in when one runs, so a swapped body's ranges are painted in its task. It reads nothing in the string, and hands a preview's page none.
+That script hands the page core's [patch](edit-in-place-page.md#the-patch) from the body the front-end keeps for the page, when it keeps one and core answers one, and otherwise swaps the named body in with its version. A patch the page refuses changes nothing, and the front-end then swaps the named body in and presents in a second script. The body it keeps is the one it last swapped in with its version or patched the page to, so it keeps none after a full load.
+
+It hands the page's [`paint()`](edit-in-place-page.md#painting) the match string when core answers one that differs from the string it last handed that page, in the script that patches or swaps a body in when one runs, so a new body's ranges are painted in its task. It reads nothing in the string, and hands a preview's page none.
 
 Each front-end deactivates the range and clears the painted ranges, with `paint('')` in the same script, when its pane stops showing the page, so a preview's page never has either, and the page scrolls only as [Page rules](edit-in-place-page.md#page-rules) says, following no cursor.
 
-What a front-end records of a page, the presentation and the match string it handed it and its asks of the page's view with the view it last forwarded, it drops when the page's kind changes and when a full load replaces the page, so it hands a page that comes back both strings again and forwards its view again.
+What a front-end records of a page, the presentation and the match string it handed it, the body it keeps for it and its asks of the page's view with the view it last forwarded, it drops when the page's kind changes and when a full load replaces the page, so it hands a page that comes back both strings again and forwards its view again.
 
 ## The slice
 

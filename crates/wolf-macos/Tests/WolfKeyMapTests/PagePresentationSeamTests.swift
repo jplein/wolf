@@ -35,6 +35,8 @@ import XCTest
 /// | PP16 | `testThePagePressChannelPostsUnderAnUnsharedName` |
 /// | PP17 | `testAPostedPressDecodesAndAnyOtherBodyDecodesToNil` |
 /// | PP18 | `testOneHitAskIsOutAndADragWaitingLastGivesWayToTheNext` |
+/// | PK1 | `testAFramesBodyComesByAPatchOnlyFromAKeptBodyWithOne` |
+/// | PK2 | `testThePatchScriptPatchesThenPresentsAndPaintsInOneBody` |
 final class PagePresentationSeamTests: XCTestCase {
 
   /// The shape the grid cases start from.
@@ -192,6 +194,9 @@ final class PagePresentationSeamTests: XCTestCase {
       PagePresentationSeam.htmlArgumentName, "h",
       "the swaps' HTML argument name is the key their caller's arguments use")
     XCTAssertEqual(
+      PagePresentationSeam.versionArgumentName, "v",
+      "the swap and present's version argument name is the key its caller's arguments use")
+    XCTAssertEqual(
       PagePresentationSeam.presentJS("{\"a\":1}"),
       "window.__wolfInPlace&&window.__wolfInPlace.present({\"a\":1});",
       "the present script must pass core's JSON to the page logic's present unchanged, with no"
@@ -200,12 +205,13 @@ final class PagePresentationSeamTests: XCTestCase {
       PagePresentationSeam.swapAndPresentJS("P"),
       "if (!window.__wolfUpdate || !window.__wolfInPlace) { return 0; }\n"
         + "var y = window.scrollY;\n"
-        + "if (!window.__wolfUpdate(h, 0, 0)) { return 0; }\n"
+        + "if (!window.__wolfUpdate(h, 0, 0, v)) { return 0; }\n"
         + "window.__wolfInPlace.present(P, y);\n"
         + "return 1;",
       "the swap and present must read the scroll before the swap, swap through __wolfUpdate with"
-        + " no cursor and present with the position it read, in one body. A present with no"
-        + " position holds the scroll a shorter page clamped")
+        + " no cursor and the body's version and present with the position it read, in one body. A"
+        + " present with no position holds the scroll a shorter page clamped, and a swap with no"
+        + " version leaves the page holding no body a patch can lead from")
     XCTAssertEqual(
       PagePresentationSeam.swapJS,
       "if (!window.__wolfUpdate || !window.__wolfInPlace) { return 0; }\n"
@@ -507,7 +513,7 @@ final class PagePresentationSeamTests: XCTestCase {
       PagePresentationSeam.swapAndPresentJS("P", painting: true),
       "if (!window.__wolfUpdate || !window.__wolfInPlace) { return 0; }\n"
         + "var y = window.scrollY;\n"
-        + "if (!window.__wolfUpdate(h, 0, 0)) { return 0; }\n"
+        + "if (!window.__wolfUpdate(h, 0, 0, v)) { return 0; }\n"
         + "window.__wolfInPlace.present(P, y);\n"
         + "window.__wolfInPlace.paint(s);\n"
         + "return 1;",
@@ -517,7 +523,7 @@ final class PagePresentationSeamTests: XCTestCase {
       PagePresentationSeam.swapAndPresentJS("P"),
       "if (!window.__wolfUpdate || !window.__wolfInPlace) { return 0; }\n"
         + "var y = window.scrollY;\n"
-        + "if (!window.__wolfUpdate(h, 0, 0)) { return 0; }\n"
+        + "if (!window.__wolfUpdate(h, 0, 0, v)) { return 0; }\n"
         + "window.__wolfInPlace.present(P, y);\n"
         + "return 1;",
       "the swap that presents without painting must hold no paint call")
@@ -630,5 +636,54 @@ final class PagePresentationSeamTests: XCTestCase {
       asks.asks, 4,
       "four asks went, for the press, the second drag, the release and the next press; left is"
         + " the asks counted")
+  }
+
+  // MARK: - PK1
+
+  /// PK1. A frame's body comes by core's patch only when the container keeps the page's body and
+  /// core answers a patch from it, and by a swap otherwise.
+  func testAFramesBodyComesByAPatchOnlyFromAKeptBodyWithOne() {
+    XCTAssertEqual(
+      PagePresentationSeam.delivery(kept: true, patch: "P"), .patch("P"),
+      "a container that keeps the page's body and has core's patch from it must hand the page"
+        + " that patch; a swap there sends the whole body a patch would spare")
+    XCTAssertEqual(
+      PagePresentationSeam.delivery(kept: true, patch: ""), .swap,
+      "a container that keeps the page's body but has no patch from core, the empty string, must"
+        + " swap the body in; a patch of \"\" hands the page nothing it can apply")
+    XCTAssertEqual(
+      PagePresentationSeam.delivery(kept: false, patch: "P"), .swap,
+      "a container that keeps no body for the page must swap, whatever patch it holds, since the"
+        + " page may hold any body")
+  }
+
+  // MARK: - PK2
+
+  /// PK2. The patch script reads the scroll position, hands the page logic's `patch()` the
+  /// parsed patch, presents with the position only when the page took it, paints when asked
+  /// whether or not it did, and answers what the page did, in one body.
+  func testThePatchScriptPatchesThenPresentsAndPaintsInOneBody() {
+    XCTAssertEqual(
+      PagePresentationSeam.patchArgumentName, "q",
+      "the patch script's argument name is the key its caller's arguments use")
+    XCTAssertEqual(
+      PagePresentationSeam.patchAndPresentJS("P", painting: true),
+      "if (!window.__wolfInPlace) { return 0; }\n"
+        + "var y = window.scrollY;\n"
+        + "var patched = window.__wolfInPlace.patch(JSON.parse(q));\n"
+        + "if (patched) { window.__wolfInPlace.present(P, y); }\n"
+        + "window.__wolfInPlace.paint(s);\n"
+        + "return patched ? 1 : -1;",
+      "the patch script must read the scroll before the patch, present with the position only"
+        + " when the page took the patch, then paint, and answer 1 or -1. A present after a"
+        + " refusal draws the newer body's presentation on the older one")
+    XCTAssertEqual(
+      PagePresentationSeam.patchAndPresentJS("P", painting: false),
+      "if (!window.__wolfInPlace) { return 0; }\n"
+        + "var y = window.scrollY;\n"
+        + "var patched = window.__wolfInPlace.patch(JSON.parse(q));\n"
+        + "if (patched) { window.__wolfInPlace.present(P, y); }\n"
+        + "return patched ? 1 : -1;",
+      "the patch script with no match string must hold no paint call")
   }
 }

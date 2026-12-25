@@ -1502,7 +1502,7 @@ mod ffi {
         // parts check `check` passes `reading`, else the line it fails it with.
         fn wolf_ffi_parts_check(check: String, reading: String) -> Vec<String>;
         // A free fn needing no live core, which the app does not call: the script of wolf-core's
-        // call check `check`, `cost` or `swap`, or "" for another name.
+        // call check `check`, `cost`, `swap` or `patch-` and a patch check's group, else "".
         fn wolf_ffi_calls_script(check: String) -> String;
         // A free fn needing no live core, which the app does not call: no line when wolf-core's
         // call check `check` passes `reading`, else the line it fails it with.
@@ -4203,38 +4203,49 @@ const CALLS_CHECK_PANICKED: &str = "the call check panicked, so it judged nothin
 /// Returns the script of the call check `check` of [`wolf_core::markdown::call_metrics`], which a
 /// stylesheet test runs in a loaded preview page as the body of an async function:
 /// [`wolf_core::markdown::call_metrics::cost_script`] for `cost` and
-/// [`wolf_core::markdown::call_metrics::swap_script`] for `swap`. It returns the empty string for
-/// another name.
+/// [`wolf_core::markdown::call_metrics::swap_script`] for `swap`, or of a check of
+/// [`wolf_core::markdown::patch_metrics`]: [`wolf_core::markdown::patch_metrics::cost_script`]
+/// for `patch-cost` and [`wolf_core::markdown::patch_metrics::script`] of `group` for
+/// `patch-<group>`. It returns the empty string for another name.
 ///
 /// A free FFI fn (no live core required), which the macOS stylesheet tests read; the app does
 /// not call it.
 #[must_use]
 pub fn wolf_ffi_calls_script(check: String) -> String {
     guarded(None, String::new(), || {
-        use wolf_core::markdown::call_metrics;
+        use wolf_core::markdown::{call_metrics, patch_metrics};
         match check.as_str() {
             "cost" => call_metrics::cost_script(),
             "swap" => call_metrics::swap_script(),
-            _ => String::new(),
+            "patch-cost" => patch_metrics::cost_script().unwrap_or_default(),
+            other => other
+                .strip_prefix("patch-")
+                .and_then(patch_metrics::script)
+                .unwrap_or_default(),
         }
     })
 }
 
 /// Judges `reading`, the JSON that the script of [`wolf_ffi_calls_script`] for `check` returned
-/// in a loaded preview page, through that check of [`wolf_core::markdown::call_metrics`]: no line
-/// when it passes the reading, the one line it fails it with when it does not, and a line for a
-/// name that is no check's, so only the empty answer is a pass.
+/// in a loaded preview page, through that check of [`wolf_core::markdown::call_metrics`] or
+/// [`wolf_core::markdown::patch_metrics`]: no line when it passes the reading, the one line it
+/// fails it with when it does not, and a line for a name that is no check's, so only the empty
+/// answer is a pass.
 ///
 /// A free FFI fn (no live core required), which the macOS stylesheet tests call; the app does
 /// not call it.
 #[must_use]
 pub fn wolf_ffi_calls_check(check: String, reading: String) -> Vec<String> {
     guarded(None, vec![CALLS_CHECK_PANICKED.to_owned()], || {
-        use wolf_core::markdown::call_metrics;
+        use wolf_core::markdown::{call_metrics, patch_metrics};
         let judged = match check.as_str() {
             "cost" => call_metrics::cost_check(&reading),
             "swap" => call_metrics::swap_check(&reading),
-            _ => Err(format!("no call check is named {check:?}")),
+            "patch-cost" => patch_metrics::cost_check(&reading),
+            other => match other.strip_prefix("patch-") {
+                Some(group) => patch_metrics::check(group, &reading),
+                None => Err(format!("no call check is named {check:?}")),
+            },
         };
         judged.err().into_iter().collect()
     })

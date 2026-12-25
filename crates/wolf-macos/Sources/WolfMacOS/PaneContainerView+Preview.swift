@@ -361,6 +361,8 @@ extension PaneContainerView {
       {
       case .inPlace(let body):
         pageBodyVersions[win] = load.bodyVersion
+        // Neither swap names a version, so the page holds no body a patch leads from.
+        pageBodies[win] = nil
         let cursor = currentCursors[win] ?? PreviewScrollSeam.CursorPos(line: 0, col: 0)
         // `__wolfUpdate` ends with `__wolfFollow`, so record the cursor as applied, as
         // `previewDidFinishLoad`'s restore branch does, to avoid a redundant `followJS`.
@@ -632,9 +634,9 @@ extension PaneContainerView {
 
   /// Presents each of `pages` of kind `.editInPlace` that has loaded, with no full load in flight,
   /// its window's frame, when the frame's presentation differs from the one it was last given
-  /// (`presentedFrames`), in the script that swaps in the body the frame names when the page shows
-  /// another (`PagePresentationSeam.step`). A preview page that was presented one is deactivated,
-  /// which also clears the ranges its match string painted.
+  /// (`presentedFrames`), in the script that patches or swaps in the body the frame names when the
+  /// page shows another (`PagePresentationSeam.step`). A preview page that was presented one is
+  /// deactivated, which also clears the ranges its match string painted.
   ///
   /// The presentation's focus is `PagePresentationSeam.isFocused`'s: the pane is the active pane
   /// of a key window.
@@ -661,7 +663,10 @@ extension PaneContainerView {
   /// (`askPageView(win:)`). Does nothing while the window has no frame.
   ///
   /// It hands the page core's match string when `PagePresentationSeam.paintDue` says so against
-  /// the one last handed (`pagePaints`), in the swap's script when a swap runs.
+  /// the one last handed (`pagePaints`), in the patch's or the swap's script when one runs. The
+  /// body comes by core's patch from the one the page holds (`pageBodies`) where
+  /// `PagePresentationSeam.delivery(kept:patch:)` says so, and by a swap with its version
+  /// otherwise.
   private func presentPageFrame(
     win: Int64, page: PageHostSeam.Page, focused: Bool, in web: WKWebView
   ) {
@@ -697,13 +702,29 @@ extension PaneContainerView {
       lastPreviewLoads[win] = PreviewSeam.PreviewLoad(
         sourceBufnr: page.document.sourceBufnr, bodyVersion: named)
       previewSelections[win] = nil
-      web.callAsyncJavaScript(
-        PagePresentationSeam.swapAndPresentJS(presentation, painting: paints),
-        arguments: [
-          PagePresentationSeam.htmlArgumentName: frame.html().toString(),
-          PagePresentationSeam.paintArgumentName: paint,
-        ],
-        in: nil, in: Self.previewWorld, completionHandler: inPlaceUpdateSettled(win: win))
+      let body = frame.body()
+      let kept = pageBodies[win]
+      let patch = kept.map { frame.patch($0).toString() } ?? ""
+      pageBodies[win] = body
+      switch PagePresentationSeam.delivery(kept: kept != nil, patch: patch) {
+      case .patch(let patch):
+        web.callAsyncJavaScript(
+          PagePresentationSeam.patchAndPresentJS(presentation, painting: paints),
+          arguments: [
+            PagePresentationSeam.patchArgumentName: patch,
+            PagePresentationSeam.paintArgumentName: paint,
+          ],
+          in: nil, in: Self.previewWorld, completionHandler: patchSettled(win: win))
+      case .swap:
+        web.callAsyncJavaScript(
+          PagePresentationSeam.swapAndPresentJS(presentation, painting: paints),
+          arguments: [
+            PagePresentationSeam.htmlArgumentName: frame.html().toString(),
+            PagePresentationSeam.versionArgumentName: NSNumber(value: named),
+            PagePresentationSeam.paintArgumentName: paint,
+          ],
+          in: nil, in: Self.previewWorld, completionHandler: inPlaceUpdateSettled(win: win))
+      }
       askMenuCellAgain(win: win)
     }
     askPageView(win: win)
@@ -717,11 +738,13 @@ extension PaneContainerView {
   }
 
   /// Forgets what window `win`'s page was handed beside its presentation: the match string
-  /// (`pagePaints`) and the asks of its view with the view last forwarded (`pageViews`). A kind
-  /// change, a full load and the web view's teardown call it, so a page that comes back is
-  /// handed both again (`specs/edit-in-place.md#presenting-frames`).
+  /// (`pagePaints`), the body it holds (`pageBodies`) and the asks of its view with the view last
+  /// forwarded (`pageViews`). A kind change, a full load and the web view's teardown call it, so
+  /// a page that comes back is handed both strings again
+  /// (`specs/edit-in-place.md#presenting-frames`).
   func forgetPageRecords(win: Int64) {
     pagePaints[win] = nil
+    pageBodies[win] = nil
     pageViews[win] = nil
   }
 
@@ -810,6 +833,30 @@ extension PaneContainerView {
         if ((value as? NSNumber)?.intValue ?? 0) == 0 {
           self.previewInPlaceUpdateFailed(win: win)
         }
+      }
+    }
+  }
+
+  /// The completion of a patch handed window `win`'s page with its frame: a patch the page took
+  /// (`1`) needs nothing, and one it refused (`-1`), which changed nothing, presents the window's
+  /// frame again with no kept body and no version, so the named body is swapped in. A failure, or
+  /// any other answer, recovers as `inPlaceUpdateSettled(win:)` does.
+  private func patchSettled(win: Int64) -> (Result<Any, Error>) -> Void {
+    { [weak self] result in
+      guard let self else { return }
+      guard case .success(let value) = result else {
+        self.previewInPlaceUpdateFailed(win: win)
+        return
+      }
+      switch (value as? NSNumber)?.intValue {
+      case 1:
+        break
+      case -1:
+        self.pageBodies[win] = nil
+        self.pageBodyVersions[win] = nil
+        self.presentPageFrames(self.hostedPages().filter { $0.key == win })
+      default:
+        self.previewInPlaceUpdateFailed(win: win)
       }
     }
   }

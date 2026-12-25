@@ -124,6 +124,9 @@ final class PaneContainerView: NSView {
   var pageKinds: [Int64: PageHostSeam.Kind] = [:]
   /// The version of the body each window's page was last handed, by a swap or a full load.
   var pageBodyVersions: [Int64: UInt64] = [:]
+  /// The body each edit-in-place page holds, as the last swap of a frame's body with its version,
+  /// or the last patch it took, gave it, from which the next frame's body is patched.
+  var pageBodies: [Int64: FfiPushedBody] = [:]
   /// The presentation each edit-in-place page was last given, which a kind change and a full load
   /// drop.
   var presentedFrames: [Int64: String] = [:]

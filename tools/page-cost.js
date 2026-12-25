@@ -111,6 +111,36 @@ const groups = {
       return [script, clock(layout)];
     }, ['a new body: swap() and present()', 'a new body: the layout after them']);
   },
+  // The paragraph near the top edited by a patch of its part, and that split in two with the lines
+  // of every later part moved, each over a fresh swap; the body goes back after, for later groups.
+  patch() {
+    W.deactivate();
+    W.swap(html, version);
+    const parts = Array.from(document.body.children).slice(1);
+    const k = parts.findIndex((part) => part.contains(node(top)));
+    const edited = parts[k].outerHTML.replace(/(<p [^>]*>)/, '$1x');
+    const runs = [
+      { replace: [{ at: k, count: 1, html: edited }], moves: [] },
+      {
+        replace: [{ at: k, count: 1, html: edited + parts[k].outerHTML }],
+        moves: [{ at: k + 1, count: parts.length - k - 1, by: 1 }],
+      },
+    ];
+    const out = samples(() => runs.map((run) => {
+      W.deactivate();
+      W.swap(html, version);
+      show(top, ROWS);
+      const y = window.scrollY;
+      return timed(() => {
+        W.patch({ from: version, to: version + 1, parts: parts.length, ...run });
+        W.present(pres(top, ROWS, ''), y);
+      });
+    }), ['a new body by a patch: patch() and present()',
+      'a split by a patch: patch() and present()']);
+    W.deactivate();
+    W.swap(html);
+    return out;
+  },
   neighbours() {
     show(mid, ROWS);
     const at = (u) => {

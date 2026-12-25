@@ -8,12 +8,14 @@
 //! wolf-core's parts checks' scripts, the tree check's over every stylesheet, active-range and
 //! parts fixture of its directories, and `wolf_ffi_parts_check` answers no line where that check
 //! passes a reading and the line it fails one with. `wolf_ffi_calls_script` crosses each of
-//! wolf-core's call checks' scripts, and `wolf_ffi_calls_check` answers no line where that check
-//! passes a reading and the line it fails one with.
+//! wolf-core's call checks' scripts and each of its patch checks', as `patch-<group>` and
+//! `patch-cost`, and `wolf_ffi_calls_check` answers no line where that check passes a reading and
+//! the line it fails one with.
 //!
 //! Each case compares the bridge's answer with core's own for the same input, so it checks the
 //! crossing and not the rules, which wolf-core's `markdown_dom_metrics.rs`,
-//! `markdown_swap_metrics.rs`, `markdown_part_metrics.rs` and `markdown_call_metrics.rs` cover.
+//! `markdown_swap_metrics.rs`, `markdown_part_metrics.rs` and `markdown_call_metrics.rs` cover,
+//! the last the patch checks too.
 //!
 //! Needs no Neovim.
 
@@ -21,7 +23,7 @@ use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
 
 use wolf_core::markdown::dom_metrics::{check, Fixture, MEASURE_SCRIPT};
-use wolf_core::markdown::{call_metrics, part_metrics, swap_metrics};
+use wolf_core::markdown::{call_metrics, part_metrics, patch_metrics, swap_metrics};
 use wolf_ffi::{
     wolf_ffi_calls_check, wolf_ffi_calls_script, wolf_ffi_dom_check, wolf_ffi_dom_fixture,
     wolf_ffi_dom_fixture_names, wolf_ffi_dom_measure_script, wolf_ffi_parts_check,
@@ -517,4 +519,99 @@ fn the_call_checks_cross_as_cores() {
          check is named so: it answers {} line(s), {lines:?}. No line reads as a pass",
         lines.len()
     );
+}
+
+/// PB7. The patch scripts cross as core's: `patch-<group>` as `patch_metrics::script(group)` for
+/// each of `patch_metrics::GROUPS`, `patch-cost` as `patch_metrics::cost_script()`, and another
+/// group as nothing.
+#[test]
+fn the_patch_scripts_cross_as_cores() {
+    let mut named: Vec<(String, String)> = patch_metrics::GROUPS
+        .iter()
+        .map(|&group| {
+            let core = patch_metrics::script(group)
+                .unwrap_or_else(|| panic!("premise: core has a script for the group {group:?}"));
+            (format!("patch-{group}"), core)
+        })
+        .collect();
+    named.push((
+        "patch-cost".to_owned(),
+        patch_metrics::cost_script()
+            .unwrap_or_else(|| panic!("premise: core has a script for the patch cost check")),
+    ));
+    for (check, core) in named {
+        let script = wolf_ffi_calls_script(check.clone());
+        assert!(
+            script == core,
+            "wolf_ffi_calls_script({check:?}) must answer core's script: it answers {} byte(s) \
+             against core's {}. Empty is the call's neutral value; any other length is another \
+             group's script",
+            script.len(),
+            core.len()
+        );
+    }
+    let other = wolf_ffi_calls_script("patch-other".to_owned());
+    assert!(
+        other.is_empty(),
+        "wolf_ffi_calls_script(\"patch-other\") must answer the empty string, since no patch \
+         check has the group \"other\": it answers {} byte(s), starting {:?}",
+        other.len(),
+        other.chars().take(40).collect::<String>()
+    );
+}
+
+/// PB8. The patch checks answer no line for a reading core's check passes, and exactly the line
+/// core fails a reading with for one it fails: `patch-equal` through `patch_metrics::check`, and
+/// `patch-cost` through `patch_metrics::cost_check`.
+#[test]
+fn the_patch_checks_cross_as_cores() {
+    let played = |equal: bool| {
+        format!(
+            r#"[{{"name":"a","answered":[true,true],"equal":{equal},"apart":null,"differs":{{}},"second":[null,null],"viewport":[0,0,800,600],"recorded":[null,null],"landed":[null,null],"kept":[],"painted":[0,0]}}]"#
+        )
+    };
+    let costs = |share: f64| {
+        let patch = share * patch_metrics::FRACTION * 400.0;
+        format!(
+            r#"{{"parts":2000,"replaced":{{"patch":{patch:?},"swap":400.0}},"moved":{{"patch":1.0,"swap":400.0}},"painted":{{"patch":1.0,"swap":400.0,"painting":0.5,"ranges":5000}}}}"#
+        )
+    };
+    let equal = |reading: &str| patch_metrics::check("equal", reading);
+    type Check<'a> = &'a dyn Fn(&str) -> Result<String, String>;
+    let cases: [(&str, Check, String, String); 2] = [
+        ("patch-equal", &equal, played(true), played(false)),
+        (
+            "patch-cost",
+            &patch_metrics::cost_check,
+            costs(0.5),
+            costs(2.0),
+        ),
+    ];
+    for (check, core, passing, failing) in cases {
+        let judged = core(&passing);
+        assert!(
+            judged.is_ok(),
+            "premise: core's {check} check must pass {passing}, so the bridge's answer can be \
+             compared with no line: core answered {judged:?}"
+        );
+        let lines = wolf_ffi_calls_check(check.to_owned(), passing.clone());
+        assert!(
+            lines.is_empty(),
+            "wolf_ffi_calls_check({check:?}, {passing}) must answer no line, as core's check \
+             passes it: it answers {lines:?}. A line that says no call check is named so is the \
+             name not routed to the patch checks"
+        );
+        let line = match core(&failing) {
+            Err(line) => line,
+            Ok(line) => panic!("premise: core's {check} check must fail {failing}: {line:?}"),
+        };
+        let lines = wolf_ffi_calls_check(check.to_owned(), failing.clone());
+        assert_eq!(
+            lines,
+            vec![line],
+            "wolf_ffi_calls_check({check:?}, {failing}) must answer exactly core's one failing \
+             line, left the bridge's lines, right core's. No line is a failure crossed as a pass; \
+             another line is another check judging the reading"
+        );
+    }
 }

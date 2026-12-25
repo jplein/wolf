@@ -332,6 +332,7 @@ pub mod long_document;
 pub mod part_metrics;
 pub mod parts;
 pub mod patch;
+pub mod patch_metrics;
 pub mod presentation;
 pub mod projection;
 pub mod slice;

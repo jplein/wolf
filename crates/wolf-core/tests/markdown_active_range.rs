@@ -412,10 +412,10 @@ fn check_judges_the_painted_ranges_against_the_string() {
     );
 }
 
-/// The page logic's `swap(html)` method, from its opening line to the next method's or the end of
-/// the object that holds it.
+/// The page logic's `swap(html, version)` method, from its opening line to the next method's or
+/// the end of the object that holds it.
 fn swap_method() -> &'static str {
-    let open = "swap(html) {";
+    let open = "swap(html, version) {";
     let starts: Vec<usize> = ACTIVE_RANGE_SCRIPT
         .match_indices(open)
         .map(|(at, _)| at)
@@ -445,9 +445,10 @@ fn swap_method() -> &'static str {
     &rest[..end]
 }
 
-/// AR7: the page logic's `swap(html)` parses the body once as a document, moves its children into
-/// one fragment with a loop and commits it with one `replaceChildren`, never by spreading the
-/// children as arguments, which a long body's thousands of nodes can make throw `RangeError`.
+/// AR7: the page logic's `swap(html, version)` parses the body once as a document, moves its
+/// children into one fragment with a loop and commits it with one `replaceChildren`, never by
+/// spreading the children as arguments, which a long body's thousands of nodes can make throw
+/// `RangeError`.
 #[test]
 fn the_page_logics_swap_parses_once_into_one_fragment() {
     let method = swap_method();
@@ -464,13 +465,14 @@ fn the_page_logics_swap_parses_once_into_one_fragment() {
     .collect();
     assert!(
         missing.is_empty(),
-        "swap(html) must parse the body with a DOMParser as 'text/html' and move its children \
-         into one fragment in a while loop; it lacks {missing:?}:\n{method}"
+        "swap(html, version) must parse the body with a DOMParser as 'text/html' and move its \
+         children into one fragment in a while loop; it lacks {missing:?}:\n{method}"
     );
     let commits = squeezed.matches("replaceChildren(").count();
     assert_eq!(
         commits, 1,
-        "swap(html) must commit the fragment with one replaceChildren, and holds {commits}:\n{method}"
+        "swap(html, version) must commit the fragment with one replaceChildren, and holds \
+         {commits}:\n{method}"
     );
     let spread: Vec<&str> = [".apply(", "Array.from("]
         .into_iter()
@@ -478,8 +480,8 @@ fn the_page_logics_swap_parses_once_into_one_fragment() {
         .collect();
     assert!(
         spread.is_empty(),
-        "swap(html) must not pass the children as arguments, which a long body can make throw \
-         RangeError; it holds {spread:?}:\n{method}"
+        "swap(html, version) must not pass the children as arguments, which a long body can make \
+         throw RangeError; it holds {spread:?}:\n{method}"
     );
 }
 

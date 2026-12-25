@@ -282,6 +282,10 @@ struct PaneWidgets {
     /// The match string the view's page was last handed for its `paint()`
     /// ([`PaneInner::present_page_frame`]). It is cleared with `presented`.
     page_paint: RefCell<Option<String>>,
+    /// The body the view's page holds, as the last swap of a frame's body with its version, or the
+    /// last patch it took, gave it, from which the next frame's body is patched
+    /// ([`PaneInner::present_page_frame`]). It is cleared with `presented`.
+    held_body: RefCell<Option<wolf_core::PreviewBody>>,
     /// The full loads handed to the view ([`FullLoad`]), in flight from a `load_html` to the
     /// `LoadEvent::Finished` of the last load handed, during which nothing is presented to its
     /// page. It belongs to the view and is cleared with it.
@@ -357,6 +361,7 @@ impl PaneWidgets {
             pending_scroll: Cell::new(None),
             presented: RefCell::new(None),
             page_paint: RefCell::new(None),
+            held_body: RefCell::new(None),
             full_load: Cell::new(FullLoad::Idle),
             grid_asked: Cell::new(false),
             view_asks: RefCell::new(ViewAsks::default()),
@@ -370,13 +375,14 @@ impl PaneWidgets {
         }
     }
 
-    /// Drops what the pane records as handed to its page: the presentation, the match string and
-    /// the asks of its view with the view last forwarded. The view's teardown, a kind change and a
-    /// full load call it, so a page that comes back is handed both strings and forwards its view
-    /// again (`specs/edit-in-place.md#presenting-frames`).
+    /// Drops what the pane records as handed to its page: the presentation, the match string, the
+    /// body it holds and the asks of its view with the view last forwarded. The view's teardown, a
+    /// kind change and a full load call it, so a page that comes back is handed both strings and
+    /// forwards its view again (`specs/edit-in-place.md#presenting-frames`).
     fn drop_page_records(&self) {
         *self.presented.borrow_mut() = None;
         *self.page_paint.borrow_mut() = None;
+        *self.held_body.borrow_mut() = None;
         *self.view_asks.borrow_mut() = ViewAsks::default();
     }
 }

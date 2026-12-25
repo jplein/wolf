@@ -50,13 +50,38 @@ public enum PagePresentationSeam {
     case none
     /// Present the frame on the body the page shows, which is the one the frame names.
     case present
-    /// Swap the body the frame names in and present the frame, in one script.
+    /// Bring the body the frame names in, by a patch or a swap (``delivery(kept:patch:)``), and
+    /// present the frame, in one script.
     case swapAndPresent
+  }
+
+  /// How a page is brought the body its window's frame names, when it shows another.
+  public enum Delivery: Equatable {
+    /// Hand the page core's patch, as `FfiInPlaceFrame.patch(_:)` answers it, from the body kept
+    /// for the page.
+    case patch(String)
+    /// Swap the whole body in, with its version.
+    case swap
+  }
+
+  /// How a page is brought a frame's body: by `patch`, core's patch from the body the container
+  /// keeps for the page, `""` for none, when `kept` says it keeps one and core answers one, and by
+  /// a swap otherwise (`specs/edit-in-place.md#presenting-frames`).
+  public static func delivery(kept: Bool, patch: String) -> Delivery {
+    kept && !patch.isEmpty ? .patch(patch) : .swap
   }
 
   /// The key of the `callAsyncJavaScript` argument holding a body's HTML: the one value
   /// ``swapAndPresentJS(_:painting:)`` and ``swapJS`` resolve against their enclosing scope.
   public static let htmlArgumentName = "h"
+
+  /// The key of the `callAsyncJavaScript` argument holding the version of the body
+  /// ``swapAndPresentJS(_:painting:)`` swaps in, which the page logic's `swap()` records.
+  public static let versionArgumentName = "v"
+
+  /// The key of the `callAsyncJavaScript` argument holding the patch, core's JSON, that
+  /// ``patchAndPresentJS(_:painting:)`` hands the page logic's `patch()`.
+  public static let patchArgumentName = "q"
 
   /// The key of the `callAsyncJavaScript` argument holding the match string ``paintJS`` and
   /// ``swapAndPresentJS(_:painting:)`` hand the page logic's `paint()`.
@@ -135,15 +160,33 @@ public enum PagePresentationSeam {
   /// It reads the scroll position before the swap and passes it to `present`, since the body
   /// without its slot can leave the page too short for it, and the engine then clamps the scroll.
   /// It swaps through the page's own `__wolfUpdate` with the cursor-unknown line `0`, so the swap
-  /// follows nothing. It answers `1`, or the falsy `0` when either function is missing or the
-  /// swap is refused, as `PreviewScrollSeam.inPlaceUpdateJS()` does.
+  /// follows nothing, and the body's version ``versionArgumentName``, which the page records. It
+  /// answers `1`, or the falsy `0` when either function is missing or the swap is refused, as
+  /// `PreviewScrollSeam.inPlaceUpdateJS()` does.
   public static func swapAndPresentJS(_ presentation: String, painting: Bool = false) -> String {
     "if (!window.__wolfUpdate || !window.__wolfInPlace) { return 0; }\n"
       + "var y = window.scrollY;\n"
-      + "if (!window.__wolfUpdate(\(htmlArgumentName), 0, 0)) { return 0; }\n"
+      + "if (!window.__wolfUpdate(\(htmlArgumentName), 0, 0, \(versionArgumentName))) {"
+      + " return 0; }\n"
       + "window.__wolfInPlace.present(\(presentation), y);\n"
       + (painting ? "window.__wolfInPlace.paint(\(paintArgumentName));\n" : "")
       + "return 1;"
+  }
+
+  /// The `callAsyncJavaScript` function body that patches the page to the body a frame names by
+  /// the patch ``patchArgumentName`` and presents `presentation`, in one JavaScript task, with the
+  /// scroll position read first, then with `painting` hands the page's `paint()` the match string
+  /// ``paintArgumentName``, whether or not the page took the patch.
+  ///
+  /// It answers `1` when the page took the patch, `-1` when it refused it, which changes nothing,
+  /// and the falsy `0` when the page logic is missing.
+  public static func patchAndPresentJS(_ presentation: String, painting: Bool = false) -> String {
+    "if (!window.__wolfInPlace) { return 0; }\n"
+      + "var y = window.scrollY;\n"
+      + "var patched = window.__wolfInPlace.patch(JSON.parse(\(patchArgumentName)));\n"
+      + "if (patched) { window.__wolfInPlace.present(\(presentation), y); }\n"
+      + (painting ? "window.__wolfInPlace.paint(\(paintArgumentName));\n" : "")
+      + "return patched ? 1 : -1;"
   }
 
   /// The `callAsyncJavaScript` function body that swaps a pushed body, ``htmlArgumentName``, into

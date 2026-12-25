@@ -508,7 +508,7 @@ public enum PreviewScrollSeam {
   ///    composition is deliberate: the restore satisfies "the edited region stays
   ///    stationary", and the follow is then a no-op unless the user typed past an
   ///    edge, which satisfies "cursor-follow" — one entry point, no ordering hazard.
-  ///  * `__wolfUpdate(html, line, col)` — the IN-PLACE body swap that replaces a
+  ///  * `__wolfUpdate(html, line, col, version)` — the IN-PLACE body swap that replaces a
   ///    navigation on the typing path. See the ordering contract below.
   ///  * a rAF-throttled, PASSIVE `scroll` listener that keeps the Swift-side cache
   ///    fresh when the user wheel-scrolls independently of the cursor.
@@ -524,8 +524,8 @@ public enum PreviewScrollSeam {
   ///     existing bounded backward scan to the preceding line. Reading
   ///     `getBoundingClientRect()` here also forces the pending layout, so `beforeTop`
   ///     is exact.
-  ///  2. **The swap is the page logic's `swap(html)`**, core's `ACTIVE_RANGE_SCRIPT`, which
-  ///     every page web view carries, so the parse has one source for both front-ends
+  ///  2. **The swap is the page logic's `swap(html, version)`**, core's `ACTIVE_RANGE_SCRIPT`,
+  ///     which every page web view carries, so the parse has one source for both front-ends
   ///     (specs/edit-in-place-page.md#active-range). A refused swap answers the falsy
   ///     sentinel.
   ///  3. **After the swap the anchor is resolved AGAIN and re-anchored to
@@ -709,12 +709,12 @@ public enum PreviewScrollSeam {
           moveTo(f * Math.max(0, doc.scrollHeight - W.innerHeight));
           post();
         };
-        W.__wolfUpdate = function (html, line, col) {
+        W.__wolfUpdate = function (html, line, col, version) {
           if (!document.body) { return 0; }
           var beforeEl = resolve(line, col);
           var beforeTop = beforeEl ? beforeEl.getBoundingClientRect().top : null;
           var beforeY = W.scrollY;
-          if (!W.__wolfInPlace || !W.__wolfInPlace.swap(html)) { return 0; }
+          if (!W.__wolfInPlace || !W.__wolfInPlace.swap(html, version)) { return 0; }
           W.__wolfLine = line;
           W.__wolfCol = col;
           var afterEl = resolve(line, col);

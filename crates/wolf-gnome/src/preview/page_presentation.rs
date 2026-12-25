@@ -69,8 +69,29 @@ pub enum Step {
     None,
     /// The presentation, over the body the page holds.
     Present,
-    /// The body the frame names swapped in, then the presentation, in one JavaScript task.
+    /// The body the frame names brought in, by a patch or a swap ([`delivery`]), then the
+    /// presentation, in one JavaScript task.
     SwapAndPresent,
+}
+
+/// How a page is brought the body its window's frame names, when it shows another.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Delivery<'a> {
+    /// Core's patch, the JSON `markdown::patch::patch` answers, from the body kept for the page.
+    Patch(&'a str),
+    /// The whole body swapped in, with its version.
+    Swap,
+}
+
+/// How a page is brought a frame's body: by `patch`, core's patch from the body the pane keeps
+/// for the page, when `kept` says it keeps one and core answers one, and by a swap otherwise
+/// (`specs/edit-in-place.md#presenting-frames`).
+#[must_use]
+pub fn delivery(kept: bool, patch: Option<&str>) -> Delivery<'_> {
+    match patch {
+        Some(patch) if kept => Delivery::Patch(patch),
+        _ => Delivery::Swap,
+    }
 }
 
 /// What a page owes a frame that names body version `named_version` and whose presentation is
@@ -122,6 +143,36 @@ pub fn swap_and_present_js(swap: &str, presentation: &str) -> String {
         "(function () {{ var y = window.scrollY; {swap} var logic = window.__wolfInPlace; \
          if (!logic) {{ return; }} logic.present({presentation}, y); }})();"
     )
+}
+
+/// The script that patches a page to the body its window's frame names by `patch`, core's JSON,
+/// and presents `presentation` over it, in one JavaScript task, with the scroll position read
+/// first, then runs `paint`, a [`paint_js`] script, when given, whether or not the page took the
+/// patch.
+///
+/// Its value is `'patched'`, `'refused'` for a patch the page refused, which changes nothing, or
+/// `'missing'` without the page logic, as [`patch_answer`] reads it.
+#[must_use]
+pub fn patch_and_present_js(patch: &str, presentation: &str, paint: Option<&str>) -> String {
+    let paint = paint.unwrap_or("");
+    format!(
+        "(function () {{ var logic = window.__wolfInPlace; if (!logic) {{ return 'missing'; }} \
+         var y = window.scrollY; var patched = logic.patch({patch}); \
+         if (patched) {{ logic.present({presentation}, y); }} {paint} \
+         return patched ? 'patched' : 'refused'; }})()"
+    )
+}
+
+/// What the page did with a patch, by `answer`'s first word, the value of
+/// [`patch_and_present_js`] or of [`with_answer_reading`] over it: `Some(true)` for a patch it
+/// took, `Some(false)` for one it refused, and `None` for any other answer.
+#[must_use]
+pub fn patch_answer(answer: &str) -> Option<bool> {
+    match answer.split(' ').next() {
+        Some("patched") => Some(true),
+        Some("refused") => Some(false),
+        _ => None,
+    }
 }
 
 /// The body swap of a page whose window has no frame: as [`swap_and_present_js`], with
@@ -267,9 +318,17 @@ pub fn with_reading(script: &str) -> String {
     format!("(function () {{ {script} return {PAGE_READING_JS}; }})()")
 }
 
+/// `script`, an expression whose value is a word, then [`PAGE_READING_JS`], in one task,
+/// answering the word, a space and the reading.
+#[must_use]
+pub fn with_answer_reading(script: &str) -> String {
+    format!("(function () {{ var answer = {script}; return answer + ' ' + {PAGE_READING_JS}; }})()")
+}
+
 /// One active-range log line, with no newline: [`ACTIVE_RANGE_LOG_PREFIX`], then
-/// `win=<win> call=<call> page=<reading>`, where `call` is `present`, `swap-present`, `swap` or
-/// `deactivate` and `reading` is the page's answer to [`PAGE_READING_JS`].
+/// `win=<win> call=<call> page=<reading>`, where `call` is `present`, `swap-present`,
+/// `patch-present`, `patch-refused`, `swap` or `deactivate` and `reading` is the page's answer to
+/// [`PAGE_READING_JS`].
 #[must_use]
 pub fn log_line(win: i64, call: &str, reading: &str) -> String {
     format!("{ACTIVE_RANGE_LOG_PREFIX} win={win} call={call} page={reading}")

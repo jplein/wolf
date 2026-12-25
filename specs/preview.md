@@ -26,6 +26,8 @@ Core renders an entry's buffer as it renders a previewed source, on the same tri
 
 A front-end joins a preview's `previews` entry to `preview_bodies` by `source_bufnr` and reloads when the version moves: it swaps the pushed body into the page it loaded, and for a full load loads core's page around the body it read, composed by `markdown::preview_page` with `root_style` on its `<html>` tag. Core builds the page's head once per theme, with CSS and fonts inlined, so every page shares it and a front-end may replace only the body.
 
+A preview's page takes no [patch](edit-in-place-page.md#the-patch), which only an edit-in-place page whose window has a frame takes ([Presenting frames](edit-in-place.md#presenting-frames)).
+
 What a previewed document may do — the content security policy in that head, page script off in both web views, the cancelling of every navigation a front-end did not issue, core's classification of a clicked link, and the `wolf-preview:` URL scheme through which core serves a page's images under its guard — is specified in [Preview trust](preview-trust.md).
 
 ## Pane mode

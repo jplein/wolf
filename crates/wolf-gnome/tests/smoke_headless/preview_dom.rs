@@ -17,7 +17,10 @@
 //! document against a tenth of it, and DG8 a `swap()` after the calls that could leave a live
 //! range against one before them. DG9 reads the cell across a `present()` and a root style, DG10
 //! loads every stylesheet fixture with the cell's probe in place, and DG11 reads a painted
-//! range's colour from the view's own snapshot.
+//! range's colour from the view's own snapshot. PG1 to PG6 and PG8 run wolf-core's patch checks
+//! there (specs/edit-in-place-page.md#the-patch), each group of cases played by `patch()` and by
+//! `swap()` and the cost check timing one against the other in the long document, and PG7 reads
+//! a patched page's painted ranges from the snapshot.
 //!
 //! No app runs. Each fixture runs this binary again inside a cage of its own, on the `#[ignore]`d
 //! payload [`measure_page_payload`], which builds the view, loads the fixture's page as
@@ -40,7 +43,7 @@ use webkit6::prelude::WebViewExt;
 
 use wolf_core::markdown::active_range::ACTIVE_RANGE_SCRIPT;
 use wolf_core::markdown::dom_metrics::{check, Fixture, MEASURE_SCRIPT};
-use wolf_core::markdown::{call_metrics, part_metrics, swap_metrics};
+use wolf_core::markdown::{call_metrics, part_metrics, patch_metrics, swap_metrics};
 use wolf_core::markdown::{preview_page, render_body, PreviewTheme};
 use wolf_core::preview::link::base_uri_for;
 use wolf_core::{PreviewColours, Rgb};
@@ -854,6 +857,86 @@ return JSON.stringify({
 /// How far from `#ff00ff` a channel of a pixel DG11 counts as the painted colour may read.
 const PAINT_TOLERANCE: u8 = 8;
 
+/// A view's snapshot as [`cage_reading_with_snapshot`] saves it, decoded to its pixels.
+struct Snapshot {
+    data: Vec<u8>,
+    width: i32,
+    height: i32,
+    stride: usize,
+}
+
+/// Decodes `png`, a view's snapshot, panicking as `test`'s premise when cairo reads it in a
+/// format that does not hold a pixel in four bytes.
+fn decode_snapshot(test: &str, png: &[u8]) -> Snapshot {
+    let mut surface = ImageSurface::create_from_png(&mut std::io::Cursor::new(png))
+        .unwrap_or_else(|e| panic!("{test}: cairo could not decode the view's snapshot: {e}"));
+    let format = surface.format();
+    assert!(
+        matches!(format, Format::ARgb32 | Format::Rgb24),
+        "{test}: premise: the snapshot decoded as {format:?}, and only ARgb32 and Rgb24 hold a \
+         pixel in four bytes, blue, green, red and alpha or padding"
+    );
+    let (width, height) = (surface.width(), surface.height());
+    let stride = usize::try_from(surface.stride())
+        .unwrap_or_else(|e| panic!("{test}: the snapshot has a negative stride ({e})"));
+    let data = surface
+        .data()
+        .unwrap_or_else(|e| panic!("{test}: cairo refused to lend the snapshot's pixels ({e})"))
+        .to_vec();
+    Snapshot {
+        data,
+        width,
+        height,
+        stride,
+    }
+}
+
+/// The snapshot's pixels a CSS px, from `boxes`' viewport `width`, asserting as `test`'s premise
+/// that it is the page's `devicePixelRatio`, so a box read in CSS px is aimed at the snapshot.
+fn snapshot_scale(test: &str, snapshot: &Snapshot, boxes: &serde_json::Value) -> f64 {
+    let width = snapshot.width;
+    let viewport = boxes["width"].as_f64().unwrap_or(f64::NAN);
+    let scale = f64::from(width) / viewport;
+    let ratio = boxes["devicePixelRatio"].as_f64().unwrap_or(f64::NAN);
+    assert!(
+        (scale - ratio).abs() < 0.05,
+        "{test}: premise: the snapshot's {width} px across a viewport of {viewport} CSS px is a \
+         scale of {scale}, and the page's devicePixelRatio is {ratio}: a box read in CSS px is \
+         aimed at the snapshot only when the two agree"
+    );
+    scale
+}
+
+impl Snapshot {
+    /// The pixels within [`PAINT_TOLERANCE`] of `#ff00ff`, and every pixel, of `b`, a viewport box
+    /// in CSS px with `left`, `top`, `right` and `bottom`, at `scale` pixels a CSS px.
+    fn magenta(&self, b: &serde_json::Value, scale: f64) -> (usize, usize) {
+        let edge = |name: &str, round: fn(f64) -> f64| {
+            let at = round(b[name].as_f64().unwrap_or(f64::NAN) * scale);
+            // A float-to-int cast saturates, and NaN casts to 0, so a missing edge counts nothing.
+            at as i32
+        };
+        let (left, right) = (edge("left", f64::ceil), edge("right", f64::floor));
+        let (top, bottom) = (edge("top", f64::ceil), edge("bottom", f64::floor));
+        let (mut magenta, mut total) = (0_usize, 0_usize);
+        for y in top.max(0)..bottom.min(self.height) {
+            for x in left.max(0)..right.min(self.width) {
+                let at = usize::try_from(y).unwrap_or(0) * self.stride
+                    + usize::try_from(x).unwrap_or(0) * 4;
+                let (blue, green, red) = (self.data[at], self.data[at + 1], self.data[at + 2]);
+                total += 1;
+                if red >= 255 - PAINT_TOLERANCE
+                    && green <= PAINT_TOLERANCE
+                    && blue >= 255 - PAINT_TOLERANCE
+                {
+                    magenta += 1;
+                }
+            }
+        }
+        (magenta, total)
+    }
+}
+
 /// DG11. In WebKitGTK a range `paint()` paints draws the search colours: at least a quarter of
 /// the pixels of the painted characters' box are the root's `#ff00ff`, read from the view's own
 /// snapshot, and none of an unpainted paragraph's box are (specs/edit-in-place-page.md#painting).
@@ -870,56 +953,10 @@ fn a_painted_range_draws_its_colours_under_cage() {
         cage_reading_with_snapshot(TEST, "paragraphs.markdown", &page, &base, &script);
     let boxes: serde_json::Value = serde_json::from_str(&reading)
         .unwrap_or_else(|e| panic!("{TEST}: the script's answer is not JSON: {e}: {reading}"));
-    let mut surface = ImageSurface::create_from_png(&mut std::io::Cursor::new(&png))
-        .unwrap_or_else(|e| panic!("{TEST}: cairo could not decode the view's snapshot: {e}"));
-    let format = surface.format();
-    assert!(
-        matches!(format, Format::ARgb32 | Format::Rgb24),
-        "{TEST}: premise: the snapshot decoded as {format:?}, and only ARgb32 and Rgb24 hold a \
-         pixel in four bytes, blue, green, red and alpha or padding"
-    );
-    let (width, height) = (surface.width(), surface.height());
-    let stride = usize::try_from(surface.stride())
-        .unwrap_or_else(|e| panic!("{TEST}: the snapshot has a negative stride ({e})"));
-    let data = surface
-        .data()
-        .unwrap_or_else(|e| panic!("{TEST}: cairo refused to lend the snapshot's pixels ({e})"))
-        .to_vec();
-    let viewport = boxes["width"].as_f64().unwrap_or(f64::NAN);
-    let scale = f64::from(width) / viewport;
-    let ratio = boxes["devicePixelRatio"].as_f64().unwrap_or(f64::NAN);
-    assert!(
-        (scale - ratio).abs() < 0.05,
-        "{TEST}: premise: the snapshot's {width} px across a viewport of {viewport} CSS px is a \
-         scale of {scale}, and the page's devicePixelRatio is {ratio}: a box read in CSS px is \
-         aimed at the snapshot only when the two agree"
-    );
-    let count = |key: &str| {
-        let b = &boxes[key];
-        let edge = |name: &str, round: fn(f64) -> f64| {
-            let at = round(b[name].as_f64().unwrap_or(f64::NAN) * scale);
-            // A float-to-int cast saturates, and NaN casts to 0, so a missing edge counts nothing.
-            at as i32
-        };
-        let (left, right) = (edge("left", f64::ceil), edge("right", f64::floor));
-        let (top, bottom) = (edge("top", f64::ceil), edge("bottom", f64::floor));
-        let (mut magenta, mut total) = (0_usize, 0_usize);
-        for y in top.max(0)..bottom.min(height) {
-            for x in left.max(0)..right.min(width) {
-                let at =
-                    usize::try_from(y).unwrap_or(0) * stride + usize::try_from(x).unwrap_or(0) * 4;
-                let (blue, green, red) = (data[at], data[at + 1], data[at + 2]);
-                total += 1;
-                if red >= 255 - PAINT_TOLERANCE
-                    && green <= PAINT_TOLERANCE
-                    && blue >= 255 - PAINT_TOLERANCE
-                {
-                    magenta += 1;
-                }
-            }
-        }
-        (magenta, total)
-    };
+    let snapshot = decode_snapshot(TEST, &png);
+    let (width, height) = (snapshot.width, snapshot.height);
+    let scale = snapshot_scale(TEST, &snapshot, &boxes);
+    let count = |key: &str| snapshot.magenta(&boxes[key], scale);
     let (painted, painted_total) = count("painted");
     let (clear, clear_total) = count("clear");
     writeln!(
@@ -945,4 +982,253 @@ fn a_painted_range_draws_its_colours_under_cage() {
         "{TEST}: none of the unpainted paragraph's {clear_total} pixel(s) may be #ff00ff: {clear} \
          are, so the colour stands where no range was painted: {reading}"
     );
+}
+
+/// The file test `test` writes the line of a passing patch check to, under the target directory,
+/// since a passing smoke deletes its cage log.
+fn patch_readings_path(test: &str) -> PathBuf {
+    Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("patch-readings-{test}.txt"))
+}
+
+/// Runs the script of wolf-core's patch check `group` of `patch_metrics::GROUPS`, or of its cost
+/// check for `cost`, on the `paragraphs.markdown` page in a cage of its own, writes the line the
+/// check judges the reading with to stderr as `{test} readings: {line}`, and to
+/// [`patch_readings_path`] when it passes, and panics with it when the check fails the reading.
+fn assert_patch_check(test: &str, group: &str) {
+    let script = if group == "cost" {
+        patch_metrics::cost_script()
+    } else {
+        patch_metrics::script(group)
+    }
+    .unwrap_or_else(|| panic!("{test}: premise: wolf-core has no patch script for {group:?}"));
+    let source_path = fixture_dir().join("paragraphs.markdown");
+    let (_, page, base) = fixture_page(test, &source_path, ColumnCap::uncapped(1.0), None);
+    let reading = cage_reading(test, "paragraphs.markdown", &page, &base, &script);
+    let judged = if group == "cost" {
+        patch_metrics::cost_check(&reading)
+    } else {
+        patch_metrics::check(group, &reading)
+    };
+    let line = judged.as_ref().unwrap_or_else(|line| line);
+    writeln!(std::io::stderr(), "{test} readings: {line}")
+        .unwrap_or_else(|e| panic!("{test}: failed to write the readings to stderr: {e}"));
+    match judged {
+        Ok(line) => {
+            let path = patch_readings_path(test);
+            std::fs::write(&path, format!("{line}\n"))
+                .unwrap_or_else(|e| panic!("{test}: failed to write {}: {e}", path.display()));
+        }
+        Err(line) => panic!("{test}: WebKitGTK's page logic breaks the patch check: {line}"),
+    }
+}
+
+/// PG1. In WebKitGTK each edit of `patch_metrics`' `equal` group, with the range in a part the
+/// patch replaces, keeps or moves, or none, and with the window shown whole, leaves the page by
+/// `patch()` and its present as `swap()` of the newer body and the same present leave it.
+#[test]
+fn a_patch_leaves_the_page_as_a_swap_does_under_cage() {
+    assert_patch_check("a_patch_leaves_the_page_as_a_swap_does_under_cage", "equal");
+}
+
+/// PG2. In WebKitGTK a node marked in a part a patch keeps, or keeps and moves, is the same node
+/// after the patch, and is another after the swap of the same body.
+#[test]
+fn a_patch_keeps_the_nodes_of_the_parts_it_keeps_under_cage() {
+    assert_patch_check(
+        "a_patch_keeps_the_nodes_of_the_parts_it_keeps_under_cage",
+        "kept",
+    );
+}
+
+/// PG3. In WebKitGTK the page refuses, and leaves its body as it was, a patch from another
+/// version, one applied twice, one for another count of parts, one to a body whose markup nests
+/// a part, and one to a body of which a part carries another key.
+#[test]
+fn a_page_refuses_a_patch_for_another_body_under_cage() {
+    assert_patch_check(
+        "a_page_refuses_a_patch_for_another_body_under_cage",
+        "refused",
+    );
+}
+
+/// PG4. In WebKitGTK a block added after the last, one added before the first, the last deleted,
+/// and an edit inside a last part the markup leaves open each leave the page by a patch as a
+/// swap does, the edge blocks' margins included.
+#[test]
+fn a_patch_at_either_end_keeps_the_edge_margins_under_cage() {
+    assert_patch_check(
+        "a_patch_at_either_end_keeps_the_edge_margins_under_cage",
+        "edges",
+    );
+}
+
+/// PG5. In WebKitGTK a run of parts whose raw markup holds a `<frameset>`, a `</body>` or an
+/// `<html lang="x">` patches the page as a swap of the whole body parses it.
+#[test]
+fn a_patched_run_parses_as_the_whole_body_does_under_cage() {
+    assert_patch_check(
+        "a_patched_run_parses_as_the_whole_body_does_under_cage",
+        "parser",
+    );
+}
+
+/// PG6. In WebKitGTK the ranges `paint()` registers after a patch and its present, in a part the
+/// patch replaced, kept or moved, are those it registers after a swap of the same body.
+#[test]
+fn a_patched_page_paints_as_a_swapped_one_under_cage() {
+    assert_patch_check(
+        "a_patched_page_paints_as_a_swapped_one_under_cage",
+        "painted",
+    );
+}
+
+/// What PG7 runs after `ACTIVE_RANGE_SCRIPT` and its declarations of `older`, `patch`, `before`,
+/// `after`, `from` and `to`: the older body swapped in, its fifth paragraph presented and its
+/// second and fourth painted, and then, in one task, the patch, the same present and the paint of
+/// the newer body's same paragraphs; it answers, two frames later, the viewport box of the first
+/// nine characters of both painted paragraphs, whether each is the node it was, the registry's
+/// size and the viewport's.
+const PATCH_PAINT_SCRIPT: &str = r#"const W = window.__wolfInPlace;
+W.metrics();
+await document.fonts.ready;
+document.documentElement.style.setProperty('--wolf-search-bg', '#ff00ff');
+document.documentElement.style.setProperty('--wolf-search-fg', '#ff00ff');
+const run = (text) => ({ col: 0, cells: text.length, text, fg: null, bg: null, sp: null,
+  bold: false, italic: false, underline: false, undercurl: false, strikethrough: false });
+const pres = (u, version) => ({
+  frame: { version, first: u[0], last: u[1], rows: 1, anchor: 0, act: 1,
+    scroll: { seq: 0, cells: 0, align: 0, to: null }, click: { seq: 0, top: 0 }, whole: false,
+    land: { seq: 0, row: null } },
+  lines: [[run('raw source')]],
+  cursor: null,
+  focused: true,
+});
+const paintOf = (units, version) => JSON.stringify({ version,
+  sets: [{ name: 'wolf-search', ranges: units.map((u) => [u[0], u[1], 0, 9]) }] });
+const frames = () => new Promise((done) => {
+  requestAnimationFrame(() => requestAnimationFrame(done));
+  setTimeout(done, 1000);
+});
+const element = (u) => document.querySelector('p[data-wolf-unit^="' + u[0] + '-' + u[1] + ' "]');
+const swapped = W.swap(older, from);
+W.present(pres(before[4], from), window.scrollY);
+W.paint(paintOf([before[1], before[3]], from));
+await frames();
+const [second, fourth] = [element(before[1]), element(before[3])];
+const y = window.scrollY;
+const patched = W.patch(patch);
+W.present(pres(after[4], to), y);
+W.paint(paintOf([after[1], after[3]], to));
+await frames();
+// The viewport box of an element's first nine characters, through a range dropped after it.
+const firstNine = (el) => {
+  const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+  let node = walker.nextNode();
+  while (node && node.data.trim() === '') {
+    node = walker.nextNode();
+  }
+  const range = document.createRange();
+  range.setStart(node, 0);
+  range.setEnd(node, Math.min(9, node.data.length));
+  const b = range.getBoundingClientRect();
+  return { text: range.toString(), left: b.left, top: b.top, right: b.right, bottom: b.bottom };
+};
+const highlight = CSS.highlights.get('wolf-search');
+return JSON.stringify({
+  swapped,
+  patched,
+  replaced: firstNine(element(after[1])),
+  kept: firstNine(element(after[3])),
+  secondSame: element(after[1]) === second,
+  fourthSame: element(after[3]) === fourth,
+  ranges: highlight ? highlight.size : 0,
+  devicePixelRatio: window.devicePixelRatio,
+  width: window.innerWidth,
+  height: window.innerHeight,
+});
+"#;
+
+/// PG7. In WebKitGTK the ranges `paint()` paints after a patch draw the search colours both in a
+/// part the patch replaced and in one it kept: at least a quarter of the pixels of each painted
+/// paragraph's first nine characters are the root's `#ff00ff`, read from the view's own snapshot.
+///
+/// wolf-macos has no pair of it, as DG11 has none.
+#[test]
+fn a_patched_page_draws_its_painted_ranges_under_cage() {
+    const TEST: &str = "a_patched_page_draws_its_painted_ranges_under_cage";
+    let older = "Alpha holds words in the first paragraph.\n\n\
+                 Bravo holds words in the second paragraph.\n\n\
+                 Charlie holds words in the third paragraph.\n\n\
+                 Delta holds words in the fourth paragraph.\n\n\
+                 Echo holds words in the fifth paragraph.\n";
+    let newer = older.replacen("Bravo holds", "Bravo xholds", 1);
+    let edit = patch_metrics::edit(older, &newer);
+    let [before, after] = &edit.units;
+    assert!(
+        !edit.patch.is_null() && before.len() == 5 && after.len() == 5,
+        "{TEST}: premise: core must answer a patch between two bodies of five paragraphs, each a \
+         unit: the patch is {} and the bodies hold {} and {} unit(s)",
+        edit.patch,
+        before.len(),
+        after.len()
+    );
+    let declarations = format!(
+        "const older = {};\nconst patch = {};\nconst before = {};\nconst after = {};\n\
+         const from = {};\nconst to = {};\n",
+        serde_json::Value::from(edit.older.clone()),
+        edit.patch,
+        serde_json::json!(before),
+        serde_json::json!(after),
+        patch_metrics::FROM,
+        patch_metrics::TO
+    );
+    let script = format!("{ACTIVE_RANGE_SCRIPT}\n{declarations}{PATCH_PAINT_SCRIPT}");
+    let source_path = fixture_dir().join("paragraphs.markdown");
+    let (_, page, base) = fixture_page(TEST, &source_path, ColumnCap::uncapped(1.0), None);
+    let (reading, png) =
+        cage_reading_with_snapshot(TEST, "paragraphs.markdown", &page, &base, &script);
+    let boxes: serde_json::Value = serde_json::from_str(&reading)
+        .unwrap_or_else(|e| panic!("{TEST}: the script's answer is not JSON: {e}: {reading}"));
+    let snapshot = decode_snapshot(TEST, &png);
+    let (width, height) = (snapshot.width, snapshot.height);
+    let scale = snapshot_scale(TEST, &snapshot, &boxes);
+    let (replaced, replaced_total) = snapshot.magenta(&boxes["replaced"], scale);
+    let (kept, kept_total) = snapshot.magenta(&boxes["kept"], scale);
+    writeln!(
+        std::io::stderr(),
+        "{TEST} readings: {replaced} of {replaced_total} #ff00ff pixel(s) in the replaced part's \
+         box, {kept} of {kept_total} in the kept part's, snapshot {width}x{height}: {reading}"
+    )
+    .unwrap_or_else(|e| panic!("{TEST}: failed to write the readings to stderr: {e}"));
+    assert!(
+        boxes["swapped"] == true
+            && boxes["patched"] == true
+            && boxes["secondSame"] == false
+            && boxes["fourthSame"] == true,
+        "{TEST}: premise: the page must take the older body and then the patch, which replaces \
+         the second paragraph's part and keeps the fourth's: swapped, patched, whether the second \
+         paragraph is the node it was and whether the fourth is read {reading}"
+    );
+    assert!(
+        replaced_total > 0 && kept_total > 0,
+        "{TEST}: premise: both boxes must lie in the snapshot of {width}x{height} px: the \
+         replaced part's box holds {replaced_total} pixel(s) and the kept part's {kept_total}: \
+         {reading}"
+    );
+    assert!(
+        replaced * 4 >= replaced_total && kept * 4 >= kept_total,
+        "{TEST}: at least a quarter of each painted paragraph's first nine characters' pixels \
+         must be #ff00ff after the patch: the replaced part's box shows {replaced} of \
+         {replaced_total} and the kept part's {kept} of {kept_total}. The boxes, the registry's \
+         size and the premises are {reading}"
+    );
+}
+
+/// PG8. In WebKitGTK `patch()` of one paragraph near the long document's top with its present
+/// and a layout, the same with the lines of every later part moved, and the first with a string
+/// of thousands of ranges painted again each take at most `patch_metrics::FRACTION` of `swap()`
+/// of the same newer body with the same present, paint and layout.
+#[test]
+fn a_patch_costs_a_fraction_of_a_swap_under_cage() {
+    assert_patch_check("a_patch_costs_a_fraction_of_a_swap_under_cage", "cost");
 }

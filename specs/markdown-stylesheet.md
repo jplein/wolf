@@ -191,6 +191,8 @@ The key `K` is 16 lowercase hexadecimal digits that core draws at random once pe
 
 A front-end swaps a body into a page through the page logic's `swap()`, which keeps the body's nodes in their order, so the span stays first, and parses the body with no `<body>` tag before it. There the `wbr` sets the HTML parser's frameset-ok flag to "not ok", as a full load's `<body>` tag does, so a `<frameset>` that opens a document's markup is ignored rather than taking the body's place ([why](../notes/crates-wolf-core-src-markdown-decisions.md#the-key-in-each-tag)).
 
+The page logic's [`patch()`](edit-in-place-page.md#the-patch) keeps the span and parses the HTML of each run of parts it puts in as a document's body after a `<wbr>` of its own, which leaves the parser as the span leaves it, so a `<frameset>`, a `</body>` or an `<html>` tag in a run does what it does in the whole body ([measurement](../notes/crates-wolf-core-src-markdown-decisions-parts.md#the-pages-patch)).
+
 A node is a tag only when it carries the key the body's first node declares: an element whose `data-wolf-unit` or `data-wolf-unit-end` reads `F-L K`, or a comment that reads `wolf-unit F-L K` or `/wolf-unit F-L K`. The page logic, and every other script that reads a tag, takes no other node for one, and tells a start span from an element by the element's name, never its class, which a heading's own attributes can set.
 
 No markup a document carries can therefore be a tag, though a raw-markup block or inline HTML may write a `data-wolf-unit`, a `.wolf-src` span or a unit comment of its own: core passes such markup to the page unchanged, and the page lays it out as it lays out the rest of the document's markup.

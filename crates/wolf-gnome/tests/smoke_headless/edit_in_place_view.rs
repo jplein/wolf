@@ -721,7 +721,7 @@ exit 0
 /// | SL3 | R6's slot is as tall as the block's unit's rows, R6's `scrollY` is `set2`, and C1 is [`SL_BLOCK_LAST`] | discriminator |
 /// | SL4 | R7's drawn cursor lies wholly inside the viewport, and R7's `scrollY` is below `set2` | discriminator |
 /// | — | at least one view between M6 and M7 | premise |
-/// | SL5 | no `present` or `swap-present` line of the window between M6 and M7, and F1 is F0 | discriminator |
+/// | SL5 | no `present`, `swap-present` or `patch-present` line of the window between M6 and M7, and F1 is F0 | discriminator |
 /// | SL6 | exactly one view between M1 and M3 | discriminator |
 /// | SL7 | at least one view between M8 and M9, and W1 is W0 | discriminator |
 /// | — | between M10 and M11, at least as many active-range lines of the window that hold a slot and hide exactly `3-125` as R1 has grid rows | premise |
@@ -989,7 +989,9 @@ fn a_scroll_through_a_tall_block_shows_its_rows_under_cage() {
         .fr
         .segment(win, 7)
         .into_iter()
-        .filter(|line| line.call == "present" || line.call == "swap-present")
+        .filter(|line| {
+            line.call == "present" || line.call == "swap-present" || line.call == "patch-present"
+        })
         .collect();
     pt_check(
         &mut failures,

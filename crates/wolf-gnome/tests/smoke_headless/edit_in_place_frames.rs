@@ -175,6 +175,16 @@ impl FrLine {
         self.page["tops"][unit].as_f64()
     }
 
+    /// The units the reading gives a top, sorted: those whose element lays out a box.
+    pub(crate) fn laid_out(&self) -> Vec<String> {
+        let mut units: Vec<String> = self.page["tops"]
+            .as_object()
+            .map(|tops| tops.keys().cloned().collect())
+            .unwrap_or_default();
+        units.sort();
+        units
+    }
+
     /// The top of `unit`'s first laid-out element in the viewport: its top less the scroll.
     pub(crate) fn view_top(&self, unit: &str) -> Option<f64> {
         Some(self.top(unit)? - self.number("scroll")?)
@@ -209,7 +219,7 @@ impl FrLine {
     }
 
     /// Whether the text of `unit`'s hidden elements holds `text`.
-    fn hidden_text_holds(&self, unit: &str, text: &str) -> bool {
+    pub(crate) fn hidden_text_holds(&self, unit: &str, text: &str) -> bool {
         match &self.page["hiddenText"][unit] {
             Value::String(s) => s.contains(text),
             Value::Array(parts) => parts
