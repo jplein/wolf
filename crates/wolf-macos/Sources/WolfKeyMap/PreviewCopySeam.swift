@@ -80,7 +80,7 @@ public enum PreviewCopySeam {
   /// A collapsed (or absent) selection takes an O(1) early-out to the empty string —
   /// `toString()` is O(selection length) and the common case must never pay for it.
   ///
-  /// The three listeners, and why each is needed:
+  /// The listeners, and why each is needed:
   ///
   ///  1. `selectionchange`, rAF-THROTTLED with the same `pending` flag idiom as the
   ///     scroll script's `scroll` listener. The primary trigger and the one that
@@ -91,12 +91,10 @@ public enum PreviewCopySeam {
   ///     before a menu can open or a ⌘C can be typed. Capture phase for the same
   ///     reason `PreviewSeam.clickFocusJS` uses it: an inner element that stops
   ///     propagation must not suppress the push.
-  ///  3. `keyup` in the capture phase, unthrottled. Wolf's menu has no Select All
-  ///     item, so ⌘A reaches the web view, and a programmatic Select All cannot be
-  ///     assumed to fire `selectionchange`.
   ///
-  /// The key-DOWN event is deliberately NOT listened for: the selection is not yet
-  /// updated at that point, so a push there would cache the PREVIOUS selection.
+  /// No key event is listened for: no click makes the page's web view first responder,
+  /// so no key reaches the page, and at a key-DOWN the selection is not yet updated, so
+  /// a push there would cache the PREVIOUS selection.
   ///
   /// One `post()` runs at document start, so a full `loadHTMLString` re-seeds the
   /// cache to cleared with no Swift involvement.
@@ -134,7 +132,6 @@ public enum PreviewCopySeam {
           });
         });
         document.addEventListener('mouseup', post, true);
-        document.addEventListener('keyup', post, true);
         W.__wolfSelectionPost = post;
         post();
       } catch (e) {}

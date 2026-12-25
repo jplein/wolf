@@ -482,7 +482,7 @@ extension PaneContainerView {
 
   /// Caches — or, with a `nil` selection, CLEARS — the selection a preview page
   /// pushed out (invoked by that pane's `PreviewSelectionHandler` on every selection
-  /// change, mouse-up and key-up, and once at document start).
+  /// change and mouse-up, and once at document start).
   ///
   /// Deliberately does NOTHING else — no repaint, no wake, no reload. It is a pure
   /// cache write on the main thread, at most once per animation frame per preview,
@@ -493,7 +493,7 @@ extension PaneContainerView {
   /// `syncPreviewWebViews` prune iterates `previewWebViews.keys`, and teardown has
   /// already removed this win's key, so the win is never revisited and an entry
   /// written here would live as long as the container. That is what would break the
-  /// bound `previewSelections` documents — a whole document's text after ⌘A, dropped
+  /// bound `previewSelections` documents — at most a whole document's text, dropped
   /// on pane close.
   func recordPreviewSelection(win: Int64, selection: PreviewCopySeam.Selection?) {
     guard previewWebViews[win] != nil else { return }

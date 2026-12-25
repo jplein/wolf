@@ -502,9 +502,9 @@ extension PaneContainerView {
 /// pane's keys never reach the input method. Text inserted with no keystroke, from the emoji
 /// picker or dictation, reaches `insertText` whichever pane is active.
 ///
-/// `doCommand(by:)` is also reached as the next responder of a preview's `WKWebView`, and
-/// passes those commands on.
-/// See notes/crates-wolf-macos-Sources-WolfMacOS-decisions.md#key-equivalents-over-a-preview
+/// `doCommand(by:)` is also reached as the next responder of a preview's `WKWebView` made first
+/// responder by an explicit call, which no click is, and passes those commands on.
+/// See notes/crates-wolf-macos-Sources-WolfMacOS-decisions.md#keys-over-a-preview
 extension PaneContainerView: NSTextInputClient {
   func insertText(_ string: Any, replacementRange: NSRange) {
     let text = (string as? NSAttributedString)?.string ?? (string as? String) ?? ""
@@ -537,10 +537,11 @@ extension PaneContainerView: NSTextInputClient {
   /// Sends the key being composed to the active terminal, and passes every other command on
   /// to the next responder.
   ///
-  /// The container is the next responder of a preview's `WKWebView`. WebKit resends a key
-  /// equivalent the page leaves unhandled to the menu, and an unbound ⌃ chord to `keyDown`,
-  /// only when the binding's command reaches the end of the web view's responder chain.
-  /// Swallowing it here drops every shortcut over a clicked preview.
+  /// The container is the next responder of a preview's `WKWebView`. No click makes that web
+  /// view first responder, but while an explicit call has, WebKit resends a key equivalent the
+  /// page leaves unhandled to the menu, and an unbound ⌃ chord to `keyDown`, only once the
+  /// binding's command reaches the end of the web view's responder chain. Swallowing it here
+  /// would drop every shortcut over that preview.
   override func doCommand(by selector: Selector) {
     guard let event = pendingTerminalKey, let session = activeTerminal else {
       super.doCommand(by: selector)

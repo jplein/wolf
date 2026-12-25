@@ -176,13 +176,13 @@ final class PaneContainerView: NSView {
   var previewScrollStates: [Int64: PreviewScrollSeam.ScrollState] = [:]
   /// The live COPYABLE selection of each preview page, PUSHED out by the injected
   /// document-start selection script (via `PreviewSelectionHandler`) on every
-  /// selection change, mouse-up and key-up, and once at document start.
+  /// selection change and mouse-up, and once at document start.
   ///
   /// A cache for the same reason `previewScrollStates` is one: its only reader is the
   /// SYNCHRONOUS menu-validation / Copy path (`activePaneSelection`), and menu
   /// validation cannot await an `evaluateJavaScript` round trip. The text itself
   /// rides in the entry so the enable decision and the copied bytes come from ONE
-  /// snapshot; after ⌘A that is the whole document's text, which is bounded and
+  /// snapshot; that is at most the whole document's text, which is bounded and
   /// dropped on document replacement (`reloadDirtyPreviews`) and on pane close
   /// (`removePreviewWebView`).
   var previewSelections: [Int64: PreviewCopySeam.Selection] = [:]

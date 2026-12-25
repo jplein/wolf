@@ -1,14 +1,16 @@
-// Menu key equivalents reaching their items while a Markdown preview's web view is first
-// responder.
+// Menu key equivalents reaching their items over a Markdown preview, clicked or with its web
+// view made first responder.
 
 import AppKit
 import WebKit
+import WolfKeyMap
 import XCTest
 
 @testable import WolfMacOS
 
-/// Menu key equivalents over a preview whose `WKWebView` is the window's first responder, as a
-/// click in the preview leaves it.
+/// Menu key equivalents over a preview: one a click made the active pane, and one whose
+/// `WKWebView` an explicit `makeFirstResponder(_:)` made the window's first responder, which no
+/// click does.
 ///
 /// While the web view is first responder, WebKit claims every key equivalent and sends it to
 /// the page. The binding's command (`noop:` for an unbound ⌘ chord) comes back to the UI
@@ -18,12 +20,13 @@ import XCTest
 /// shortcut. That is a premise read from WebKit's source (`WebViewImpl::performKeyEquivalent`,
 /// `executeSavedCommandBySelector` with `WKResponderChainSink`, `doneWithKeyEvent`).
 ///
-/// These tests do not wait on the page, so they model the step in which it answers the key by
-/// its known outcome: the page does not handle an unbound ⌘ chord, and its binding's command is
-/// `noop:`. Everything
-/// around that step runs on real objects: the web view, its responder chain, the production
-/// app menu and AppKit's menu matching. No window is key offscreen either, so where AppKit
-/// would route an event, the tests call the window's and the menu's `performKeyEquivalent`.
+/// The tests with the web view first responder do not wait on the page, so they model the step
+/// in which it answers the key by its known outcome: the page does not handle an unbound ⌘
+/// chord, and its binding's command is `noop:`. Everything around that step runs on real
+/// objects: the web view, its responder chain, the production app menu and AppKit's menu
+/// matching. No window is key offscreen either, so where AppKit would route an event, the tests
+/// call the window's and the menu's `performKeyEquivalent`, or over a clicked preview, deliver
+/// it through `PreviewViewFixture`'s model of that routing.
 ///
 /// A failure prefixed `premise:` is the environment or the fixture, not the routing. One
 /// prefixed `control:` is a chord that fails to reach its item with the container as first
@@ -58,8 +61,8 @@ final class PreviewKeyEquivalentTests: XCTestCase {
         + " resends it to the menu. The chain was \(sent.chain)")
   }
 
-  /// With the preview's web view first responder, ⌘W reaches Close Pane and ⌘P reaches
-  /// Command Palette….
+  /// With the preview's web view made first responder by an explicit call, ⌘W reaches Close
+  /// Pane and ⌘P reaches Command Palette….
   ///
   /// WebKit's web-process step is modelled rather than awaited: the page leaves the chord
   /// unhandled, so `noop:` goes up the web view's real responder chain with a sink at its end,
@@ -108,7 +111,7 @@ final class PreviewKeyEquivalentTests: XCTestCase {
     let focused = window.makeFirstResponder(fixture.web) && window.firstResponder === fixture.web
     guard focused else {
       XCTFail(
-        "premise: the preview's WKWebView must become first responder, as a click makes it:"
+        "premise: the preview's WKWebView must become first responder when the window makes it so:"
           + " first responder is \(String(describing: window.firstResponder))")
       return
     }
@@ -132,6 +135,105 @@ final class PreviewKeyEquivalentTests: XCTestCase {
           + " None with the chain passed, or another item, means the menu matched wrongly,"
           + " which the control leg should have caught")
     }
+  }
+
+  /// Over a clicked preview, ⌘W reaches Close Pane, ⌘P Command Palette… and ⌃` Terminal, each
+  /// once, as they do with the container first responder.
+  func testMenuShortcutsReachTheirItemsOverAClickedPreview() {
+    guard let fixture = PreviewViewFixture() else { return }
+    defer { fixture.shutdown() }
+    guard let menu = RecordedMenu(window: fixture.window) else { return }
+    defer { menu.finish() }
+    let container = fixture.container
+    let window = fixture.window
+    guard container.paneCount == 2, container.activePaneIsPreview else {
+      XCTFail(
+        "premise: two panes with the preview active, so Close Pane closes the preview:"
+          + " \(container.paneCount) pane(s), preview active \(container.activePaneIsPreview)")
+      return
+    }
+    let legs: [(key: PreviewViewFixture.Key, name: String, item: NSMenuItem)] = [
+      (.commandW, "cmd-w", menu.close), (.commandP, "cmd-p", menu.palette),
+      (.controlBacktick, "ctrl-`", menu.terminal),
+    ]
+
+    guard fixture.focusContainer() else { return }
+    for leg in legs {
+      menu.recorder.fired.removeAll()
+      guard fixture.typeKeys([leg.key]) else { return }
+      let fired = menu.recorder.fired
+      guard fired.count == 1, fired[0] === leg.item else {
+        XCTFail(
+          "control: \(leg.name) with the container as first responder must fire"
+            + " \(leg.item.title) once; it fired \(fired.map(\.title)). Nothing means the menu"
+            + " matched no enabled item for the synthesized event")
+        return
+      }
+    }
+
+    let web = fixture.web
+    guard fixture.click(at: CGPoint(x: web.frame.midX, y: web.frame.midY)) else { return }
+    XCTAssertFalse(
+      window.firstResponder === web,
+      "the click left the preview's web view first responder, so the page is offered every"
+        + " chord before the menu. The container was first responder before the click")
+    for leg in legs {
+      menu.recorder.fired.removeAll()
+      guard fixture.typeKeys([leg.key]) else { return }
+      let fired = menu.recorder.fired
+      XCTAssertTrue(
+        fired.count == 1 && fired[0] === leg.item,
+        "\(leg.name) over the clicked preview must fire \(leg.item.title) once, as it did with"
+          + " the container first responder; it fired \(fired.map(\.title))")
+    }
+  }
+
+  /// A drag over a clicked preview selects text in its page, that selection is what Edit >
+  /// Copy copies, and ⌘C reaches Copy.
+  ///
+  /// The test stops at the bytes `WolfWindowController.copy()` writes, as
+  /// `PreviewCopySeam.copySource` decides them: the worker's Seatbelt profile refuses a write
+  /// to any pasteboard, and the controller cannot be built offscreen.
+  func testADragSelectionOverAClickedPreviewIsWhatCopyCopies() {
+    let source = "# Copy\n\nThe first paragraph of prose.\n\nThe second paragraph of prose.\n"
+    guard let fixture = PreviewViewFixture(source: source) else { return }
+    defer { fixture.shutdown() }
+    guard fixture.waitForPage(), let menu = RecordedMenu(window: fixture.window) else { return }
+    defer { menu.finish() }
+    let container = fixture.container
+    guard fixture.focusContainer(),
+      let start = fixture.pagePoint(of: "p", index: 0, x: 0),
+      let end = fixture.pagePoint(of: "p", index: 1),
+      fixture.drag(from: start, to: end)
+    else { return }
+
+    var cached = container.activePaneSelection
+    let copyable = fixture.base.wake {
+      cached = container.activePaneSelection
+      return cached?.isCopyable == true
+    }
+    guard let pageText = fixture.evaluateInPage("return window.getSelection().toString();")
+    else { return }
+    XCTAssertTrue(
+      copyable && !pageText.isEmpty && cached?.text == pageText,
+      "the drag must select text in the page, and the container must cache that selection as"
+        + " copyable: the page's selection is \(pageText.debugDescription) and the cache holds"
+        + " \(String(describing: cached))")
+
+    menu.recorder.fired.removeAll()
+    guard fixture.typeKeys([.commandC]) else { return }
+    let fired = menu.recorder.fired
+    XCTAssertTrue(
+      fired.count == 1 && fired[0] === menu.copy,
+      "⌘C over the clicked preview must fire Copy once; it fired \(fired.map(\.title))")
+
+    let copied = PreviewCopySeam.copySource(
+      previewSelection: container.activePaneSelection,
+      isVisualMode: fixture.handle.is_visual_mode(),
+      terminalSelection: container.activeTerminalSelection)
+    XCTAssertEqual(
+      copied, .previewSelection(pageText),
+      "Copy must take the page's selection, \(pageText.debugDescription); it takes \(copied)")
   }
 
   /// Sends `selector` to `responder` as WebKit sends a binding's command, with a sink hung at
@@ -196,6 +298,10 @@ private final class RecordedMenu {
   let recorder = MenuRecorder()
   let close: NSMenuItem
   let palette: NSMenuItem
+  /// Edit > Copy, ⌘C.
+  let copy: NSMenuItem
+  /// View > Terminal, ⌃`.
+  let terminal: NSMenuItem
 
   init?(window: NSWindow, file: StaticString = #filePath, line: UInt = #line) {
     self.window = window
@@ -209,15 +315,19 @@ private final class RecordedMenu {
     }
     if let main = NSApp.mainMenu { collect(main) }
     let byTitle = { (title: String) in built.first { $0.title == title } }
-    guard let close = byTitle("Close Pane"), let palette = byTitle("Command Palette…") else {
+    guard let close = byTitle("Close Pane"), let palette = byTitle("Command Palette…"),
+      let copy = byTitle("Copy"), let terminal = byTitle("Terminal")
+    else {
       XCTFail(
-        "premise: AppMenu.install must build Close Pane and Command Palette… with key"
-          + " equivalents: built \(built.map(\.title))", file: file, line: line)
+        "premise: AppMenu.install must build Close Pane, Command Palette…, Copy and Terminal"
+          + " with key equivalents: built \(built.map(\.title))", file: file, line: line)
       NSApp.mainMenu = nil
       return nil
     }
     self.close = close
     self.palette = palette
+    self.copy = copy
+    self.terminal = terminal
     for item in built {
       item.target = recorder
       item.action = #selector(MenuRecorder.record(_:))

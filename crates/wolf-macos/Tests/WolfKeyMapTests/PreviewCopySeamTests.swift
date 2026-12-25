@@ -112,19 +112,19 @@ final class PreviewCopySeamTests: XCTestCase {
         + "the last mouseup")
   }
 
-  // MARK: - listeners 2 and 3: the unthrottled settled pushes
+  // MARK: - listener 2: the unthrottled settled push, and no key listener
 
-  func testSelectionScriptJSRegistersMouseupAndKeyup() {
+  func testSelectionScriptJSRegistersMouseupAndNoKeyEvent() {
     let js = PreviewCopySeam.selectionScriptJS()
     XCTAssertTrue(
       js.contains("mouseup"),
       "the settled push. A mousedown COLLAPSES the selection at the click point, so "
         + "the unthrottled mouseup push is what guarantees the cache is correct by "
         + "the time the button is released — before any menu can open: \(js)")
-    XCTAssertTrue(
+    XCTAssertFalse(
       js.contains("keyup"),
-      "⌘A reaches the web view (Wolf's menu has no Select All item), and a "
-        + "programmatic Select All cannot be assumed to fire `selectionchange`: \(js)")
+      "`keyup` is absent: no click makes a preview's web view first responder, so no key "
+        + "reaches the page: \(js)")
     XCTAssertFalse(
       js.contains("keydown"),
       "`keydown` is deliberately absent: the selection is not yet updated at "
@@ -135,11 +135,6 @@ final class PreviewCopySeamTests: XCTestCase {
         + "argument), for the same reason `clickFocusJS` does — an inner element "
         + "calling stopPropagation() must not suppress the settled push, which is "
         + "the whole click-collapse defense: \(js)")
-    XCTAssertTrue(
-      js.contains("'keyup', post, true)"),
-      "the keyup listener must register in the CAPTURE phase for the same reason: a "
-        + "bubble-phase registration is silently swallowed by any element that stops "
-        + "propagation, and ⌘A would then never re-seed the cache: \(js)")
   }
 
   // MARK: - the document-start push that re-seeds the cache with no Swift involvement
@@ -153,7 +148,7 @@ final class PreviewCopySeamTests: XCTestCase {
   /// as a REFERENCE (`', post, true)'`), so the distinguishing property of the
   /// document-start push is that it is an actual CALL standing after the last
   /// `addEventListener`. That also excludes the call inside the rAF throttle, which is
-  /// nested in the first listener and therefore precedes the later registrations.
+  /// nested in the first listener and therefore precedes the mouseup registration.
   func testSelectionScriptJSFiresOnePushAtDocumentStart() {
     let js = PreviewCopySeam.selectionScriptJS()
     guard let lastRegistration = js.range(of: "addEventListener", options: .backwards) else {

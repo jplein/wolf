@@ -129,4 +129,4 @@ Set Theme sets a preview pane's theme and makes that theme the default, and does
 
 The front-end paints, and turns the weights into each pane's pixel rectangle. It turns a divider drag into a pair fraction, finding the divider under the pointer by its own hit test or its toolkit's. It sizes each grid through `resize_grid` and each session through `resize_terminal` from its pane, and reports the pane area's size in cells with Set Area.
 
-It applies a restored edit pane's saved view again once the pane's grid has settled, and a preview's saved scroll. It loads a preview pane's page only once the layout gives that pane a theme. It owns keyboard focus, and which of `shown_terminals` a tab that is not selected shows.
+It applies a restored edit pane's saved view again once the pane's grid has settled, and a preview's saved scroll. It loads a preview pane's page only once the layout gives that pane a theme. It owns keyboard focus, which follows the active pane, and which of `shown_terminals` a tab that is not selected shows. Every key typed while a preview pane is active reaches Neovim as it does in an editor pane, whether a click or a chord made it active.

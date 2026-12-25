@@ -1,4 +1,4 @@
-// A preview pane's web view, which hands its container a press that arms a pane drag.
+// A preview pane's web view, which takes no key and hands its container a press that arms a drag.
 
 import AppKit
 import WebKit
@@ -7,11 +7,20 @@ import WebKit
 /// `container`, which then takes the press, its motion and its release, so the page sees none
 /// of them; a press the container finds to be a click comes back through
 /// `replayClick(down:up:)`.
+///
+/// It never accepts first responder, so a click in it leaves `container` first responder, and a
+/// key typed in its pane reaches Neovim as an editor pane's does.
 final class PreviewWebView: WKWebView {
   /// The container hosting this view, held weakly: it holds this view as a subview.
   weak var container: PaneContainerView?
   /// Whether the container holds this view's press, so its motion and release go there too.
   private var handsOffPress = false
+
+  /// `false`, so a click leaves the window's first responder where it was, as `<C-w>l` does. A
+  /// first-responder `WKWebView` offers every key to its page first, which scrolls on space and
+  /// the arrows, and claims every ⌘ and ⌃ chord before the menu sees it.
+  /// See notes/crates-wolf-macos-Sources-WolfMacOS-decisions.md#keys-over-a-preview
+  override var acceptsFirstResponder: Bool { false }
 
   override func mouseDown(with event: NSEvent) {
     if let container,

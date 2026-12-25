@@ -160,12 +160,12 @@ exit 0
 ///
 /// ## Why it holds on GNOME, and what it checks
 ///
-/// On macOS a click leaves the preview's `WKWebView` first responder, and WebKit claims
-/// every key equivalent before the menu sees it. The GTK front-end cannot meet that
-/// shape: the WebKitGTK view is `set_focusable(false)` and `set_can_focus(false)`, so a
-/// click never gives it keyboard focus, and Wolf's chord controller runs in the window's
-/// CAPTURE phase, before any child widget sees the key. This smoke checks that end to end
-/// with a real pointer click into the page, rather than trusting either property.
+/// The macOS front-end keeps the keys off a clicked preview by having its `WKWebView`
+/// refuse first responder. The GTK front-end keeps them off its own way: the WebKitGTK
+/// view is `set_focusable(false)` and `set_can_focus(false)`, so a click never gives it
+/// keyboard focus, and Wolf's chord controller runs in the window's CAPTURE phase, before
+/// any child widget sees the key. This smoke checks that end to end with a real pointer
+/// click into the page, rather than trusting either property.
 ///
 /// ## Assertions, classified
 ///
@@ -308,6 +308,220 @@ fn preview_click_keeps_window_chords_under_cage() {
          close chord never fired over the clicked preview. The source gone and the preview \
          kept means the chord closed the wrong pane, so the click moved Neovim's focus after \
          all."
+    );
+}
+
+// Keys-follow fixtures: the source beside its clicked preview, and the readbacks between keys.
+// No name carries an `ASSERTED_OCR_TERMS` entry (`preview` is one); this smoke OCRs nothing.
+
+/// Keys-follow smoke: the source, previewed beside itself: an empty first line, which the keys
+/// typed after `<C-w>h` fill, then [`kc_source_body`].
+pub(crate) const KF_SOURCE_FILE: &str = "kfsrc.md";
+
+/// The current window's buffer name after the click in the preview.
+pub(crate) const KF_READ_A_NAME: &str = "kfreada.txt";
+
+/// The current window's buffer name and cursor line after Down in the clicked preview.
+pub(crate) const KF_READ_B_NAME: &str = "kfreadb.txt";
+
+/// The current window's buffer name after `<C-w>h` typed in the clicked preview.
+pub(crate) const KF_READ_C_NAME: &str = "kfreadc.txt";
+
+/// The editor buffer's first line after `i`, `a b c` and Escape.
+pub(crate) const KF_READ_D_NAME: &str = "kfreadd.txt";
+
+/// The Ex line, without its colon, that gives the current buffer, the preview's scratch, three
+/// lines, so a Down in it has a line to move to. It holds no `|`, which would end `:lua`.
+const KF_THREE_LINES: &str = "lua local b = vim.api.nvim_get_current_buf(); \
+     vim.bo[b].modifiable = true; \
+     vim.api.nvim_buf_set_lines(b, 0, -1, false, {'one', 'two', 'three'}); \
+     vim.bo[b].modifiable = false";
+
+/// Body of [`preview_click_sends_every_key_to_neovim_under_cage`], appended to
+/// [`POINTER_PREAMBLE`].
+///
+/// Open the source and put its preview beside it with `:WolfPreviewInOtherPane`, click plain
+/// text in the preview, then type a readback, Down, `<C-w>h` and `i`, `a b c`, Escape over it,
+/// reading Neovim back between the steps.
+///
+/// ## Exit codes it adds to [`POINTER_PREAMBLE`]'s 11-15
+///
+/// None. A readback waits with `|| true` rather than the preamble's `exit 14`, so one that
+/// never lands is the Rust side's assertion on that readback.
+const KF_BODY: &str = r#"
+# PREVIEW_SETTLE -- the cold-open budget POINTER_LINK_BODY documents: the blocking
+# open RPC, the WebProcess spawn, core's render and the full load.
+PREVIEW_SETTLE=2.0
+
+# Writes the Vim expressions $2, one line each, to the file $1.
+read_back() {
+    wtype -- ":call writefile([$2], '$1')"
+    wtype -k Return
+    wait_file "$1" || true
+}
+
+# A left click at the derived point in the preview. The pointer is parked at (1, 1)
+# first so the motion crosses into the pane and delivers a real enter and motion.
+click_preview() {
+    hsend motion 1 1
+    sleep "$SETTLE"
+    hsend motion "$KF_CLICK_X" "$KF_CLICK_Y"
+    hsend press "$BTN_LEFT"
+    hsend release "$BTN_LEFT"
+    sleep "$SETTLE"
+}
+
+# --- Step 1: the source, and its preview beside it ---------------------------
+wtype -- ":e $KF_SOURCE_FILE"
+wtype -k Return
+sleep "$SETTLE"
+wtype -- ":WolfPreviewInOtherPane"
+wtype -k Return
+sleep "$PREVIEW_SETTLE"
+
+# --- Step 2: click plain text in the preview, then read the window back -------
+click_preview
+read_back "$KF_READ_A" "bufname('%')"
+
+# --- Step 3: three lines in the preview's scratch, then Down ------------------
+wtype -- ":$KF_THREE_LINES"
+wtype -k Return
+sleep "$SETTLE"
+wtype -k Down
+read_back "$KF_READ_B" "bufname('%'), string(line('.'))"
+
+# --- Step 4: <C-w>h out of the clicked preview --------------------------------
+# Ctrl+W without Shift is no Wolf chord, so it reaches Neovim as <C-w>.
+wtype -M ctrl -k w -m ctrl
+wtype -k h
+sleep "$SETTLE"
+read_back "$KF_READ_C" "bufname('%')"
+
+# --- Step 5: type into the editor --------------------------------------------
+wtype -k i
+wtype -- "a b c"
+wtype -k Escape
+read_back "$KF_READ_D" "getline(1)"
+
+hsend quit
+exit 0
+"#;
+
+/// The lines of a readback [`KF_BODY`] wrote, or `None` when it wrote none.
+fn kf_readback(path: &Path) -> Option<Vec<String>> {
+    std::fs::read_to_string(path)
+        .ok()
+        .map(|text| text.lines().map(str::to_string).collect())
+}
+
+/// After a click in a Markdown preview beside its source, every key typed reaches Neovim: a
+/// readback's spaces and Down over the preview, then `<C-w>h`, and `a b c` in the editor pane.
+///
+/// ## What it checks
+///
+/// With a real pointer click into the page and real key presses, that a clicked preview takes
+/// neither space nor the arrows from Neovim, and keeps no key once `<C-w>h` has left it. Each
+/// readback is typed after the keys it follows, so a readback that lands shows its own keys
+/// reached Neovim too.
+///
+/// A readback that is `None` wrote no file, so its own `:call`, which holds spaces, did not
+/// run in Neovim. One that landed with other values ran, and the keys before it did not do
+/// what they should: for B a cursor line of `1` means Down reached no Neovim window, and for D
+/// `abc` means the spaces were lost while the letters arrived.
+///
+/// ## Assertions, classified
+///
+/// | # | assertion | kind |
+/// | --- | --- | --- |
+/// | 1 | `status.success()`, and the click point inside the reported output | precondition |
+/// | 2 | readback A is the preview's name | **discriminator**: a readback typed over the clicked preview, spaces included, reached Neovim |
+/// | 3 | readback B is the preview's name and `2` | **discriminator**: Down over the clicked preview moved Neovim's cursor |
+/// | 4 | readback C is the source's name | **discriminator**: `<C-w>h` over the clicked preview reached Neovim |
+/// | 5 | readback D is `a b c` | **discriminator**: the keys after `<C-w>h` reached the editor, spaces included |
+#[test]
+fn preview_click_sends_every_key_to_neovim_under_cage() {
+    const SMOKE: &str = "preview_click_sends_every_key_to_neovim_under_cage";
+
+    let runtime_dir = require_smoke_env();
+    let cwd = make_temp_cwd();
+    let body = format!("\n{}", kc_source_body());
+    write_relaunch_fixtures(SMOKE, &cwd, &[(KF_SOURCE_FILE, body.as_str())]);
+
+    let read_a = cwd.join(KF_READ_A_NAME);
+    let read_b = cwd.join(KF_READ_B_NAME);
+    let read_c = cwd.join(KF_READ_C_NAME);
+    let read_d = cwd.join(KF_READ_D_NAME);
+    // No assertion reads a capture; the preamble's OUT_PNG is never written.
+    let out_png = runtime_dir.join("wolf_gnome_preview_click_keys.png");
+    for path in [&read_a, &read_b, &read_c, &read_d, &out_png] {
+        clear_evidence(path, SMOKE);
+    }
+
+    let (click_x, click_y) = kc_click_point();
+    let click_x_arg = click_x.to_string();
+    let click_y_arg = click_y.to_string();
+
+    let status = run_pointer_scenario(
+        KF_BODY,
+        &cwd,
+        &runtime_dir,
+        &out_png,
+        &[
+            ("KF_SOURCE_FILE", OsStr::new(KF_SOURCE_FILE)),
+            ("KF_THREE_LINES", OsStr::new(KF_THREE_LINES)),
+            ("KF_READ_A", read_a.as_os_str()),
+            ("KF_READ_B", read_b.as_os_str()),
+            ("KF_READ_C", read_c.as_os_str()),
+            ("KF_READ_D", read_d.as_os_str()),
+            ("KF_CLICK_X", OsStr::new(&click_x_arg)),
+            ("KF_CLICK_Y", OsStr::new(&click_y_arg)),
+        ],
+    );
+
+    // --- Assertion 1 (precondition): the scenario ran; the point is on screen ---
+    assert_pointer_scenario_succeeded(SMOKE, status, &cwd, &out_png);
+    let extents = read_output_extents(&cwd, SMOKE);
+    assert_inside_extents(SMOKE, "the preview click", (click_x, click_y), extents);
+
+    let preview_name = format!("{PREVIEW_READBACK_PREFIX}{KF_SOURCE_FILE}");
+
+    // --- Assertion 2: a readback typed over the clicked preview reached Neovim --
+    let got_a = kf_readback(&read_a);
+    assert_eq!(
+        got_a,
+        Some(vec![preview_name.clone()]),
+        "{SMOKE}: readback A, typed after the click in the preview, is {got_a:?}, not the \
+         preview's name {preview_name:?}. None is no file written."
+    );
+
+    // --- Assertion 3: Down over the clicked preview moved Neovim's cursor ------
+    let got_b = kf_readback(&read_b);
+    let want_b = vec![preview_name.clone(), "2".to_string()];
+    assert_eq!(
+        got_b,
+        Some(want_b.clone()),
+        "{SMOKE}: readback B, typed after three lines were set in the preview's scratch and \
+         Down was pressed, is {got_b:?}, not {want_b:?}: the current window's buffer and its \
+         cursor line. None is no file written."
+    );
+
+    // --- Assertion 4: <C-w>h over the clicked preview reached Neovim ----------
+    let got_c = kf_readback(&read_c);
+    assert_eq!(
+        got_c,
+        Some(vec![KF_SOURCE_FILE.to_string()]),
+        "{SMOKE}: readback C, typed after <C-w>h in the clicked preview, is {got_c:?}, not the \
+         source's name {KF_SOURCE_FILE:?}. The preview's name {preview_name:?} is Neovim's \
+         window unmoved. None is no file written."
+    );
+
+    // --- Assertion 5: the keys after <C-w>h reached the editor ----------------
+    let got_d = kf_readback(&read_d);
+    assert_eq!(
+        got_d,
+        Some(vec!["a b c".to_string()]),
+        "{SMOKE}: readback D, the source's first line after `i`, `a b c` and Escape, is \
+         {got_d:?}, not \"a b c\". None is no file written."
     );
 }
 
