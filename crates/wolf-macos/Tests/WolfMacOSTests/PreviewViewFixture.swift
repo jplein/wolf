@@ -23,7 +23,7 @@ final class PreviewViewFixture {
   let web: WKWebView
   /// The preview's window handle.
   let previewWin: Int64
-  /// The absolute path of `probe.md`, the previewed source.
+  /// The absolute path of the previewed source, `probe.md` unless `init` was given another name.
   let probePath: String
 
   /// The source `init` previews when given none.
@@ -38,12 +38,12 @@ final class PreviewViewFixture {
   var handle: WolfCoreHandle { base.handle }
   var window: OffscreenWindow { base.renderer.window }
 
-  /// Writes `source`, a Markdown source, to `probe.md`, splits the editor unless `split` is
-  /// `false`, and previews `probe.md` in the current pane, which becomes the active pane, over
-  /// `initLua` when given.
+  /// Writes `source`, a Markdown source, to the file `name` in Neovim's working directory,
+  /// splits the editor unless `split` is `false`, and previews that file in the current pane,
+  /// which becomes the active pane, over `initLua` when given.
   init?(
     initLua: String? = nil, split: Bool = true, source: String = probeSource,
-    file: StaticString = #filePath, line: UInt = #line
+    name: String = "probe.md", file: StaticString = #filePath, line: UInt = #line
   ) {
     guard let base = TerminalViewFixture(initLua: initLua, file: file, line: line) else {
       return nil
@@ -63,7 +63,7 @@ final class PreviewViewFixture {
       base.shutdown()
       return nil
     }
-    let probePath = (cwd as NSString).appendingPathComponent("probe.md")
+    let probePath = (cwd as NSString).appendingPathComponent(name)
     do {
       try source.write(toFile: probePath, atomically: true, encoding: .utf8)
     } catch {

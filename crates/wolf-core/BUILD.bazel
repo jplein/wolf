@@ -472,6 +472,19 @@ rust_test(
     deps = [":wolf_core"] + all_crate_deps(normal = True, normal_dev = True),
 )
 
+# The committed iA Writer Mono S webfonts, which //bazel/ia-writer-mono:ia_writer_mono_tree_test
+# compares with the pinned archive's.
+filegroup(
+    name = "ia_writer_mono_webfonts",
+    srcs = [
+        "src/markdown/assets/ia-writer-mono-s-bold.woff2",
+        "src/markdown/assets/ia-writer-mono-s-bold-italic.woff2",
+        "src/markdown/assets/ia-writer-mono-s-italic.woff2",
+        "src/markdown/assets/ia-writer-mono-s-regular.woff2",
+    ],
+    visibility = ["//bazel/ia-writer-mono:__pkg__"],
+)
+
 rust_test(
     name = "markdown_render_scale",
     srcs = ["tests/markdown_render_scale.rs"],

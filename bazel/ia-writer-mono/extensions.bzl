@@ -33,6 +33,11 @@ everything under an inner `fonts/` lands the app's fonts at
 CoreText and the bundle-layout test expects them). iA Writer Mono S is the
 DEFAULT UI/grid font.
 
+The overlay's `webfonts` filegroup lists the Regular, Italic, Bold and BoldItalic
+woff2 faces of `iA Writer Mono/Webfonts/`, explicitly too. Nothing builds from them:
+`ia_writer_mono_tree_test` compares them byte for byte with the copies
+`crates/wolf-core/src/markdown/assets/` commits for the Manuscript preview theme.
+
 This is a BUILD-only extension: the vendored fonts are bundled into the macOS
 `.app` and registered with CoreText by `FontRegistration.swift`; they never enter
 the `wolf-core` dependency graph. To bump the pin: change `_COMMIT`, recompute
@@ -81,6 +86,18 @@ filegroup(
         "{archive_root}/iA Writer Mono/Static/iAWriterMonoS-Bold.ttf",
         "{archive_root}/iA Writer Mono/Static/iAWriterMonoS-BoldItalic.ttf",
         "{archive_root}/iA Writer Mono/LICENSE.md",
+    ],
+)
+
+# The archive's iA Writer Mono S webfonts, which crates/wolf-core/src/markdown/assets/ commits
+# for the Manuscript preview theme and //bazel/ia-writer-mono's tree test compares with these.
+filegroup(
+    name = "webfonts",
+    srcs = [
+        "{archive_root}/iA Writer Mono/Webfonts/iAWriterMonoS-Regular.woff2",
+        "{archive_root}/iA Writer Mono/Webfonts/iAWriterMonoS-Italic.woff2",
+        "{archive_root}/iA Writer Mono/Webfonts/iAWriterMonoS-Bold.woff2",
+        "{archive_root}/iA Writer Mono/Webfonts/iAWriterMonoS-BoldItalic.woff2",
     ],
 )
 

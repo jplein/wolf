@@ -25,10 +25,15 @@ import XCTest
 /// | U1 | `testAPreviewPanesStripShowsItsThemesName` |
 /// | U2 | `testChoosingAThemeFromTheMenuSetsThatPanesThemeInCore` |
 /// | U3 | `testAPressOnTheLabelArmsNoDragAndReachesNoPage` |
+/// | U4 | `testALongFileNameGivesWayToTheThemeLabel` |
 @MainActor
 final class PreviewThemeMenuTests: XCTestCase {
   /// The least distance from the strip's fill at which a pixel is ink.
   private static let inkDistance: CGFloat = 0.05
+
+  /// U4's source: a name too long for a split preview pane's strip beside its theme label.
+  private static let longName =
+    "the-file-name-of-a-preview-too-long-for-its-strip-beside-the-theme-label.md"
 
   /// A menu `presentThemeMenu` was given, with the point and view it was to show at.
   private struct Presented {
@@ -138,6 +143,59 @@ final class PreviewThemeMenuTests: XCTestCase {
           + " farthest from the strip's fill is \(farthest) from it, and a distance of"
           + " \(Self.inkDistance) or less means nothing was painted there")
     }
+  }
+
+  // MARK: - U4: a long file name
+
+  /// U4: a file name too long for its preview's strip gives way to the theme label: it is
+  /// truncated to the width the label leaves it, and none of its ink falls in the
+  /// `PreviewThemeLabel.nameGap` before the label's rect. GNOME's counterpart is TP1, in
+  /// `crates/wolf-gnome/src/pane_view/paint.rs`.
+  func testALongFileNameGivesWayToTheThemeLabel() {
+    guard let fixture = PreviewViewFixture(split: true, name: Self.longName) else { return }
+    defer { fixture.shutdown() }
+    let container = fixture.container
+    guard let (preview, _, _, _) = panes(fixture) else { return }
+    guard let layout = container.previewThemeLabel(ofPane: preview)?.layout,
+      let label = layout.label
+    else {
+      XCTFail(
+        "premise: preview pane \(preview)'s strip must have room for its label:"
+          + " \(String(describing: container.previewThemeLabel(ofPane: preview)))")
+      return
+    }
+    let gap = PreviewThemeLabel.nameGap
+    let width = (Self.longName as NSString).size(withAttributes: [
+      .font: container.themeLabelFont
+    ]).width
+    guard Double(width) > layout.nameWidth + gap else {
+      XCTFail(
+        "premise: the file name, \(width) pt in the strip's regular font, must be wider than the"
+          + " \(layout.nameWidth) pt the label leaves it and the \(gap) pt gap after them, or it"
+          + " ends short of the gap untruncated")
+      return
+    }
+
+    let capture = fixture.base.render()
+    let fill = srgbColour(
+      WolfColor.packed(fixture.handle.default_bg(), fallback: WolfColor.fallbackBgRgb))
+    let farthest = { (rect: NSRect) -> CGFloat in
+      capture.colors(in: rect, of: container).map { colorDistance($0, fill) }.max() ?? 0
+    }
+    let name = NSRect(
+      x: label.x - gap - layout.nameWidth, y: label.y, width: layout.nameWidth, height: label.h)
+    XCTAssertGreaterThan(
+      farthest(name), Self.inkDistance,
+      "premise: the file name must ink the \(name) the label leaves it on preview pane"
+        + " \(preview)'s strip, so that a blank gap is its truncation and not a name drawn nowhere")
+    // A point in from each side, past the antialiasing of the name's last glyph and the label's
+    // first.
+    let between = NSRect(x: label.x - gap + 1, y: label.y, width: gap - 2, height: label.h)
+    XCTAssertLessThanOrEqual(
+      farthest(between), Self.inkDistance,
+      "the file name must stop \(gap) pt short of the label at x \(label.x) on preview pane"
+        + " \(preview)'s strip: a pixel of \(between) is \(farthest(between)) from the strip's"
+        + " fill, past \(Self.inkDistance), so the file name runs on into the label")
   }
 
   // MARK: - U2: the menu

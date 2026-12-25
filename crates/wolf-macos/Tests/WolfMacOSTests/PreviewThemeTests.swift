@@ -14,6 +14,11 @@ import XCTest
 /// keeps the place the page was scrolled to, and M2 that a Manuscript page sets its text on the
 /// editor's cells (specs/markdown-stylesheet.md#manuscript), following a font change at once.
 ///
+/// Every core here is `LiveCore`'s, which `wolf_ffi_start_served` makes a client of a session
+/// server inside the test process, as `TabCore.start` makes an empty tab's in the app. So M1's
+/// command reaches core's pane model, and the layout the page reloads from comes back, through
+/// that server, as in core's `_through_server` tests.
+///
 /// The preview is the lone pane, so no editor shows its source and the page follows no cursor;
 /// its place is then the scroll offset alone, which a reload must carry. Before the command M1
 /// sets `window.__wolfThemeProbe` in `PaneContainerView.previewWorld`: a navigation gives the

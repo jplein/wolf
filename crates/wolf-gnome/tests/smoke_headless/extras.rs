@@ -961,6 +961,11 @@ fn saved_preview_theme(smoke: &str, frozen: &Path, what: &str) -> Option<wolf_co
 /// then runs `:WolfPreviewThemeManuscript`, waits for the page's reload in Manuscript and its
 /// next report, closes the window with `:WolfCloseWindow`, and C is frozen.
 ///
+/// `cage_command` removes `WOLF_INIT_LUA`, so the tab's core runs in a session server inside the
+/// app, on a `SessionClient::start_in_process` client, as in core's `_through_server` tests. The
+/// command sets the pane's theme, and the layout the page reloads from comes back, through that
+/// server.
+///
 /// ## Assertions
 ///
 /// | ID | assertion |
