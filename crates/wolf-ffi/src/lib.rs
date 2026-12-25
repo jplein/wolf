@@ -1468,6 +1468,12 @@ mod ffi {
         // A free fn needing no live core, which the app does not call: a line per violation of
         // fixture `fixture` that `check` finds in `metrics`, or one saying why it judged nothing.
         fn wolf_ffi_dom_check(fixture: String, metrics: String) -> Vec<String>;
+        // A free fn needing no live core, which the app does not call: the script a stylesheet
+        // test runs in a loaded preview page to time its swaps, `script` of wolf-core's `swap_metrics`.
+        fn wolf_ffi_swap_script() -> String;
+        // A free fn needing no live core, which the app does not call: no line when `check` of
+        // wolf-core's `swap_metrics` passes `reading`, else the line it fails it with.
+        fn wolf_ffi_swap_check(reading: String) -> Vec<String>;
         // A free fn needing no live core: the active range's page logic, `ACTIVE_RANGE_SCRIPT`
         // of wolf-core's `active_range`.
         fn wolf_ffi_active_range_script() -> String;
@@ -3799,6 +3805,38 @@ pub fn wolf_ffi_dom_check(fixture: String, metrics: String) -> Vec<String> {
             Ok(violations) => violations.iter().map(ToString::to_string).collect(),
             Err(e) => vec![format!("the check could not judge the metrics: {e}")],
         }
+    })
+}
+
+/// What [`wolf_ffi_swap_check`] answers when the check panics: a line, so that a panic never
+/// reads as the empty answer that passes.
+const SWAP_CHECK_PANICKED: &str = "the swap check panicked, so it judged nothing";
+
+/// Returns [`wolf_core::markdown::swap_metrics::script`], which a stylesheet test runs in a loaded
+/// preview page as the body of an async function.
+///
+/// A free FFI fn (no live core required), which the macOS stylesheet tests read; the app does
+/// not call it.
+#[must_use]
+pub fn wolf_ffi_swap_script() -> String {
+    guarded(None, String::new(), || {
+        wolf_core::markdown::swap_metrics::script()
+    })
+}
+
+/// Judges `reading`, the JSON that [`wolf_ffi_swap_script`]'s script returned in a loaded preview
+/// page, through [`wolf_core::markdown::swap_metrics::check`]: no line when the check passes it,
+/// and the one line the check fails it with when it does not, so only the empty answer is a pass.
+///
+/// A free FFI fn (no live core required), which the macOS stylesheet tests call; the app does
+/// not call it.
+#[must_use]
+pub fn wolf_ffi_swap_check(reading: String) -> Vec<String> {
+    guarded(None, vec![SWAP_CHECK_PANICKED.to_owned()], || {
+        wolf_core::markdown::swap_metrics::check(&reading)
+            .err()
+            .into_iter()
+            .collect()
     })
 }
 

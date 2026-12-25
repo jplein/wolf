@@ -2,7 +2,9 @@
 //! `wolf_ffi_dom_fixture_names` and `wolf_ffi_dom_fixture` cross wolf-core's `MEASURE_SCRIPT` and
 //! every stylesheet fixture of its directory as core and the files hold them, and
 //! `wolf_ffi_dom_check` answers a line per violation `check` finds, and a line for whatever
-//! leaves it judging nothing, so only the empty answer passes.
+//! leaves it judging nothing, so only the empty answer passes. `wolf_ffi_swap_script` crosses
+//! wolf-core's swap check's `script`, and `wolf_ffi_swap_check` answers no line where its `check`
+//! passes a reading and the line it fails one with.
 //!
 //! Each case compares the bridge's answer with core's own for the same input, so it checks the
 //! crossing and not the rules, which wolf-core's `markdown_dom_metrics.rs` covers.
@@ -13,9 +15,10 @@ use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
 
 use wolf_core::markdown::dom_metrics::{check, Fixture, MEASURE_SCRIPT};
+use wolf_core::markdown::swap_metrics;
 use wolf_ffi::{
     wolf_ffi_dom_check, wolf_ffi_dom_fixture, wolf_ffi_dom_fixture_names,
-    wolf_ffi_dom_measure_script,
+    wolf_ffi_dom_measure_script, wolf_ffi_swap_check, wolf_ffi_swap_script,
 };
 
 /// The variable Bazel names wolf-core's stylesheet fixtures' runfiles in, separated by spaces.
@@ -240,5 +243,52 @@ fn a_panic_in_the_check_answers_a_line() {
          exactly one non-empty line when the check panics: it answers {} line(s), {lines:?}. No \
          line reads as a pass",
         lines.len()
+    );
+}
+
+/// B1. The swap script crosses as core's `swap_metrics::script()`.
+#[test]
+fn the_swap_script_crosses_as_cores() {
+    let script = wolf_ffi_swap_script();
+    let core = swap_metrics::script();
+    assert!(
+        script == core,
+        "wolf_ffi_swap_script() must answer core's swap_metrics::script(): it answers {} byte(s) \
+         against core's {}. Empty is the call's neutral value; any other length is another script",
+        script.len(),
+        core.len()
+    );
+}
+
+/// B2. The swap check answers no line for a reading core's `check` passes, and exactly the line
+/// core fails a reading with for one it fails.
+#[test]
+fn the_swap_check_crosses_as_cores() {
+    let passing = r#"{"small":[11],"large":[44]}"#;
+    let core = swap_metrics::check(passing);
+    assert!(
+        core.is_ok(),
+        "premise: core's check must pass {passing}, a ratio of 4, so the bridge's answer can be \
+         compared with no line: core answered {core:?}"
+    );
+    let lines = wolf_ffi_swap_check(passing.to_owned());
+    assert!(
+        lines.is_empty(),
+        "wolf_ffi_swap_check({passing}) must answer no line, as core's check passes it: it \
+         answers {lines:?}. A line that reads as core's pass is the passing line crossed as a \
+         failure"
+    );
+    let failing = r#"{"small":[161],"large":[2508]}"#;
+    let core = match swap_metrics::check(failing) {
+        Err(line) => line,
+        Ok(line) => panic!("premise: core's check must fail {failing}, a ratio of 15.6: {line:?}"),
+    };
+    let lines = wolf_ffi_swap_check(failing.to_owned());
+    assert_eq!(
+        lines,
+        vec![core],
+        "wolf_ffi_swap_check({failing}) must answer exactly core's one failing line, left the \
+         bridge's lines, right core's. No line is a failure crossed as a pass; another line is \
+         another reading judged"
     );
 }

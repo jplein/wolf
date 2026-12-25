@@ -159,13 +159,11 @@ body.wolf-markdown sub {
   vertical-align: -0.15em;
 }
 
-/* A note's label floats beside its first block only when that is a p, past any marker run.
- * See specs/markdown-stylesheet.md#footnote-labels */
+/* The renderer's class, never the selector that finds the p past the markers, which makes each
+ * change to the body's children cost their count. See specs/markdown-stylesheet.md#selector-cost */
 body.wolf-markdown
   .footnote-definition
-  > .footnote-definition-label:has(
-    ~ p:not(.footnote-definition-label ~ :not(.wolf-src) ~ *)
-  ) {
+  > .footnote-definition-label.wolf-beside-p {
   float: left;
   margin-right: 0.31em;
 }

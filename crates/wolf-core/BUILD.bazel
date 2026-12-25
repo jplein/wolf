@@ -414,6 +414,24 @@ rust_test(
 )
 
 rust_test(
+    name = "markdown_footnotes",
+    srcs = ["tests/markdown_footnotes.rs"],
+    crate_root = "tests/markdown_footnotes.rs",
+    size = "small",
+    edition = "2021",
+    deps = [":wolf_core"] + all_crate_deps(normal = True, normal_dev = True),
+)
+
+rust_test(
+    name = "markdown_swap_metrics",
+    srcs = ["tests/markdown_swap_metrics.rs"],
+    crate_root = "tests/markdown_swap_metrics.rs",
+    size = "small",
+    edition = "2021",
+    deps = [":wolf_core"] + all_crate_deps(normal = True, normal_dev = True),
+)
+
+rust_test(
     name = "markdown_units",
     srcs = ["tests/markdown_units.rs"],
     crate_root = "tests/markdown_units.rs",

@@ -1307,7 +1307,8 @@ fn generated_documents_tag_every_unit() {
 /// U21's source: a paragraph with a footnote reference, an aligned table, a rule, a fence whose
 /// info string holds both quotes, indented code, a raw-markup block in a block quote, a tight
 /// list with a task item, a nested list and an empty item, a loose list and the footnote's
-/// definition. It holds no heading, whose slug a vanilla render lacks, no math and no two sibling
+/// definition, which opens with a paragraph, so its label takes the class the renderer floats it
+/// by. It holds no heading, whose slug a vanilla render lacks, no math and no two sibling
 /// paragraphs, which the renderer classes.
 const U21_SOURCE: &str = "alpha bravo[^n] charlie
 
@@ -1341,13 +1342,15 @@ fenced code
 ";
 
 /// `body` with its unit tags and position markers removed: every `.wolf-src` span, every unit
-/// comment and every `data-wolf-unit` attribute.
+/// comment and every `data-wolf-unit` attribute, and with them a footnote label's
+/// `wolf-beside-p`.
 fn without_tags(body: &str) -> String {
     let mut rest = without_wolf_spans(body, |_| true);
     for (open, close) in [
         (START_COMMENT, "-->"),
         (END_COMMENT, "-->"),
         (" data-wolf-unit=\"", "\""),
+        (" wolf-beside-p", ""),
     ] {
         let mut kept = String::with_capacity(rest.len());
         let mut from = rest.as_str();
@@ -1366,8 +1369,8 @@ fn without_tags(body: &str) -> String {
 }
 
 /// U21. The renderer's markup is pulldown-cmark's but for the tags: [`U21_SOURCE`]'s body, with
-/// every position marker, unit span, unit comment and `data-wolf-unit` attribute removed, is
-/// pulldown-cmark's own render of it, newlines aside.
+/// every position marker, unit span, unit comment, `data-wolf-unit` attribute and footnote label
+/// `wolf-beside-p` removed, is pulldown-cmark's own render of it, newlines aside.
 ///
 /// Newlines are compared away because the renderer writes the start tags it tags with none
 /// before them.

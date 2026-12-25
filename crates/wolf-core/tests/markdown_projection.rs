@@ -524,10 +524,11 @@ const ESCAPES: [(&str, &str); 6] = [
     ("a backslash at a line's end, which it escapes", "\\\\\n"),
 ];
 
-/// The start of a footnote reference as pulldown-cmark's HTML writer writes it, up to its label.
+/// The start of a footnote reference as `render_body` writes it, in pulldown-cmark's HTML writer's
+/// form, up to its label.
 const FOOTNOTE_REFERENCE: &str = "<sup class=\"footnote-reference\"><a href=\"#";
 
-/// The label and the number of each footnote reference in `body`, as the HTML writer wrote them.
+/// The label and the number of each footnote reference in `body`, as `render_body` wrote them.
 fn footnote_numbers(body: &str) -> Vec<(&str, &str)> {
     let mut found = Vec::new();
     let mut rest = body;

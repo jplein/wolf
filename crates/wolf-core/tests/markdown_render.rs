@@ -1513,12 +1513,11 @@ fn superscripts_declare_their_size_zero_leading_and_shift() {
 }
 
 /// `(selector, [(property, value)])` for the rules of specs/markdown-stylesheet.md#footnote-labels,
-/// re-typed from the spec as [`SCRIPT_SHIFTS`] is: the float of a label before a first paragraph,
-/// its selector's whitespace collapsed as [`rule_decls`] reads it, and every label's strut.
+/// re-typed from the spec as [`SCRIPT_SHIFTS`] is: the float of a label the renderer classes, and
+/// every label's strut.
 const FOOTNOTE_LABEL_RULES: &[(&str, &[(&str, &str)])] = &[
     (
-        "body.wolf-markdown .footnote-definition > .footnote-definition-label:has( ~ \
-         p:not(.footnote-definition-label ~ :not(.wolf-src) ~ *) )",
+        "body.wolf-markdown .footnote-definition > .footnote-definition-label.wolf-beside-p",
         &[("float", "left"), ("margin-right", "0.31em")],
     ),
     (

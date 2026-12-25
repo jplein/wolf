@@ -6,7 +6,9 @@
 //! is measured with the active range's page logic, `ACTIVE_RANGE_SCRIPT`, installed and nothing
 //! active, so the rules hold on a page that can edit in place before any unit is active. One test
 //! loads every fixture of the directory with no colour on the root, and DG1 and DG2 load the
-//! colours fixture under given root colours.
+//! colours fixture under given root colours. DG3 runs wolf-core's swap check there instead, which
+//! times the page logic's `swap()` of two bodies and judges the ratio of their times
+//! (specs/markdown-stylesheet.md#selector-cost).
 //!
 //! No app runs. Each fixture runs this binary again inside a cage of its own, on the `#[ignore]`d
 //! payload [`measure_page_payload`], which builds the view, loads the fixture's page as
@@ -17,6 +19,7 @@
 //! [`fixture_page`] and [`cage_reading`].
 
 use std::cell::{Cell, RefCell};
+use std::io::Write;
 use std::rc::Rc;
 use std::time::Instant;
 
@@ -27,6 +30,7 @@ use webkit6::prelude::WebViewExt;
 
 use wolf_core::markdown::active_range::ACTIVE_RANGE_SCRIPT;
 use wolf_core::markdown::dom_metrics::{check, Fixture, MEASURE_SCRIPT};
+use wolf_core::markdown::swap_metrics;
 use wolf_core::markdown::{preview_page, render_body, PreviewTheme};
 use wolf_core::preview::link::base_uri_for;
 use wolf_core::{PreviewColours, Rgb};
@@ -410,4 +414,28 @@ fn stylesheet_link_without_a_colour_is_underlined_under_cage() {
     };
     let failure = fixture_failure(TEST, "colours", Some(&underlined));
     assert!(failure.is_none(), "{TEST}: {}", failure.unwrap_or_default());
+}
+
+/// DG3. A swap of a body four times another's size takes at most `RATIO_BOUND` times as long in
+/// WebKitGTK, every sheet core embeds loaded: no rule of them makes a change to the body's
+/// children cost time in proportion to their count.
+#[test]
+fn a_swap_costs_in_proportion_to_its_body_under_cage() {
+    const TEST: &str = "a_swap_costs_in_proportion_to_its_body_under_cage";
+    let source_path = fixture_dir().join("paragraphs.markdown");
+    let (_, page, base) = fixture_page(TEST, &source_path, ColumnCap::uncapped(1.0), None);
+    let reading = cage_reading(
+        TEST,
+        "paragraphs.markdown",
+        &page,
+        &base,
+        &swap_metrics::script(),
+    );
+    let judged = swap_metrics::check(&reading);
+    let line = judged.as_ref().unwrap_or_else(|line| line);
+    writeln!(std::io::stderr(), "{TEST} readings: {line}")
+        .unwrap_or_else(|e| panic!("{TEST}: failed to write the readings to stderr: {e}"));
+    if let Err(line) = judged {
+        panic!("{TEST}: WebKitGTK's swaps break the swap check: {line}");
+    }
 }

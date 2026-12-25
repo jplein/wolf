@@ -253,6 +253,11 @@
 //! because no selector can skip the unbounded marker run before a block or read a paragraph's
 //! text, and [`ParagraphClasser`] writes them after [`MarkerInjector`].
 //!
+//! The same parse decides which footnote labels float, those of the definitions whose first
+//! block is a paragraph, and [`FootnoteWriter`] opens each with `wolf-beside-p`: a selector that
+//! finds that paragraph past the markers makes every change to the body's children cost time in
+//! proportion to their count (specs/markdown-stylesheet.md#selector-cost).
+//!
 //! ## Unit tags
 //!
 //! The page tags every unit of [`unit_table`] so that a script finds a unit's rendered nodes
@@ -265,9 +270,9 @@
 //!   [`MarkerInjector`], whose markers would otherwise read as a run's inline content.
 //!   [`ParagraphClasser`] and [`UnitAttributes`], which write the attributes, run after it,
 //!   because they turn block `Start`s into raw HTML the injector would no longer flush at.
-//! - A raw start tag is pulldown-cmark's markup byte for byte but for the attribute and the
-//!   newline before it, which `stripping_the_tags_reproduces_a_vanilla_render` in
-//!   `tests/markdown_units.rs` pins.
+//! - Each raw start tag and footnote reference is pulldown-cmark's markup byte for byte but for
+//!   the attribute, a footnote label's class and the newline before it, which
+//!   `stripping_the_tags_reproduces_a_vanilla_render` in `tests/markdown_units.rs` pins.
 //! - A unit span is an `Event::Html`, for the reason [`MarkerInjector::emit_marker`] gives,
 //!   with the class `wolf-src` and never an `id`, `data-line` or `data-col`, so no lookup of a
 //!   `wl-` marker can return it.
@@ -308,6 +313,7 @@ pub mod hit;
 pub mod presentation;
 pub mod projection;
 pub mod slice;
+pub mod swap_metrics;
 
 /// The extensions of a Markdown file, compared case-insensitively: what content
 /// search's Markdown-only mode searches. They are the extensions the pinned
@@ -994,19 +1000,20 @@ pub fn render_html_with_highlights(
 /// `None` — or an index past the end of the slice — leaves it PLAIN (`<pre><code>`).
 /// Passing `&[]` makes every block plain.
 ///
-/// The render pipeline is
-/// `offset_iter → HeadingIdAssigner → MathRenderer → Projector → CodeHighlighter → UnitBounds → MarkerInjector → ParagraphClasser → UnitAttributes → html::push_html`:
+/// The render pipeline is `offset_iter → HeadingIdAssigner → MathRenderer → Projector →
+/// CodeHighlighter → UnitBounds → MarkerInjector → ParagraphClasser → UnitAttributes →
+/// FootnoteWriter → html::push_html`:
 /// `CodeHighlighter` runs BEFORE `MarkerInjector` so the injector still sees the
 /// real block-level `Start(CodeBlock)` (its flush trigger). The highlighter passes
 /// `Start`/`End` through untouched and swaps only interior `Text` for an
 /// `Event::InlineHtml` of the highlighted markup, so the `<pre><code
 /// class="language-xxx">` wrapper is unaffected and no marker ever lands inside
 /// `<pre>`. `UnitBounds` adds the unit spans and comments before the injector, whose markers
-/// would otherwise read as a run's inline content. `ParagraphClasser` and `UnitAttributes`
-/// come last because they turn block `Start`s into raw HTML, and `MarkerInjector` must still
-/// see each `Start` to flush and defer markers at it. `Projector` records the projection after
-/// `MathRenderer`, so it sees math as the markup the page shows, and before `CodeHighlighter`,
-/// which would hide a block's text in markup.
+/// would otherwise read as a run's inline content. `ParagraphClasser`, `UnitAttributes` and
+/// `FootnoteWriter` come last because they turn block `Start`s into raw HTML, and
+/// `MarkerInjector` must still see each `Start` to flush and defer markers at it. `Projector`
+/// records the projection after `MathRenderer`, so it sees math as the markup the page shows,
+/// and before `CodeHighlighter`, which would hide a block's text in markup.
 ///
 /// A caller renders text whose final newline ends its last line, as [`unit_table`] counts
 /// lines, so that the tags name the lines of the buffer the text holds.
@@ -1057,16 +1064,15 @@ pub fn render_body_with_projection(
     // Before MarkerInjector, whose markers would otherwise read as a run's inline content.
     let bounded = UnitBounds::new(with_code, &walk);
     let injector = MarkerInjector::new(bounded, markers, source);
+    let (neighbours, notes) = paragraph_neighbours(source, options);
     // After MarkerInjector, which flushes and defers markers at the real `Start(Paragraph)`.
-    let classed = ParagraphClasser::new(
-        injector,
-        paragraph_neighbours(source, options),
-        walk.names(LeafKind::Paragraph),
-    );
+    let classed = ParagraphClasser::new(injector, neighbours, walk.names(LeafKind::Paragraph));
     let tagged = UnitAttributes::new(classed, &walk);
+    // After MarkerInjector too, which flushes and defers markers at `Start(FootnoteDefinition)`.
+    let noted = FootnoteWriter::new(tagged, notes);
 
     let mut body = key_span();
-    html::push_html(&mut body, tagged);
+    html::push_html(&mut body, noted);
     RenderedBody {
         body,
         units: walk.units,
@@ -1491,20 +1497,27 @@ struct ParagraphNeighbours {
     kind: ParagraphKind,
 }
 
-/// Computes, in document order, the [`ParagraphNeighbours`] of every paragraph in `source`.
+/// Computes, in document order, the [`ParagraphNeighbours`] of every paragraph in `source`, and
+/// for each footnote definition whether its label takes `wolf-beside-p`: whether its first block
+/// is a paragraph (specs/markdown-stylesheet.md#footnote-labels).
 ///
 /// A fresh parse, as [`heading_slugs`] runs one. Siblings are the children of one element, so
 /// a paragraph in a list item or a block quote has neighbours only inside it, and a thematic
 /// break is a sibling block, but an HTML block that [`is_comment_only`] accepts is not: the
-/// blocks either side of it are each other's neighbours. The position markers are added later,
-/// by [`MarkerInjector`], so however many sit between two blocks, none of them is a sibling
-/// here, and none inside a paragraph reaches [`paragraph_kind`].
-fn paragraph_neighbours(source: &str, options: Options) -> Vec<ParagraphNeighbours> {
+/// blocks either side of it are each other's neighbours, and a definition's first block is the
+/// one after it. The position markers are added later, by [`MarkerInjector`], so however many
+/// sit between two blocks, none of them is a sibling here, and none inside a paragraph reaches
+/// [`paragraph_kind`].
+fn paragraph_neighbours(source: &str, options: Options) -> (Vec<ParagraphNeighbours>, Vec<bool>) {
     let mut paragraphs: Vec<ParagraphNeighbours> = Vec::new();
     // Per paragraph, the index of the paragraph that is the sibling block before it.
     let mut previous: Vec<Option<usize>> = Vec::new();
     // Per open element, its last child so far, as an index into `paragraphs` when a paragraph.
     let mut last: Vec<Option<usize>> = vec![None];
+    // Per footnote definition, whether its label takes `wolf-beside-p`.
+    let mut notes: Vec<bool> = Vec::new();
+    // Per open element, the index into `notes` of the definition it is until a block decides it.
+    let mut undecided: Vec<Option<usize>> = vec![None];
     // The inline events of the open paragraph, which holds no block.
     let mut inline: Option<Vec<Event<'_>>> = None;
     // The text of the open HTML block, which holds no block either, so the next `End` is its own.
@@ -1532,12 +1545,21 @@ fn paragraph_neighbours(source: &str, options: Options) -> Vec<ParagraphNeighbou
                 if matches!(tag, Tag::HtmlBlock) {
                     html = Some(String::new());
                 }
+                let note = matches!(tag, Tag::FootnoteDefinition(_)).then_some(notes.len());
+                if note.is_some() {
+                    notes.push(false);
+                }
+                undecided.push(note);
                 last.push(None);
             }
             Event::End(tag) => {
                 last.pop();
+                undecided.pop();
                 if html.take().is_some_and(|text| is_comment_only(&text)) {
                     continue;
+                }
+                if let Some(note) = undecided.last_mut().and_then(Option::take) {
+                    notes[note] = matches!(tag, TagEnd::Paragraph);
                 }
                 let closed = match tag {
                     TagEnd::Paragraph => paragraphs.len().checked_sub(1),
@@ -1553,6 +1575,9 @@ fn paragraph_neighbours(source: &str, options: Options) -> Vec<ParagraphNeighbou
             _ => {
                 if let Some(slot) = last.last_mut() {
                     *slot = None;
+                }
+                if let Some(note) = undecided.last_mut() {
+                    *note = None;
                 }
             }
         }
@@ -1571,7 +1596,7 @@ fn paragraph_neighbours(source: &str, options: Options) -> Vec<ParagraphNeighbou
         paragraphs[before].precedes = no_marker || end_before_marker;
     }
 
-    paragraphs
+    (paragraphs, notes)
 }
 
 /// An iterator adapter over [`MarkerInjector`]'s events that writes every paragraph's start
@@ -1774,9 +1799,8 @@ where
 ///
 /// It steps a [`LeafWalk`] through the events, as [`UnitBounds`] does, so each stretch's unit is
 /// that of the leaf whose tags carry it. It records nothing inside an image, whose text becomes an
-/// attribute, or inside a raw-markup block, and numbers footnotes as pulldown-cmark 0.12.2's
-/// `HtmlWriter` does: in order of first appearance among references and definitions, those in an
-/// image's alt text included.
+/// attribute, or inside a raw-markup block, and numbers footnotes with [`FootnoteNumbers`], as
+/// [`FootnoteWriter`] writes them.
 struct Projector<'p, 's, I> {
     inner: I,
     source: &'s str,
@@ -1789,8 +1813,7 @@ struct Projector<'p, 's, I> {
     images: usize,
     /// Whether the walk is inside a raw-markup block.
     html_block: bool,
-    /// Each footnote label's number, as the HTML writer assigns it.
-    footnotes: HashMap<String, usize>,
+    footnotes: FootnoteNumbers,
     builder: &'p mut projection::Builder,
 }
 
@@ -1812,15 +1835,9 @@ where
             unit: None,
             images: 0,
             html_block: false,
-            footnotes: HashMap::new(),
+            footnotes: FootnoteNumbers::default(),
             builder,
         }
-    }
-
-    /// The number the HTML writer gives the footnote `label`.
-    fn footnote(&mut self, label: &str) -> usize {
-        let next = self.footnotes.len() + 1;
-        *self.footnotes.entry(label.to_string()).or_insert(next)
     }
 
     /// Records the rendered text of `event`, which covers `range`, in `unit`.
@@ -1878,10 +1895,10 @@ where
             Event::Start(Tag::HtmlBlock) => self.html_block = true,
             Event::End(TagEnd::HtmlBlock) => self.html_block = false,
             Event::Start(Tag::FootnoteDefinition(label)) => {
-                self.footnote(label);
+                self.footnotes.number(label);
             }
             Event::FootnoteReference(label) => {
-                let number = self.footnote(label);
+                let number = self.footnotes.number(label);
                 if let (true, Some(unit)) = (shown, self.unit) {
                     let len = number.to_string().len();
                     self.builder.whole(unit, range.clone(), len);
@@ -2040,6 +2057,91 @@ where
             other => return Some(other),
         };
         Some(Event::Html(raw.into()))
+    }
+}
+
+/// Each footnote label's number, as pulldown-cmark 0.12.2's `HtmlWriter` numbers them: in order
+/// of first appearance among references and definitions, those in an image's alt text included.
+#[derive(Default)]
+struct FootnoteNumbers(HashMap<String, usize>);
+
+impl FootnoteNumbers {
+    /// The number of the footnote `label`, which its first appearance gives it.
+    fn number(&mut self, label: &str) -> usize {
+        let next = self.0.len() + 1;
+        *self.0.entry(label.to_string()).or_insert(next)
+    }
+}
+
+/// An iterator adapter over [`UnitAttributes`]' events that writes each footnote definition's
+/// start tag and each footnote reference itself, and opens with the class `wolf-beside-p` the
+/// label of each definition whose first block is a paragraph
+/// (specs/markdown-stylesheet.md#footnote-labels).
+///
+/// Its markup is pulldown-cmark 0.12.2's byte for byte, but for the class and the newline the
+/// writer puts before some definitions, and a reference in an image's alt text is the `[n]` the
+/// writer writes there. The writer is left no footnote to number, so this numbers each with
+/// [`FootnoteNumbers`], as [`Projector`] numbers the references it records; a label's number lies
+/// in no unit's rendered text.
+struct FootnoteWriter<I> {
+    inner: I,
+    /// For each footnote definition, in document order, whether its label takes `wolf-beside-p`,
+    /// from [`paragraph_neighbours`], whose parse yields the same definitions in the same order.
+    beside: VecDeque<bool>,
+    numbers: FootnoteNumbers,
+    /// The depth of images the events are inside.
+    images: usize,
+}
+
+impl<'a, I> FootnoteWriter<I>
+where
+    I: Iterator<Item = Event<'a>>,
+{
+    fn new(inner: I, beside: Vec<bool>) -> Self {
+        Self {
+            inner,
+            beside: beside.into(),
+            numbers: FootnoteNumbers::default(),
+            images: 0,
+        }
+    }
+}
+
+impl<'a, I> Iterator for FootnoteWriter<I>
+where
+    I: Iterator<Item = Event<'a>>,
+{
+    type Item = Event<'a>;
+
+    fn next(&mut self) -> Option<Event<'a>> {
+        let event = self.inner.next()?;
+        match &event {
+            Event::Start(Tag::Image { .. }) => self.images += 1,
+            Event::End(TagEnd::Image) => self.images = self.images.saturating_sub(1),
+            Event::Start(Tag::FootnoteDefinition(label)) => {
+                let beside = self.beside.pop_front().unwrap_or_default();
+                let class = if beside { " wolf-beside-p" } else { "" };
+                let mut tag = String::from("<div class=\"footnote-definition\" id=\"");
+                escape_attribute_into(&mut tag, label);
+                tag.push_str(&format!(
+                    "\"><sup class=\"footnote-definition-label{class}\">{}</sup>",
+                    self.numbers.number(label)
+                ));
+                return Some(Event::Html(tag.into()));
+            }
+            Event::FootnoteReference(label) => {
+                let number = self.numbers.number(label);
+                if self.images > 0 {
+                    return Some(Event::Text(format!("[{number}]").into()));
+                }
+                let mut reference = String::from("<sup class=\"footnote-reference\"><a href=\"#");
+                escape_attribute_into(&mut reference, label);
+                reference.push_str(&format!("\">{number}</a></sup>"));
+                return Some(Event::InlineHtml(reference.into()));
+            }
+            _ => {}
+        }
+        Some(event)
     }
 }
 

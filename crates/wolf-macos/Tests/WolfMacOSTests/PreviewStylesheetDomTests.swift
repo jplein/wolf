@@ -23,6 +23,9 @@ import XCTest
 /// root carries none. D7 to D10 set up each case on the `colours` fixture, which holds every
 /// coloured element.
 ///
+/// D11 runs wolf-core's swap check in the page instead, which times the page logic's `swap()` of
+/// two bodies, and asserts that `wolf_ffi_swap_check` answers no line for what it read.
+///
 /// | ID | Test | Fixture |
 /// | --- | --- | --- |
 /// | D1 | `testEveryFixtureHoldsInThePreview` | each `wolf_ffi_dom_fixture_names()` gives |
@@ -30,6 +33,7 @@ import XCTest
 /// | D8 | `testThePageKeepsThePaletteWithoutNeovimsColours` | `colours` |
 /// | D9 | `testALinkWithoutAColourIsUnderlined` | `colours` |
 /// | D10 | `testThePageKeepsTheDarkPaletteWithoutNeovimsColours` | `colours` |
+/// | D11 | `testASwapCostsInProportionToItsBody` | `paragraphs` |
 @MainActor
 final class PreviewStylesheetDomTests: XCTestCase {
 
@@ -167,6 +171,22 @@ final class PreviewStylesheetDomTests: XCTestCase {
     }
     guard let measured = measure(fixture) else { return }
     assertNoLine("colours", measured.metrics)
+  }
+
+  /// D11. A swap of a body four times another's size takes at most `RATIO_BOUND` times as long in
+  /// WebKit, every sheet core embeds loaded: no rule of them makes a change to the body's
+  /// children cost time in proportion to their count.
+  func testASwapCostsInProportionToItsBody() {
+    guard let fixture = loadedFixture("paragraphs") else { return }
+    defer { fixture.shutdown() }
+    guard let reading = fixture.evaluateInPage(wolf_ffi_swap_script().toString()) else { return }
+    let lines = wolf_ffi_swap_check(reading).map { $0.as_str().toString() }
+    print("PreviewStylesheetDomTests swap readings: \(reading)")
+    XCTAssertTrue(
+      lines.isEmpty,
+      "WebKit's swaps break the swap check, specs/markdown-stylesheet.md#selector-cost. Each line"
+        + " gives each body's least swap time against the bound, or why no ratio reads:\n"
+        + lines.joined(separator: "\n"))
   }
 
   // MARK: - Helpers

@@ -1114,6 +1114,8 @@ void* __swift_bridge__$wolf_ffi_dom_measure_script(void);
 void* __swift_bridge__$wolf_ffi_dom_fixture_names(void);
 void* __swift_bridge__$wolf_ffi_dom_fixture(void* name);
 void* __swift_bridge__$wolf_ffi_dom_check(void* fixture, void* metrics);
+void* __swift_bridge__$wolf_ffi_swap_script(void);
+void* __swift_bridge__$wolf_ffi_swap_check(void* reading);
 void* __swift_bridge__$wolf_ffi_active_range_script(void);
 void* __swift_bridge__$wolf_ffi_active_range_fixture_names(void);
 void* __swift_bridge__$wolf_ffi_active_range_fixture(void* name);

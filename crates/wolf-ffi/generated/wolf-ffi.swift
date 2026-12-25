@@ -170,6 +170,12 @@ public func wolf_ffi_dom_fixture<GenericIntoRustString: IntoRustString>(_ name: 
 public func wolf_ffi_dom_check<GenericIntoRustString: IntoRustString>(_ fixture: GenericIntoRustString, _ metrics: GenericIntoRustString) -> RustVec<RustString> {
     RustVec(ptr: __swift_bridge__$wolf_ffi_dom_check({ let rustString = fixture.intoRustString(); rustString.isOwned = false; return rustString.ptr }(), { let rustString = metrics.intoRustString(); rustString.isOwned = false; return rustString.ptr }()))
 }
+public func wolf_ffi_swap_script() -> RustString {
+    RustString(ptr: __swift_bridge__$wolf_ffi_swap_script())
+}
+public func wolf_ffi_swap_check<GenericIntoRustString: IntoRustString>(_ reading: GenericIntoRustString) -> RustVec<RustString> {
+    RustVec(ptr: __swift_bridge__$wolf_ffi_swap_check({ let rustString = reading.intoRustString(); rustString.isOwned = false; return rustString.ptr }()))
+}
 public func wolf_ffi_active_range_script() -> RustString {
     RustString(ptr: __swift_bridge__$wolf_ffi_active_range_script())
 }

@@ -1,6 +1,6 @@
 # Markdown preview stylesheet
 
-This spec owns the faces and the vertical arithmetic of the preview stylesheet, [`base.css`](../crates/wolf-core/src/markdown/base.css): the faces, the baseline grid, the paragraph rule and the scene breaks, how borders are compensated, the leading of inline code and of superscripts, where a footnote's label stands, and the first- and last-block edge rules. It also owns the colours of the theme, [`themes/default.css`](../crates/wolf-core/src/markdown/themes/default.css), which come from Neovim, and the [unit tags](#unit-tags) of a page.
+This spec owns the faces and the vertical arithmetic of the preview stylesheet, [`base.css`](../crates/wolf-core/src/markdown/base.css): the faces, the baseline grid, the paragraph rule and the scene breaks, how borders are compensated, the leading of inline code and of superscripts, where a footnote's label stands, the first- and last-block edge rules, and what a rule may cost a [swap](#selector-cost). It also owns the colours of the theme, [`themes/default.css`](../crates/wolf-core/src/markdown/themes/default.css), which come from Neovim, and the [unit tags](#unit-tags) of a page.
 
 The page logic of an edit pane that edits in place, core's `ACTIVE_RANGE_SCRIPT`, which shows the active range as raw source and paints ranges of the source on the rendered text, is specified in [Edit-in-place page](edit-in-place-page.md).
 
@@ -119,7 +119,9 @@ The paragraph's first line takes no indent but the label and its gap, and the no
 
 `base.css` floats the label, and its `margin-right: 0.31em`, 3.72 px at the label's 12 px, is within 0.05 px of a space's advance in Source Serif 4 at the body's 16 px on both engines. A float leaves its line nothing to lay out, and `vertical-align` does not apply to a float, so a `::before` of every label is a strut of the body's line, `font-size: 16px` and `line-height: 24px`, lowered by `4.2px`, the sup's `0.35em` at 12 px. In a float it makes one body line with the label's baseline where a reference's stands, and in a label that stays inline it is that line's own strut and moves nothing.
 
-The float's selector finds a `p` after the label with no element but position markers between the two, a run of any length, since a long enough label puts a marker there. A definition whose first block is a list, a quote, a code block, a heading, a rule, a table or raw HTML, or that holds no block, each of which a render gives, keeps its label on a line of its own above that block, one B tall.
+The renderer opens the label of a definition whose first block is a paragraph with the class `wolf-beside-p`, and `base.css` floats the label by that class, never by a selector that finds the paragraph ([Selector cost](#selector-cost)), so a long label floats whatever run of position markers it puts before its paragraph. An HTML block of nothing but comments and whitespace is no block here, as in [Paragraphs](#paragraphs).
+
+A definition whose first block is a list, a quote, a code block, a heading, a rule, a table or raw HTML, or that holds no block, each of which a render gives, keeps its label on a line of its own above that block, one B tall.
 
 From the repository root this printed the note's height, how far the top of the label's box lies below its paragraph's top and a reference's below its line's, and the gap from the label's box to the paragraph's text, with the rules and then with them deleted from the page: `[24,0.976,0.976,3.724]` and `[48,-23.024,0.976,-6.464]` in `WKWebView`, and `[24,1.8,1.8,3.734]` and `[48,-22.2,1.8,-6]` in WebKitGTK.
 
@@ -146,7 +148,7 @@ nix develop --command tools/webview-probe.sh --markdown "$p/fn.md" --js-file "$p
   --js "for (const sheet of document.styleSheets) { for (let i = sheet.cssRules.length - 1; i >= 0; i -= 1) { if (/footnote-definition-label/.test(sheet.cssRules[i].selectorText ?? '')) { sheet.deleteRule(i); } } } return window.read()"
 ```
 
-Do not undo it either way. A float with no strut is no line tall, so the paragraph's text runs under the label, a strut not lowered sets the label below a reference's place, and a selector that skips a bounded run of markers leaves a long label on a line of its own, each of which the [DOM tests](#tests) report. Why these declarations and not others, with what the rejected ones read, is in [the decisions of `src/markdown/`](../notes/crates-wolf-core-src-markdown-decisions-superscripts.md#footnote-labels).
+Do not undo it either way. A float with no strut is no line tall, so the paragraph's text runs under the label, a strut not lowered sets the label below a reference's place, and a label without the class above a first paragraph, a long label's included, stands on a line of its own, each of which the [DOM tests](#tests) report. Why these declarations and not others, with what the rejected ones read, is in [the decisions of `src/markdown/`](../notes/crates-wolf-core-src-markdown-decisions-superscripts.md#footnote-labels).
 
 ## Edge rules
 
@@ -212,9 +214,17 @@ A link in `Normal`'s foreground, because no link group sets one, is always under
 
 Each front-end puts the properties, as `preview_colour_properties` in [`markdown.rs`](../crates/wolf-core/src/markdown.rs) writes them, on the page's root element in the root style it sends, never in the head every page shares. It sends the style again by script on a change, so a `:colorscheme` restyles an open page without reloading it. The theme reads each property with its palette's own colour as the fallback: a dark palette and a `prefers-color-scheme: light` one, which a page shows only before Neovim's first report.
 
+## Selector cost
+
+No rule of an embedded sheet makes adding a node among the body's children cost time in proportion to their count, so that a [`swap()`](edit-in-place-page.md#active-range) of a body costs time in proportion to its size. Which rule does so is measured, never read from its selector, so the swap check of [Tests](#tests) measures the sheets together.
+
+A rule that fails it keys on a class the renderer writes instead, as a footnote's [label](#footnote-labels) does, and what a selector that finds the label's paragraph costs a swap is in [the decisions of `src/markdown/`](../notes/crates-wolf-core-src-markdown-decisions-superscripts.md#footnote-labels).
+
 ## Tests
 
-The stylesheet's tests are the DOM tests. `MEASURE_SCRIPT` in [`dom_metrics.rs`](../crates/wolf-core/src/markdown/dom_metrics.rs) reads a loaded preview page's laid-out blocks, their computed styles, its faces and its elements' colours, and `check` there judges that reading against this spec's rules for a fixture of `crates/wolf-core/tests/testdata/stylesheet/`, each violation naming its section here. Each fixture declares the top-level blocks its page renders, and `check` judges no page whose blocks differ, so an empty body or an extra wrapper fails though it may break no rule.
+The stylesheet's tests are the DOM tests and the swap check.
+
+`MEASURE_SCRIPT` in [`dom_metrics.rs`](../crates/wolf-core/src/markdown/dom_metrics.rs) reads a loaded preview page's laid-out blocks, their computed styles, its faces and its elements' colours, and `check` there judges that reading against this spec's rules for a fixture of `crates/wolf-core/tests/testdata/stylesheet/`, each violation naming its section here. Each fixture declares the top-level blocks its page renders, and `check` judges no page whose blocks differ, so an empty body or an extra wrapper fails though it may break no rule.
 
 Each front-end runs every fixture in its own preview web view: wolf-gnome's [`preview_dom.rs`](../crates/wolf-gnome/tests/smoke_headless/preview_dom.rs) in WebKitGTK, and wolf-macos's [`PreviewStylesheetDomTests.swift`](../crates/wolf-macos/Tests/WolfMacOSTests/PreviewStylesheetDomTests.swift) in the app's `WKWebView`, reaching `check` through wolf-ffi. The macOS tests also run the colours fixture with no colour on the root in both the light and the dark colour scheme, so `check` judges both of the theme's palettes. `markdown_render.rs` checks the declared values.
 
@@ -225,6 +235,8 @@ Each front-end runs every fixture in its own preview web view: wolf-gnome's [`pr
 `MEASURE_SCRIPT` reads a table cell's superscript or subscript with its table, beside the cell's tag, first word, top, top border, top padding and line height, so that `check` judges it against its cell's line, as [Superscript leading](#superscript-leading) says, and names the cell in a failure.
 
 `MEASURE_SCRIPT` descends into each footnote definition, and reads its label as its text's box, with the advance of a space in the face of the definition's first paragraph. `footnotes.markdown` holds a note of one line, a note that wraps, a note of two paragraphs and the note after it, notes that open with a list, a quote, a code block, a heading, a rule, a table and raw HTML, a note with no block, one whose label is long enough to put a marker before its paragraph, a note in a block quote and one in a list item, and a note that ends the page.
+
+The swap check's `script`, in [`swap_metrics.rs`](../crates/wolf-core/src/markdown/swap_metrics.rs), swaps into a loaded preview page a body of `PARAGRAPHS` paragraphs and then one of four times as many, each over itself, and times each body's least of `RUNS` swaps. `check` there fails the reading when the larger body's time passes `RATIO_BOUND` times the smaller's: a cost in proportion to a body's children puts that ratio near four, and one in proportion to their square near sixteen. wolf-gnome's `preview_dom.rs` and wolf-macos's `PreviewStylesheetDomTests.swift` run it in their web views.
 
 The [active range](edit-in-place-page.md#active-range)'s tests run its page logic in the same web views. For a fixture of `crates/wolf-core/tests/testdata/active-range/`, `scenario_script` in [`active_range_metrics.rs`](../crates/wolf-core/src/markdown/active_range_metrics.rs) composes one script that installs `ACTIVE_RANGE_SCRIPT`, runs the fixture's steps and reads the page after each, and `check` there judges the readings against the rules of [Edit-in-place page](edit-in-place-page.md), each violation naming its section.
 
