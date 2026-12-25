@@ -136,7 +136,7 @@ The [swap check](../specs/markdown-stylesheet.md#selector-cost) compares two swa
 
 A body of `PARAGRAPHS` paragraphs and one of four times as many put the ratio near four when a swap costs in proportion to the body's children, and near sixteen when it costs in proportion to their square, and `RATIO_BOUND` sits between the two, apart from each by the margins the readings in [Footnote labels](crates-wolf-core-src-markdown-decisions-superscripts.md#footnote-labels) show.
 
-Each time is the least of `RUNS` swaps of a body over itself, after one it does not time, with a layout after each, as a front-end swaps a body over the one before it. `performance.now()` answers whole milliseconds in `WKWebView` ([measured](tools-decisions.md#the-web-view-probe)), so each paragraph is one short line whose emphasized words add nodes inside it but no child of the body: the smaller body's swap reads 10 or 11 ms there with no costly rule, against 4 ms for plain words.
+Each time is the least of `RUNS` swaps of a body over itself, after one it does not time, with a layout after each, as a front-end swaps a body over the one before it. `performance.now()` answers whole milliseconds in `WKWebView` ([measured](tools-decisions.md#the-web-view-probe)), so each paragraph is one short line whose emphasized words add nodes inside it but no child of the body: the smaller body's swap reads 10 or 11 ms there with no costly rule.
 
 With the label's selector rule the larger body took about 2.5 s a swap in `WKWebView` and 4.4 s in WebKitGTK, so `RUNS` swaps of each body keep a check with that rule within `PreviewViewFixture.pageTimeout`, which bounds the macOS test's script, and wolf-gnome's `DOM_DEADLINE`.
 
