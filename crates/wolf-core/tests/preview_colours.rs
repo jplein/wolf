@@ -23,8 +23,9 @@
 //!
 //! [`install_scheme`] refuses a scheme that sets one colour twice, so a colour taken from the
 //! wrong group names that group in a failure. A link's face is the label group's alone, so the
-//! schemes that set `@markup.link.markdown_inline` give it a colour no link may take. The `wolf_theme` notification arrives out of band,
-//! so each case polls the snapshot ([`wait_for_colours`]).
+//! schemes that set `@markup.link.markdown_inline` give it a colour no link may take. The
+//! `wolf_theme` notification arrives out of band, so each case polls the snapshot
+//! ([`wait_for_colours`]).
 //!
 //! Each case runs in process and, as `<name>_through_server`, on a session client, whose replica
 //! takes the decoded notification from the server's `editor` records.

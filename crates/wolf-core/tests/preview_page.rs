@@ -76,7 +76,8 @@ const COLOURS_PROPERTIES: &str = "--wolf-normal-fg:#01020a;--wolf-normal-bg:#0b0
      --wolf-h1:#100a01;--wolf-h2:#200a02;--wolf-h3:#300a03;--wolf-h4:#400a04;--wolf-h5:#500a05;\
      --wolf-h6:#600a06;--wolf-link:#0a7001;--wolf-link-bg:transparent;\
      --wolf-link-decoration-line:underline;--wolf-link-decoration-style:solid;\
-     --wolf-link-decoration-color:#0a750e;--wolf-code-fg:#0a8002;--wolf-code-bg:#0a9003;--wolf-pre-bg:#0aa004;--wolf-quote:#0ab005;--wolf-rule:#0ac006;\
+     --wolf-link-decoration-color:#0a750e;--wolf-code-fg:#0a8002;--wolf-code-bg:#0a9003;\
+     --wolf-pre-bg:#0aa004;--wolf-quote:#0ab005;--wolf-rule:#0ac006;\
      --wolf-th-bg:#0ad007;--wolf-color-scheme:dark";
 
 /// An [`Rgb`] of three channels.
