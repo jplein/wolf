@@ -309,10 +309,10 @@ final class PreviewStylesheetDomTests: XCTestCase {
     assertCallCheck("patch-painted")
   }
 
-  /// D25. `patch()` of one paragraph near the long document's top with its present and a layout,
-  /// the same with the lines of every later part moved, and the first with a string of thousands
-  /// of ranges painted again each take at most `patch_metrics::FRACTION` of `swap()` of the same
-  /// newer body with the same present, paint and layout.
+  /// D25. The page takes `patch()` of one paragraph near the long document's top with its present
+  /// and a layout, the same with the lines of every later part moved, and the first with a string
+  /// of thousands of ranges painted again, and each takes at most `patch_metrics::FRACTION` of
+  /// `swap()` of the same newer body with the same present, paint and layout.
   func testAPatchCostsAFractionOfASwap() {
     assertCallCheck("patch-cost")
   }

@@ -8,8 +8,9 @@ import XCTest
 
 /// An edit pane that edits in place brings a later body into its page by core's patch from the
 /// body the page holds, so a block the edit leaves stays the same node; a body core answers no
-/// patch for comes by a swap; and a substitute's body comes by a patch and the page lands as it
-/// does after a swap (`specs/edit-in-place.md#presenting-frames`,
+/// patch for comes by a swap; a patch the page refuses is followed by a swap; and a substitute's
+/// body comes by a patch and the page lands as it does after a swap
+/// (`specs/edit-in-place.md#presenting-frames`,
 /// `specs/edit-in-place-page.md#the-patch`).
 ///
 /// Each test builds an `EditInPlaceViewFixture` over a document of a head and 150 one-line
@@ -26,6 +27,7 @@ import XCTest
 /// | PF1 | `testTypingPatchesThePageAndKeepsItsFarBlocks` |
 /// | PF2 | `testTypingAfterAnOpenDivSwapsThePage` |
 /// | PF3 | `testASubstituteBringsItsBodyByAPatchAndLands` |
+/// | PF4 | `testAPatchThePageRefusesBringsTheBodyByASwap` |
 @MainActor
 final class EditInPlacePatchTests: XCTestCase {
 
@@ -41,7 +43,12 @@ final class EditInPlacePatchTests: XCTestCase {
   /// holds every block after it.
   private static let openHead = "# Patch title\n\n<div>\n\n"
 
-  /// The paragraph PF1 and PF2 edit, the middle one.
+  /// The tail of PF4's document after `document(head:)` with `head`: the document's own end tag of
+  /// a part, so in the page the blocks after it stand among the body's children and the page
+  /// refuses every patch (specs/markdown-stylesheet.md#a-documents-own-markup).
+  private static let endTagTail = "\n</wolf-part>\n\nPast the end tag.\n"
+
+  /// The paragraph PF1, PF2 and PF4 edit, the middle one.
   private static let edited = 75
 
   /// The column of the edited paragraph's line, 1-based, before which the tests type: the start
@@ -350,6 +357,67 @@ final class EditInPlacePatchTests: XCTestCase {
       "after q past the open <div>, the blocks at both marked parts' places must be other nodes,"
         + " carrying no mark, since the body came by a swap; left is whether they are, of \(raw)."
         + " A title that kept its mark is a patch core should not answer")
+    fixture.pressEscape()
+  }
+
+  // MARK: - PF4
+
+  /// PF4. After a first edit, typing in the middle paragraph of a document whose own end tag of a
+  /// part leaves blocks among the body's children brings the new text into the page by the swap
+  /// that follows the page's refusal of the patch, so neither the block of the part after the
+  /// title's nor that of paragraph 150's part, the last but one, stays the same node. The page's
+  /// last keyed part holds no block past its markers.
+  func testAPatchThePageRefusesBringsTheBodyByASwap() {
+    let unit = Self.unit(Self.edited)
+    guard
+      let fixture = presented(
+        Self.document(head: Self.head) + Self.endTagTail, line: Self.line(Self.edited),
+        column: Self.editColumn, unit: unit)
+    else { return }
+    defer { fixture.shutdown() }
+    var raw = ""
+    fixture.type("ix")
+    guard
+      let primed = marks(
+        fixture, raw: &raw, mark: true, parts: [1, -2], units: [unit],
+        until: { $0.texts[unit]?.contains("xholds") == true }),
+      primed.allKept
+    else {
+      XCTFail(
+        "premise: after the first edit the page must hold it in \(unit), and a block must stand"
+          + " at the part after the title's and at the last part but one, both marked; it read"
+          + " \(raw)")
+      return
+    }
+    let loose = fixture.evaluateInPage(
+      """
+      const first = document.body.firstChild;
+      const key = first && first.nodeType === Node.ELEMENT_NODE
+        ? first.getAttribute('data-wolf-key') : null;
+      return String(Array.from(document.body.children).slice(1).some(
+        (c) => !(c.localName === 'wolf-part' && c.getAttribute('data-wolf-part') === key)));
+      """)
+    guard loose == "true" else {
+      XCTFail(
+        "premise: a child of the body after its first node must be no wolf-part carrying the key"
+          + " the first node declares, so the page refuses every patch; the page answered"
+          + " \(loose ?? "nothing")")
+      return
+    }
+
+    fixture.type("q")
+    let typed = marks(
+      fixture, raw: &raw, parts: [1, -2], units: [unit],
+      until: { $0.texts[unit]?.contains(Self.typed) == true })
+    print("EditInPlacePatchTests readings: after q past the end tag, \(raw)")
+    XCTAssertEqual(
+      typed?.texts[unit]?.contains(Self.typed), true,
+      "after q the page must hold \(Self.typed) in \(unit), brought by the swap after the page"
+        + " refused the patch; left is whether it does, nil for no reading, of \(raw)")
+    XCTAssertEqual(
+      typed?.noneKept, true,
+      "after q, the blocks at both marked parts' places must be other nodes, carrying no mark,"
+        + " since the body came by a swap; left is whether they are, of \(raw)")
     fixture.pressEscape()
   }
 

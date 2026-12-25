@@ -800,6 +800,22 @@ impl PaneInner {
         }
     }
 
+    /// Presents pane `pane_id`'s frame again by a swap ([`Self::present_page_frame`]) after its
+    /// page refused a patch ([`evaluate_patch`]), when the page holds a load and no full load
+    /// is in flight, as [`Self::present_page_frames`] asks. A full load handed after the patch
+    /// drops the kept body ([`super::PaneWidgets::drop_page_records`]), and the last load's
+    /// finish presents the frame ([`Self::on_preview_load_finished`]).
+    fn present_refused_page(&self, pane_id: PaneId) {
+        let ready = self
+            .panes
+            .borrow()
+            .get(&pane_id)
+            .is_some_and(|p| p.loaded.get().is_some() && !p.full_load.get().in_flight());
+        if ready {
+            self.present_page_frame(pane_id, true);
+        }
+    }
+
     /// Presents pane `pane_id`'s page its window's frame, as [`page_presentation::step`] decides
     /// from the body the page shows and the presentation it was last given: the presentation
     /// alone, or the body the frame names brought in and then the presentation, in one task.
@@ -807,7 +823,8 @@ impl PaneInner {
     /// The body comes by core's patch from the body the pane keeps for the page, where
     /// [`page_presentation::delivery`] says so, and by a swap with its version otherwise. A
     /// patch the page refuses changes nothing, and its answer presents the frame again with
-    /// `swap` ([`evaluate_patch`]), which swaps whatever the step and patches from no kept body.
+    /// `swap`, which swaps whatever the step and patches from no kept body, unless a full load is
+    /// in flight ([`Self::present_refused_page`]).
     ///
     /// The frame, its body and the presentation, built by [`presentation::build`] for the
     /// pane's focus ([`page_presentation::is_focused`]), come from one snapshot read with the
@@ -1600,7 +1617,7 @@ fn evaluate_active_range(view: &webkit6::WebView, win: i64, call: &'static str, 
 /// ([`page_presentation::with_answer_reading`]), logged as `patch-present` or `patch-refused`.
 ///
 /// A patch the page refused presents the pane's frame again by a swap
-/// ([`PaneInner::present_page_frame`]), since the page holds a body the pane did not count.
+/// ([`PaneInner::present_refused_page`]), since the page holds a body the pane did not count.
 fn evaluate_patch(view: &webkit6::WebView, pane_id: PaneId, win: i64, script: &str) {
     let log = active_range_log();
     let script = if log {
@@ -1633,7 +1650,7 @@ fn evaluate_patch(view: &webkit6::WebView, pane_id: PaneId, win: i64, script: &s
             Some(true) => {}
             Some(false) => {
                 if let Some(inner) = weak.as_ref().and_then(Weak::upgrade) {
-                    inner.present_page_frame(pane_id, true);
+                    inner.present_refused_page(pane_id);
                 }
             }
             None => stderr_line!("wolf-gnome: page patch failed: the page answered {answer:?}"),

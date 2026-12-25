@@ -1224,10 +1224,11 @@ fn a_patched_page_draws_its_painted_ranges_under_cage() {
     );
 }
 
-/// PG8. In WebKitGTK `patch()` of one paragraph near the long document's top with its present
-/// and a layout, the same with the lines of every later part moved, and the first with a string
-/// of thousands of ranges painted again each take at most `patch_metrics::FRACTION` of `swap()`
-/// of the same newer body with the same present, paint and layout.
+/// PG8. In WebKitGTK the page takes `patch()` of one paragraph near the long document's top with
+/// its present and a layout, the same with the lines of every later part moved, and the first
+/// with a string of thousands of ranges painted again, and each takes at most
+/// `patch_metrics::FRACTION` of `swap()` of the same newer body with the same present, paint and
+/// layout.
 #[test]
 fn a_patch_costs_a_fraction_of_a_swap_under_cage() {
     assert_patch_check("a_patch_costs_a_fraction_of_a_swap_under_cage", "cost");

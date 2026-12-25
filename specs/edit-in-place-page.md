@@ -23,7 +23,7 @@ The page of an edit pane that edits in place shows the active range, the units u
 
 A caller passes whole units, as the [unit table](markdown-stylesheet.md#unit-tags) gives them. A range that shares a line with no unit hides nothing, places no slot and draws nothing.
 
-No function but `swap()` does work in proportion to the document's length, nor `patch()` but for the kept parts whose lines it moves. The body's children after the [key](markdown-stylesheet.md#the-key)'s span are [parts](markdown-stylesheet.md#parts) in source order, and each function reads only the parts its range, the viewport or its point reaches.
+No function but `swap()` does work in proportion to the document's length, nor `patch()` but for the kept parts whose lines it moves and for its index of the parts, an array and a map it builds anew without reading a node. The body's children after the [key](markdown-stylesheet.md#the-key)'s span are [parts](markdown-stylesheet.md#parts) in source order, and each function reads only the parts its range, the viewport or its point reaches.
 
 It finds a range's parts by halves over the first line of each part's first tag, the viewport's by halves over each part's box, and a point's as the part that holds the engine's caret position. It takes for a part only a child of the body that carries the key, and a part's line only from a tag, never from a position marker ([why](../notes/crates-wolf-core-src-markdown-decisions-active-range.md#reading-through-the-parts)).
 

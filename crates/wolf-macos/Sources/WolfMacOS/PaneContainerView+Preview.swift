@@ -839,8 +839,10 @@ extension PaneContainerView {
 
   /// The completion of a patch handed window `win`'s page with its frame: a patch the page took
   /// (`1`) needs nothing, and one it refused (`-1`), which changed nothing, presents the window's
-  /// frame again with no kept body and no version, so the named body is swapped in. A failure, or
-  /// any other answer, recovers as `inPlaceUpdateSettled(win:)` does.
+  /// frame again with no kept body and no version, so the named body is swapped in. A refusal
+  /// does nothing while the page has not loaded or a full load is in flight, as
+  /// `presentPageFrames` skips such a page: the load's finish presents the frame on the body it
+  /// loaded. A failure, or any other answer, recovers as `inPlaceUpdateSettled(win:)` does.
   private func patchSettled(win: Int64) -> (Result<Any, Error>) -> Void {
     { [weak self] result in
       guard let self else { return }
@@ -852,6 +854,8 @@ extension PaneContainerView {
       case 1:
         break
       case -1:
+        guard self.previewLoadedWins.contains(win), (self.previewLoadsInFlight[win] ?? 0) == 0
+        else { return }
         self.pageBodies[win] = nil
         self.pageBodyVersions[win] = nil
         self.presentPageFrames(self.hostedPages().filter { $0.key == win })

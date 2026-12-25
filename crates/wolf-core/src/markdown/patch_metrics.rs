@@ -347,6 +347,8 @@ const best = (f) => {
   }
   return least;
 };
+// Whether the page took each patch below: a refused one changes nothing, so its time says nothing.
+let taken = true;
 // A front-end's script for a new body, by `patch()` or by `swap()`, with its present, the paint
 // of `paint` when given, and the layout after them.
 const timed = (e, mode, paint) => best(() => {
@@ -354,7 +356,7 @@ const timed = (e, mode, paint) => best(() => {
   return clock(() => {
     const y = window.scrollY;
     if (mode === 'patch') {
-      W.patch(e.patch);
+      taken = W.patch(e.patch) === true && taken;
     } else {
       W.swap(e.newer, to);
     }
@@ -374,7 +376,9 @@ out.painted = { patch: timed(e, 'patch', newerPaints[0]), swap: timed(e, 'swap',
 out.painted.painting = best(() => {
   setup(e, true);
   const y = window.scrollY;
-  W.patch(e.patch);
+  if (W.patch(e.patch) !== true) {
+    taken = false;
+  }
   W.present(pres(e.after, to), y);
   layout();
   return clock(() => {
@@ -384,6 +388,7 @@ out.painted.painting = best(() => {
 });
 const highlight = CSS.highlights.get('wolf-search');
 out.painted.ranges = highlight ? highlight.size : 0;
+out.taken = taken;
 W.deactivate();
 W.paint('');
 return JSON.stringify(out);
@@ -936,9 +941,9 @@ fn unit_at(units: &[[u32; 2]], line: usize) -> Value {
 /// runs a front-end's script for the newer body: `patch()` of [`diff`]'s patch, or `swap()` of
 /// the newer body, then `present()` and a layout. It times the typed character's again with a
 /// string of [`RANGES`] ranges painted before and after, and the paint after the patch alone.
-/// It returns `{parts, replaced, moved, painted}`, each but the first `{patch, swap}` in
-/// milliseconds, `painted` with `painting` and the `ranges` the registry holds, as a JSON string
-/// for [`cost_check`].
+/// It returns `{parts, replaced, moved, painted, taken}`, each of the costs `{patch, swap}` in
+/// milliseconds, `painted` with `painting` and the `ranges` the registry holds, and `taken`
+/// whether the page took every patch the script handed it, as a JSON string for [`cost_check`].
 #[must_use]
 pub fn cost_script() -> Option<String> {
     let source = generate(DEFAULT_LINES);
@@ -988,7 +993,8 @@ pub fn cost_script() -> Option<String> {
 /// each cost's patch and swap, their share against [`FRACTION`], and the painting's part of the
 /// painted patch, when each patch took at most [`FRACTION`] of its swap, and `Err` with that line
 /// naming each past it, or saying why it judged nothing: a reading that is not the script's, a
-/// body of under a thousand parts, a swap that reads no time, or a paint that left no range.
+/// body of under a thousand parts, a paint that left no range, a patch the page refused or an
+/// edit that carries none, or a swap that reads no time.
 pub fn cost_check(reading: &str) -> Result<String, String> {
     let costs: Value = serde_json::from_str(reading)
         .map_err(|e| format!("the reading is not the patch cost script's: {e}: {reading}"))?;
@@ -997,6 +1003,12 @@ pub fn cost_check(reading: &str) -> Result<String, String> {
     if parts < 1000 || ranges == 0 {
         return Err(format!(
             "the body holds {parts} part(s) and the paint left {ranges} range(s), so nothing \
+             reads: {reading}"
+        ));
+    }
+    if costs["taken"].as_bool() != Some(true) {
+        return Err(format!(
+            "the page refused a patch the script timed, or an edit carries none, so nothing \
              reads: {reading}"
         ));
     }

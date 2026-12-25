@@ -573,7 +573,7 @@ fn the_patch_checks_cross_as_cores() {
     let costs = |share: f64| {
         let patch = share * patch_metrics::FRACTION * 400.0;
         format!(
-            r#"{{"parts":2000,"replaced":{{"patch":{patch:?},"swap":400.0}},"moved":{{"patch":1.0,"swap":400.0}},"painted":{{"patch":1.0,"swap":400.0,"painting":0.5,"ranges":5000}}}}"#
+            r#"{{"parts":2000,"taken":true,"replaced":{{"patch":{patch:?},"swap":400.0}},"moved":{{"patch":1.0,"swap":400.0}},"painted":{{"patch":1.0,"swap":400.0,"painting":0.5,"ranges":5000}}}}"#
         )
     };
     let equal = |reading: &str| patch_metrics::check("equal", reading);

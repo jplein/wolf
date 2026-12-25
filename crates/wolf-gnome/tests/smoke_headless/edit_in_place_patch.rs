@@ -1,7 +1,8 @@
 //! The edit-in-place patch smokes: an edit pane that edits in place brings a later body into its
 //! page by core's patch from the body the page holds, so a block the edit leaves stays the same
-//! node; a body core answers no patch for comes by a swap; and a substitute's body comes by a
-//! patch and the page lands as it does after a swap (`specs/edit-in-place.md#presenting-frames`,
+//! node; a body core answers no patch for comes by a swap; a patch the page refuses is followed by
+//! a swap of the body; and a substitute's body comes by a patch and the page lands as it does
+//! after a swap (`specs/edit-in-place.md#presenting-frames`,
 //! `specs/edit-in-place-page.md#the-patch`).
 //!
 //! The observables are the cage log's lines and readbacks the captive Neovim writes, as in
@@ -572,10 +573,11 @@ fn typing_patches_the_page_and_keeps_its_far_blocks_under_cage() {
 
 // --- PS2: typing after an open div swaps the page ----------------------------------------------
 
-/// The markers [`PS2_BODY`] writes to stderr, in order; each splits the cage log.
+/// The markers [`PS2_BODY`] writes to stderr for PS2, in order; each splits the cage log.
 const PS2_MARKERS: [&str; 3] = ["PS2_M1_PRIMED", "PS2_M2_MARKED", "PS2_M3_TYPED"];
 
-/// Body of [`typing_after_an_open_div_swaps_the_page_under_cage`], appended to
+/// Body of [`typing_after_an_open_div_swaps_the_page_under_cage`] and
+/// [`a_patch_the_page_refuses_brings_the_body_by_a_swap_under_cage`], appended to
 /// [`POINTER_PREAMBLE`], [`EXTRAS_HELPERS`], [`FR_HELPERS`] and [`SL_HELPERS`].
 ///
 /// Open [`PS_DOC_FILE`] on [`PS_EDITED`]'s line at [`PS_EDIT_COL`] and toggle it in place; have
@@ -974,6 +976,153 @@ fn a_substitute_brings_its_body_by_a_patch_and_lands_under_cage() {
         format!(
             "after Return, the blocks at both marked parts' places must still carry their marks, \
              the same nodes, which a patch keeps and a swap replaces; C2 reads {c2}"
+        )
+    });
+
+    assert!(
+        failures.is_empty(),
+        "{SMOKE}: {} of the assertions failed. The cage log is at {}.\n{}",
+        failures.len(),
+        run.log.fr.path.display(),
+        failures.join("\n")
+    );
+}
+
+// --- PS4: a patch the page refuses brings the body by a swap -----------------------------------
+
+/// The tail of PS4's document after [`ps_body`] with [`PS_HEAD`]: the document's own end tag of a
+/// part, so in the page the blocks after it stand among the body's children and the page refuses
+/// every patch (`specs/markdown-stylesheet.md#a-documents-own-markup`).
+const PS_END_TAG_TAIL: &str = "\n</wolf-part>\n\nPast the end tag.\n";
+
+/// The markers [`PS2_BODY`] writes to stderr for PS4, in order; each splits the cage log.
+const PS4_MARKERS: [&str; 3] = ["PS4_M1_PRIMED", "PS4_M2_MARKED", "PS4_M3_TYPED"];
+
+/// **PS4. Typing in a paragraph of a document whose page refuses every patch brings the new text
+/// into the page by the swap that follows the refusal, so neither marked block stays the same
+/// node (`specs/edit-in-place.md#presenting-frames`).**
+///
+/// ## The scenario
+///
+/// One launch in a lone pane at the default font, with `ACTIVE_RANGE_LOG_ENV` and
+/// [`SMOKE_PAGE_SCRIPT_ENV`] set, over [`ps_body`] with [`PS_HEAD`] and then [`PS_END_TAG_TAIL`].
+/// [`PS2_BODY`] walks it through its keys, the page answering A and B and [`PS4_MARKERS`]
+/// splitting the cage log. V reads `[win_getid()]`. "The marks" are those A sets on the first
+/// block of the part after the title's and of paragraph 150's part, the last but one: in
+/// `WKWebView` the page's last keyed part holds no block past its markers.
+///
+/// ## Assertions
+///
+/// Preconditions panic first: the scenario ran; V names a window; each marker is one whole line
+/// of the cage log, in order; every active-range and page-script line parses; and each reading
+/// has one answer from V's window. The assertions are each evaluated and collected, and the test
+/// fails at the end listing every failed one by its ID.
+///
+/// PS4-refused reads that core answered a patch and the page refused it, which no other reading
+/// shows: a body core answers no patch for comes by a plain swap, with no refusal before it.
+///
+/// | ID | assertion | kind |
+/// | --- | --- | --- |
+/// | PS4-marked | A names a block at both parts and marks both | premise |
+/// | PS4-refused | a line of the window between M2 and M3 has the call `patch-refused` | premise |
+/// | PS4-swapped | a later line of the window, after the first such line and before M3, has the call `swap-present` and hides [`PS_EDITED`]'s unit alone, its text holding [`PS_TYPED`] | discriminator |
+/// | PS4-replaced | B names a block at both parts and neither carries its mark | discriminator |
+#[test]
+fn a_patch_the_page_refuses_brings_the_body_by_a_swap_under_cage() {
+    const SMOKE: &str = "a_patch_the_page_refuses_brings_the_body_by_a_swap_under_cage";
+
+    let doc = format!("{}{PS_END_TAG_TAIL}", ps_body(PS_HEAD, |_| "plain"));
+    let runtime_dir = require_smoke_env();
+    let readings = [
+        PsReading {
+            label: "A",
+            mark: true,
+            parts: &[1, -2],
+            units: Vec::new(),
+        },
+        PsReading {
+            label: "B",
+            mark: false,
+            parts: &[1, -2],
+            units: Vec::new(),
+        },
+    ];
+    let run = ps_launch(
+        &PsLaunch {
+            smoke: SMOKE,
+            doc: &doc,
+            body: PS2_BODY,
+            readings: &readings,
+            markers: &PS4_MARKERS,
+            env: &[
+                ("PS_LINE", ps_line(PS_EDITED).to_string()),
+                ("PS_COL", PS_EDIT_COL.to_string()),
+                ("PS_PRIME", PS_PRIME.to_owned()),
+                ("PS_NEXT", PS_NEXT.to_owned()),
+            ],
+            readbacks: &[],
+        },
+        &runtime_dir,
+    );
+    let [a, b] = [0, 1].map(|k| &run.readings[k]);
+    let edited = ps_unit(PS_EDITED);
+    let typed_lines = run.log.fr.segment(run.win, 3);
+    let calls: Vec<&str> = typed_lines.iter().map(|line| line.call.as_str()).collect();
+    let refused_at = typed_lines
+        .iter()
+        .position(|line| line.call == "patch-refused");
+    let swaps_after: Vec<&FrLine> = refused_at
+        .map(|at| {
+            typed_lines[at + 1..]
+                .iter()
+                .copied()
+                .filter(|line| line.call == "swap-present")
+                .collect()
+        })
+        .unwrap_or_default();
+    eprintln!(
+        "{SMOKE} readings: window {}; the calls between M2 and M3 {calls:?}; A {a}; B {b}",
+        run.win
+    );
+
+    // --- The assertions, collected ------------------------------------------------------
+    let mut failures = Vec::new();
+
+    pt_check(&mut failures, "PS4-marked", ps_all_kept(a), || {
+        format!(
+            "premise: A must find a block at the part after the title's and at the last part but \
+             one, paragraph 150's, and mark both; it reads {a}"
+        )
+    });
+
+    pt_check(&mut failures, "PS4-refused", refused_at.is_some(), || {
+        format!(
+            "premise: after {PS_NEXT:?} is typed, a line of window {} between M2 and M3 must have \
+             the call patch-refused, a patch core answered and the page refused; the calls there \
+             are {calls:?}",
+            run.win
+        )
+    });
+
+    pt_check(
+        &mut failures,
+        "PS4-swapped",
+        ps_hidden_holds(&swaps_after, &edited, PS_TYPED),
+        || {
+            format!(
+                "after {PS_NEXT:?} is typed, a swap-present line of window {} after the first \
+                 patch-refused one and before M3 must hide {edited} alone with its text holding \
+                 {PS_TYPED:?}; the swap-present lines after it are [{}], of the calls {calls:?}",
+                run.win,
+                fr_text(&swaps_after)
+            )
+        },
+    );
+
+    pt_check(&mut failures, "PS4-replaced", ps_none_kept(b), || {
+        format!(
+            "after {PS_NEXT:?} is typed, the blocks at both marked parts' places must be other \
+             nodes, carrying no mark, since the body came by a swap; B reads {b}"
         )
     });
 

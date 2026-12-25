@@ -8,7 +8,8 @@
 //! `patch_metrics::GROUPS` has a script and no other name does, `patch_metrics::check` passes a
 //! case the patch left as the swap did and fails each way a case can part from it, judges a
 //! refused case by its answer and its body and each group's own premises, and
-//! `patch_metrics::cost_check` judges each share against `FRACTION`.
+//! `patch_metrics::cost_check` judges each share against `FRACTION` and reads nothing where the
+//! page refused a patch it timed.
 //!
 //! Pure: no Neovim and no web view. wolf-gnome's `preview_dom.rs` and wolf-macos's
 //! `PreviewStylesheetDomTests.swift` run `cost_script`, `swap_script` and the patch scripts in a
@@ -563,7 +564,8 @@ const EVERY_COST: &str = "; every cost:";
 const COSTS: [&str; 3] = ["replaced", "moved", "painted"];
 
 /// The reading `patch_metrics::cost_script` returns for a body of `parts` parts whose paint left
-/// `ranges` ranges, with each cost of [`COSTS`] at `shares` of a 400 ms swap.
+/// `ranges` ranges, with each cost of [`COSTS`] at `shares` of a 400 ms swap, and the page taking
+/// every patch the script handed it.
 fn patch_costs(parts: u64, ranges: u64, shares: [f64; 3]) -> String {
     let swap = 400.0;
     let cost = |share: f64| json!({ "patch": share * swap, "swap": swap });
@@ -572,13 +574,15 @@ fn patch_costs(parts: u64, ranges: u64, shares: [f64; 3]) -> String {
     painted["ranges"] = json!(ranges);
     json!({
         "parts": parts, "replaced": cost(shares[0]), "moved": cost(shares[1]), "painted": painted,
+        "taken": true,
     })
     .to_string()
 }
 
 /// PJ7. A reading whose every patch takes half `FRACTION` of its swap passes, one with a cost at
-/// twice `FRACTION` fails naming that cost alone among those past it, and a body of few parts or
-/// a paint that left no range fails saying nothing reads.
+/// twice `FRACTION` fails naming that cost alone among those past it, and a body of few parts, a
+/// paint that left no range, a page that refused a patch it timed or a reading that does not say
+/// the page took each patch fails saying nothing reads.
 #[test]
 fn the_cost_check_judges_each_share_against_the_fraction() {
     let within = 0.5 * FRACTION;
@@ -621,12 +625,23 @@ fn the_cost_check_judges_each_share_against_the_fraction() {
             );
         }
     }
+    let sound: Value = serde_json::from_str(&patch_costs(2000, 5000, [within; 3]))
+        .expect("patch_costs writes JSON");
+    let mut refused = sound.clone();
+    refused["taken"] = json!(false);
+    let mut unsaid = sound;
+    unsaid
+        .as_object_mut()
+        .expect("patch_costs writes an object")
+        .remove("taken");
     for (read, what) in [
         (patch_costs(10, 5000, [within; 3]), "a body of 10 parts"),
         (
             patch_costs(2000, 0, [within; 3]),
             "a paint that left 0 ranges",
         ),
+        (refused.to_string(), "a page that refused a patch it timed"),
+        (unsaid.to_string(), "a reading with no `taken`"),
     ] {
         let line = failure(patch_metrics::cost_check, &read, what);
         assert!(
