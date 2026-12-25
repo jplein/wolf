@@ -4,13 +4,6 @@ Last verified at commit `832ce9bd249f5e317aa5bb053690e4f51fe61b10`.
 
 The tests that still fail intermittently, with what is known of each; an entry leaves this file when its flake is fixed.
 
-## `terminal_session`: `an_unreleased_render_hold_ends_at_the_maximum`
-
-- Target: `//crates/wolf-core:terminal_session`, macOS.
-- Signature: the test's assertion that the held text is published at least 0.9 of `TERMINAL_RENDER_HOLD_MAX` after `pre` fails, saying "the hold is ignored or ends early". The failing run measured 753.673875 ms.
-- Rate: 1 of 20 under the whole binary on 2026-11-27, with `--runs_per_test=20` and up to 8 runs in parallel. On 2026-12-07, with `--runs_per_test=100` and up to 8 runs in parallel, it failed 0 of 100 with no `RUST_TEST_THREADS` and 0 of 100 under `NVIM_TEST_THREADS`, so whether the thread cap affects it is unmeasured.
-- Cause: unknown. The test measures from `pre_seen`, the instant it saw `pre`, and assumes the hold began about 0.2 s later. A late sight of `pre`, or an early start of the hold, would put the publication under the 0.9 s floor without the hold ending early; this is unmeasured.
-
 ## `restore`: `three_tabs_survive_a_relaunch_under_cage`
 
 - Target: `cargo test -p wolf-gnome --test smoke_headless`, Linux.
@@ -23,7 +16,8 @@ The tests that still fail intermittently, with what is known of each; an entry l
 - Target: `cargo test -p wolf-core --test editorconfig`, Linux.
 - Signature: `probe_values` (`crates/wolf-core/tests/common/mod.rs`) times out after `FLUSH_TIMEOUT` waiting for the test's one probe, `&filetype`, with `notes.txt` the active window's buffer at the timeout.
 - Rate: it failed once under a whole `cargo test --workspace --no-fail-fast` on 2026-12-07, in a task that touched neither the test nor the code it runs, then passed 3 of 3 runs alone and the Linux gate's `test` step after it.
-- Cause: unknown. A guess, not measured: the whole workspace's load slowed Neovim's answer past `FLUSH_TIMEOUT`.
+- Rate under load: on 2026-12-24, in flakes-and-followups task 4, every test of `wolf-core` and `wolf-ffi` passed in 3 runs of `cargo build --locked -p wolf-core -p wolf-ffi --all-targets && sync && cargo nextest run --locked -p wolf-core -p wolf-ffi --no-fail-fast`. Its binary's tests, with those of `commands`, `buffer_picker` and `drawer_last_pane`, also passed in 2 runs of `cargo nextest run` straight after a relinking build, with no `sync`.
+- Cause: unknown; it did not recur under that load. The lead is the writeback stall that [the Linux gates](gates.sh.md#linux-gates) measured after a relink, since each recorded failure came under a `cargo test` or `cargo nextest run` outside the gate, which builds and then tests with no `sync` between. On that day the worker's `vm.dirty_bytes` was 1 GiB, and after a relink with no `sync` a file create, chmod and unlink in `TMPDIR`, timed every 0.2 s for 90 s, took at most 20 ms, so no such stall occurred.
 
 ## `paint_golden`: a crash before any test reports
 
@@ -45,35 +39,31 @@ The tests that still fail intermittently, with what is known of each; an entry l
 - Signature: a timeout. `no_quit_command_notifies_close_window` failed so in session-c task 2, its message not recorded; in session-c task 6 more of its tests failed in one run, each on a 10 s timeout, their names not recorded.
 - Rate: `no_quit_command_notifies_close_window` failed once under a whole `cargo test --locked --no-fail-fast -p wolf-core` in session-c task 2 on 2026-12-10, then its binary passed 3 of 3 runs alone; that test calls neither close request that task gates on liveness. Those failed once under a fail-fast `cargo test -p wolf-core -p wolf-ffi` in session-c task 6 on 2026-12-10, a task whose change reaches the binary's code only in which ID a core's terminals carry; the binary alone then passed 43 of 43, and so did the whole rerun.
 - Rate, again: `no_quit_command_notifies_close_window` and `ex_wqa_writes_every_modified_buffer_then_closes_tab` failed at 13.6 s and 13.7 s under a whole `cargo nextest run --locked -p wolf-core --no-fail-fast` in git-file-list task 2 on 2026-12-18, a task whose change reaches no code the binary runs, their messages not kept. The binary alone then passed 47 of 47, and so did the Linux gate's run.
-- Cause: unknown. A guess, not measured: the whole crate's load slowed Neovim's answer past the tests' waits, as for `editorconfig` above.
+- Rate under load: none of its tests failed in the runs of 2026-12-24 under `editorconfig` above.
+- Cause: unknown, as for `editorconfig` above. After a relink, [the Linux gates](gates.sh.md#linux-gates) measured this binary and `drawer_last_pane` run together failing 5 of 10 times, and 0 of 10 with `sync` first.
 
 ## `buffer_picker`: `buffer_picker_lists_switches_and_restores_view`
 
 - Target: `cargo test -p wolf-ffi --test buffer_picker`, Linux.
 - Signature: the poll in `crates/wolf-ffi/tests/common/mod.rs` panics with `timed out after 10s waiting for the active pane to show buffer_c.md; the last read was "buffer_a.md"`.
 - Rate: it failed once under `cargo test --locked --no-fail-fast -p wolf-ffi -p wolf-gnome` in session-c task 2 on 2026-12-10, a task that touched neither the test nor the buffer picker, then passed 10 of 10 runs of its binary alone.
-- Cause: unknown. A guess, not measured: the two crates' load at once delayed the switch past the wait.
+- Rate under load: it passed in the runs of 2026-12-24 under `editorconfig` above.
+- Cause: unknown, as for `editorconfig` above.
 
 ## `drawer_last_pane`: `x_beside_the_drawer_writes_and_closes_the_tab` and `zz_beside_the_drawer_writes_and_closes_the_tab`
 
 - Target: `cargo test -p wolf-core --test drawer_last_pane`, Linux.
 - Signature: `quit_beside_the_drawer`'s assertion that the quit drains `Command::CloseTab` fails with `left: (false, "1") right: (true, "1")`; the failing binary ran 24.58 s.
 - Rate: they failed once under a fail-fast `cargo test --locked -p wolf-core` in session-c task 3 on 2026-12-10, a task that touched neither the tests nor a quit beside the drawer, then one run of the binary alone passed, 31 of 31, and every wolf-core binary passed under `--no-fail-fast`.
-- Cause: unknown. A guess, not measured: the whole crate's load delayed the drained `CloseTab` past the test's wait, as for `commands` above.
+- Rate under load: neither test failed in the runs of 2026-12-24 under `editorconfig` above.
+- Cause: unknown, as for `commands` above.
 
 ## `close_tab`: `a_drained_close_tab_closes_the_tab_that_queued_it_under_cage`
 
 - Target: `cargo test -p wolf-gnome --test smoke_headless`, Linux.
 - Signature: the assertion at `close_tab.rs:652` that the cage Close Tab batch scenario did not exit with one of its own codes fails; which code it exited with was not recorded.
 - Rate: it failed once under a whole `cargo test --locked -p wolf-gnome --no-fail-fast` in version-restart task 3 on 2026-12-12, a task whose change reaches the scenario only through cell painting, which none of its assertions reads. It then passed 3 of 3 runs alone, and the Linux gate's `test` step after it.
-- Cause: unknown. A guess, not measured: the whole crate's load delayed the scenario's timer-driven tab-bar clicks, as for `commands` above.
-
-## `terminal_list`: `the_running_program_query_follows_the_foreground_job`
-
-- Target: `//crates/wolf-core:terminal_list`, macOS.
-- Signature: the poll in `crates/wolf-core/tests/common/mod.rs` panics with ``timed out after 10s waiting for the list to report no program running once ^C ended `sleep` and the shell is back at its prompt; last observed: Some(true)``.
-- Rate: it failed once under a macOS gate's `bazel test //...` in the relist-cost task on 2026-12-19, a task whose change reaches neither the test nor the terminal code, and passed in the next gate run.
-- Cause: unknown. A guess, not measured: the gate's load, beside the file-search cases' FSEvents stall in the same run, delayed the shell's return to its prompt past the wait.
+- Cause: unknown. A guess, not measured: the whole crate's load delayed the scenario's timer-driven tab-bar clicks.
 
 ## `many_cores`: watcher threads past the settle
 

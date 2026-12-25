@@ -53,3 +53,15 @@ The stand-in writes each call's arguments to a file named for its pid, and every
 A developer's git configuration, such as hooks, commit signing or a default branch, would change what a case's `git` commands make, so each command shuts it out. It does so in the command's environment rather than the process's because a variable set in the process is [process-global state](#process-global-state), and the core under test reads the process's configuration as a person's Wolf would.
 
 So the core's git listing still reads the developer's global excludes file, as the git rule does, and one that matches a fixture's file changes that case's set. The fixtures are not made hermetic against it, which would take a local `core.excludesFile` in every repository a case makes.
+
+## Interrupting a job
+
+A `^C` typed the moment a pty's foreground process group stops being the shell's can be lost, and the job runs on. On 2026-12-24, in flakes-and-followups task 4, a pty probe typed `sleep 1000` into `/bin/sh` and wrote `^C` as soon as `tcgetpgrp` stopped naming the shell: macOS's bash 3.2.57 lost 38 of 40, and the Linux worker's bash 5.3.9 lost 18 of 40. Written once the job `sh -c 'echo job-$((6*7)); exec sleep 1237'` had printed `job-42`, a `^C` lost 0 of 60 on macOS and 0 of 40 on Linux.
+
+The terminal list reports a program running at that same change of group, since `running` compares the foreground group with the shell's pid. With the list made to wait for that change before it answered, a case that typed `^C` once the list reported `sleep 1000` running failed 5 of 10 runs on macOS and 3 of 20 on Linux, the list still reporting the job after the `^C`. Waiting for its job's `job-42` first, `terminal_list.rs`'s case passed 25 of 25 on Linux under the same change.
+
+## Timing session output
+
+`WolfCore::open_terminal` starts the session's program, then waits on Neovim to bind the session's window, so the program's output can show before `open_session` returns, by as long as that bind takes. An interval a case times from its own sight of that output then comes out short.
+
+On 2026-12-24, with that bind delayed 0.9 s, render-hold cases that timed the hold from their sight of `pre`, with the program sleeping 0.2 s between `pre` and the hold, failed 10 of 10 runs on macOS and 5 of 5 on Linux. A program held on `read` until the case's key starts its timed output no sooner than that key, so the case times from the key.

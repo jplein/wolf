@@ -102,9 +102,11 @@ An outer `///` doc comment on a `mod` declaration makes rustdoc resolve the modu
 
 The gate is Linux only because only Cargo builds wolf-gnome, the macOS dev shell has no `cargo`, and no Bazel target runs rustdoc.
 
-`writeback` runs `sync` between `build` and `test`. A relinking build leaves 9–17 GB of host-wide dirty pages, mostly the relinked test binaries, and on regina's Linux secondary `TMPDIR`'s `/tmp` shares one ext4 journal with `target/` ([Temporary directory](#temporary-directory)). While the 45–100 s writeback drains, Neovim's and the tests' file creates, unlinks, chmods and page writes stall in the kernel for 25 s or more. A real-Neovim wait then runs out `FLUSH_TIMEOUT` before Neovim has acted on its input, though it waits on the right event.
+`writeback` runs `sync` between `build` and `test`. Where the host's dirty limits allow it, a relinking build leaves 9–17 GB of host-wide dirty pages, mostly the relinked test binaries, and on regina's Linux secondary `TMPDIR`'s `/tmp` shares one ext4 journal with `target/` ([Temporary directory](#temporary-directory)). While the 45–100 s writeback drains, Neovim's and the tests' file creates, unlinks, chmods and page writes stall in the kernel for 25 s or more. A real-Neovim wait then runs out `FLUSH_TIMEOUT` before Neovim has acted on its input, though it waits on the right event.
 
 After a relink, `commands.rs` and `drawer_last_pane.rs` run together failed 5 of 10 times, and 0 of 10 with `sync` first. `nav_history_live`'s `preview_file` RPC outlived `RPC_TIMEOUT_DEFAULT` in 1 of 20 runs after a relink, and in 0 of 20 with `sync` first.
+
+On 2026-12-24 the secondary's `vm.dirty_bytes` was 1 GiB and its `vm.dirty_background_bytes` 256 MiB. After a relink with no `sync`, `Dirty` in `/proc/meminfo` read at most 194180 kB, a file create, chmod and unlink in `TMPDIR`, timed every 0.2 s for 90 s, took at most 20 ms, and the binaries of wolf-core's `commands.rs`, `drawer_last_pane.rs` and `editorconfig.rs` and wolf-ffi's `buffer_picker.rs` passed in 2 of 2 runs. The step stays, since those limits are the host's setting and not the repository's.
 
 The step costs about 60 s net on a relinking run, since the same writeback otherwise slows the test step, 343 s against 318 s, and a build that relinks nothing leaves little to flush. A larger `FLUSH_TIMEOUT` would be sized to the backlog rather than to the tests' work. Turning fsync off gains nothing, since fsync is already a no-op on `/tmp`'s overlay.
 
