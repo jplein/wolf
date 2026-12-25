@@ -1,6 +1,6 @@
 # Following a link in the preview
 
-Last verified at commit `e38d3ae5b233067a1d6955f5561305139067cec4`.
+Last verified at commit `0ca8c66433bb2cd381aa2ac0305a49b21e0b87a6`.
 
 A part of [the decisions of wolf-gnome's `src/preview/`](../crates-wolf-gnome-src-preview-decisions.md).
 
@@ -34,4 +34,6 @@ The handler is registered once, on the default `WebContext`, when the first prev
 
 The same rule forces a full load whenever a cross-file fragment is waiting, and that coupling is the whole mechanism: `load-changed`/`Finished` fires for a real `load_html` and never for a body swap, so the scroll would otherwise have no edge to fire on. A successful repoint always writes the pending slot, to the clicked fragment or to nothing — writing only a fragment leaves a stale anchor for the next file to be scrolled to.
 
-**macOS's "a load is in flight" rule is deliberately not ported.** Porting it means porting the wait for the window's latest navigation by identity, `previewNavigations`, both failure callbacks and the superseded-load reasoning ([why](../crates-wolf-macos-Sources-WolfMacOS-decisions.md#how-a-preview-reaches-its-web-view)), for a hazard that predates the link path and is not made worse by it. It is a known divergence, recorded rather than built.
+**A body pushed while a full load is in flight waits for that load's `Finished`.** macOS answers such a body with a second load and waits for its window's latest navigation by identity ([why](../crates-wolf-macos-Sources-WolfMacOS-decisions.md#how-a-preview-reaches-its-web-view)). GNOME cannot tell loads apart: WebKitGTK sends a superseded load no callback and its `load-changed` names no navigation, so the pane never issues a second load ([measured](../preview-typing-path.md#gnome)). A navigation the pane refuses before its own load has started cancels that load, and the pane issues it again.
+
+A cross-file link clicked during a load therefore loads its file at that load's finish, and scrolls to its fragment at the next.

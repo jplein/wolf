@@ -1,12 +1,12 @@
 # The preview's typing path
 
-Last verified at commit `d8e2f34d12493440c3c494c6215e0c057fd9bc41`.
+Last verified at commit `0ca8c66433bb2cd381aa2ac0305a49b21e0b87a6`.
 
 What a keystroke does to a preview's page on each platform, what made the macOS preview reload its page while the user typed, and why both typing paths patch the body. The macOS decisions are in [How a preview reaches its web view](crates-wolf-macos-Sources-WolfMacOS-decisions.md#how-a-preview-reaches-its-web-view).
 
-The macOS code is `__wolfUpdate` in [`PreviewScrollSeam.swift`](../crates/wolf-macos/Sources/WolfKeyMap/PreviewScrollSeam.swift), whose ordering contract says how the patch works, and step 4 of [`markdown.rs`](../crates/wolf-core/src/markdown.rs)'s module doc. GNOME's is `preview_patch_script` in [`pane_view/preview.rs`](../crates/wolf-gnome/src/pane_view/preview.rs).
+The macOS code is `__wolfUpdate` in [`PreviewScrollSeam.swift`](../crates/wolf-macos/Sources/WolfKeyMap/PreviewScrollSeam.swift), whose ordering contract says how the patch works, and step 4 of [`markdown.rs`](../crates/wolf-core/src/markdown.rs)'s module doc. GNOME's is `preview_patch_script` in [`pane_view/preview.rs`](../crates/wolf-gnome/src/pane_view/preview.rs), whose `on_preview_load_finished` catches a pane up with the body `preview_ui::pushed_body_update` held back while a full load was in flight.
 
-Every probe ran on 2026-12-23. [How it was measured](#how-it-was-measured) gives their setup.
+The GNOME load probes ran on 2026-12-24 and every other probe on 2026-12-23. [How it was measured](#how-it-was-measured) gives their setup.
 
 ## A superseded navigation gets no callback
 
@@ -42,11 +42,16 @@ The swap still replaces every node, which loses each element's identity and the 
 
 ## GNOME
 
-- **A swap during a load is lost.** A swap evaluated while a `load_html` was in flight landed in the outgoing document, and the load's commit then showed its own older body, so the swapped body is lost until the next push. `preview_patch_script` is evaluated through the same `evaluate_javascript` call, so the same is expected of it, unmeasured.
-- **Typing never full-loads.** `preview_ui::document_update` answers `InPlaceEligible` for every push after a source's first load is issued, because `loaded` is set at issue time and nothing counts navigations. A full load happens only for a first load, a source switch, a theme change, a pending fragment or a JSON encoding failure. Under temporary logging in the app, `preview_pane_renders_and_edit_source_returns_under_cage` took one `FullLoad` for its first load and only `InPlaceEligible` for its live edit's pushes, with the whole-body swap and with the patch.
+- **A body pushed during a full load waits for its finish.** A patch or swap evaluated while a `load_html` was in flight landed in the outgoing document, and the load's commit then showed its own older body. In a warm view that happened at 0 and 10 ms after the call, and with the web process stopped across the load in 6 of 6 runs. So `preview_ui::pushed_body_update` hands the view no body while its `LoadInFlight` is pending, and `on_preview_load_finished` catches the pane up: it patches the latest body in, or issues the full load that body needs.
+- **A superseded load gets no callback.** A `load_html` followed by a second one 0 or 2 ms later got a `decide-policy` and nothing else, neither `load-changed` nor `load-failed`; at 10 ms and above both loads ran to `Finished`, in order. `load-changed` names no navigation either, so the pane cannot tell its loads apart, and it never hands a view a second load while one is in flight.
+- **The catch-up waits for `Finished`.** `Committed` came 1 to 2 ms after `Started`, and `Finished` about 6 ms later on the 2.2 MB page, but 484 ms later on a 5.9 MB one. A script evaluated from the `Committed` handler ran only after the page had parsed, so catching up at `Committed` gains nothing.
+- **A refused navigation can cancel the pane's own load.** A navigation the pane refused, decided before its load's `Started`, cancelled that load with no `load-changed` or `load-failed`, and the page kept the outgoing document. A refusal raised from the load's `Started` or `Committed` handler, or 3 or 6 ms after the call, was decided only after that load's `Finished` in every run, and the load finished.
+- **Its reissue.** So `LoadInFlight::refuse` drops a load that has not started, and the pane issues it again from an idle callback; such a reissue finished in 3 of 3 runs. A started load is kept, since dropping one could reissue it forever under a page whose own meta refresh the pane refuses.
+- **An ended web process sends no `Finished`.** With the process stopped, a `load_html` and then a `SIGKILL` brought `web-process-terminated` with reason `CRASHED` and no `Finished`. The next `load_html` started a new web process and finished, so `on_preview_web_process_terminated` drops the load in flight and issues nothing.
+- **Typing never full-loads.** `preview_ui::document_update` answers `InPlaceEligible` for every push of the source and theme the view's document holds, since `loaded` is set when a body is patched in or a full load finishes, and nothing counts navigations. A full load happens only for a first load, a source switch, a theme change, a pending fragment or a JSON encoding failure. `preview_in_flight.rs`'s `an_edit_beside_a_scrolled_preview_keeps_its_scroll_under_cage` shows that an edit with no load in flight keeps the page's scroll, which a full load resets to the top.
 - **No re-anchoring.** `preview_patch_script` does not re-anchor: it scrolls back to the offset the page had before the patch, so an edit above the viewport moves the visible content by the height it adds. At `scrollY` 1500 on a 182-element page, growing a paragraph far above the viewport by 216 px left `scrollY` at 1500 under the whole-body swap, at 1716 under the bare patch, which WebKit's anchoring moves, and at 1500 with the scroll-back, each still so 500 ms later. Shrinking it as much gave 1500, 1284 and 1500 in the same order.
 
-So typing does not flicker on GNOME, by these measurements. What it lacks beside macOS is the re-anchoring and a guard against an update lost to a load in flight.
+So typing does not flicker on GNOME, by these measurements. What it lacks beside macOS is the re-anchoring.
 
 On a 31-element body with a heading, two 200×150 images, display math and a code block, the whole-body swap kept none of the top-level elements and made both images new nodes. The patch kept 30 for an edit to one paragraph, to the first line or to the last, replacing only the edited element, and kept all 31, adding 3, for an insertion or an append. It kept 28 for a deletion and 27 for a join of two paragraphs.
 
@@ -91,6 +96,10 @@ One consequence is unmeasured, since `requestAnimationFrame` never fires in a ne
 **The page.** Its head was built like `build_head`: the `Content-Security-Policy` meta, the six text faces and the math face read from `crates/wolf-core/src/markdown/assets/*.b64`, `base.css`, `math.css` and `themes/default.css`, 2,215,400 bytes in all. Its body was synthetic, with core's marker placement: a `wl-L-0` span before each block and for each blank line, a `wl-L-100` span inside each line over 100 characters, and images, `<math display="block">` and `<pre><code>` blocks.
 
 **GNOME.** A C program against WebKitGTK 2.54.1 and GTK 4.22.4 in the Linux dev shell, under `cage` with a private `dbus-run-session`, built the same head and body. It evaluated the swap and the patch with `webkit_web_view_evaluate_javascript` in the default world, with `enable-javascript-markup` off, as `load_preview_document` does.
+
+**GNOME's loads.** The load probes ran the same program under the smokes' bus configuration and `GSETTINGS_BACKEND=memory`, with a registered `wolf-preview` scheme, loading pages of 2,203,130 or 5,911,879 bytes with `load_html` on `wolf-preview:///probe/<name>.md` bases. It logged every `load-changed`, `load-failed`, `decide-policy` and `web-process-terminated`, and refused navigations as the pane does.
+
+It held a load in flight by sending the web process `SIGSTOP`, as [`preview_in_flight.rs`](../crates/wolf-gnome/tests/smoke_headless/preview_in_flight.rs)'s first smoke does across a source switch and an edit; a 4 s stop left the load to finish after `SIGCONT`.
 
 **Neovim.** `PreviewPatchTests` edit from the source's own window, because a buffer changed from another window fires no `TextChanged` for it, and core would never re-render. With a Lua probe recording `TextChanged` and `TextChangedI`, `tools/nvim-probe.sh` printed these after `setbufline(1, 3, …)` from another window, then `setline`, `append` and `:delete` from the source's own:
 

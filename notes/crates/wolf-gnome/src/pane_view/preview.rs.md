@@ -1,13 +1,14 @@
 # `crates/wolf-gnome/src/pane_view/preview.rs`
 
-Last verified at commit `c2dc5689178783e8d3ccea3a67d08b43d3cde0cf`.
+Last verified at commit `0ca8c66433bb2cd381aa2ac0305a49b21e0b87a6`.
 
 ## Every due pane has a view
 
 `apply_pushed_bodies` records `loaded` even on `load_preview_document`'s no-view early return, which is sound only because every pane that reaches the record already has a web view. The argument rests on these facts:
 
 - `current_load` is written only by `refresh_pane_state`, and a pane is due only when it is `Some`.
-- `apply_pushed_bodies` runs only at the end of `refresh_previews`, after `sync_preview_view` over every pane in that same call, and every wake that runs `refresh_pane_state` runs `refresh_previews` later in that wake.
-- A pane's widgets are made when `read_layout` reads a layout binding it: on a wake, before that wake's `refresh_pane_state` and `refresh_previews`, or on an operation sent outside a wake, which leaves `current_load` `None` until the next wake. So a pane has a view before it can be due.
+- `apply_pushed_bodies` runs at the end of `refresh_previews`, after `sync_preview_view` over every pane in that same call, and each caller of `refresh_pane_state`, a wake or `choose_theme` in `theme_label.rs`, runs `refresh_previews` after it.
+- It also runs between wakes, from `catch_up_pushed_bodies` at a load's finish and in a refused navigation's idle callback. Every pane whose `current_load` is `Some` then still has the view its last `sync_preview_view` left it: only `sync_preview_view` removes a view, and `refresh_pane_state`, which precedes it, sets `current_load` to `None` for a pane that is no preview.
+- A pane's widgets are made when `read_layout` reads a layout binding it: on a wake, before that wake's `refresh_pane_state` and `refresh_previews`, or on an operation sent outside a wake, which leaves `current_load` `None` until the next `refresh_pane_state`. So a pane has a view before it can be due.
 
 Moving any of them records a body that was loaded into nothing, leaving the pane blank until core pushes its next body. A body core no longer holds by the time it is read is skipped and not recorded, since core drops a body only once no preview shows its source, or when Neovim restarts.
