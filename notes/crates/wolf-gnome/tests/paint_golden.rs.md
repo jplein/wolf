@@ -22,4 +22,6 @@ On regina's Linux worker on 2026-12-24, a C program making the Pango calls of `C
 
 One crash came with every thread held until all had painted, so a font map freed at a thread's exit is not needed for it. A random delay of up to 0.3 ms around each call to `cairo_ft_font_face_create_for_pattern` and `cairo_scaled_font_create` gave no crash in about 20,000 runs without a cache, so the race is not at those calls.
 
+The test binary crashed at the same frame on that worker, in 20 loops at once of runs with `RUST_TEST_THREADS=16` and the fontconfig cache removed before each. A build of this file without `on_paint_thread` crashed 2 times in 145,458 runs, reached from `pango_cairo_show_layout` through `pango_layout_get_size` on a libtest thread. With it, 219,019 runs gave none. A binary as prone as that build would give none in as many runs about one time in 20, so the helper rests on running every call on one thread rather than on that count.
+
 Under `cargo nextest run`, the Linux gate's runner, each test is a process of its own with one test thread, so the race needs `cargo test`'s threads. `cell_text_paint.rs`, `cell_shapes_paint.rs`, `grid_canvas.rs`, `strikethrough_paint.rs`, `symbols_fallback.rs`, `terminal_paint.rs` and `smoke_headless`'s metric probes load fonts on libtest's threads too, and keep them: no failure of theirs is recorded.
