@@ -34,9 +34,11 @@ The tests that still fail intermittently, with what is known of each; an entry l
 
 - Target: `cargo test -p wolf-ffi --test buffer_picker`, Linux.
 - Signature: the poll in `crates/wolf-ffi/tests/common/mod.rs` panics with `timed out after 10s waiting for the active pane to show buffer_c.md; the last read was "buffer_a.md"`.
+- Signature, again: the MRU assertion at `crates/wolf-ffi/tests/buffer_picker.rs:132` fails with `the most-recently-used listed buffer (buffer_b.md) must sort to index 0: ["buffer_a.md", "buffer_b.md", "Untitled.md", "buffer_c.md"]`, A ahead of B, as `ranked`'s `bufnr` tie-break orders buffers of equal `lastused`.
 - Rate: it failed once under `cargo test --locked --no-fail-fast -p wolf-ffi -p wolf-gnome` in session-c task 2 on 2026-12-10, a task that touched neither the test nor the buffer picker, then passed 10 of 10 runs of its binary alone.
+- Rate, again: the MRU signature failed once, at 1.247 s, under the Linux implementation gate in link-face task 2 on 2026-12-25, a task that touched neither the test nor the buffer picker. It then failed 1 of 10 runs of the test alone with no other load, at 1.23 s, each passing run taking 1.36 s to 1.39 s.
 - Rate under load: it passed in the runs of 2026-12-24 under `editorconfig` above.
-- Cause: unknown, as for `editorconfig` above.
+- Cause: unknown for the timeout, as for `editorconfig` above. A guess, not measured, for the MRU signature: since its failing runs end about 130 ms sooner, the test's 1100 ms sleep between `:e` of A and of B sometimes leaves both in one second of `lastused`.
 
 ## `drawer_last_pane`: `x_beside_the_drawer_writes_and_closes_the_tab` and `zz_beside_the_drawer_writes_and_closes_the_tab`
 
