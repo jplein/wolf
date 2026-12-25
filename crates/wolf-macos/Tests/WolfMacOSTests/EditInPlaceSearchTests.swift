@@ -17,7 +17,7 @@ import XCTest
 /// 3-4, 5-6, 7-8 and 9-9, which fits the viewport unscrolled, and types `/alpha` and Return from
 /// line 1, which lands on line 3, so the unit 3-4 is active. Each settles after its waits through
 /// the fixture's `settle()`. "The registry" is `CSS.highlights.get('wolf-search')`, read as each
-/// range's unit, the `F-L` of its start's closest tagged element, and its `toString()`, sorted.
+/// range's unit, the `F-L` of its start's closest tagged element, and its text, sorted.
 ///
 /// ## Premises about the components
 ///
@@ -64,7 +64,13 @@ final class EditInPlaceSearchTests: XCTestCase {
       const m = tagged ? /^(\\d+-\\d+) /.exec(tagged.getAttribute('data-wolf-unit')) : null;
       return m ? m[1] : '?';
     };
-    return JSON.stringify(h ? Array.from(h, (r) => [unitOf(r), r.toString()]).sort() : []);
+    const reader = document.createRange();
+    const textOf = (r) => {
+      reader.setStart(r.startContainer, r.startOffset);
+      reader.setEnd(r.endContainer, r.endOffset);
+      return reader.toString();
+    };
+    return JSON.stringify(h ? Array.from(h, (r) => [unitOf(r), textOf(r)]).sort() : []);
     """
 
   /// The script that answers each slot row's `data-row` and its runs, each as its first column,

@@ -36,6 +36,7 @@ costs=(
   'a layout of the whole body'
   'present() of a typed character'
   'view() after it'
+  'swap() after the typed group'
 )
 times='^ +[0-9]+\.[0-9] +[0-9]+\.[0-9]$'
 

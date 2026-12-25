@@ -22,6 +22,12 @@ The page of an edit pane that edits in place shows the active range, the units u
 
 A caller passes whole units, as the [unit table](markdown-stylesheet.md#unit-tags) gives them. A range that shares a line with no unit hides nothing, places no slot and draws nothing.
 
+No function but `swap()` does work in proportion to the document's length. The body's children after the [key](markdown-stylesheet.md#the-key)'s span are [parts](markdown-stylesheet.md#parts) in source order, and each function reads only the parts its range, the viewport or its point reaches, which it finds among them by halves.
+
+It finds a range's parts by the first line of each part's first tag, the viewport's by each part's box, and a point's as the part that holds the engine's caret position. It takes for a part only a child of the body that carries the key, and a part's line only from a tag, never from a position marker ([why](../notes/crates-wolf-core-src-markdown-decisions-active-range.md#reading-through-the-parts)).
+
+The page reads the body's children, to learn whether all of them are parts, once after each change to them: `swap()` reads those it swaps in, and the first function called after a page loads, or after another script changes them, reads those. Every function reads whole a body whose children are not all parts, as when a document's own end tag of a part leaves blocks among them, so such a body costs its length. `swap()` replaces every child and reads each once, so it costs the body's length, and the rest of it costs what `reapply()` costs.
+
 How each front-end presents a window's frames to its page, and when it deactivates the range, is in [Presenting frames](edit-in-place.md#presenting-frames).
 
 ### Hidden units
@@ -87,7 +93,11 @@ The cell is the page's own: its width is the advance of one character of the row
 
 `metrics()` answers `{width, height, columns, rows}`: the cell's size in CSS pixels, the whole cells that fit the content column, and the rows of cells that cover `window.innerHeight` plus core's `OVERSCAN_ROWS`. It answers `null` while the code face's load has not settled, since the cell would then measure a fallback face, and asking starts the load, so a caller asks again once `document.fonts.ready` settles.
 
-A code face whose load failed has settled, and the cell is then that of the face the engine draws the rows in. Since an engine may report `error` for a face that still loads, a face reading `error` counts as failed only while `document.fonts.status` reads `loaded`. `present()` measures the cell as `metrics()` does.
+A code face whose load failed has settled, and the cell is then that of the face the engine draws the rows in. Since an engine may report `error` for a face that still loads, a face reading `error` counts as failed only while `document.fonts.status` reads `loaded`. `present()` measures the cell as `metrics()` does, for a presentation drawn whole too.
+
+The page measures the cell in a probe it keeps in the key's span: a code block's `pre > code` holding a hundred characters, in a holder positioned out of flow, of no size and clipping what it holds, so the probe lays out nothing and adds no node among the body's children.
+
+The page places it the first time it measures a body, and in each body `swap()` swaps in, so no later measurement changes a node of the document, and each reads the cell as the page stands ([why](../notes/crates-wolf-core-src-markdown-decisions-active-range.md#measuring-the-cell)). A body with no key's span keeps no probe: a measurement there adds one and removes it.
 
 `cell(row, col)` answers where the page draws the cell at row `row` and column `col` of the window's grid, as `{left, top, width, height}` in CSS pixels: one cell wide and tall, `col` cells right of the slot's left edge and `anchor + row` cells below its top, as [The rows](#the-rows) places a run. Its coordinates are the viewport's, so a cell scrolled out of the viewport answers a box outside it. It answers `null` when no slot stands or the page drew no row `row`, as for every row after `activate()` and for a row below the last of `lines`.
 
@@ -137,7 +147,7 @@ A presentation whose frame's `land.seq` is above that of the presentation `prese
 
 With a `land.row` of `null` it scrolls back to the position the page recorded, exactly, or holds its position when the window was not shown whole as the landing came. With a row, it scrolls so the cursor's row stands `land.row` cells below the viewport's top: to `round(rowTop - row × cell)`, with `rowTop` the row's top in the document's coordinates, clamped to `[0, max(0, scrollHeight - innerHeight)]`, unless the presentation has no cursor.
 
-The scroll commands apply from the landing's position, and the cursor-follow rule then for the cursor's row alone, as for a slot no whole position shows whole, whether or not the presentation says the user acted. A presentation drawn whole, or one that turns back from it, takes the cell `present()` last measured, since measuring adds a probe to the body's children.
+The scroll commands apply from the landing's position, and the cursor-follow rule then for the cursor's row alone, as for a slot no whole position shows whole, whether or not the presentation says the user acted.
 
 `present()` runs the scroll commands its frame counts ([The page commands](edit-in-place.md#the-page-commands)) before it follows the cursor. They run nothing when it drew no presentation since the last `activate()` or `deactivate()`, or when the frame's `seq` equals that presentation's. A frame whose `seq` is below it, as a restarted Neovim's counts are, runs them as if that presentation's counts were `0`.
 
@@ -148,6 +158,8 @@ A scroll by `c` cells is from `y` to `round(y + c × cell)`, and each step is cl
 Every scroll the page makes is `window.scrollTo` with a whole number of CSS pixels, never `window.scrollBy` and never a fraction. After a fractional scroll, WebKitGTK's compositor paints at an offset that keeps the fraction while `window.scrollY` drops it, as the presentation prototype measured from captured frames. The difference adds up over calls, 2 px after six retargets, and lasts until the next wheel scroll, so a grid placed from `slot()` would sit that far off the slot.
 
 A position in the document's coordinates is measured from the corner of the root's margin box. Each front-end's root style, [`root_style`](../crates/wolf-gnome/src/preview/preview_width.rs) and [`PreviewWidthSeam.rootStyle`](../crates/wolf-macos/Sources/WolfKeyMap/PreviewWidthSeam.swift), may give `html` padding and auto side margins, so `documentElement`'s box is not the document's origin.
+
+The page logic makes no live `Range` but one it keeps and sets anew at each use, and paints static ranges ([Painting](#painting)), so no call leaves a live range behind it. Every live range in a document makes each change to the body's children dearer, so one that outlived its call would make each later `swap()` cost more ([measurement](../notes/crates-wolf-core-src-markdown-decisions-projection.md#the-pages-ranges)).
 
 ## The projection
 
@@ -171,7 +183,7 @@ It maps a unit and an offset back to a 1-based line and a 0-based byte column, a
 
 ### Painting
 
-`paint(s)` takes the JSON string [`projection::paint_string`](../crates/wolf-core/src/markdown/projection.rs) builds, `{"version":v,"sets":[{"name":n,"ranges":[[first,last,start,end],…]},…]}`, and paints each set's page ranges under the highlight name `n`, with the set's index as its priority, so a later set paints over an earlier one. It finds a unit's rendered form by its keyed tags, as `activate()` does.
+`paint(s)` takes the JSON string [`projection::paint_string`](../crates/wolf-core/src/markdown/projection.rs) builds, `{"version":v,"sets":[{"name":n,"ranges":[[first,last,start,end],…]},…]}`, and paints each set's page ranges under the highlight name `n`, each a `StaticRange`, with the set's index as its priority, so a later set paints over an earlier one. It finds a unit's rendered form by its keyed tags, as `activate()` does, in the parts that hold the units the string names, so its cost grows with them and not with the document.
 
 The page shows body `v` from a `present()` whose frame names `v` until `swap()` swaps another body in. A string for a body the page does not show paints nothing until the page shows that body, and the page keeps the latest string it was given, so a page loaded anew holds none. An empty string, or one with no range, clears every set.
 

@@ -101,6 +101,109 @@ pub const ACTIVE_RANGE_SCRIPT: &str = concat!(
       }
     }
   };
+  // The body's parts in order and the first lines read of them, or none for a body whose children
+  // after the key's span are not all keyed parts. See specs/edit-in-place-page.md#active-range
+  let index = null;
+  let watcher = null;
+  const reindex = () => {
+    const key = keyOf();
+    const head = document.body.firstChild;
+    const parts = [];
+    let all = key !== null;
+    for (let node = head && head.nextSibling; all && node; node = node.nextSibling) {
+      all =
+        node.nodeType === Node.ELEMENT_NODE &&
+        node.localName === 'wolf-part' &&
+        node.getAttribute('data-wolf-part') === key;
+      parts.push(node);
+    }
+    if (!all || parts.length === 0) {
+      return { parts: null, at: null, lines: null };
+    }
+    return { parts, at: new Map(parts.map((part, i) => [part, i])), lines: [] };
+  };
+  // The index stands until the body's children change, which the observer's records say.
+  const parted = () => {
+    if (watcher === null) {
+      watcher = new MutationObserver(() => {
+        index = null;
+      });
+      watcher.observe(document.body, { childList: true });
+    }
+    if (watcher.takeRecords().length > 0 || index === null) {
+      index = reindex();
+    }
+    return index;
+  };
+  // The first line of part `i`'s first tag, or null when it holds none.
+  const lineAt = (i) => {
+    if (index.lines[i] === undefined) {
+      let line = null;
+      walk(index.parts[i], (tag) => {
+        line = tag.lines[0];
+        return false;
+      });
+      index.lines[i] = line;
+    }
+    return index.lines[i];
+  };
+  // The parts that can hold a tag sharing a line with `first` to `last`, by halves over their first
+  // lines, or null for a body whose children are not all parts, which the page reads whole.
+  const partsOver = (first, last) => {
+    const { parts } = parted();
+    if (parts === null) {
+      return null;
+    }
+    let from = 0;
+    let lo = 0;
+    let hi = parts.length - 1;
+    while (lo <= hi) {
+      const mid = (lo + hi) >> 1;
+      const line = lineAt(mid);
+      if (line === null) {
+        return null;
+      }
+      if (line <= first) {
+        from = mid;
+        lo = mid + 1;
+      } else {
+        hi = mid - 1;
+      }
+    }
+    const out = [parts[from]];
+    for (let i = from + 1; i < parts.length; i += 1) {
+      const line = lineAt(i);
+      if (line === null) {
+        return null;
+      }
+      if (line > last) {
+        break;
+      }
+      out.push(parts[i]);
+    }
+    return out;
+  };
+  // Visits the tags of `scope`'s parts in document order, or of the whole body for a null scope.
+  const visit = (scope, f) => {
+    if (scope === null) {
+      walk(document.body, f);
+      return;
+    }
+    let stopped = false;
+    for (const part of scope) {
+      walk(part, (tag) => {
+        stopped = f(tag) === false;
+        return !stopped;
+      });
+      if (stopped) {
+        return;
+      }
+    }
+  };
+  const within = (scope, selector) =>
+    scope === null
+      ? Array.from(document.body.querySelectorAll(selector))
+      : scope.flatMap((part) => Array.from(part.querySelectorAll(selector)));
   const docTop = () => document.documentElement.getBoundingClientRect();
   // A top is read against the root's box, which has no vertical margin, and a left edge adds
   // `scrollX` to the client rect's, since a capped page's root has auto side margins.
@@ -136,6 +239,15 @@ pub const ACTIVE_RANGE_SCRIPT: &str = concat!(
   // While the page draws the window whole: the scroll position before it first did, and the
   // second slot it draws in. See specs/edit-in-place-page.md#page-rules
   let whole = null;
+  // The one live range the page keeps, set anew at each use: every live range makes a change to
+  // the body's children dearer. See specs/edit-in-place-page.md#page-rules
+  let kept = null;
+  const keptRange = () => {
+    if (kept === null) {
+      kept = document.createRange();
+    }
+    return kept;
+  };
 
   const restyle = (el, property, value) => {
     applied.styled.push({ el, style: el.getAttribute('style') });
@@ -176,10 +288,10 @@ pub const ACTIVE_RANGE_SCRIPT: &str = concat!(
           node.nodeType === Node.ELEMENT_NODE &&
           node.getAttribute('data-wolf-unit-end') === tag.unit + ' ' + key
       : (node) => node.nodeType === Node.COMMENT_NODE && node.data === '/wolf-unit ' + tag.unit + ' ' + key;
-  // The range of a tag's rendered form: a run's or a raw-markup block's nodes up to its end, as
-  // `hold` takes them, else the element's contents.
+  // The kept range set to a tag's rendered form, until its next use: a run's or a raw-markup
+  // block's nodes up to its end, as `hold` takes them, else the element's contents.
   const formOf = (tag, key) => {
-    const form = document.createRange();
+    const form = keptRange();
     if (tag.kind !== 'run' && tag.kind !== 'raw') {
       form.selectNodeContents(tag.node);
       return form;
@@ -218,13 +330,14 @@ pub const ACTIVE_RANGE_SCRIPT: &str = concat!(
   };
   // Whether a tag lies outside the active range, so the page shows its rendered form.
   const outside = (tag) => range === null || tag.lines[0] > range.last || tag.lines[1] < range.first;
-  // Each unit outside the range that lays out a box, as `{top, bottom, line}`, `line` its first.
-  // See specs/edit-in-place-page.md#the-view
-  const unitBoxes = () => {
+  // Each unit outside the range that lays out a box, as `{top, bottom, line}`, `line` its first:
+  // those of the parts from the first whose bottom passes `low` to one with a box past `high`.
+  const unitBoxes = (low, high) => {
     const key = keyOf();
     const origin = docTop().top;
     const units = new Map();
-    walk(document.body, (tag) => {
+    let past = false;
+    const add = (tag) => {
       if (!outside(tag)) {
         return;
       }
@@ -233,12 +346,37 @@ pub const ACTIVE_RANGE_SCRIPT: &str = concat!(
         return;
       }
       const was = units.get(tag.unit);
+      const bottom = Math.max(box.bottom - origin, was ? was.bottom : -Infinity);
+      past = past || bottom > high;
       units.set(tag.unit, {
         top: Math.min(box.top - origin, was ? was.top : Infinity),
-        bottom: Math.max(box.bottom - origin, was ? was.bottom : -Infinity),
+        bottom,
         line: tag.lines[0],
       });
-    });
+    };
+    const { parts } = parted();
+    if (parts === null) {
+      visit(null, add);
+      return Array.from(units.values());
+    }
+    // Parts stack in document order, so their bottoms grow and a search by halves finds the first.
+    let lo = 0;
+    let hi = parts.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (parts[mid].getBoundingClientRect().bottom - origin > low) {
+        hi = mid;
+      } else {
+        lo = mid + 1;
+      }
+    }
+    for (let i = lo; i < parts.length && !past; i += 1) {
+      visit([parts[i]], add);
+    }
+    // Past the last part the view names the unit whose top is greatest, which may stand above.
+    for (let i = lo - 1; i >= 0 && units.size === 0; i -= 1) {
+      visit([parts[i]], add);
+    }
     return Array.from(units.values());
   };
   const release = () => {
@@ -268,8 +406,9 @@ pub const ACTIVE_RANGE_SCRIPT: &str = concat!(
   const apply = () => {
     const key = keyOf();
     const shares = (tag) => tag.lines[0] <= range.last && tag.lines[1] >= range.first;
+    const scope = partsOver(range.first, range.last);
     const active = [];
-    walk(document.body, (tag) => {
+    visit(scope, (tag) => {
       if (shares(tag)) {
         active.push(tag);
       }
@@ -279,7 +418,7 @@ pub const ACTIVE_RANGE_SCRIPT: &str = concat!(
     }
     const bodyBottom = docBox(document.body).bottom;
     const markers = [];
-    for (const li of document.body.querySelectorAll('li')) {
+    for (const li of within(scope, 'li')) {
       let first = null;
       walk(li, (tag) => {
         first = tag;
@@ -290,7 +429,7 @@ pub const ACTIVE_RANGE_SCRIPT: &str = concat!(
       }
     }
     const labels = [];
-    for (const label of document.body.querySelectorAll(LABEL)) {
+    for (const label of within(scope, LABEL)) {
       let first = null;
       walk(label.parentNode, (tag) => {
         first = tag;
@@ -417,29 +556,49 @@ pub const ACTIVE_RANGE_SCRIPT: &str = concat!(
   const baseline = () =>
     parseFloat(getComputedStyle(document.body).getPropertyValue('--wolf-baseline'));
   const unquote = (family) => family.trim().replace(/^["']|["']$/g, '');
-  // A code block's face and advance, from a probe the edge rules pass over and removed at once.
-  // See specs/edit-in-place-page.md#the-cell
-  const measure = () => {
-    const probe = document.createElement('div');
-    probe.className = 'wolf-src';
-    probe.setAttribute('style', 'position: absolute; top: 0; left: 0');
+  // A code block's face and advance, from a probe the page keeps in the key's span, out of flow
+  // and clipped, so a measurement changes no node. See specs/edit-in-place-page.md#the-cell
+  let probe = null;
+  const newProbe = () => {
+    const holder = document.createElement('div');
+    holder.className = 'wolf-src';
+    const clip = 'position: absolute; top: 0; left: 0; width: 0; height: 0; overflow: hidden';
+    holder.setAttribute('style', clip);
     const pre = document.createElement('pre');
     const code = document.createElement('code');
     const span = document.createElement('span');
     span.textContent = '0'.repeat(100);
     code.appendChild(span);
     pre.appendChild(code);
-    probe.appendChild(pre);
-    document.body.appendChild(probe);
+    holder.appendChild(pre);
+    return holder;
+  };
+  // The probe of a body with a key's span, placed there when the page first measures or swaps it in.
+  const heldProbe = () => {
+    const head = document.body.firstChild;
+    if (keyOf() === null) {
+      return null;
+    }
+    if (probe === null || probe.parentNode !== head) {
+      probe = newProbe();
+      head.appendChild(probe);
+    }
+    return probe;
+  };
+  const measure = () => {
+    const holder = heldProbe() ?? document.body.appendChild(newProbe());
+    const code = holder.firstChild.firstChild;
     const style = getComputedStyle(code);
     const cell = {
-      width: span.getBoundingClientRect().width / 100,
+      width: code.firstChild.getBoundingClientRect().width / 100,
       height: baseline(),
       family: style.fontFamily,
       size: style.fontSize,
       loaded: true,
     };
-    probe.remove();
+    if (holder !== probe) {
+      holder.remove();
+    }
     const first = unquote(cell.family.split(',')[0]);
     // WebKit reads `error` on a face whose block period ended while it still loads, so `error` is
     // a failed load only once no font load is in progress.
@@ -667,11 +826,11 @@ pub const ACTIVE_RANGE_SCRIPT: &str = concat!(
       }
     }
   };
-  // The text nodes of each unit `wanted` names, in document order, keyed by `F-L`.
-  const unitTexts = (wanted) => {
+  // The text nodes of each unit `wanted` names in `scope`'s parts, in document order, by `F-L`.
+  const unitTexts = (wanted, scope) => {
     const key = keyOf();
     const texts = new Map();
-    walk(document.body, (tag) => {
+    visit(scope, (tag) => {
       if (!wanted.has(tag.unit) || tag.kind === 'raw') {
         return;
       }
@@ -710,24 +869,42 @@ pub const ACTIVE_RANGE_SCRIPT: &str = concat!(
     const r = document.caretRangeFromPoint ? document.caretRangeFromPoint(x, y) : null;
     return r && { node: r.startContainer, index: r.startOffset };
   };
-  // A live range over bytes `start` to `end` of the text of `nodes`, or null past its end.
+  // A static range over bytes `start` to `end` of the text of `nodes`, or null past its end.
   const rangeOver = (nodes, start, end) => {
     let at = 0;
     let from = null;
-    const range = document.createRange();
+    let offset = 0;
     for (const node of nodes) {
-      const len = indexOf(node.data, Infinity).b;
+      const len = utf8Bytes(node.data);
       if (from === null && start < at + len) {
         from = node;
-        range.setStart(node, indexOf(node.data, start - at).i);
+        offset = indexOf(node.data, start - at).i;
       }
       if (from !== null && end <= at + len) {
-        range.setEnd(node, indexOf(node.data, end - at).i);
-        return range;
+        return new StaticRange({
+          startContainer: from,
+          startOffset: offset,
+          endContainer: node,
+          endOffset: indexOf(node.data, end - at).i,
+        });
       }
       at += len;
     }
     return null;
+  };
+  // The parts that hold the units `wanted` names, each found by halves, or null for a body whose
+  // children are not all parts.
+  const partsHolding = (wanted) => {
+    const found = new Set();
+    for (const unit of wanted) {
+      const [first, last] = unit.split('-').map(Number);
+      const parts = partsOver(first, last);
+      if (parts === null) {
+        return null;
+      }
+      parts.forEach((part) => found.add(part));
+    }
+    return Array.from(found);
   };
   const paintKey = () => JSON.stringify([shown, range && [range.first, range.last]]);
   // Puts the kept string's ranges in the registry, on the body as it stands.
@@ -749,7 +926,7 @@ pub const ACTIVE_RANGE_SCRIPT: &str = concat!(
         wanted.add(first + '-' + last);
       }
     }
-    const texts = unitTexts(wanted);
+    const texts = unitTexts(wanted, partsHolding(wanted));
     paints.sets.forEach((set, index) => {
       const highlight = new Highlight();
       highlight.priority = index;
@@ -768,6 +945,33 @@ pub const ACTIVE_RANGE_SCRIPT: &str = concat!(
         painted.names.push(set.name);
       }
     });
+  };
+  // The forms of the tags outside the range in `scope`'s parts, each with where the point lies
+  // against it, and the rendered text of their units.
+  const formsAt = (scope, node, index) => {
+    const key = keyOf();
+    const forms = [];
+    visit(scope, (tag) => {
+      if (outside(tag)) {
+        const form = formOf(tag, key);
+        const holds = form.isPointInRange(node, index);
+        forms.push({ tag, holds, cmp: form.comparePoint(node, index) });
+      }
+    });
+    const texts = unitTexts(new Set(forms.map((f) => f.tag.unit)), scope);
+    const bytes = (unit) => (texts.get(unit) || []).reduce((n, t) => n + utf8Bytes(t.data), 0);
+    return { forms, texts, bytes };
+  };
+  // The index of the part that holds a point or follows it, or null for a point outside the body.
+  const partAt = (at, node, index) => {
+    let child = node === document.body ? document.body.childNodes[index] : node;
+    while (child && child.parentNode !== document.body) {
+      child = child.parentNode;
+    }
+    if (node !== document.body && !child) {
+      return null;
+    }
+    return child ? at.get(child) ?? 0 : at.size;
   };
 
   window.__wolfInPlace = {
@@ -812,6 +1016,8 @@ pub const ACTIVE_RANGE_SCRIPT: &str = concat!(
         frag.appendChild(parsed.firstChild);
       }
       document.body.replaceChildren(frag);
+      parted();
+      heldProbe();
       shown = null;
       repaint();
       return true;
@@ -832,9 +1038,7 @@ pub const ACTIVE_RANGE_SCRIPT: &str = concat!(
     },
     present(p, at) {
       const y = Math.round(Number.isFinite(at) ? at : window.scrollY);
-      // A turn to or from the window shown whole takes the drawn cell: the probe joins the body.
-      const turning = p.frame.whole || whole !== null;
-      const cell = turning && drawn.cell !== null ? drawn.cell : measure();
+      const cell = measure();
       const before = presented;
       presented = p;
       shown = p.frame.version;
@@ -994,7 +1198,9 @@ pub const ACTIVE_RANGE_SCRIPT: &str = concat!(
       const slot = docBox(applied.slot);
       const n = Math.max(1, Math.floor(window.innerHeight / h));
       const end = document.documentElement.scrollHeight;
-      const boxes = [{ top: slot.top, bottom: slot.bottom, line: null }, ...unitBoxes()];
+      const low = scrolled - n * h;
+      const units = unitBoxes(low, low + 3 * n * h);
+      const boxes = [{ top: slot.top, bottom: slot.bottom, line: null }, ...units];
       const shows = [];
       for (let i = 0; i < 3 * n; i++) {
         const at = scrolled + (i - n + 0.5) * h;
@@ -1064,23 +1270,24 @@ pub const ACTIVE_RANGE_SCRIPT: &str = concat!(
       }
       const { node, index } = caret;
       const key = keyOf();
-      const forms = [];
-      walk(document.body, (tag) => {
-        if (outside(tag)) {
-          forms.push({ tag, form: formOf(tag, key) });
-        }
-      });
-      const texts = unitTexts(new Set(forms.map((f) => f.tag.unit)));
-      const bytes = (unit) => (texts.get(unit) || []).reduce((n, t) => n + utf8Bytes(t.data), 0);
+      // The engine's caret names the part to read first; the parts after and before it are read
+      // only while none holds a unit with rendered text. See specs/edit-in-place-page.md#active-range
+      const { parts, at } = parted();
+      const k = parts === null ? null : partAt(at, node, index);
+      const count = k === null ? 1 : parts.length;
+      const scopeAt = (i) => (k === null ? null : [parts[i]]);
+      const start = k === null ? 0 : k;
+      let read = start < count ? formsAt(scopeAt(start), node, index) : null;
       // The innermost form holding the position, as a nested item's comes after its parent's.
-      const holding = forms.filter((f) => f.form.isPointInRange(node, index)).pop();
+      const holding = read && read.forms.filter((f) => f.holds).pop();
       let unit = null;
       let offset = 0;
       if (holding) {
         unit = holding.tag;
-        const nodes = texts.get(unit.unit) || [];
-        const point = document.createRange();
+        const nodes = read.texts.get(unit.unit) || [];
+        const point = keptRange();
         point.setStart(node, index);
+        point.collapse(true);
         for (const n of nodes) {
           if (n === node || point.comparePoint(n, 0) >= 0) {
             break;
@@ -1092,22 +1299,31 @@ pub const ACTIVE_RANGE_SCRIPT: &str = concat!(
         }
       }
       // A position no form holds is the next unit's first with rendered text, else the last's.
-      const next = holding
-        ? null
-        : forms.find((f) => f.form.comparePoint(node, index) < 0 && bytes(f.tag.unit) > 0) || null;
+      let next = null;
+      for (let i = start; !holding && next === null && i < count; i += 1) {
+        const r = i === start ? read : formsAt(scopeAt(i), node, index);
+        next = r.forms.find((f) => f.cmp < 0 && r.bytes(f.tag.unit) > 0) || null;
+        read = next === null ? read : r;
+      }
       if (next !== null) {
         unit = next.tag;
       } else if (!holding) {
-        const prior = forms.filter((f) => f.form.comparePoint(node, index) > 0 && bytes(f.tag.unit) > 0);
-        if (prior.length === 0) {
+        let prior = null;
+        for (let i = Math.min(start, count - 1); prior === null && i >= 0; i -= 1) {
+          const r = i === start ? read : formsAt(scopeAt(i), node, index);
+          const found = r.forms.filter((f) => f.cmp > 0 && r.bytes(f.tag.unit) > 0);
+          prior = found.length === 0 ? null : found[found.length - 1];
+          read = prior === null ? read : r;
+        }
+        if (prior === null) {
           return null;
         }
-        unit = prior[prior.length - 1].tag;
-        offset = bytes(unit.unit);
+        unit = prior.tag;
+        offset = read.bytes(unit.unit);
       }
       const [first, last] = unit.lines;
       const link = (node.nodeType === Node.TEXT_NODE ? node.parentElement : node).closest('a[href]') !== null;
-      const boxes = forms
+      const boxes = read.forms
         .filter((f) => f.tag.unit === unit.unit)
         .map((f) => tagBox(f.tag, key))
         .filter((b) => b !== null);

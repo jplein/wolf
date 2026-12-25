@@ -469,6 +469,15 @@ rust_test(
 )
 
 rust_test(
+    name = "markdown_call_metrics",
+    srcs = ["tests/markdown_call_metrics.rs"],
+    crate_root = "tests/markdown_call_metrics.rs",
+    size = "small",
+    edition = "2021",
+    deps = [":wolf_core"] + all_crate_deps(normal = True, normal_dev = True),
+)
+
+rust_test(
     name = "markdown_units",
     srcs = ["tests/markdown_units.rs"],
     crate_root = "tests/markdown_units.rs",

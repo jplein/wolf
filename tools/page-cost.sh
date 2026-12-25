@@ -15,7 +15,7 @@ milliseconds.'
 size=900x800
 root_style='box-sizing:border-box;padding-top:16px;padding-right:16px;padding-bottom:16px;'
 root_style="${root_style}padding-left:16px;max-width:720px;margin-left:auto;margin-right:auto"
-groups='swap frame neighbours slot replace turns layout typed'
+groups='swap frame neighbours slot replace turns layout typed swapAgain'
 
 if [[ "${WOLF_DEV_SHELL:-}" != 1 ]]; then
   echo "page-cost.sh: run it in the dev shell:" \

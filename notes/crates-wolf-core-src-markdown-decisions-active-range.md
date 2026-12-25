@@ -22,6 +22,8 @@ A holder stops before the first node that is or holds another unit's tag, becaus
 
 Measured in an offscreen `WKWebView`, a `<details>` opened in one raw-markup block and closed in a later one put the first block's closing comment inside the `details`, after its `summary` and before the units it holds. An unclosed inline `<span>` in a tight item put that item's end span and its nested list inside the author's `span`, and left the item's sibling untouched. The fixture [`unbalanced.markdown`](../crates/wolf-core/tests/testdata/active-range/unbalanced.markdown) holds both.
 
+## Reading through the parts
+
 ## The scroll hold
 
 WebKit anchors scroll, so a change of the page above the viewport moves `scrollY` with no scroll call. Measured in an offscreen `WKWebView`, at `scrollY` 1500, growing a paragraph above the viewport from 24 to 300 px read 1776 in the same task, and hiding the block at the viewport's top behind a 200 px `div` moved 1510 to 1662.

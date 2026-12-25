@@ -270,6 +270,8 @@ swift_test(
     # Spawning a real nvim child does not work under the macOS build sandbox, so
     # run unsandboxed. `no-sandbox` (vs `local`) keeps Bazel test-result caching.
     tags = ["no-sandbox"],
+    # Under the gate's load the whole suite runs past the timeout of Bazel's default medium size.
+    timeout = "long",
     data = [
         "//bazel/ia-writer-mono:ia_writer_mono_tree",
         "//bazel/jetbrains-mono:jetbrains_mono_tree",

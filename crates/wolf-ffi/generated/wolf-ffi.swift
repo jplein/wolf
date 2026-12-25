@@ -197,6 +197,12 @@ public func wolf_ffi_parts_script<GenericIntoRustString: IntoRustString>(_ check
 public func wolf_ffi_parts_check<GenericIntoRustString: IntoRustString>(_ check: GenericIntoRustString, _ reading: GenericIntoRustString) -> RustVec<RustString> {
     RustVec(ptr: __swift_bridge__$wolf_ffi_parts_check({ let rustString = check.intoRustString(); rustString.isOwned = false; return rustString.ptr }(), { let rustString = reading.intoRustString(); rustString.isOwned = false; return rustString.ptr }()))
 }
+public func wolf_ffi_calls_script<GenericIntoRustString: IntoRustString>(_ check: GenericIntoRustString) -> RustString {
+    RustString(ptr: __swift_bridge__$wolf_ffi_calls_script({ let rustString = check.intoRustString(); rustString.isOwned = false; return rustString.ptr }()))
+}
+public func wolf_ffi_calls_check<GenericIntoRustString: IntoRustString>(_ check: GenericIntoRustString, _ reading: GenericIntoRustString) -> RustVec<RustString> {
+    RustVec(ptr: __swift_bridge__$wolf_ffi_calls_check({ let rustString = check.intoRustString(); rustString.isOwned = false; return rustString.ptr }(), { let rustString = reading.intoRustString(); rustString.isOwned = false; return rustString.ptr }()))
+}
 public func wolf_ffi_markdown_page<GenericIntoRustString: IntoRustString>(_ source: GenericIntoRustString, _ root_style: GenericIntoRustString) -> RustString {
     RustString(ptr: __swift_bridge__$wolf_ffi_markdown_page({ let rustString = source.intoRustString(); rustString.isOwned = false; return rustString.ptr }(), { let rustString = root_style.intoRustString(); rustString.isOwned = false; return rustString.ptr }()))
 }

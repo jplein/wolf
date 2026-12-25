@@ -325,6 +325,7 @@ use crate::render::{PreviewColours, Rgb};
 
 pub mod active_range;
 pub mod active_range_metrics;
+pub mod call_metrics;
 pub mod dom_metrics;
 pub mod hit;
 pub mod long_document;

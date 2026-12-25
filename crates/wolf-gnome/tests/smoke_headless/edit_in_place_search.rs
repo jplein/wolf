@@ -48,7 +48,13 @@ const SH_SCRIPT_TEMPLATE: &str = r#"(function () {
     var u = tagged ? /^(\d+-\d+) /.exec(tagged.getAttribute('data-wolf-unit')) : null;
     return u ? u[1] : '?';
   };
-  var registry = h ? Array.from(h, function (r) { return [unitOf(r), r.toString()]; }).sort() : [];
+  var reader = document.createRange();
+  var textOf = function (r) {
+    reader.setStart(r.startContainer, r.startOffset);
+    reader.setEnd(r.endContainer, r.endOffset);
+    return reader.toString();
+  };
+  var registry = h ? Array.from(h, function (r) { return [unitOf(r), textOf(r)]; }).sort() : [];
   var rows = Array.prototype.map.call(document.querySelectorAll('.wolf-slot .wolf-row'),
     function (row) {
       var runs = Array.prototype.map.call(row.children, function (run) {

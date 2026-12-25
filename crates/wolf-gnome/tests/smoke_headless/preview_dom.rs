@@ -12,13 +12,19 @@
 //! (specs/markdown-stylesheet.md#parts) on the same page: DG4 parses the body of every fixture of
 //! wolf-core's stylesheet, active-range and parts directories with its parts and with none, DG5
 //! lays out the long document with its parts and with none, and DG6 times changes near its top
-//! against a layout of the whole body.
+//! against a layout of the whole body. DG7 and DG8 run wolf-core's call checks there
+//! (specs/edit-in-place-page.md#active-range): DG7 times each call of the page logic in the long
+//! document against a tenth of it, and DG8 a `swap()` after the calls that could leave a live
+//! range against one before them. DG9 reads the cell across a `present()` and a root style, DG10
+//! loads every stylesheet fixture with the cell's probe in place, and DG11 reads a painted
+//! range's colour from the view's own snapshot.
 //!
 //! No app runs. Each fixture runs this binary again inside a cage of its own, on the `#[ignore]`d
 //! payload [`measure_page_payload`], which builds the view, loads the fixture's page as
 //! `preview_page` composes it, runs the script its test gives it, and writes the JSON the script
 //! answers into the cage's runtime directory; the test then judges that JSON against the
-//! fixture's expectations, its top-level blocks included. Nothing is captured or OCRed. The
+//! fixture's expectations, its top-level blocks included. Nothing is OCRed, and only DG11 asks the
+//! payload for a snapshot, which the view itself takes once the script has answered. The
 //! `preview_active_range` tests run their scenarios through the same payload, by
 //! [`fixture_page`] and [`cage_reading`].
 
@@ -34,7 +40,7 @@ use webkit6::prelude::WebViewExt;
 
 use wolf_core::markdown::active_range::ACTIVE_RANGE_SCRIPT;
 use wolf_core::markdown::dom_metrics::{check, Fixture, MEASURE_SCRIPT};
-use wolf_core::markdown::{part_metrics, swap_metrics};
+use wolf_core::markdown::{call_metrics, part_metrics, swap_metrics};
 use wolf_core::markdown::{preview_page, render_body, PreviewTheme};
 use wolf_core::preview::link::base_uri_for;
 use wolf_core::{PreviewColours, Rgb};
@@ -61,6 +67,10 @@ const DOM_OUT_ENV: &str = "WOLF_DOM_OUT";
 /// function, once the page has loaded.
 const DOM_SCRIPT_ENV: &str = "WOLF_DOM_SCRIPT";
 
+/// The variable naming the PNG file the payload saves the view's snapshot of its visible region
+/// to, once the script has answered; unset, the payload takes none.
+const DOM_SNAPSHOT_ENV: &str = "WOLF_DOM_SNAPSHOT";
+
 /// The page file's name in the cage's runtime directory.
 const DOM_PAGE_NAME: &str = "wolf_gnome_dom_page.html";
 
@@ -69,6 +79,9 @@ const DOM_OUT_NAME: &str = "wolf_gnome_dom_metrics.json";
 
 /// The script file's name in the cage's runtime directory.
 const DOM_SCRIPT_NAME: &str = "wolf_gnome_dom_script.js";
+
+/// The snapshot's name in the cage's runtime directory.
+const DOM_SNAPSHOT_NAME: &str = "wolf_gnome_dom_snapshot.png";
 
 /// How long the payload waits for the page to load and the script to answer. The page's faces
 /// are inline `data:` URIs, so nothing waits on a network; widen it, never tighten it, when a
@@ -205,17 +218,59 @@ fn measure_page_payload() {
 
     let read = answer.borrow_mut().take();
     match read {
-        Some(Ok(json)) => std::fs::write(&out, json).unwrap_or_else(|e| {
-            panic!(
-                "{PAYLOAD}: failed to write the metrics to {}: {e}",
-                Path::new(&out).display()
-            )
-        }),
+        Some(Ok(json)) => {
+            if let Some(png) = std::env::var_os(DOM_SNAPSHOT_ENV) {
+                save_snapshot(PAYLOAD, &view, Path::new(&png), deadline);
+            }
+            std::fs::write(&out, json).unwrap_or_else(|e| {
+                panic!(
+                    "{PAYLOAD}: failed to write the metrics to {}: {e}",
+                    Path::new(&out).display()
+                )
+            });
+        }
         Some(Err(e)) => panic!("{PAYLOAD}: {e}"),
         None => panic!(
             "{PAYLOAD}: no answer within {DOM_DEADLINE:?}: the page never finished loading, or the \
              script never settled"
         ),
+    }
+}
+
+/// Saves `view`'s snapshot of its visible region, as WebKitGTK draws it, to `png`, running the
+/// main loop until the snapshot is saved; panics, naming `payload`, when it fails or is not saved
+/// by `deadline`.
+fn save_snapshot(payload: &str, view: &webkit6::WebView, png: &Path, deadline: Instant) {
+    let saved: Rc<RefCell<Option<Result<(), String>>>> = Rc::default();
+    {
+        let saved = Rc::clone(&saved);
+        let png = png.to_path_buf();
+        view.snapshot(
+            webkit6::SnapshotRegion::Visible,
+            webkit6::SnapshotOptions::NONE,
+            None::<&gio::Cancellable>,
+            move |result| {
+                let done = match result {
+                    Ok(texture) => texture
+                        .save_to_png(&png)
+                        .map_err(|e| format!("failed to save it to {}: {e}", png.display())),
+                    Err(e) => Err(format!("the view took none: {e}")),
+                };
+                saved.replace(Some(done));
+            },
+        );
+    }
+    let tick = glib::timeout_add_local(DOM_TICK, || glib::ControlFlow::Continue);
+    let context = glib::MainContext::default();
+    while saved.borrow().is_none() && Instant::now() < deadline {
+        context.iteration(true);
+    }
+    tick.remove();
+    let done = saved.borrow_mut().take();
+    match done {
+        Some(Ok(())) => {}
+        Some(Err(e)) => panic!("{payload}: the snapshot failed: {e}"),
+        None => panic!("{payload}: no snapshot within {DOM_DEADLINE:?}"),
     }
 }
 
@@ -266,7 +321,36 @@ pub(crate) fn fixture_page(
 ///
 /// The cage's slot is taken here and freed on return, so a caller holds none between pages.
 pub(crate) fn cage_reading(test: &str, what: &str, page: &str, base: &str, script: &str) -> String {
+    cage_run(test, what, page, base, script, false).0
+}
+
+/// [`cage_reading`], with the payload also saving the view's snapshot of its visible region once
+/// the script has answered: the script's string and the snapshot's PNG bytes.
+fn cage_reading_with_snapshot(
+    test: &str,
+    what: &str,
+    page: &str,
+    base: &str,
+    script: &str,
+) -> (String, Vec<u8>) {
+    let (reading, png) = cage_run(test, what, page, base, script, true);
+    let png = png.unwrap_or_else(|| panic!("{test}: the payload saved no snapshot of {what}"));
+    (reading, png)
+}
+
+/// Runs the payload as [`cage_reading`] documents it and, with `snapshot`, has it save the view's
+/// snapshot, whose bytes it reads before the cage's runtime directory goes.
+fn cage_run(
+    test: &str,
+    what: &str,
+    page: &str,
+    base: &str,
+    script: &str,
+    snapshot: bool,
+) -> (String, Option<Vec<u8>>) {
     let runtime_dir = require_smoke_env();
+    let png = runtime_dir.join(DOM_SNAPSHOT_NAME);
+    clear_evidence(&png, test);
     let page_path = runtime_dir.join(DOM_PAGE_NAME);
     std::fs::write(&page_path, page)
         .unwrap_or_else(|e| panic!("{test}: failed to write {}: {e}", page_path.display()));
@@ -278,12 +362,17 @@ pub(crate) fn cage_reading(test: &str, what: &str, page: &str, base: &str, scrip
     let exe = std::env::current_exe()
         .unwrap_or_else(|e| panic!("{test}: this test binary's own path is unknown: {e}"));
 
-    let status = cage_command(DOM_SCENARIO, &make_temp_cwd(), &runtime_dir)
+    let mut command = cage_command(DOM_SCENARIO, &make_temp_cwd(), &runtime_dir);
+    command
         .env("DOM_BIN", &exe)
         .env(DOM_PAGE_ENV, &page_path)
         .env(DOM_BASE_ENV, base)
         .env(DOM_SCRIPT_ENV, &script_path)
-        .env(DOM_OUT_ENV, &out)
+        .env(DOM_OUT_ENV, &out);
+    if snapshot {
+        command.env(DOM_SNAPSHOT_ENV, &png);
+    }
+    let status = command
         .status()
         .unwrap_or_else(|e| panic!("{test}: failed to spawn `cage` for the DOM payload: {e}"));
     assert!(
@@ -299,8 +388,17 @@ pub(crate) fn cage_reading(test: &str, what: &str, page: &str, base: &str, scrip
          `--exact` name matched no test, so nothing loaded the page.",
         out.display()
     );
-    std::fs::read_to_string(&out)
-        .unwrap_or_else(|e| panic!("{test}: failed to read {}: {e}", out.display()))
+    let reading = std::fs::read_to_string(&out)
+        .unwrap_or_else(|e| panic!("{test}: failed to read {}: {e}", out.display()));
+    let saved = snapshot.then(|| {
+        std::fs::read(&png).unwrap_or_else(|e| {
+            panic!(
+                "{test}: the payload answered for {what} but its snapshot {} reads nothing: {e}",
+                png.display()
+            )
+        })
+    });
+    (reading, saved)
 }
 
 /// Loads `fixture`'s page in its own cage through [`cage_reading`], measures it with
@@ -308,13 +406,27 @@ pub(crate) fn cage_reading(test: &str, what: &str, page: &str, base: &str, scrip
 /// `check` does not pass the metrics, if it does not: its violations, judging each element's
 /// colour against `colours` on the root, or against the theme's palette when it is `None`, or
 /// the error that left it judging nothing, with the metrics.
-fn fixture_failure(test: &str, fixture: &str, colours: Option<&PreviewColours>) -> Option<String> {
+///
+/// `prefix` runs between the two scripts. When it returns `{"probePremise": why}` in place of the
+/// metrics, that `why` is the failure.
+fn fixture_failure(
+    test: &str,
+    fixture: &str,
+    colours: Option<&PreviewColours>,
+    prefix: &str,
+) -> Option<String> {
     let source_path = fixture_dir().join(format!("{fixture}.markdown"));
     let (text, page, base) = fixture_page(test, &source_path, ColumnCap::uncapped(1.0), colours);
     let parsed = Fixture::parse(&text)
         .unwrap_or_else(|e| panic!("{test}: {fixture}.markdown does not parse: {e}"));
-    let script = format!("{ACTIVE_RANGE_SCRIPT}\n{MEASURE_SCRIPT}");
+    let script = format!("{ACTIVE_RANGE_SCRIPT}\n{prefix}{MEASURE_SCRIPT}");
     let metrics = cage_reading(test, &format!("{fixture}.markdown"), &page, &base, &script);
+    let premise = serde_json::from_str::<serde_json::Value>(&metrics)
+        .ok()
+        .and_then(|v| v["probePremise"].as_str().map(str::to_owned));
+    if let Some(why) = premise {
+        return Some(format!("{fixture}.markdown: premise: {why}"));
+    }
     let violations = match check(&parsed, &metrics) {
         Ok(violations) => violations,
         Err(e) => {
@@ -363,37 +475,42 @@ fn fixture_failure(test: &str, fixture: &str, colours: Option<&PreviewColours>) 
 /// the colours fixture keeps the theme's palette, as before Neovim reports any colour.
 #[test]
 fn stylesheet_fixtures_hold_in_the_dom_under_cage() {
-    const TEST: &str = "stylesheet_fixtures_hold_in_the_dom_under_cage";
+    assert_every_fixture_holds("stylesheet_fixtures_hold_in_the_dom_under_cage", "");
+}
+
+/// Loads every fixture of wolf-core's stylesheet directory through [`fixture_failure`] with
+/// `prefix`, each in a cage of its own with no colour on the root, and asserts none fails.
+fn assert_every_fixture_holds(test: &str, prefix: &str) {
     let dir = fixture_dir();
     let mut stems: Vec<String> = std::fs::read_dir(&dir)
-        .unwrap_or_else(|e| panic!("{TEST}: failed to list {}: {e}", dir.display()))
+        .unwrap_or_else(|e| panic!("{test}: failed to list {}: {e}", dir.display()))
         .map(|entry| {
             entry
-                .unwrap_or_else(|e| panic!("{TEST}: failed to read {}: {e}", dir.display()))
+                .unwrap_or_else(|e| panic!("{test}: failed to read {}: {e}", dir.display()))
                 .path()
         })
         .filter(|path| path.extension().is_some_and(|ext| ext == "markdown"))
         .map(|path| {
             path.file_stem()
                 .and_then(|stem| stem.to_str())
-                .unwrap_or_else(|| panic!("{TEST}: {} has no UTF-8 stem", path.display()))
+                .unwrap_or_else(|| panic!("{test}: {} has no UTF-8 stem", path.display()))
                 .to_string()
         })
         .collect();
     stems.sort();
     assert!(
         !stems.is_empty(),
-        "{TEST}: premise: {} holds no `.markdown` fixture, so this test would load none",
+        "{test}: premise: {} holds no `.markdown` fixture, so this test would load none",
         dir.display()
     );
 
     let failures: Vec<String> = stems
         .iter()
-        .filter_map(|stem| fixture_failure(TEST, stem, None))
+        .filter_map(|stem| fixture_failure(test, stem, None, prefix))
         .collect();
     assert!(
         failures.is_empty(),
-        "{TEST}: {} of the {} fixture(s) {stems:?} fail in WebKitGTK:\n\n{}",
+        "{test}: {} of the {} fixture(s) {stems:?} fail in WebKitGTK:\n\n{}",
         failures.len(),
         stems.len(),
         failures.join("\n\n")
@@ -404,7 +521,7 @@ fn stylesheet_fixtures_hold_in_the_dom_under_cage() {
 #[test]
 fn stylesheet_colours_hold_in_the_dom_under_cage() {
     const TEST: &str = "stylesheet_colours_hold_in_the_dom_under_cage";
-    let failure = fixture_failure(TEST, "colours", Some(&FULL));
+    let failure = fixture_failure(TEST, "colours", Some(&FULL), "");
     assert!(failure.is_none(), "{TEST}: {}", failure.unwrap_or_default());
 }
 
@@ -416,7 +533,7 @@ fn stylesheet_link_without_a_colour_is_underlined_under_cage() {
         link_underlined: true,
         ..FULL
     };
-    let failure = fixture_failure(TEST, "colours", Some(&underlined));
+    let failure = fixture_failure(TEST, "colours", Some(&underlined), "");
     assert!(failure.is_none(), "{TEST}: {}", failure.unwrap_or_default());
 }
 
@@ -529,4 +646,303 @@ fn the_long_document_lays_out_with_parts_as_with_none_under_cage() {
 fn a_change_near_the_top_costs_a_fraction_of_a_layout_under_cage() {
     const TEST: &str = "a_change_near_the_top_costs_a_fraction_of_a_layout_under_cage";
     assert_parts_check(TEST, &part_metrics::cost_script(), part_metrics::cost_check);
+}
+
+/// Runs `script`, one of wolf-core's call checks' scripts, on the `paragraphs.markdown` page in a
+/// cage of its own, writes the line `check` judges the reading with to stderr as
+/// `{test} readings: {line}`, and panics with it when `check` fails the reading.
+fn assert_call_check(test: &str, script: &str, check: fn(&str) -> Result<String, String>) {
+    let source_path = fixture_dir().join("paragraphs.markdown");
+    let (_, page, base) = fixture_page(test, &source_path, ColumnCap::uncapped(1.0), None);
+    let reading = cage_reading(test, "paragraphs.markdown", &page, &base, script);
+    let judged = check(&reading);
+    let line = judged.as_ref().unwrap_or_else(|line| line);
+    writeln!(std::io::stderr(), "{test} readings: {line}")
+        .unwrap_or_else(|e| panic!("{test}: failed to write the readings to stderr: {e}"));
+    if let Err(line) = judged {
+        panic!("{test}: WebKitGTK's page logic breaks the call check: {line}");
+    }
+}
+
+/// DG7. In WebKitGTK each call `call_metrics::BOUNDS` names takes at most its bound times as long
+/// in the long document as in the long document of a tenth of its lines: no call but `swap()`
+/// does work in proportion to the document's length.
+#[test]
+fn page_calls_cost_alike_in_a_long_document_under_cage() {
+    const TEST: &str = "page_calls_cost_alike_in_a_long_document_under_cage";
+    assert_call_check(TEST, &call_metrics::cost_script(), call_metrics::cost_check);
+}
+
+/// DG8. In WebKitGTK a `swap()` of the long document's body after a hundred `view()` calls,
+/// after a `hit()` and after a paint of thousands of ranges takes at most `SWAP_BOUND` times one
+/// before them: no call leaves a live range behind it.
+#[test]
+fn a_swap_after_the_calls_costs_what_one_before_does_under_cage() {
+    const TEST: &str = "a_swap_after_the_calls_costs_what_one_before_does_under_cage";
+    assert_call_check(TEST, &call_metrics::swap_script(), call_metrics::swap_check);
+}
+
+/// What DG9 runs after `ACTIVE_RANGE_SCRIPT`: `metrics()` once the faces have loaded, after a
+/// `present()` of the first paragraph with no cursor, under a root `letter-spacing` of 2px, the
+/// cell of a presentation of the same range drawn whole under it, and `metrics()` once the
+/// property is gone.
+const CELL_SCRIPT: &str = r#"const W = window.__wolfInPlace;
+W.metrics();
+await document.fonts.ready;
+const m1 = W.metrics();
+const [first, last] = document.querySelector('p[data-wolf-unit]').getAttribute('data-wolf-unit')
+  .split(' ')[0].split('-').map(Number);
+const run = (text) => ({ col: 0, cells: text.length, text, fg: null, bg: null, sp: null,
+  bold: false, italic: false, underline: false, undercurl: false, strikethrough: false });
+const presentation = (rows, whole) => ({
+  frame: { version: 1, first, last, rows, anchor: 0, act: 1,
+    scroll: { seq: 0, cells: 0, align: 0, to: null }, click: { seq: 0, top: 0 }, whole,
+    land: { seq: 0, row: null } },
+  lines: Array.from({ length: rows }, (_, k) => [run('row ' + k)]),
+  cursor: null,
+  focused: true,
+});
+W.present(presentation(2, false), window.scrollY);
+const m2 = W.metrics();
+document.documentElement.style.setProperty('letter-spacing', '2px');
+const m3 = W.metrics();
+W.present(presentation(12, true), window.scrollY);
+const whole = W.cell(0, 0);
+document.documentElement.style.removeProperty('letter-spacing');
+const m4 = W.metrics();
+return JSON.stringify({ m1, m2, m3, whole, m4 });
+"#;
+
+/// DG9. In WebKitGTK `metrics()` answers the same cell before and after a `present()`, a cell
+/// 2 px wider under a root `letter-spacing` of 2px, and the first cell again once it is gone, and
+/// a presentation drawn whole under it draws with the wider cell: the page measures the cell at
+/// each call and keeps none (specs/edit-in-place-page.md#the-cell).
+#[test]
+fn the_cell_holds_across_a_present_and_follows_the_root_style_under_cage() {
+    const TEST: &str = "the_cell_holds_across_a_present_and_follows_the_root_style_under_cage";
+    let source_path = fixture_dir().join("paragraphs.markdown");
+    let (_, page, base) = fixture_page(TEST, &source_path, ColumnCap::uncapped(1.0), None);
+    let script = format!("{ACTIVE_RANGE_SCRIPT}\n{CELL_SCRIPT}");
+    let reading = cage_reading(TEST, "paragraphs.markdown", &page, &base, &script);
+    writeln!(std::io::stderr(), "{TEST} readings: {reading}")
+        .unwrap_or_else(|e| panic!("{TEST}: failed to write the readings to stderr: {e}"));
+    let cells: serde_json::Value = serde_json::from_str(&reading)
+        .unwrap_or_else(|e| panic!("{TEST}: the script's answer is not JSON: {e}: {reading}"));
+    let width = |key: &str| cells[key]["width"].as_f64();
+    let Some(w1) = width("m1").filter(|w| *w > 0.0) else {
+        panic!(
+            "{TEST}: premise: metrics() must answer a cell of some width once the faces have \
+             loaded: m1 reads {}",
+            cells["m1"]
+        );
+    };
+    assert_eq!(
+        cells["m2"], cells["m1"],
+        "{TEST}: metrics() after a present() must answer the cell it answered before, left m2 \
+         after it, right m1 before it: a cell that differs is a measurement the present() changed"
+    );
+    let w3 = width("m3").unwrap_or(f64::NAN);
+    assert!(
+        (w3 - (w1 + 2.0)).abs() < 0.01,
+        "{TEST}: metrics() under a root letter-spacing of 2px must answer a cell 2 px wider than \
+         {w1}, the cell before it: it reads {w3}. {w1} again is a cell the page kept and did not \
+         measure again; NaN is no cell"
+    );
+    let drawn = width("whole").unwrap_or(f64::NAN);
+    assert!(
+        (drawn - w3).abs() < 0.01,
+        "{TEST}: a presentation drawn whole under the root letter-spacing must draw with {w3}, the \
+         cell metrics() answers under it: cell(0, 0) reads {drawn} wide. {w1} is the cell of the \
+         presentation before the turn; NaN is no cell drawn"
+    );
+    assert_eq!(
+        cells["m4"], cells["m1"],
+        "{TEST}: metrics() once the root letter-spacing is gone must answer the first cell again, \
+         left m4, right m1"
+    );
+}
+
+/// What DG10 runs between `ACTIVE_RANGE_SCRIPT` and `MEASURE_SCRIPT`: `metrics()` once, and in
+/// place of the metrics `{"probePremise": why}` when no `pre > code` stands in the key's span
+/// after it, or when the body's height changed across it.
+const PROBE_PREFIX: &str = r#"const probeHeightBefore = document.body.getBoundingClientRect().height;
+window.__wolfInPlace.metrics();
+await document.fonts.ready;
+const probeHeightAfter = document.body.getBoundingClientRect().height;
+if (document.body.firstChild.querySelector('pre > code') === null) {
+  return JSON.stringify({ probePremise: "no `pre > code` stands in the key's span after " +
+    "metrics(), so the cell's probe is not in place" });
+}
+if (probeHeightAfter !== probeHeightBefore) {
+  return JSON.stringify({ probePremise: 'the body is ' + probeHeightAfter + ' px tall with ' +
+    "the cell's probe in place, against " + probeHeightBefore + ' px before metrics()' });
+}
+"#;
+
+/// DG10. In WebKitGTK every stylesheet fixture keeps every rule with the cell's probe in place
+/// in the key's span after `metrics()`, and its body is as tall as before the probe: the probe
+/// lays out nothing, and its `pre`, the page's first, takes the colours the sheets give every
+/// `pre` (specs/edit-in-place-page.md#the-cell).
+#[test]
+fn stylesheet_fixtures_hold_with_the_cells_probe_under_cage() {
+    assert_every_fixture_holds(
+        "stylesheet_fixtures_hold_with_the_cells_probe_under_cage",
+        PROBE_PREFIX,
+    );
+}
+
+/// What DG11 runs after `ACTIVE_RANGE_SCRIPT`: with the search colours `#ff00ff` on the root, it
+/// presents the second paragraph with no cursor, paints the first nine bytes of the first
+/// paragraph's unit, waits two frames, and answers the viewport box and text of the first nine
+/// characters of the first and third paragraphs, the registry's texts and the viewport's size.
+const PAINT_SCRIPT: &str = r#"const W = window.__wolfInPlace;
+W.metrics();
+await document.fonts.ready;
+document.documentElement.style.setProperty('--wolf-search-bg', '#ff00ff');
+document.documentElement.style.setProperty('--wolf-search-fg', '#ff00ff');
+const [painted, active, clear] = Array.from(document.querySelectorAll('p[data-wolf-unit]'),
+  (el) => {
+    const [first, last] = el.getAttribute('data-wolf-unit').split(' ')[0].split('-').map(Number);
+    return { first, last, el };
+  });
+const run = (text) => ({ col: 0, cells: text.length, text, fg: null, bg: null, sp: null,
+  bold: false, italic: false, underline: false, undercurl: false, strikethrough: false });
+W.present({
+  frame: { version: 1, first: active.first, last: active.last, rows: 1, anchor: 0, act: 1,
+    scroll: { seq: 0, cells: 0, align: 0, to: null }, click: { seq: 0, top: 0 }, whole: false,
+    land: { seq: 0, row: null } },
+  lines: [[run('raw source')]],
+  cursor: null,
+  focused: true,
+}, window.scrollY);
+W.paint(JSON.stringify({ version: 1,
+  sets: [{ name: 'wolf-search', ranges: [[painted.first, painted.last, 0, 9]] }] }));
+await new Promise((done) => {
+  requestAnimationFrame(() => requestAnimationFrame(done));
+  setTimeout(done, 1000);
+});
+// The viewport box of an element's first nine characters, through a range dropped after it.
+const firstNine = (el) => {
+  const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+  let node = walker.nextNode();
+  while (node && node.data.trim() === '') {
+    node = walker.nextNode();
+  }
+  const range = document.createRange();
+  range.setStart(node, 0);
+  range.setEnd(node, Math.min(9, node.data.length));
+  const b = range.getBoundingClientRect();
+  return { text: range.toString(), left: b.left, top: b.top, right: b.right, bottom: b.bottom };
+};
+const textOf = (r) => {
+  const range = document.createRange();
+  range.setStart(r.startContainer, r.startOffset);
+  range.setEnd(r.endContainer, r.endOffset);
+  return range.toString();
+};
+const highlight = CSS.highlights.get('wolf-search');
+return JSON.stringify({
+  painted: firstNine(painted.el),
+  clear: firstNine(clear.el),
+  registry: highlight ? Array.from(highlight, textOf) : [],
+  devicePixelRatio: window.devicePixelRatio,
+  width: window.innerWidth,
+  height: window.innerHeight,
+});
+"#;
+
+/// How far from `#ff00ff` a channel of a pixel DG11 counts as the painted colour may read.
+const PAINT_TOLERANCE: u8 = 8;
+
+/// DG11. In WebKitGTK a range `paint()` paints draws the search colours: at least a quarter of
+/// the pixels of the painted characters' box are the root's `#ff00ff`, read from the view's own
+/// snapshot, and none of an unpainted paragraph's box are (specs/edit-in-place-page.md#painting).
+///
+/// wolf-macos has no pair of it: in `WKWebView` no snapshot draws a highlight registered after
+/// the page loads (notes/crates-wolf-core-src-markdown-decisions-projection.md#the-pages-ranges).
+#[test]
+fn a_painted_range_draws_its_colours_under_cage() {
+    const TEST: &str = "a_painted_range_draws_its_colours_under_cage";
+    let source_path = fixture_dir().join("paragraphs.markdown");
+    let (_, page, base) = fixture_page(TEST, &source_path, ColumnCap::uncapped(1.0), None);
+    let script = format!("{ACTIVE_RANGE_SCRIPT}\n{PAINT_SCRIPT}");
+    let (reading, png) =
+        cage_reading_with_snapshot(TEST, "paragraphs.markdown", &page, &base, &script);
+    let boxes: serde_json::Value = serde_json::from_str(&reading)
+        .unwrap_or_else(|e| panic!("{TEST}: the script's answer is not JSON: {e}: {reading}"));
+    let mut surface = ImageSurface::create_from_png(&mut std::io::Cursor::new(&png))
+        .unwrap_or_else(|e| panic!("{TEST}: cairo could not decode the view's snapshot: {e}"));
+    let format = surface.format();
+    assert!(
+        matches!(format, Format::ARgb32 | Format::Rgb24),
+        "{TEST}: premise: the snapshot decoded as {format:?}, and only ARgb32 and Rgb24 hold a \
+         pixel in four bytes, blue, green, red and alpha or padding"
+    );
+    let (width, height) = (surface.width(), surface.height());
+    let stride = usize::try_from(surface.stride())
+        .unwrap_or_else(|e| panic!("{TEST}: the snapshot has a negative stride ({e})"));
+    let data = surface
+        .data()
+        .unwrap_or_else(|e| panic!("{TEST}: cairo refused to lend the snapshot's pixels ({e})"))
+        .to_vec();
+    let viewport = boxes["width"].as_f64().unwrap_or(f64::NAN);
+    let scale = f64::from(width) / viewport;
+    let ratio = boxes["devicePixelRatio"].as_f64().unwrap_or(f64::NAN);
+    assert!(
+        (scale - ratio).abs() < 0.05,
+        "{TEST}: premise: the snapshot's {width} px across a viewport of {viewport} CSS px is a \
+         scale of {scale}, and the page's devicePixelRatio is {ratio}: a box read in CSS px is \
+         aimed at the snapshot only when the two agree"
+    );
+    let count = |key: &str| {
+        let b = &boxes[key];
+        let edge = |name: &str, round: fn(f64) -> f64| {
+            let at = round(b[name].as_f64().unwrap_or(f64::NAN) * scale);
+            // A float-to-int cast saturates, and NaN casts to 0, so a missing edge counts nothing.
+            at as i32
+        };
+        let (left, right) = (edge("left", f64::ceil), edge("right", f64::floor));
+        let (top, bottom) = (edge("top", f64::ceil), edge("bottom", f64::floor));
+        let (mut magenta, mut total) = (0_usize, 0_usize);
+        for y in top.max(0)..bottom.min(height) {
+            for x in left.max(0)..right.min(width) {
+                let at =
+                    usize::try_from(y).unwrap_or(0) * stride + usize::try_from(x).unwrap_or(0) * 4;
+                let (blue, green, red) = (data[at], data[at + 1], data[at + 2]);
+                total += 1;
+                if red >= 255 - PAINT_TOLERANCE
+                    && green <= PAINT_TOLERANCE
+                    && blue >= 255 - PAINT_TOLERANCE
+                {
+                    magenta += 1;
+                }
+            }
+        }
+        (magenta, total)
+    };
+    let (painted, painted_total) = count("painted");
+    let (clear, clear_total) = count("clear");
+    writeln!(
+        std::io::stderr(),
+        "{TEST} readings: {painted} of {painted_total} #ff00ff pixel(s) in the painted box, \
+         {clear} of {clear_total} in the unpainted one, snapshot {width}x{height}: {reading}"
+    )
+    .unwrap_or_else(|e| panic!("{TEST}: failed to write the readings to stderr: {e}"));
+    assert!(
+        painted_total > 0 && clear_total > 0,
+        "{TEST}: premise: both boxes must lie in the snapshot of {width}x{height} px: the painted \
+         box holds {painted_total} pixel(s) and the unpainted one {clear_total}: {reading}"
+    );
+    assert!(
+        painted * 4 >= painted_total,
+        "{TEST}: at least a quarter of the painted characters' {painted_total} pixel(s) must be \
+         #ff00ff, the search colours on the root: {painted} are. None is a range the registry \
+         holds that WebKitGTK does not draw, or one over no text; the registry's texts and both \
+         boxes are {reading}"
+    );
+    assert!(
+        clear == 0,
+        "{TEST}: none of the unpainted paragraph's {clear_total} pixel(s) may be #ff00ff: {clear} \
+         are, so the colour stands where no range was painted: {reading}"
+    );
 }

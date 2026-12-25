@@ -187,7 +187,6 @@ const groups = {
       return [(narrow + wide) / 2];
     }, ['a layout of the whole body']);
   },
-  // Last in page-cost.sh, since the ranges its view() calls leave make every later swap() dearer.
   typed() {
     show(mid, ROWS);
     let typed = 0;
@@ -207,6 +206,14 @@ const groups = {
       });
       return [present / LOOP, view / LOOP];
     }, ['present() of a typed character', 'view() after it']);
+  },
+  // The swap group's swap() after the typed group, which a range its calls left would make dearer.
+  swapAgain() {
+    W.deactivate();
+    return samples(() => {
+      layout();
+      return [clock(() => W.swap(html))];
+    }, ['swap() after the typed group']);
   },
 };
 window.__wolfPageCost = (name) => {

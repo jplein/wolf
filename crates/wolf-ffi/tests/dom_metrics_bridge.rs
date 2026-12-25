@@ -7,11 +7,13 @@
 //! passes a reading and the line it fails one with. `wolf_ffi_parts_script` crosses each of
 //! wolf-core's parts checks' scripts, the tree check's over every stylesheet, active-range and
 //! parts fixture of its directories, and `wolf_ffi_parts_check` answers no line where that check
+//! passes a reading and the line it fails one with. `wolf_ffi_calls_script` crosses each of
+//! wolf-core's call checks' scripts, and `wolf_ffi_calls_check` answers no line where that check
 //! passes a reading and the line it fails one with.
 //!
 //! Each case compares the bridge's answer with core's own for the same input, so it checks the
 //! crossing and not the rules, which wolf-core's `markdown_dom_metrics.rs`,
-//! `markdown_swap_metrics.rs` and `markdown_part_metrics.rs` cover.
+//! `markdown_swap_metrics.rs`, `markdown_part_metrics.rs` and `markdown_call_metrics.rs` cover.
 //!
 //! Needs no Neovim.
 
@@ -19,11 +21,11 @@ use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
 
 use wolf_core::markdown::dom_metrics::{check, Fixture, MEASURE_SCRIPT};
-use wolf_core::markdown::{part_metrics, swap_metrics};
+use wolf_core::markdown::{call_metrics, part_metrics, swap_metrics};
 use wolf_ffi::{
-    wolf_ffi_dom_check, wolf_ffi_dom_fixture, wolf_ffi_dom_fixture_names,
-    wolf_ffi_dom_measure_script, wolf_ffi_parts_check, wolf_ffi_parts_script, wolf_ffi_swap_check,
-    wolf_ffi_swap_script,
+    wolf_ffi_calls_check, wolf_ffi_calls_script, wolf_ffi_dom_check, wolf_ffi_dom_fixture,
+    wolf_ffi_dom_fixture_names, wolf_ffi_dom_measure_script, wolf_ffi_parts_check,
+    wolf_ffi_parts_script, wolf_ffi_swap_check, wolf_ffi_swap_script,
 };
 
 /// The variable Bazel names wolf-core's stylesheet fixtures' runfiles in, separated by spaces.
@@ -419,6 +421,99 @@ fn the_parts_checks_cross_as_cores() {
     assert!(
         lines.len() == 1 && !lines[0].is_empty(),
         "wolf_ffi_parts_check(\"other\", \"\") must answer exactly one non-empty line, since no \
+         check is named so: it answers {} line(s), {lines:?}. No line reads as a pass",
+        lines.len()
+    );
+}
+
+/// B5. The call scripts cross as core's: `cost` as `call_metrics::cost_script()`, `swap` as
+/// `call_metrics::swap_script()`, and another name as nothing.
+#[test]
+fn the_call_scripts_cross_as_cores() {
+    for (check, core) in [
+        ("cost", call_metrics::cost_script()),
+        ("swap", call_metrics::swap_script()),
+    ] {
+        let script = wolf_ffi_calls_script(check.to_owned());
+        assert!(
+            script == core,
+            "wolf_ffi_calls_script({check:?}) must answer core's script: it answers {} byte(s) \
+             against core's {}. Empty is the call's neutral value; any other length is another \
+             check's script",
+            script.len(),
+            core.len()
+        );
+    }
+    let other = wolf_ffi_calls_script("tree".to_owned());
+    assert!(
+        other.is_empty(),
+        "wolf_ffi_calls_script(\"tree\") must answer the empty string, since no call check is \
+         named so: it answers {} byte(s), starting {:?}",
+        other.len(),
+        other.chars().take(40).collect::<String>()
+    );
+}
+
+/// B6. Each call check answers no line for a reading core's check passes, and exactly the line
+/// core fails a reading with for one it fails, and a name that is no check's answers one line.
+#[test]
+fn the_call_checks_cross_as_cores() {
+    let times = |scale: f64| {
+        call_metrics::BOUNDS
+            .iter()
+            .map(|&(name, bound)| format!(r#""{name}":{:?}"#, scale * bound))
+            .collect::<Vec<_>>()
+            .join(",")
+    };
+    let body = |scale: f64| {
+        format!(
+            r#"{{"children":2,"parts":2,"paragraph":5,"rows":[8,1,1,1],"times":{{{}}}}}"#,
+            times(scale)
+        )
+    };
+    let costs = |scale: f64| format!(r#"{{"short":{},"long":{}}}"#, body(1.0), body(scale));
+    let swaps = |paint: f64| {
+        format!(
+            r#"{{"before":10.0,"views":11.0,"hit":12.0,"paint":{paint:?},"answered":true,"painted":4}}"#
+        )
+    };
+    type Check = fn(&str) -> Result<String, String>;
+    let cases: [(&str, Check, String, String); 2] = [
+        ("cost", call_metrics::cost_check, costs(1.0), costs(3.0)),
+        ("swap", call_metrics::swap_check, swaps(13.0), swaps(300.0)),
+    ];
+    for (check, core, passing, failing) in cases {
+        let judged = core(&passing);
+        assert!(
+            judged.is_ok(),
+            "premise: core's {check} check must pass {passing}, so the bridge's answer can be \
+             compared with no line: core answered {judged:?}"
+        );
+        let lines = wolf_ffi_calls_check(check.to_owned(), passing.clone());
+        assert!(
+            lines.is_empty(),
+            "wolf_ffi_calls_check({check:?}, {passing}) must answer no line, as core's check \
+             passes it: it answers {lines:?}. A line that reads as core's pass is the passing \
+             line crossed as a failure; a line that says the reading is not the script's is \
+             another check judging it"
+        );
+        let line = match core(&failing) {
+            Err(line) => line,
+            Ok(line) => panic!("premise: core's {check} check must fail {failing}: {line:?}"),
+        };
+        let lines = wolf_ffi_calls_check(check.to_owned(), failing.clone());
+        assert_eq!(
+            lines,
+            vec![line],
+            "wolf_ffi_calls_check({check:?}, {failing}) must answer exactly core's one failing \
+             line, left the bridge's lines, right core's. No line is a failure crossed as a pass; \
+             another line is another check judging the reading"
+        );
+    }
+    let lines = wolf_ffi_calls_check("other".to_owned(), String::new());
+    assert!(
+        lines.len() == 1 && !lines[0].is_empty(),
+        "wolf_ffi_calls_check(\"other\", \"\") must answer exactly one non-empty line, since no \
          check is named so: it answers {} line(s), {lines:?}. No line reads as a pass",
         lines.len()
     );

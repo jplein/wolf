@@ -1495,6 +1495,12 @@ mod ffi {
         // A free fn needing no live core, which the app does not call: no line when wolf-core's
         // parts check `check` passes `reading`, else the line it fails it with.
         fn wolf_ffi_parts_check(check: String, reading: String) -> Vec<String>;
+        // A free fn needing no live core, which the app does not call: the script of wolf-core's
+        // call check `check`, `cost` or `swap`, or "" for another name.
+        fn wolf_ffi_calls_script(check: String) -> String;
+        // A free fn needing no live core, which the app does not call: no line when wolf-core's
+        // call check `check` passes `reading`, else the line it fails it with.
+        fn wolf_ffi_calls_check(check: String, reading: String) -> Vec<String>;
         // A free fn needing no live core, which the app does not call: the page core composes for
         // Markdown `source` under `root_style`, which tools/webview-probe.sh loads on macOS.
         fn wolf_ffi_markdown_page(source: String, root_style: String) -> String;
@@ -3857,7 +3863,7 @@ fn dom_fixture(name: &str) -> Option<&'static str> {
 /// The active-range fixtures of wolf-core's `tests/testdata/active-range/`, each by its file
 /// stem, which [`wolf_ffi_active_range_fixture`], [`wolf_ffi_active_range_scenario`] and
 /// [`wolf_ffi_active_range_check`] serve.
-const ACTIVE_RANGE_FIXTURES: [(&str, &str); 18] = [
+const ACTIVE_RANGE_FIXTURES: [(&str, &str); 21] = [
     (
         "authored-attribute",
         include_str!("../../wolf-core/tests/testdata/active-range/authored-attribute.markdown"),
@@ -3869,6 +3875,14 @@ const ACTIVE_RANGE_FIXTURES: [(&str, &str); 18] = [
     (
         "authored-frameset",
         include_str!("../../wolf-core/tests/testdata/active-range/authored-frameset.markdown"),
+    ),
+    (
+        "authored-marker",
+        include_str!("../../wolf-core/tests/testdata/active-range/authored-marker.markdown"),
+    ),
+    (
+        "authored-part",
+        include_str!("../../wolf-core/tests/testdata/active-range/authored-part.markdown"),
     ),
     (
         "authored-span",
@@ -3897,6 +3911,10 @@ const ACTIVE_RANGE_FIXTURES: [(&str, &str); 18] = [
     (
         "kinds",
         include_str!("../../wolf-core/tests/testdata/active-range/kinds.markdown"),
+    ),
+    (
+        "long-part",
+        include_str!("../../wolf-core/tests/testdata/active-range/long-part.markdown"),
     ),
     (
         "paint",
@@ -4167,6 +4185,50 @@ pub fn wolf_ffi_parts_check(check: String, reading: String) -> Vec<String> {
             "layout" => part_metrics::layout_check(&reading),
             "cost" => part_metrics::cost_check(&reading),
             _ => Err(format!("no parts check is named {check:?}")),
+        };
+        judged.err().into_iter().collect()
+    })
+}
+
+/// What [`wolf_ffi_calls_check`] answers when the check panics: a line, so that a panic never
+/// reads as the empty answer that passes.
+const CALLS_CHECK_PANICKED: &str = "the call check panicked, so it judged nothing";
+
+/// Returns the script of the call check `check` of [`wolf_core::markdown::call_metrics`], which a
+/// stylesheet test runs in a loaded preview page as the body of an async function:
+/// [`wolf_core::markdown::call_metrics::cost_script`] for `cost` and
+/// [`wolf_core::markdown::call_metrics::swap_script`] for `swap`. It returns the empty string for
+/// another name.
+///
+/// A free FFI fn (no live core required), which the macOS stylesheet tests read; the app does
+/// not call it.
+#[must_use]
+pub fn wolf_ffi_calls_script(check: String) -> String {
+    guarded(None, String::new(), || {
+        use wolf_core::markdown::call_metrics;
+        match check.as_str() {
+            "cost" => call_metrics::cost_script(),
+            "swap" => call_metrics::swap_script(),
+            _ => String::new(),
+        }
+    })
+}
+
+/// Judges `reading`, the JSON that the script of [`wolf_ffi_calls_script`] for `check` returned
+/// in a loaded preview page, through that check of [`wolf_core::markdown::call_metrics`]: no line
+/// when it passes the reading, the one line it fails it with when it does not, and a line for a
+/// name that is no check's, so only the empty answer is a pass.
+///
+/// A free FFI fn (no live core required), which the macOS stylesheet tests call; the app does
+/// not call it.
+#[must_use]
+pub fn wolf_ffi_calls_check(check: String, reading: String) -> Vec<String> {
+    guarded(None, vec![CALLS_CHECK_PANICKED.to_owned()], || {
+        use wolf_core::markdown::call_metrics;
+        let judged = match check.as_str() {
+            "cost" => call_metrics::cost_check(&reading),
+            "swap" => call_metrics::swap_check(&reading),
+            _ => Err(format!("no call check is named {check:?}")),
         };
         judged.err().into_iter().collect()
     })

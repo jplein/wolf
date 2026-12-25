@@ -319,8 +319,8 @@ fn unit_holding(text: &str, line: u32) -> String {
 /// holding exactly those ranges break no painting rule and one more range breaks it once.
 ///
 /// A reading lists in `painted` each highlight the registry holds under a name starting
-/// `wolf-`, as `{"name", "priority", "ranges"}`, each range as `{"text", "unit", "live"}`: its
-/// `toString()`, the `F-L` of the keyed carrier holding its start or `null`, and whether both its
+/// `wolf-`, as `{"name", "priority", "ranges"}`, each range as `{"text", "unit", "onBody"}`: its
+/// text, the `F-L` of the keyed carrier holding its start or `null`, and whether both its
 /// boundary nodes are connected and in `document.body`. A paint step's reading also counts the
 /// mutation records of the body under `paintMutations`.
 #[test]
@@ -338,7 +338,7 @@ fn check_judges_the_painted_ranges_against_the_string() {
     let alpha = unit_holding(&text, 1);
     let charlie = unit_holding(&text, 3);
     let range =
-        |text: &str, unit: &str| format!(r#"{{"text":"{text}","unit":"{unit}","live":true}}"#);
+        |text: &str, unit: &str| format!(r#"{{"text":"{text}","unit":"{unit}","onBody":true}}"#);
     assert!(
         EMPTY_READING.ends_with(r#""unsettled":null}"#),
         "premise: EMPTY_READING ends with its `unsettled` key, which the readings here extend"

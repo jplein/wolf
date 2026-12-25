@@ -406,6 +406,14 @@ const carrierOf = (node, key) => {
   return null;
 };
 const onBody = (node) => node.isConnected && document.body.contains(node);
+// A registered range's text, through one live range the reading keeps, since a static range has
+// no `toString()`.
+const reader = document.createRange();
+const textOf = (r) => {
+  reader.setStart(r.startContainer, r.startOffset);
+  reader.setEnd(r.endContainer, r.endOffset);
+  return reader.toString();
+};
 // Each highlight the registry holds under a `wolf-` name, with each range's text and carrier.
 const paintedReading = () => {
   const key = keyOf();
@@ -418,9 +426,9 @@ const paintedReading = () => {
       name,
       priority: highlight.priority,
       ranges: Array.from(highlight, (r) => ({
-        text: r.toString(),
+        text: textOf(r),
         unit: carrierOf(r.startContainer, key),
-        live: r instanceof Range && onBody(r.startContainer) && onBody(r.endContainer),
+        onBody: onBody(r.startContainer) && onBody(r.endContainer),
       })),
     });
   }
@@ -1442,7 +1450,7 @@ impl Fixture {
     /// gave, `0` before any.
     ///
     /// Each reading lists, under `painted`, each highlight the registry holds under a name that
-    /// starts `wolf-`, with its priority and, for each range, its `toString()`, the unit of the
+    /// starts `wolf-`, with its priority and, for each range, its text, the unit of the
     /// keyed carrier holding its start or `null`, and whether both its boundary nodes are on the
     /// body.
     ///
@@ -1955,8 +1963,8 @@ pub enum Rule {
     /// reading with no slot.
     View,
     /// § Painting: the registry holds the ranges the latest paint string paints on the body
-    /// shown, less those of the range in force, each set under its index's priority, on live
-    /// ranges; and a paint step changes no node and moves no box.
+    /// shown, less those of the range in force, each set under its index's priority, on the
+    /// body's nodes; and a paint step changes no node and moves no box.
     Painting,
     /// § What is under a point: what `hit()` answers at a cell of the slot, on a word, a link, in
     /// a margin, between blocks, below the document and at a footnote definition's label.
@@ -2179,14 +2187,15 @@ struct PaintedSet {
     ranges: Vec<PaintedRange>,
 }
 
-/// A range of a registered highlight: its `toString()`, the unit `F-L` of the keyed carrier that
-/// holds its start, and whether both its boundary nodes are on the body.
+/// A range of a registered highlight: its text, the unit `F-L` of the keyed carrier that holds
+/// its start, and whether both its boundary nodes are on the body.
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct PaintedRange {
     text: String,
     #[serde(deserialize_with = "Option::deserialize")]
     unit: Option<String>,
-    live: bool,
+    on_body: bool,
 }
 
 /// What a `fail-face` step read when it asked `metrics()` again in the task that started the
@@ -2871,8 +2880,8 @@ impl Painting<'_> {
     /// `Painting`: `reading`'s registry holds, set by set, the (unit, text) of each range the
     /// latest paint step paints when its version is the one shown, but those in a unit sharing a
     /// line with `range` or cut, and none otherwise, each set at its index's priority and each
-    /// range live; and with `paint_step`, the step changed no node and every tag's box is
-    /// `previous`'s.
+    /// range on the body's nodes; and with `paint_step`, the step changed no node and every
+    /// tag's box is `previous`'s.
     fn judge(
         &self,
         judge: &mut Judge,
@@ -2937,12 +2946,12 @@ impl Painting<'_> {
                     );
                 }
             }
-            let dead = set.ranges.iter().filter(|r| !r.live).count();
-            if dead > 0 {
+            let off = set.ranges.iter().filter(|r| !r.on_body).count();
+            if off > 0 {
                 judge.fail(
                     rule,
                     format!(
-                        "the highlight `{}` holds {dead} range(s) not live on the body's nodes",
+                        "the highlight `{}` holds {off} range(s) off the body's nodes",
                         set.name
                     ),
                 );
