@@ -61,6 +61,7 @@ What this front-end does that is deliberately not smoked, and what covers it ins
 - **The edit-in-place page as a person sees it.** On a display, with a Markdown file in an edit pane, a person walks the page in this order. The edit-in-place smokes assert what the page and the slot show, where the completion popup opens, and what a click, a drag and an Alt-click do.
   - Toggling: Toggle Edit in Place's toast, which no smoke shows, since the smokes of [`edit_in_place_page.rs`](smoke_headless/edit_in_place_page.rs) toggle only an edit pane, where it shows none. `edit_in_place_toggle.rs` runs `pane_view::toggle_edit_in_place` over a tab's core, and the tests of `command_action.rs` pin its `UiAction`.
   - Typing: it feels immediate, nothing flashes at the slot, and the slot's raw rows look right.
+  - A long document of their own: typing in a paragraph, splitting one, joining two and deleting one each show at once, the page does not jump when a body arrives, and a selection made in rendered text outside the edited block survives a pause in typing.
   - Moving through blocks: holding `j` and `k` through them feels immediate.
   - Scrolling a tall block: a wheel or trackpad scroll over the page, and through a code block taller than the window, is smooth, and empty rows show at most briefly at an edge.
   - The scroll commands: holding `Ctrl-E` and `Ctrl-Y` scrolls smoothly, `Ctrl-U` moves about half a page, `Ctrl-D` and `Ctrl-U` keep the cursor's place, and `zt`, `zz` and `zb` behave through a code block taller than the window.

@@ -22,6 +22,7 @@ A cost is its calls and the layout after them, which a read of `document.documen
 
 - `swap`: with nothing active, `swap()` of the page's own body, then the layout after it.
 - `frame`: what a front-end's script does when a frame names a new body, `swap()` and then `present()` with the scroll position read before, then the layout after them.
+- `patch`: the paragraph near the top edited by a [patch](../specs/edit-in-place-page.md#the-patch) of its part, and that split in two with the lines of every later part moved, each over a fresh swap that names the body's version, then `present()` with the scroll position read before.
 - `neighbours`: `present()` of the paragraph after the active one, and of the one before it.
 - `slot`: `present()` of the active range with one row fewer, then with the row back, near the top and in the middle.
 - `replace`: a paragraph outside the range, the sixth or the second after the active one, replaced by a parse of its own HTML, then by a copy holding the first half of its text.
@@ -403,6 +404,104 @@ presentation::build with a search highlighted: n=200 least=0.012ms median=0.013m
 search_paint with a search highlighted: n=200 least=0.330ms median=0.336ms p90=0.340ms, 5000 matches, a string of 107483 bytes
 ```
 
+### With the patch
+
+These are of the page logic that takes core's patch, on 2026-12-25 on the same workers, where the lines `a new body by a patch` and `a split by a patch` time the `patch` group against `a new body: swap() and present()`.
+
+`tools/page-cost.sh` on macOS:
+
+```text
+the document: 21700 lines, 1199126 bytes
+the body: 2666 child nodes, 2666 elements, 3289200 characters of HTML; the page 396680 px tall
+cost                                               best ms median ms
+swap() of the whole body                              37.0      38.0
+the layout after the swap                            332.0     332.0
+a new body: swap() and present()                     370.0     371.0
+a new body: the layout after them                      0.0       0.0
+a new body by a patch: patch() and present()          11.0      11.0
+a split by a patch: patch() and present()             28.0      30.0
+present() of the unit after the active one             2.0       3.0
+present() of the unit before it                        2.0       3.0
+the slot loses a row, near the top                     0.0       1.0
+the slot gains a row, near the top                     0.0       1.0
+the slot loses a row, in the middle                    0.0       1.0
+the slot gains a row, in the middle                    0.0       0.0
+a paragraph replaced by a copy, near the top           1.0       2.0
+a paragraph replaced by half, near the top             3.0       4.0
+a paragraph replaced by a copy, in the middle          1.0       2.0
+a paragraph replaced by half, in the middle            2.0       3.0
+the turn to the window shown whole                     0.8       0.9
+a typed redraw shown whole                             0.2       0.2
+the turn back                                          0.4       0.6
+a landing with a row                                   2.0       3.0
+a layout of the whole body                           287.5     288.0
+present() of a typed character                         0.1       0.2
+view() after it                                        0.0       0.1
+swap() after the typed group                          37.0      38.0
+```
+
+On Linux:
+
+```text
+the document: 21700 lines, 1199126 bytes
+the body: 2666 child nodes, 2666 elements, 3289200 characters of HTML; the page 383192 px tall
+cost                                               best ms median ms
+swap() of the whole body                              98.0     101.0
+the layout after the swap                            744.0     751.0
+a new body: swap() and present()                     855.0     862.0
+a new body: the layout after them                      0.0       0.0
+a new body by a patch: patch() and present()          32.0      32.0
+a split by a patch: patch() and present()             78.0      79.0
+present() of the unit after the active one             6.0       7.0
+present() of the unit before it                        8.0       8.0
+the slot loses a row, near the top                     2.0       2.0
+the slot gains a row, near the top                     2.0       3.0
+the slot loses a row, in the middle                    1.0       2.0
+the slot gains a row, in the middle                    2.0       2.0
+a paragraph replaced by a copy, near the top           4.0       4.0
+a paragraph replaced by half, near the top            11.0      11.0
+a paragraph replaced by a copy, in the middle          3.0       4.0
+a paragraph replaced by half, in the middle            6.0       6.0
+the turn to the window shown whole                     2.3       2.3
+a typed redraw shown whole                             0.5       0.6
+the turn back                                          1.3       1.3
+a landing with a row                                   7.0       8.0
+a layout of the whole body                           618.0     624.5
+present() of a typed character                         0.5       0.5
+view() after it                                        0.1       0.1
+swap() after the typed group                          96.0     101.0
+```
+
+`typing_cost` at `-c opt` on macOS:
+
+```text
+the document: 21700 lines, 1199126 bytes
+a typed character to its presentation: n=100 least=10.722ms median=14.325ms p90=29.476ms
+a backspace that joins two lines to its presentation: n=100 least=10.994ms median=15.020ms p90=21.782ms
+a move to the next unit to its presentation: n=100 least=10.822ms median=13.234ms p90=14.475ms
+render_body_with_projection of the text: n=20 least=16.259ms median=16.752ms p90=16.952ms, a body of 3289202 bytes
+an edit after a pause to its body's publication: n=20 least=59.411ms median=92.281ms p90=96.195ms
+that publication to the frame that names the body: n=20 least=3.336ms median=4.428ms p90=5.380ms
+patch from the body before a typed character: n=200 least=0.106ms median=0.120ms p90=0.121ms, a string of 2312 bytes over a body of 3289203
+presentation::build with a search highlighted: n=200 least=0.011ms median=0.013ms p90=0.013ms, a string of 5949 bytes over a body of 3289202
+search_paint with a search highlighted: n=200 least=0.307ms median=0.328ms p90=0.340ms, 5000 matches, a string of 107483 bytes
+```
+
+`cargo run --release` on Linux:
+
+```text
+the document: 21700 lines, 1199126 bytes
+a typed character to its presentation: n=100 least=10.532ms median=14.300ms p90=17.909ms
+a backspace that joins two lines to its presentation: n=100 least=10.708ms median=14.717ms p90=21.439ms
+a move to the next unit to its presentation: n=100 least=11.420ms median=13.986ms p90=15.914ms
+render_body_with_projection of the text: n=20 least=18.366ms median=18.467ms p90=18.567ms, a body of 3289202 bytes
+an edit after a pause to its body's publication: n=20 least=71.567ms median=75.726ms p90=80.286ms
+that publication to the frame that names the body: n=20 least=5.012ms median=7.811ms p90=10.060ms
+patch from the body before a typed character: n=200 least=0.681ms median=0.789ms p90=0.794ms, a string of 2312 bytes over a body of 3289203
+presentation::build with a search highlighted: n=200 least=0.012ms median=0.012ms p90=0.013ms, a string of 5949 bytes over a body of 3289202
+search_paint with a search highlighted: n=200 least=0.322ms median=0.327ms p90=0.332ms, 5000 matches, a string of 107483 bytes
+```
+
 ## Live ranges from `view()`
 
 Under the page logic before it read through the body's parts, a `swap()` of the body after `page-cost.js`'s `typed` group, whose `view()` calls the group's runs repeat, cost many times what it cost before it. Each `view()` made a live `Range` for each unit outside the range that a run or a raw-markup block tags, in `formOf` of `ACTIVE_RANGE_SCRIPT`, and holding such ranges alone makes a `swap()` cost in proportion to their count. A swap after the references were dropped cost about as much, so the ranges outlived the step that dropped them.
@@ -588,6 +687,8 @@ nix develop --command bazel run -c opt //crates/wolf-core:typing_cost -- /path/t
 ```
 
 `typing_cost` types in a temp copy of the file and writes nothing else.
+
+On a display, with a long document of their own, a person checks that a typed edit shows at once, as the [GNOME](../crates/wolf-gnome/tests/README.md#deliberate-test-gaps) and [macOS](../crates/wolf-macos/Tests/WolfMacOSTests/README.md#what-only-a-person-checks) test READMEs list.
 
 ## Unmeasured
 

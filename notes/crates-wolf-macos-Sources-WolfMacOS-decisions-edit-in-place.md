@@ -46,11 +46,13 @@ An edit-in-place page shows its window's frames ([Presenting frames](../specs/ed
 
 `in_place_frame` reads a frame's presentation and the body it names in one snapshot read, so the rows the page draws are those the frame describes, and the body is the one whose unit tags its range names. Separate reads could straddle a publish.
 
-When the page shows another body than the frame names, `PagePresentationSeam.swapAndPresentJS` swaps the named body in and presents in one `callAsyncJavaScript` task. So no frame of the web view shows the new body with nothing active, or the old body with the new range, whose lines can name other units of the old body. It reads the scroll position before the swap and passes it to `present`, or the clamp [The scroll hold](crates-wolf-core-src-markdown-decisions-active-range.md#the-scroll-hold) measures moves the page.
+When the page shows another body than the frame names, one `callAsyncJavaScript` task brings the named body in and presents: `PagePresentationSeam.patchAndPresentJS` when the container keeps the page's body and core answers a patch from it, and `swapAndPresentJS` otherwise. So no frame of the web view shows the new body with nothing active, or the old body with the new range, whose lines can name other units of the old body.
 
-Once a window has a frame, `reloadDirtyPreviews` swaps no body into its page, so a swap brings in only a body a frame names, in the task that presents that frame. A full load, as after a source switch or a failed swap, loads the newest body, and its finish swaps the named one back in as it presents.
+The script reads the scroll position before the patch or the swap and passes it to `present`, or the clamp [The scroll hold](crates-wolf-core-src-markdown-decisions-active-range.md#the-scroll-hold) measures moves the page.
 
-The pass decides that before it reads the body, by `PreviewScrollSeam.swapsInPlace`, so while the newest body leads the frame's, as while typing, each pass copies no body across the bridge for the page and keeps the selection cached for it. The page still holds the body the selection was made in, so the selection Copy reads is still the one the user sees, and it goes where the page's body is swapped, in the script that presents a frame.
+Once a window has a frame, `reloadDirtyPreviews` swaps no body into its page, so a patch or a swap brings in only a body a frame names, in the task that presents that frame. A full load, as after a source switch or a failed swap, loads the newest body, and its finish swaps the named one back in as it presents.
+
+The pass decides that before it reads the body, by `PreviewScrollSeam.swapsInPlace`, so while the newest body leads the frame's, as while typing, each pass copies no body across the bridge for the page and keeps the selection cached for it. The page still holds the body the selection was made in, so the selection Copy reads is still the one the user sees, and it goes where the page's body is patched or swapped, in the script that presents a frame.
 
 `lastPreviewLoads` holds the load the page holds, the present pass's swaps included, so a page that turns a preview's while it shows an older body than the newest loads the newest. Before the window's first frame the page takes the newest body through `PagePresentationSeam.swapJS`, with nothing active.
 
@@ -58,9 +60,11 @@ A wake presents a frame only when its presentation differs from the one the page
 
 A kind change and a full load drop the record, and a full load's finish presents unconditionally, since no wake may follow the finish.
 
-The match string goes by the same rule. `pagePaints` holds the string each page was last handed, so a wake hands nothing the page holds, and `PagePresentationSeam.paintDue` hands core's string only when it is one and differs. It rides `swapAndPresentJS(_:painting:)` when a swap runs, so no frame of the web view shows a swapped body without its ranges, and goes alone through `paintJS` otherwise.
+The match string goes by the same rule. `pagePaints` holds the string each page was last handed, so a wake hands nothing the page holds, and `PagePresentationSeam.paintDue` hands core's string only when it is one and differs. It rides the patch's or the swap's script when one runs, so no frame of the web view shows a new body without its ranges, and goes alone through `paintJS` otherwise.
 
-What the container records as handed to a page, the presentation, the match string and the view asks, goes when the page's kind changes and when a full load replaces the page, `pagePaints` and `pageViews` through `forgetPageRecords(win:)`. One rule holds on both front-ends, GNOME's `drop_page_records` included, so the two do not drift.
+What the container records as handed to a page, the presentation, the match string, the body it keeps and the view asks, goes when the page's kind changes and when a full load replaces the page, `pagePaints`, `pageBodies` and `pageViews` through `forgetPageRecords(win:)`. One rule holds on both front-ends, GNOME's `drop_page_records` included, so the two do not drift.
+
+`pageBodies` holds the body each page last took with its version, by a swap of a frame's body or a patch, and a swap that names no version, as `reloadDirtyPreviews`' are, drops it. A patch the page refuses changes nothing, and `patchSettled(win:)` then drops the kept body and `pageBodyVersions`' entry and presents the window's page again, which swaps. The reasons, the gap a refusal opens and why a preview's page always swaps are those of GNOME's `held_body` ([The active range](crates-wolf-gnome-src-preview-decisions.md#the-active-range)).
 
 A pane is focused for its presentation when it is the active pane of a key window, by `PagePresentationSeam.isFocused`, the test that hollows a terminal pane's cursor, which the front-end decides for the reason [Terminal panes](crates-wolf-macos-Sources-WolfMacOS-decisions-terminal.md#terminal-panes) gives.
 

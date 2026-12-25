@@ -50,7 +50,9 @@ Its ranges are `StaticRange`s, because every live range a document holds makes e
 
 WebKitGTK draws a `StaticRange`'s highlight, as `a_painted_range_draws_its_colours_under_cage` in wolf-gnome's `preview_dom.rs` reads from the view's snapshot.
 
-In `WKWebView` the program below drew a `StaticRange`'s highlight as it drew a live `Range`'s when a page script registered both as the page parsed. Registered by a page script 500 ms later, or after the load from a content world with page script off, as the app registers its ranges, neither drew in the view's snapshot. So no macOS test reads a painted range's pixels, and whether the app's view draws one on screen is unmeasured.
+In `WKWebView` on the macOS worker the program below drew a `StaticRange`'s highlight as it drew a live `Range`'s when a page script registered both as the page parsed. Registered by a page script 500 ms later, or after the load from a content world with page script off, as the app registers its ranges, neither drew in the view's snapshot.
+
+The orchestrator ran the same program unchanged outside the worker, on the same Mac, on 2026-12-25, and each of its lines ended `row a 10656 red 0 blue, row b 0 red 10656 blue, row c 0 red 0 blue`, so the worker's snapshot is what misses a late highlight. No macOS test reads a painted range's pixels, since the tests run on the worker, and whether the app's own view draws one is [a person's check](../crates/wolf-macos/Tests/WolfMacOSTests/README.md#what-only-a-person-checks).
 
 On macOS, in `p=$(mktemp -d "${TMPDIR:-/tmp}/p.XXXXXX")` with the program as `$p/late.swift`, `xcrun swiftc -module-cache-path "$p/mc" -o "$p/late" "$p/late.swift"` built it and `"$p/late"` printed `a page script as the page parses, registry [live,stat]: row a 10656 red 0 blue, row b 0 red 10656 blue, row c 0 red 0 blue`. Its lines for `a page script 500 ms after` and `page script off, a world's script after the load` each ended `row a 0 red 0 blue, row b 0 red 0 blue, row c 0 red 0 blue`.
 
@@ -203,7 +205,7 @@ It answered no error in any row.
 
 ## One swap
 
-Both front-ends and the active-range check's scenario swap a pushed body in through the page logic's `swap()`, macOS's `__wolfUpdate` and GNOME's `preview_swap_script` among them, because a parse per caller can part from the others with no test noticing, and a fixture proves a swap only when it swaps as the front-ends do. `swap()` also tells the page its body changed, so the version it shows resets until the next `present()`.
+Both front-ends and the active-range check's scenario bring a pushed body in through the page logic's `swap()` or `patch()`, macOS's `__wolfUpdate` and GNOME's `preview_swap_script` among them, because a parse per caller can part from the others with no test noticing, and a fixture proves a swap only when it swaps as the front-ends do. `swap()` and `patch()` also tell the page its body changed, so the version it shows resets until the next `present()`.
 
 It moves the parsed body's children into one fragment in a loop and commits one `replaceChildren`, because passing a long body's thousands of children as arguments, through `apply` or a spread, can throw `RangeError`.
 

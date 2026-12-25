@@ -144,6 +144,65 @@ tools/webview-probe.sh --size 900x800 --root-style "$style" --markdown "$d/doc.m
 rm -rf "$d"
 ```
 
+## The run parse probe
+
+From the repository root on the macOS worker, `nix develop --command tools/webview-probe.sh --size 800x600 --markdown "$p/kinds.md" --js-file "$p/parse.js"`, with `p=$(mktemp -d "${TMPDIR:-/tmp}/parse.XXXXXX")`, `kinds.md` any Markdown file, since the script builds its own runs, and `parse.js` this script. For each tag it answers whether the run after a `wbr` (`wbr`), the run alone (`noPrefix`) and a fragment parsed in the body's context (`fragment`) parse equal to the whole body's parts after the key's span:
+
+```js
+// Compares, for a run of parts holding each tag, the whole body's parse after the key's span with
+// the run parsed after a wbr, after nothing, and by a fragment parse in the body's context.
+const key = "abcdef0123456789";
+const span = '<span class="wolf-src" data-wolf-key="' + key + '"><wbr /></span>';
+const part = (inner) => '<wolf-part data-wolf-part="' + key + '">' + inner;
+const lead = part('<span class="wolf-src" id="wl-1-0" data-line="1" data-col="0"></span><p data-wolf-unit="1-1 ' + key + '">Before.</p>') + "</wolf-part>";
+const open = (tag) =>
+  part(
+    '<span class="wolf-src" id="wl-3-0" data-line="3" data-col="0"></span><!--wolf-unit 3-3 ' +
+      key +
+      "-->" +
+      tag +
+      "\n<!--/wolf-unit 3-3 " +
+      key +
+      '--><span class="wolf-src" id="wl-5-0" data-line="5" data-col="0"></span><p data-wolf-unit="5-5 ' +
+      key +
+      '">After.</p><span class="wolf-src" id="wl-6-0" data-line="6" data-col="0"></span>',
+  );
+const kids = (body, skip) => {
+  const d = document.createElement("div");
+  Array.from(body.childNodes)
+    .slice(skip)
+    .forEach((n) => d.appendChild(document.importNode(n, true)));
+  return d;
+};
+const parse = (html) => new DOMParser().parseFromString(html, "text/html");
+const out = {};
+for (const tag of ["<frameset>", "</body>", '<html lang="x">']) {
+  const whole = parse(span + lead + open(tag));
+  const want = kids(whole.body, 2);
+  const wbr = kids(parse("<wbr>" + open(tag)).body, 1);
+  const none = parse(open(tag));
+  const bare = kids(none.body, 0);
+  const range = document.createRange();
+  range.selectNodeContents(document.body);
+  const frag = range.createContextualFragment(open(tag));
+  const fragment = document.createElement("div");
+  fragment.appendChild(frag);
+  out[tag] = {
+    wantChildren: want.childNodes.length,
+    wantHtml: want.innerHTML.slice(0, 400),
+    wbr: wbr.isEqualNode(want),
+    noPrefix: bare.isEqualNode(want),
+    noPrefixBody: none.body.localName,
+    fragment: fragment.isEqualNode(want),
+    htmlLang: whole.documentElement.getAttribute("lang"),
+    pageLang: document.documentElement.getAttribute("lang"),
+  };
+}
+return out;
+```
+
+In `WKWebView` on 2026-12-25 it answered `<frameset>`: `wbr` `true`, `noPrefix` `false` with `noPrefixBody` `frameset`, `fragment` `true`; `</body>`: `true`, `true` and `false`, the whole parse lacking the `<!--/wolf-unit …-->` after `</body>`; and `<html lang="x">`: `true`, `true` and `true`, with `htmlLang` `x` and `pageLang` `null`. WebKitGTK has no reading of the probe; there `a_patched_run_parses_as_the_whole_body_does_under_cage` passes with the `wbr`, and fails for `<frameset>` with a `span` in its place and for `</body>` with the fragment.
+
 ## The probe
 
 From the repository root, `nix develop --command bash probe.sh`, with `probe.sh` this script, which builds the long document as the platform's gate builds the example:

@@ -32,13 +32,19 @@ The page reports its scroll to core as a preview's does, and core keeps it, but 
 
 An edit-in-place page shares the page logic with macOS, and core builds what it draws, so `page_presentation.rs` holds only when a page is presented, the scripts, and the rules of a menu anchored to a cell of the page ([A cell of the page](crates-wolf-gnome-src-pane_view-decisions.md#a-cell-of-the-page)). A frame's lines number the units of the body it names ([A frame names its body](wolf-core/preview.md#a-frame-names-its-body)), so once a window has a frame its page takes no other body: the newest body's tags could hide the wrong blocks under the frame's range.
 
-A page shows another body than the frame names, or is presented, in one script that reads the scroll, swaps, then presents with that position, all in one JavaScript task. No frame of the web view then shows the old body under the new range or the new body with nothing active, and the clamp [The scroll hold](crates-wolf-core-src-markdown-decisions-active-range.md#the-scroll-hold) measures does not move the page.
+A page shows another body than the frame names, or is presented, in one script that reads the scroll, patches or swaps the body in, then presents with that position, all in one JavaScript task. No frame of the web view then shows the old body under the new range or the new body with nothing active, and the clamp [The scroll hold](crates-wolf-core-src-markdown-decisions-active-range.md#the-scroll-hold) measures does not move the page.
 
 What the pane records as presented is what the page holds, so a wake sends nothing the page already shows. So nothing is presented while a full load is in flight, and the last load's finish presents unconditionally, since no wake may follow.
 
-The match string goes by the same rule. `page_paint` holds the string the page was last handed, so a wake hands nothing the page holds, and `page_presentation::paint_due` hands core's string only when it is one and differs. It rides the present's or the swap's script, so no frame of the web view shows a swapped body without its ranges, and goes alone otherwise, outside the active-range log.
+The match string goes by the same rule. `page_paint` holds the string the page was last handed, so a wake hands nothing the page holds, and `page_presentation::paint_due` hands core's string only when it is one and differs. It rides the present's, the patch's or the swap's script, so no frame of the web view shows a new body without its ranges, and goes alone otherwise, outside the active-range log.
 
-What the pane records as handed to a page, the presentation, the match string and the view asks, goes with the web view, when the page's kind changes and when a full load replaces the page, all through `PaneWidgets::drop_page_records`. One rule holds on both front-ends, macOS's `forgetPageRecords(win:)` included, so the two do not drift.
+What the pane records as handed to a page, the presentation, the match string, the body it keeps and the view asks, goes with the web view, when the page's kind changes and when a full load replaces the page, all through `PaneWidgets::drop_page_records`. One rule holds on both front-ends, macOS's `forgetPageRecords(win:)` included, so the two do not drift.
+
+A frame's body comes by core's patch from `PaneWidgets::held_body`, the body the page last took with its version, so a typed character costs the page its paragraph rather than a parse and a layout of the whole body ([Presenting frames](../specs/edit-in-place.md#presenting-frames)). A swap that names no version clears it, and a full load leaves none, so the first frame after either swaps: one swap per load costs less than a patch the page must refuse and a second script.
+
+A patch the page refuses changes nothing, and `evaluate_patch`'s callback then presents the frame again with `present_page_frame(pane_id, true)`, which swaps, since the page holds a body the pane did not count. Until that swap lands, a `present()` the pane sends draws the newer body's presentation on the older one. Only a document whose markup nests a part, or a record gone wrong, opens that gap.
+
+A preview's page always swaps, and so does an edit-in-place page before its window's first frame, which exists only until the first refit. No typed character waits behind a preview's swap, since its page draws no row of an active range, where a framed page's typed rows wait behind a swap in the same page.
 
 WebKitGTK reports nothing of a full load that another supersedes before its `Started`, and cancels one that has started, which reports a `load-failed` of `NetworkError::Cancelled` and then its `Finished` before the next load starts. [`preview_loads.rs`](../crates/wolf-gnome/tests/smoke_headless/preview_loads.rs)'s smokes measure both with `nix develop --command cargo test -p wolf-gnome --test smoke_headless -- preview_loads::`. So neither a flag nor a count of loads tells the last load's finish: a flag clears at the outgoing page's finish, and a count waits on one that never comes.
 
@@ -84,7 +90,7 @@ No GNOME page follows the cursor. A preview keeps its own scroll ([Present limit
 
 ## The active-range log
 
-A reading answered by the script that changes a page's active range shows the page at a moment no script a smoke sends can hit, and the cage log is an observable the smokes already accept. So with `WOLF_ACTIVE_RANGE_LOG` set, read once with `WOLF_GEOMETRY_LOG`'s grammar, each script that changes a page's active range also answers a reading of the page, and the pane writes it to stderr, tagged with what sent it: `present`, `swap-present`, `swap` or `deactivate`. The edit-in-place frame smokes read those lines.
+A reading answered by the script that changes a page's active range shows the page at a moment no script a smoke sends can hit, and the cage log is an observable the smokes already accept. So with `WOLF_ACTIVE_RANGE_LOG` set, read once with `WOLF_GEOMETRY_LOG`'s grammar, each script that changes a page's active range also answers a reading of the page, and the pane writes it to stderr, tagged with what sent it: `present`, `swap-present`, `patch-present`, `patch-refused`, `swap` or `deactivate`. The edit-in-place frame smokes read those lines.
 
 A smoke reads a page at other moments through the test-only page-script action, `coordinator::SMOKE_PAGE_SCRIPT_ACTION`.
 

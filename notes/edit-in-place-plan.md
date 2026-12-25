@@ -51,7 +51,7 @@ Each is settled. The sections after this one hold the design and the reasons.
 - Neovim highlights Markdown with treesitter. That is a second Markdown parser, separate from pulldown-cmark, and the two can disagree at the edges of a block.
 - [Decision 5 of the architecture spec](../specs/architecture.md#5-scrolling-belongs-to-neovim-the-scrollbar-is-synthesized) gives scrolling to Neovim: gestures are forwarded as line steps and the grid is sized to the viewport.
 - `init.lua` sets `wrap`, `linebreak` and `smoothscroll`.
-- Each front-end swaps a body core pushes into the live page through the page logic's `swap(html)` rather than loading the page again ([Active range](../specs/edit-in-place-page.md#active-range)), macOS's preview inside its `__wolfUpdate`, which re-anchors its scroll in the same JavaScript task.
+- Each front-end swaps a body core pushes into the live page through the page logic's `swap()`, or patches it there by `patch()` ([The patch](../specs/edit-in-place-page.md#the-patch)), rather than loading the page again ([Active range](../specs/edit-in-place-page.md#active-range)), macOS's preview inside its `__wolfUpdate`, which re-anchors its scroll in the same JavaScript task.
 
 ## The pane
 
