@@ -56,7 +56,7 @@ body.wolf-markdown pre {
 
 body.wolf-markdown blockquote {
   margin: 0 0 var(--wolf-baseline);
-  padding: 0 2ch;
+  padding: 0 var(--wolf-indent);
 }
 
 /* A row is a line, its border in the cells' leading, so the table and its margin are whole lines.
