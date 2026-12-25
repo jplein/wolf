@@ -41,7 +41,8 @@ final class ClickedPreviewTests: XCTestCase {
   private static let clickedParagraph = 2
 
   /// In a clicked preview, `:e ` reaches Neovim's command line, Down moves Neovim's cursor, and
-  /// the page records no key and does not scroll.
+  /// the page records no key and does not scroll. The click never moves first responder off the
+  /// container that holds it, read through the window's key-value observation.
   ///
   /// Offscreen, WebKit scrolls no page on a key it takes, so the scroll check reads a change of
   /// `scrollY` by any cause: a key the container acts on, as much as one the page acts on.
@@ -74,13 +75,23 @@ final class ClickedPreviewTests: XCTestCase {
     }
 
     guard fixture.focusContainer(),
-      let point = fixture.pagePoint(of: "p", index: Self.clickedParagraph),
-      fixture.click(at: point)
+      let point = fixture.pagePoint(of: "p", index: Self.clickedParagraph)
     else { return }
+    var responders: [String] = []
+    let observation = window.observe(\.firstResponder, options: [.new]) { observed, _ in
+      responders.append(String(describing: observed.firstResponder))
+    }
+    let clicked = fixture.click(at: point)
+    observation.invalidate()
+    guard clicked else { return }
     XCTAssertFalse(
       window.firstResponder === fixture.web,
       "the click left the preview's web view first responder, so every key typed next goes to"
         + " the page before Neovim. The container was first responder before the click")
+    XCTAssertEqual(
+      responders, [],
+      "the click must never move first responder off the container that held it, as a resign"
+        + " resets its dead-key composer; the window's first responder became \(responders)")
 
     fixture.typeKeys([.colon, .e, .space])
     var cmdline = (active: false, firstc: "", text: "")
@@ -122,6 +133,54 @@ final class ClickedPreviewTests: XCTestCase {
       scrollAfter, scrollBefore,
       "the page's scrollY must stay where it was before the click and the keys: it was"
         + " \(scrollBefore) and is \(String(describing: scrollAfter))")
+  }
+
+  /// A click in a preview takes the keys from another view in the window that holds them, as
+  /// the sidebar's search field does after ⇧⌘F, so `:e ` typed next reaches Neovim's command
+  /// line and not that view. A plain `NSTextField` stands in for that field, which is one.
+  ///
+  /// The first responder is read straight after the click, before any wake lets the page's
+  /// click-focus message run, so keys moved only on that message fail it.
+  func testAClickInAPreviewTakesTheKeysFromAnotherView() {
+    guard let fixture = PreviewViewFixture(split: false, source: Self.longSource) else { return }
+    defer { fixture.shutdown() }
+    guard fixture.waitForPage(), fixture.layoutTypes([.colon, .e, .space]) else { return }
+    let handle = fixture.handle
+    let window = fixture.window
+    let container = fixture.container
+
+    let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 120, height: 22))
+    container.addSubview(field)
+    guard window.makeFirstResponder(field), let editor = field.currentEditor(),
+      window.firstResponder === editor
+    else {
+      XCTFail(
+        "premise: the text field must hold the keys before the click, as the sidebar's search"
+          + " field does: first responder is \(String(describing: window.firstResponder))")
+      return
+    }
+
+    guard let point = fixture.pagePoint(of: "p", index: Self.clickedParagraph),
+      fixture.click(at: point)
+    else { return }
+    XCTAssertTrue(
+      window.firstResponder === container,
+      "a click in the preview must make the container first responder, as a click in an editor"
+        + " pane does: it is \(String(describing: window.firstResponder))")
+
+    fixture.typeKeys([.colon, .e, .space])
+    var cmdline = (active: false, firstc: "", text: "")
+    let typed = fixture.base.wake {
+      let line = handle.cmdline()
+      cmdline = (line.active(), line.firstc().toString(), line.text().toString())
+      return cmdline == (true, ":", "e ")
+    }
+    XCTAssertTrue(
+      typed,
+      "`:e ` typed after the click must leave Neovim's command line reading `:e `; it reads"
+        + " active \(cmdline.active), firstc \(cmdline.firstc.debugDescription), text"
+        + " \(cmdline.text.debugDescription), and the text field holds"
+        + " \(field.stringValue.debugDescription)")
   }
 
   /// With an editor pane beside a preview, a click makes the preview the active pane and leaves
