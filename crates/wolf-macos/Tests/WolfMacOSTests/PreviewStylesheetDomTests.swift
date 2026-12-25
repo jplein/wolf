@@ -406,7 +406,7 @@ final class PreviewStylesheetDomTests: XCTestCase {
       file: file, line: line)
   }
 
-  /// The script every test measures its page with: wolf-core's `ACTIVE_RANGE_SCRIPT`, which
+  /// The script `measure(_:)` runs on a page: wolf-core's `ACTIVE_RANGE_SCRIPT`, which
   /// installs the active range's page logic and activates nothing, then `MEASURE_SCRIPT`.
   private static var measureScript: String {
     wolf_ffi_active_range_script().toString() + "\n" + wolf_ffi_dom_measure_script().toString()
