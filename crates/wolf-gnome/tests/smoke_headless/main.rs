@@ -699,6 +699,9 @@ exit_bands! {
     TB_EXITS = 160..=163;
     /// The exit codes `close_tab::CLOSE_TAB_BATCH_BODY` adds to [`POINTER_PREAMBLE`]'s.
     CTB_EXITS = 164..=168;
+    /// The exit codes of `close_tab::CLOSE_TAB_BATCH_BODY`'s trigger, past [`TL_EXITS`], since the
+    /// codes after [`CTB_EXITS`] are taken.
+    CTB_SYNC_EXITS = 31..=32;
     /// The exit codes `titlebar_tabs::HT_BODY` and `titlebar_tabs::HN_BODY` add to
     /// [`POINTER_PREAMBLE`]'s.
     HT_EXITS = 170..=175;

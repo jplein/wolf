@@ -52,6 +52,7 @@ const TC_PAINTED_DARK_NAME: &str = "wolf_gnome_tc_painted_dark.txt";
 const TC_PAINTED_LIGHT_NAME: &str = "wolf_gnome_tc_painted_light.txt";
 const TC_PNG_DARK_NAME: &str = "wolf_gnome_tc_dark.png";
 const TC_PNG_LIGHT_NAME: &str = "wolf_gnome_tc_light.png";
+const TC_SCREEN_NAME: &str = "wolf_gnome_tc_screen.png";
 
 /// The config directory suffixes of the two launches.
 const TC_DARK_SUFFIX: &str = "-tc-dark";
@@ -81,6 +82,9 @@ const TC_DONE_NAME: &str = "tc_done";
 /// * `12` / `22` — its theme readback never appeared.
 /// * `13` / `23` — its shell never wrote the marker: no session opened on `:terminal`.
 /// * `40` — a launch never became ready (the shared convention).
+///
+/// Before `12`, `22`, `13` or `23`, `show_screen` prints the screen as `tesseract` reads it to
+/// the cage log, so the failure says what the app showed when its readback did not land.
 const TC_SCENARIO: &str = r#"
 set -eu
 
@@ -99,6 +103,13 @@ cleanup() {
 }
 trap cleanup EXIT INT TERM HUP
 
+# One line of the screen's words, so the cage log's tail keeps the failure line beside it.
+show_screen() {
+    grim "$TC_SCREEN" 2>/dev/null || return 0
+    _tc_text=$(tesseract "$TC_SCREEN" stdout --psm 11 2>/dev/null | tr -s '[:space:]' ' ') || true
+    echo "wolf-gnome terminal-colours smoke: the screen reads: $_tc_text" >&2
+}
+
 wait_file() {
     f=$1
     t=0
@@ -110,6 +121,7 @@ wait_file() {
         sleep "$WAIT_INTERVAL"
     done
     echo "wolf-gnome terminal-colours smoke: readback file $f never appeared (or stayed empty)." >&2
+    show_screen
     return 1
 }
 
@@ -381,6 +393,7 @@ fn terminal_pane_paints_lighthouses_ansi_colours_under_cage() {
     let painted_light = runtime_dir.join(TC_PAINTED_LIGHT_NAME);
     let png_dark = runtime_dir.join(TC_PNG_DARK_NAME);
     let png_light = runtime_dir.join(TC_PNG_LIGHT_NAME);
+    let screen = runtime_dir.join(TC_SCREEN_NAME);
     for path in [
         &theme_dark,
         &theme_light,
@@ -388,6 +401,7 @@ fn terminal_pane_paints_lighthouses_ansi_colours_under_cage() {
         &painted_light,
         &png_dark,
         &png_light,
+        &screen,
         &done,
     ] {
         clear_evidence(path, SMOKE);
@@ -408,6 +422,7 @@ fn terminal_pane_paints_lighthouses_ansi_colours_under_cage() {
         .env("PAINTED_LIGHT", &painted_light)
         .env("PNG_DARK", &png_dark)
         .env("PNG_LIGHT", &png_light)
+        .env("TC_SCREEN", &screen)
         .env("TC_DONE", &done)
         .spawn()
         .expect("failed to spawn `cage` for the headless terminal-colours scenario");
@@ -420,7 +435,8 @@ fn terminal_pane_paints_lighthouses_ansi_colours_under_cage() {
          (dark) or run 2's (light) app died before it was ready for input. Exit 12 or 22: its \
          `g:colors_name` readback never appeared. Exit 13 or 23: its shell never wrote the marker, \
          so no session opened on `:terminal` or SHELL {} never ran. Exit 40: a launch never \
-         became ready.",
+         became ready. Before 12, 22, 13 or 23 the cage log holds the screen as tesseract read \
+         it.",
         shell.display()
     );
 

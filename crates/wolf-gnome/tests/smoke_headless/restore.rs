@@ -377,6 +377,11 @@ pub(crate) const TABS_RESTORE_FILES: [&str; 3] = [
 /// every fixture whose swap file a live `nvim` child of the app holds open.
 pub(crate) const TABS_RESTORE_READBACK_NAME: &str = "tabs_run2.txt";
 
+/// Name of the file, in the runtime directory, that RUN 1's scenario writes before its quit:
+/// one line `<pid> <swap file>` for every swap file a live `nvim` child of the app holds open,
+/// whatever its file, for assertion 1's failure message.
+const TABS_RUN1_SWAPS_NAME: &str = "wolf_gnome_tabs_run1_swaps.txt";
+
 /// The two-launch THREE-TAB RELAUNCH scenario, run as one `sh -c` string inside ONE
 /// `cage` and composed with [`with_nvim_pid_helper`]. Structurally
 /// [`RESTORE_SOLO_SCENARIO`] with two `Ctrl+Shift+T` chords and a second frozen state
@@ -399,6 +404,10 @@ pub(crate) const TABS_RESTORE_READBACK_NAME: &str = "tabs_run2.txt";
 /// read from `/proc/<pid>/fd`. A Neovim keeps a loaded buffer's swap file open under
 /// `WOLF_SWAP_DIR`, its name the file's path with `%` for each `/` and `.swp` after it.
 /// Live pids rather than files on disk keep a stale swap from answering for a tab.
+///
+/// Before run 1's quit, `held_swaps` writes `$TABS_RUN1_SWAPS`, every swap file each of its
+/// Neovims holds open, which assertion 1's failure message quotes: it tells a tab whose Neovim
+/// loaded the wrong file from a save that named the wrong one.
 ///
 /// ## Exit codes
 ///
@@ -468,6 +477,24 @@ swap_map() {
     return 0
 }
 
+# One line `<pid> <swap file>` per swap file any live nvim child of the app holds open, on stdout.
+held_swaps() {
+    for p in $(app_children); do
+        pid_is_live "$p" || continue
+        name=$(sed -n 's/^Name:[[:space:]]*//p' "/proc/$p/status" 2>/dev/null) || continue
+        if [ "$name" != "nvim" ]; then
+            continue
+        fi
+        for fd in /proc/"$p"/fd/*; do
+            link=$(readlink "$fd" 2>/dev/null) || continue
+            case "$link" in
+                *.sw?) echo "$p ${link##*/}" ;;
+            esac
+        done
+    done
+    return 0
+}
+
 # =========================================================================
 # RUN 1 -- three tabs, one file each, then quit cleanly.
 # =========================================================================
@@ -506,6 +533,7 @@ sleep "$SETTLE"
 # Neovim each. Without this, a one-tab window state cannot be told apart from a run in
 # which the chord never opened a tab.
 wait_nvim_count 3 21 "after two Ctrl+Shift+T chords in run 1"
+held_swaps > "$TABS_RUN1_SWAPS"
 
 # Quit. `Coordinator::quit` gathers this window -- once per TAB, each from its own
 # Neovim -- commits the window state and blocks on `AppStateStore::flush`, so wolf.sqlite
@@ -2241,10 +2269,12 @@ fn three_tabs_survive_a_relaunch_under_cage() {
     let run2_state_dir = frozen_state_dir(&runtime_dir, "wolf_gnome_tabs_run2_state", SMOKE);
 
     let readback = cwd.join(TABS_RESTORE_READBACK_NAME);
+    let run1_swaps = runtime_dir.join(TABS_RUN1_SWAPS_NAME);
     let run1_state_file = run1_state_dir.join(STATE_DB_NAME);
     // Start from a clean slate: evidence that could be a previous run's leftover is
     // not evidence. `clear_evidence` removes AND asserts absent.
     clear_evidence(&readback, SMOKE);
+    clear_evidence(&run1_swaps, SMOKE);
 
     let status = cage_command(
         &with_nvim_pid_helper(RESTORE_TABS_SCENARIO),
@@ -2256,6 +2286,7 @@ fn three_tabs_survive_a_relaunch_under_cage() {
     .env("TABS_FILE_TWO", TABS_RESTORE_FILE_TWO)
     .env("TABS_FILE_THREE", TABS_RESTORE_FILE_THREE)
     .env("TABS_READBACK", &readback)
+    .env("TABS_RUN1_SWAPS", &run1_swaps)
     .env("TABS_STATE_SRC", &smoke_state)
     .env("TABS_STATE_COPY_1", &run1_state_dir)
     .env("TABS_STATE_COPY_2", &run2_state_dir)
@@ -2265,17 +2296,24 @@ fn three_tabs_survive_a_relaunch_under_cage() {
     // Assertion 1, the SAVE side, before the status: a save that drops tabs also exits 24.
     // The copy exists only past exit 21 and run 1's clean quit; a green run without it fails below.
     if status.success() || run1_state_file.exists() {
+        let held = std::fs::read_to_string(&run1_swaps)
+            .unwrap_or_else(|e| format!("<{} not read: {e}>", run1_swaps.display()));
         assert_frozen_tabs(
             SMOKE,
             "run 1",
             &run1_state_dir,
-            "The scenario's exit-21 check already proved the window really held THREE tabs, one \
-             Neovim each, when it quit, so this is the SAVE side and nothing else. ONE tab is the \
-             red for two different defects, and the NAME the survivor carries tells them apart: \
-             talfa.md means `state_seam::window_entry` truncated its tabs vec, since \
-             `truncate(1)` keeps the FIRST entry; tcharlie.md means `window::window_entry` \
-             named `tabs.selected()` alone instead of every entry, since that is the tab the \
-             user was on at the quit.",
+            &format!(
+                "The scenario's exit-21 check already proved the window really held THREE tabs, \
+                 one Neovim each, when it quit, so this is the SAVE side and nothing else. ONE tab \
+                 is the red for two different defects, and the NAME the survivor carries tells \
+                 them apart: talfa.md means `state_seam::window_entry` truncated its tabs vec, \
+                 since `truncate(1)` keeps the FIRST entry; tcharlie.md means \
+                 `window::window_entry` named `tabs.selected()` alone instead of every entry, \
+                 since that is the tab the user was on at the quit. Before the quit, run 1's \
+                 Neovims held these swap files, one `<pid> <swap file>` per line: {held:?}. Each \
+                 fixture's swap held by a Neovim of its own means the save named a wrong file; \
+                 any other list means a tab's Neovim had not loaded its own fixture by the quit."
+            ),
         );
     }
     assert!(

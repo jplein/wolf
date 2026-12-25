@@ -14,12 +14,91 @@
 //! Font determinism relies on the pinned `DejaVu Sans Mono` exposed via
 //! `FONTCONFIG_FILE` (set by the flake devShell). The structural asserts here do
 //! not depend on exact glyph shapes, only on bg fills + presence of ink.
+//!
+//! Every paint test runs its body on the binary's one paint thread, through [`on_paint_thread`],
+//! since the pinned cairo can crash when threads of one process load fonts at once.
 
 use cairo::{Context, Format, ImageSurface};
 use pango::prelude::FontExt;
 
 use wolf_core::{Cell, DefaultColors, HlAttr, Rgb, Snapshot};
 use wolf_gnome::{paint, CellMetrics};
+
+// --- The one paint thread -----------------------------------------------------
+
+/// The name of the thread [`on_paint_thread`] runs every paint test's body on.
+const PAINT_THREAD_NAME: &str = "wolf-paint";
+
+/// Runs `work` on this binary's one paint thread and returns its result. A panic in `work`
+/// panics the calling thread with the same message, where libtest captures it.
+///
+/// Every test's Pango and cairo work runs there, one test at a time, on a thread that lives as
+/// long as the process, so tests never load fonts at once and no test thread makes or frees a
+/// font map. Pango gives each thread a font map of its own, and the pinned cairo can crash in
+/// `cairo_scaled_font_create` when threads of one process load fonts at once
+/// (`notes/crates/wolf-gnome/tests/paint_golden.rs.md#one-paint-thread`).
+///
+/// The thread takes the output capture of the test that first calls this, as every thread std
+/// spawns does, so nothing `work` prints reaches a later test's output.
+fn on_paint_thread<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> T {
+    type Job = Box<dyn FnOnce() + Send>;
+    static JOBS: std::sync::OnceLock<std::sync::mpsc::Sender<Job>> = std::sync::OnceLock::new();
+    let jobs = JOBS.get_or_init(|| {
+        let (jobs, queued) = std::sync::mpsc::channel::<Job>();
+        std::thread::Builder::new()
+            .name(PAINT_THREAD_NAME.to_owned())
+            .spawn(move || {
+                for job in queued {
+                    job();
+                }
+            })
+            .expect("failed to spawn the paint thread");
+        jobs
+    });
+    let (done, answer) = std::sync::mpsc::channel();
+    let job: Job = Box::new(move || {
+        let _ = done.send(std::panic::catch_unwind(std::panic::AssertUnwindSafe(work)));
+    });
+    jobs.send(job).expect("the paint thread is gone");
+    match answer
+        .recv()
+        .expect("the paint thread dropped a test's work")
+    {
+        Ok(value) => value,
+        Err(payload) => {
+            let message = payload
+                .downcast_ref::<String>()
+                .map(String::as_str)
+                .or_else(|| payload.downcast_ref::<&str>().copied());
+            match message {
+                Some(message) => panic!("{message}"),
+                None => std::panic::resume_unwind(payload),
+            }
+        }
+    }
+}
+
+/// [`on_paint_thread`] runs every call on its one thread, whichever thread makes the call: a
+/// call made from a second thread runs where one made here does, and neither runs on the
+/// thread that made it.
+#[test]
+fn every_call_runs_on_the_one_paint_thread() {
+    let here = std::thread::current().id();
+    let first = on_paint_thread(|| std::thread::current().id());
+    let second = std::thread::spawn(|| on_paint_thread(|| std::thread::current().id()))
+        .join()
+        .expect("the second calling thread panicked");
+    assert_ne!(
+        first, here,
+        "on_paint_thread ran its work on the calling thread, so tests on libtest's parallel \
+         threads would load fonts at once"
+    );
+    assert_eq!(
+        first, second,
+        "two calls of on_paint_thread from two threads ran on two threads, so the paint thread \
+         is not one per process and tests would load fonts at once"
+    );
+}
 
 // --- Deterministic test fixture dimensions / font ---------------------------
 
@@ -205,94 +284,100 @@ fn cell_center(metrics: &CellMetrics, row: usize, col: usize) -> (usize, usize) 
 
 #[test]
 fn paint_fills_known_background_exactly() {
-    let (mut surface, metrics) = render_fixture();
+    on_paint_thread(|| {
+        let (mut surface, metrics) = render_fixture();
 
-    let stride = surface.stride() as usize;
-    let data = surface.data().expect("surface data");
+        let stride = surface.stride() as usize;
+        let data = surface.data().expect("surface data");
 
-    // (a) The defined-highlight EMPTY cell has no glyph, so its center is a clean,
-    // exact background fill of the defined bg color (green), fully opaque.
-    let (x, y) = cell_center(&metrics, CONTENT_ROW, EMPTY_CELL_COL);
-    let px = pixel_at(&data, stride, x, y);
-    assert_eq!(
-        px,
-        (DEFINED_BG.r, DEFINED_BG.g, DEFINED_BG.b, OPAQUE),
-        "defined-bg empty cell center should equal the exact defined background"
-    );
-
-    // The default empty cell (row 1) confirms the default-bg fill path.
-    let (dx, dy) = cell_center(&metrics, DEFAULT_BG_ROW, DEFAULT_BG_COL);
-    let dpx = pixel_at(&data, stride, dx, dy);
-    assert_eq!(
-        dpx,
-        (DEFAULT_BG.r, DEFAULT_BG.g, DEFAULT_BG.b, OPAQUE),
-        "default empty cell center should equal the exact default background"
-    );
-}
-
-#[test]
-fn paint_skips_glyph_for_empty_wide_trailing_cell() {
-    let (mut surface, metrics) = render_fixture();
-
-    let width = surface.width() as usize;
-    let height = surface.height() as usize;
-    let stride = surface.stride() as usize;
-    let data = surface.data().expect("surface data");
-
-    // (b) Sample interior points of the empty cell, inset so antialiasing from 'C' cannot bleed in;
-    // each must be pure background (no ink => glyph skipped).
-    let fractions = [
-        (0.5_f64, 0.5_f64),
-        (0.5, 0.3),
-        (0.5, 0.7),
-        (0.4, 0.5),
-        (0.6, 0.5),
-    ];
-    for (fx, fy) in fractions {
-        let x = (((EMPTY_CELL_COL as f64) + fx) * metrics.cell_w) as usize;
-        let y = (((CONTENT_ROW as f64) + fy) * metrics.cell_h) as usize;
-        let x = x.min(width - 1);
-        let y = y.min(height - 1);
+        // (a) The defined-highlight EMPTY cell has no glyph, so its center is a clean,
+        // exact background fill of the defined bg color (green), fully opaque.
+        let (x, y) = cell_center(&metrics, CONTENT_ROW, EMPTY_CELL_COL);
         let px = pixel_at(&data, stride, x, y);
         assert_eq!(
             px,
             (DEFINED_BG.r, DEFINED_BG.g, DEFINED_BG.b, OPAQUE),
-            "empty wide-trailing cell interior at ({x},{y}) must be background-only"
+            "defined-bg empty cell center should equal the exact defined background"
         );
-    }
+
+        // The default empty cell (row 1) confirms the default-bg fill path.
+        let (dx, dy) = cell_center(&metrics, DEFAULT_BG_ROW, DEFAULT_BG_COL);
+        let dpx = pixel_at(&data, stride, dx, dy);
+        assert_eq!(
+            dpx,
+            (DEFAULT_BG.r, DEFAULT_BG.g, DEFAULT_BG.b, OPAQUE),
+            "default empty cell center should equal the exact default background"
+        );
+    });
+}
+
+#[test]
+fn paint_skips_glyph_for_empty_wide_trailing_cell() {
+    on_paint_thread(|| {
+        let (mut surface, metrics) = render_fixture();
+
+        let width = surface.width() as usize;
+        let height = surface.height() as usize;
+        let stride = surface.stride() as usize;
+        let data = surface.data().expect("surface data");
+
+        // (b) Sample interior points of the empty cell, inset so antialiasing from 'C' cannot bleed in;
+        // each must be pure background (no ink => glyph skipped).
+        let fractions = [
+            (0.5_f64, 0.5_f64),
+            (0.5, 0.3),
+            (0.5, 0.7),
+            (0.4, 0.5),
+            (0.6, 0.5),
+        ];
+        for (fx, fy) in fractions {
+            let x = (((EMPTY_CELL_COL as f64) + fx) * metrics.cell_w) as usize;
+            let y = (((CONTENT_ROW as f64) + fy) * metrics.cell_h) as usize;
+            let x = x.min(width - 1);
+            let y = y.min(height - 1);
+            let px = pixel_at(&data, stride, x, y);
+            assert_eq!(
+                px,
+                (DEFINED_BG.r, DEFINED_BG.g, DEFINED_BG.b, OPAQUE),
+                "empty wide-trailing cell interior at ({x},{y}) must be background-only"
+            );
+        }
+    });
 }
 
 #[test]
 fn paint_draws_ink_for_glyph_cell() {
-    let (mut surface, metrics) = render_fixture();
+    on_paint_thread(|| {
+        let (mut surface, metrics) = render_fixture();
 
-    let width = surface.width() as usize;
-    let height = surface.height() as usize;
-    let stride = surface.stride() as usize;
-    let data = surface.data().expect("surface data");
+        let width = surface.width() as usize;
+        let height = surface.height() as usize;
+        let stride = surface.stride() as usize;
+        let data = surface.data().expect("surface data");
 
-    // (c) The glyph cell ('C') must contain at least one pixel that differs from
-    // its background — i.e. the glyph was actually rendered. Scan the cell's rect.
-    let bg = (DEFINED_BG.r, DEFINED_BG.g, DEFINED_BG.b, OPAQUE);
-    let x0 = (GLYPH_CELL_COL as f64 * metrics.cell_w) as usize;
-    let x1 = (((GLYPH_CELL_COL + 1) as f64 * metrics.cell_w) as usize).min(width);
-    let y0 = (CONTENT_ROW as f64 * metrics.cell_h) as usize;
-    let y1 = (((CONTENT_ROW + 1) as f64 * metrics.cell_h) as usize).min(height);
+        // (c) The glyph cell ('C') must contain at least one pixel that differs from
+        // its background — i.e. the glyph was actually rendered. Scan the cell's rect.
+        let bg = (DEFINED_BG.r, DEFINED_BG.g, DEFINED_BG.b, OPAQUE);
+        let x0 = (GLYPH_CELL_COL as f64 * metrics.cell_w) as usize;
+        let x1 = (((GLYPH_CELL_COL + 1) as f64 * metrics.cell_w) as usize).min(width);
+        let y0 = (CONTENT_ROW as f64 * metrics.cell_h) as usize;
+        let y1 = (((CONTENT_ROW + 1) as f64 * metrics.cell_h) as usize).min(height);
 
-    let mut found_ink = false;
-    'scan: for y in y0..y1 {
-        for x in x0..x1 {
-            if pixel_at(&data, stride, x, y) != bg {
-                found_ink = true;
-                break 'scan;
+        let mut found_ink = false;
+        'scan: for y in y0..y1 {
+            for x in x0..x1 {
+                if pixel_at(&data, stride, x, y) != bg {
+                    found_ink = true;
+                    break 'scan;
+                }
             }
         }
-    }
-    assert!(
-        found_ink,
-        "glyph cell rect ({x0}..{x1}, {y0}..{y1}) should contain non-background \
+        assert!(
+            found_ink,
+            "glyph cell rect ({x0}..{x1}, {y0}..{y1}) should contain non-background \
          ink (the rendered glyph)"
-    );
+        );
+    });
 }
 
 // --- Cell metrics: what the configured line-height and family actually do ----
@@ -345,24 +430,25 @@ const CLAMPED_NATURAL_CELL_H: f64 = 26.0;
 
 #[test]
 fn a_larger_line_height_yields_a_taller_cell() {
-    let small = probe_metrics(FONT_FAMILY, FONT_SIZE_PT, 100.0);
-    let large = probe_metrics(FONT_FAMILY, FONT_SIZE_PT, 160.0);
+    on_paint_thread(|| {
+        let small = probe_metrics(FONT_FAMILY, FONT_SIZE_PT, 100.0);
+        let large = probe_metrics(FONT_FAMILY, FONT_SIZE_PT, 160.0);
 
-    assert!(
-        large.cell_h > small.cell_h,
-        "cell height at 160% ({}) is not greater than at 100% ({}). Equal heights mean \
+        assert!(
+            large.cell_h > small.cell_h,
+            "cell height at 160% ({}) is not greater than at 100% ({}). Equal heights mean \
          `for_font` ignores its `line_height_percent` argument entirely — the shape the \
          pre-config code had, where `cell_h` was `ascent + descent` — so the configured \
          line-height reaches no pixel at all.",
-        large.cell_h,
-        small.cell_h
-    );
+            large.cell_h,
+            small.cell_h
+        );
 
-    // 160% must be 1.6x the 100% cell, to within whole-device-pixel rounding; otherwise any
-    // monotonic response, even a constant offset, passes the assertion above.
-    let expected = small.cell_h * 1.6;
-    let drift = (large.cell_h - expected).abs();
-    assert!(
+        // 160% must be 1.6x the 100% cell, to within whole-device-pixel rounding; otherwise any
+        // monotonic response, even a constant offset, passes the assertion above.
+        let expected = small.cell_h * 1.6;
+        let drift = (large.cell_h - expected).abs();
+        assert!(
         drift <= 1.0,
         "cell height at 160% is {}, which is {drift} away from 1.6x the 100% height ({expected} = \
          {} * 1.6). Only whole-device-pixel rounding may separate them, so a drift above 1.0 means \
@@ -370,31 +456,35 @@ fn a_larger_line_height_yields_a_taller_cell() {
         large.cell_h,
         small.cell_h
     );
+    });
 }
 
 #[test]
 fn the_advance_width_is_independent_of_the_line_height() {
-    let small = probe_metrics(FONT_FAMILY, FONT_SIZE_PT, 100.0);
-    let large = probe_metrics(FONT_FAMILY, FONT_SIZE_PT, 160.0);
+    on_paint_thread(|| {
+        let small = probe_metrics(FONT_FAMILY, FONT_SIZE_PT, 100.0);
+        let large = probe_metrics(FONT_FAMILY, FONT_SIZE_PT, 160.0);
 
-    // Bit-equal: both come from the same `approximate_char_width` for the same face and size,
-    // so any difference means the width was derived from the height.
-    assert_eq!(
-        small.cell_w, large.cell_w,
-        "cell width moved with the line-height ({} at 100% vs {} at 160%). Line-height is a \
+        // Bit-equal: both come from the same `approximate_char_width` for the same face and size,
+        // so any difference means the width was derived from the height.
+        assert_eq!(
+            small.cell_w, large.cell_w,
+            "cell width moved with the line-height ({} at 100% vs {} at 160%). Line-height is a \
          VERTICAL rule; a width that tracks it means `cell_w` was made a function of `cell_h`, \
          which silently re-columns every pane and moves every pointer smoke's pixel targets.",
-        small.cell_w, large.cell_w
-    );
+            small.cell_w, large.cell_w
+        );
+    });
 }
 
 #[test]
 fn the_baseline_centres_the_glyph_box_in_the_cell() {
-    let m = probe_metrics(FONT_FAMILY, FONT_SIZE_PT, LINE_HEIGHT_PERCENT);
+    on_paint_thread(|| {
+        let m = probe_metrics(FONT_FAMILY, FONT_SIZE_PT, LINE_HEIGHT_PERCENT);
 
-    // Fixture precondition: in a cell exactly as tall as the glyph box the baseline is the ascent,
-    // and the assertion below passes vacuously.
-    assert!(
+        // Fixture precondition: in a cell exactly as tall as the glyph box the baseline is the ascent,
+        // and the assertion below passes vacuously.
+        assert!(
         m.cell_h > m.ascent + m.descent,
         "fixture precondition: at {FONT_SIZE_PT} pt and {LINE_HEIGHT_PERCENT}% the cell ({}) must \
          be TALLER than the glyph box (ascent {} + descent {} = {}), or there is no leftover space \
@@ -407,30 +497,32 @@ fn the_baseline_centres_the_glyph_box_in_the_cell() {
         m.ascent + m.descent
     );
 
-    let leftover_above = (m.cell_h - m.ascent - m.descent) / 2.0;
-    assert!(
-        (m.baseline - m.ascent - leftover_above).abs() < 1e-9,
-        "the baseline is {} with ascent {}, descent {} and cell height {}. It must be \
+        let leftover_above = (m.cell_h - m.ascent - m.descent) / 2.0;
+        assert!(
+            (m.baseline - m.ascent - leftover_above).abs() < 1e-9,
+            "the baseline is {} with ascent {}, descent {} and cell height {}. It must be \
          `ascent + (cell_h - ascent - descent) / 2` = {}, so the glyph box sits centred with \
          {leftover_above} px above and the same below. A baseline equal to the ascent ({}) is the \
          pre-config value, and with it `draw_glyph` paints every glyph flush against the cell top \
          inside a taller cell.",
-        m.baseline,
-        m.ascent,
-        m.descent,
-        m.cell_h,
-        m.ascent + leftover_above,
-        m.ascent
-    );
+            m.baseline,
+            m.ascent,
+            m.descent,
+            m.cell_h,
+            m.ascent + leftover_above,
+            m.ascent
+        );
+    });
 }
 
 #[test]
 fn an_unresolvable_family_still_measures_and_is_not_rewritten() {
-    let missing = probe_metrics(NO_SUCH_FAMILY, SMOKE_PROBE_SIZE_PT, LINE_HEIGHT_PERCENT);
+    on_paint_thread(|| {
+        let missing = probe_metrics(NO_SUCH_FAMILY, SMOKE_PROBE_SIZE_PT, LINE_HEIGHT_PERCENT);
 
-    // (a) Pango substitutes rather than failing. The crate's decision to make no substitution of
-    // its own for the configured family rests on that, so it is measured here.
-    assert!(
+        // (a) Pango substitutes rather than failing. The crate's decision to make no substitution of
+        // its own for the configured family rests on that, so it is measured here.
+        assert!(
         missing.cell_w > 0.0 && missing.cell_h > 0.0 && missing.baseline.is_finite(),
         "measuring the unresolvable family {NO_SUCH_FAMILY:?} produced cell_w = {}, cell_h = {}, \
          baseline = {}. Pango is expected to substitute a face from the pinned fontconfig and \
@@ -442,63 +534,66 @@ fn an_unresolvable_family_still_measures_and_is_not_rewritten() {
         missing.baseline
     );
 
-    // (b) With a positive line-height the cell height is a function of the font
-    // size alone, so it cannot depend on which face was substituted.
-    let pinned = probe_metrics(FONT_FAMILY, SMOKE_PROBE_SIZE_PT, LINE_HEIGHT_PERCENT);
-    assert_eq!(
-        missing.cell_h, pinned.cell_h,
-        "the unresolvable family measured cell_h = {} while {FONT_FAMILY:?} measured {}. At \
+        // (b) With a positive line-height the cell height is a function of the font
+        // size alone, so it cannot depend on which face was substituted.
+        let pinned = probe_metrics(FONT_FAMILY, SMOKE_PROBE_SIZE_PT, LINE_HEIGHT_PERCENT);
+        assert_eq!(
+            missing.cell_h, pinned.cell_h,
+            "the unresolvable family measured cell_h = {} while {FONT_FAMILY:?} measured {}. At \
          {LINE_HEIGHT_PERCENT}% the cell height is `round(size_px * percent / 100)` and reads no \
          font metric, so the two MUST agree bit for bit. A difference means the positive path \
          fell back to `ascent + descent`, and the row height would then change whenever \
          fontconfig's substitution changed.",
-        missing.cell_h, pinned.cell_h
-    );
+            missing.cell_h, pinned.cell_h
+        );
 
-    // (c) This crate does not rewrite the configured family: it stays first, exactly as asked,
-    // and only the symbols face follows it.
-    let requested = missing.font.family();
-    let expected = format!("{NO_SUCH_FAMILY},Symbols Nerd Font Mono");
-    assert_eq!(
-        requested.as_deref(),
-        Some(expected.as_str()),
-        "the measured font description reports family {requested:?}, not {expected:?}. The \
+        // (c) This crate does not rewrite the configured family: it stays first, exactly as asked,
+        // and only the symbols face follows it.
+        let requested = missing.font.family();
+        let expected = format!("{NO_SUCH_FAMILY},Symbols Nerd Font Mono");
+        assert_eq!(
+            requested.as_deref(),
+            Some(expected.as_str()),
+            "the measured font description reports family {requested:?}, not {expected:?}. The \
          requested {NO_SUCH_FAMILY:?} must stay first and unchanged: rewriting it, a fallback to \
          `DejaVu Sans Mono` or to `monospace`, is the change this crate refuses, because Pango \
          substitutes per lookup and always yields usable metrics, so a hand-rolled substitute can \
          only override fontconfig's better answer. The symbols face must follow it, so an icon \
          the substituted face lacks paints from the symbols face; the bare {NO_SUCH_FAMILY:?} \
          means the paint description does not name the family list."
-    );
+        );
+    });
 }
 
 #[test]
 fn the_measured_cell_height_matches_the_96_dpi_arithmetic() {
-    // The cell height is measured, and `for_font`'s 96 dpi fallback is live on every headless run.
-    // See notes/crates/wolf-gnome/tests/paint_golden.rs.md#measured-cell-height
-    let m = probe_metrics(FONT_FAMILY, SMOKE_PROBE_SIZE_PT, SMOKE_PROBE_LINE_HEIGHT);
+    on_paint_thread(|| {
+        // The cell height is measured, and `for_font`'s 96 dpi fallback is live on every headless run.
+        // See notes/crates/wolf-gnome/tests/paint_golden.rs.md#measured-cell-height
+        let m = probe_metrics(FONT_FAMILY, SMOKE_PROBE_SIZE_PT, SMOKE_PROBE_LINE_HEIGHT);
 
-    assert_eq!(
-        m.cell_h, SMOKE_PROBE_CELL_H,
-        "{FONT_FAMILY:?} at {SMOKE_PROBE_SIZE_PT} pt and {SMOKE_PROBE_LINE_HEIGHT}% measured \
+        assert_eq!(
+            m.cell_h, SMOKE_PROBE_CELL_H,
+            "{FONT_FAMILY:?} at {SMOKE_PROBE_SIZE_PT} pt and {SMOKE_PROBE_LINE_HEIGHT}% measured \
          cell_h = {}, not the measured {SMOKE_PROBE_CELL_H}. At 96 dpi that is \
          round(28 * 96/72 * 1.18) = round(44.05); a value near 33 means 72 dpi (the fallback \
          stopped firing and the context reported its own resolution), and any other value means \
          the substituted face changed. Every compositor smoke's cell geometry rides on this \
          number.",
-        m.cell_h
-    );
+            m.cell_h
+        );
 
-    // With the cell exactly the glyph box, `baseline - ascent` is 0.0 and `draw_glyph` moves no
-    // glyph, which is what makes the smoke suite's pixel constants hold.
-    assert_eq!(
-        m.baseline, m.ascent,
-        "at the smokes' font size and line-height the cell is exactly the glyph box, so the \
+        // With the cell exactly the glyph box, `baseline - ascent` is 0.0 and `draw_glyph` moves no
+        // glyph, which is what makes the smoke suite's pixel constants hold.
+        assert_eq!(
+            m.baseline, m.ascent,
+            "at the smokes' font size and line-height the cell is exactly the glyph box, so the \
          baseline ({}) must equal the ascent ({}) and `draw_glyph`'s `baseline - ascent` offset \
          must be exactly 0.0. A non-zero offset shifts every glyph vertically, and every OCR and \
          pointer smoke is calibrated against the unshifted position.",
-        m.baseline, m.ascent
-    );
+            m.baseline, m.ascent
+        );
+    });
 }
 
 /// `for_font`'s clamp on `leading` is what keeps a face whose RECOMMENDED line
@@ -522,9 +617,10 @@ fn the_measured_cell_height_matches_the_96_dpi_arithmetic() {
 /// `#[cfg(test)] mod tests`.
 #[test]
 fn the_natural_line_height_clamps_a_face_whose_recommended_height_is_short() {
-    let m = probe_metrics(FONT_FAMILY, FONT_SIZE_PT, NATURAL_LINE_HEIGHT_PERCENT);
+    on_paint_thread(|| {
+        let m = probe_metrics(FONT_FAMILY, FONT_SIZE_PT, NATURAL_LINE_HEIGHT_PERCENT);
 
-    assert_eq!(
+        assert_eq!(
         m.cell_h, CLAMPED_NATURAL_CELL_H,
         "{FONT_FAMILY:?} at {FONT_SIZE_PT} pt with `line-height: {NATURAL_LINE_HEIGHT_PERCENT}` \
          measures cell_h = {}, not the measured {CLAMPED_NATURAL_CELL_H}. This face reports a \
@@ -536,6 +632,7 @@ fn the_natural_line_height_clamps_a_face_whose_recommended_height_is_short() {
          or the 96 dpi conversion moved, and the literal is to be re-measured rather than adjusted.",
         m.cell_h
     );
+    });
 }
 
 // --- The pinned stack's icon face ---------------------------------------------
@@ -571,27 +668,28 @@ const NERD_FONTS_PROBE_CHAR: char = '\u{F015}';
 /// the template's `<dir>` resolves nowhere; assertion 1 fires naming DejaVu Sans.
 #[test]
 fn the_pinned_stack_resolves_symbols_nerd_font_mono() {
-    let probe = ImageSurface::create(Format::ARgb32, 1, 1).expect("probe surface");
-    let probe_cr = Context::new(&probe).expect("probe context");
-    let context = pangocairo::functions::create_context(&probe_cr);
+    on_paint_thread(|| {
+        let probe = ImageSurface::create(Format::ARgb32, 1, 1).expect("probe surface");
+        let probe_cr = Context::new(&probe).expect("probe context");
+        let context = pangocairo::functions::create_context(&probe_cr);
 
-    let loaded_family = |family: &str| {
-        let mut desc = pango::FontDescription::new();
-        desc.set_family(family);
-        desc.set_size((SMOKE_PROBE_SIZE_PT * f64::from(pango::SCALE)) as i32);
-        let font = context.load_font(&desc).unwrap_or_else(|| {
-            panic!(
+        let loaded_family = |family: &str| {
+            let mut desc = pango::FontDescription::new();
+            desc.set_family(family);
+            desc.set_size((SMOKE_PROBE_SIZE_PT * f64::from(pango::SCALE)) as i32);
+            let font = context.load_font(&desc).unwrap_or_else(|| {
+                panic!(
                 "Pango loaded no font at all for {family:?}. The pinned fontconfig's last-resort \
                  rule substitutes DejaVu Sans for any family it lacks, so no font means \
                  FONTCONFIG_FILE names no usable configuration: run this under `nix develop`."
             )
-        });
-        (desc, font.describe().family())
-    };
+            });
+            (desc, font.describe().family())
+        };
 
-    // --- Precondition: a loaded font reports the face it matched --------------
-    let (_, substituted) = loaded_family(NO_SUCH_FAMILY);
-    assert_ne!(
+        // --- Precondition: a loaded font reports the face it matched --------------
+        let (_, substituted) = loaded_family(NO_SUCH_FAMILY);
+        assert_ne!(
         substituted.as_deref(),
         Some(NO_SUCH_FAMILY),
         "loading the unresolvable {NO_SUCH_FAMILY:?} reports that same family back, so Pango's \
@@ -600,9 +698,9 @@ fn the_pinned_stack_resolves_symbols_nerd_font_mono() {
          fontconfig's own match instead."
     );
 
-    // --- Assertion 1: the family resolves to itself ---------------------------
-    let (desc, resolved) = loaded_family(NERD_FONTS_FAMILY);
-    assert_eq!(
+        // --- Assertion 1: the family resolves to itself ---------------------------
+        let (desc, resolved) = loaded_family(NERD_FONTS_FAMILY);
+        assert_eq!(
         resolved.as_deref(),
         Some(NERD_FONTS_FAMILY),
         "requesting {NERD_FONTS_FAMILY:?} loaded a face of family {resolved:?}. {substituted:?} is \
@@ -613,12 +711,12 @@ fn the_pinned_stack_resolves_symbols_nerd_font_mono() {
          family means the TTF names itself differently from what a painter will request."
     );
 
-    // --- Assertion 2: the face draws a Private Use Area glyph -----------------
-    let layout = pango::Layout::new(&context);
-    layout.set_font_description(Some(&desc));
-    layout.set_text(&NERD_FONTS_PROBE_CHAR.to_string());
-    let unknown = layout.unknown_glyphs_count();
-    assert_eq!(
+        // --- Assertion 2: the face draws a Private Use Area glyph -----------------
+        let layout = pango::Layout::new(&context);
+        layout.set_font_description(Some(&desc));
+        layout.set_text(&NERD_FONTS_PROBE_CHAR.to_string());
+        let unknown = layout.unknown_glyphs_count();
+        assert_eq!(
         unknown,
         0,
         "a layout in {NERD_FONTS_FAMILY:?} holding U+{:04X} has {unknown} unknown glyph(s), so no \
@@ -628,12 +726,12 @@ fn the_pinned_stack_resolves_symbols_nerd_font_mono() {
         u32::from(NERD_FONTS_PROBE_CHAR)
     );
 
-    // No unknown glyph says SOME face maps it; the run's font says it is the icon face.
-    let run_family = layout
-        .line_readonly(0)
-        .and_then(|line| line.runs().into_iter().next())
-        .map(|run| run.item().analysis().font().describe().family());
-    assert_eq!(
+        // No unknown glyph says SOME face maps it; the run's font says it is the icon face.
+        let run_family = layout
+            .line_readonly(0)
+            .and_then(|line| line.runs().into_iter().next())
+            .map(|run| run.item().analysis().font().describe().family());
+        assert_eq!(
         run_family.as_ref().map(|f| f.as_deref()),
         Some(Some(NERD_FONTS_FAMILY)),
         "U+{:04X} in a {NERD_FONTS_FAMILY:?} layout was shaped with a face of family {run_family:?} \
@@ -641,6 +739,7 @@ fn the_pinned_stack_resolves_symbols_nerd_font_mono() {
          face, so the vendored file lacks this code point and some other pinned face drew it.",
         u32::from(NERD_FONTS_PROBE_CHAR)
     );
+    });
 }
 
 // --- Text decorations: undercurl, strikethrough and the `special` colour -----
@@ -1077,19 +1176,20 @@ fn topmost_reddish_rows(
 /// limitation — never to fall back to a straight `Single`.
 #[test]
 fn undercurl_draws_ink_below_the_glyph_box_in_the_special_colour() {
-    let (mut surface, metrics) = render_decoration_fixture();
+    on_paint_thread(|| {
+        let (mut surface, metrics) = render_decoration_fixture();
 
-    let height = surface.height() as usize;
-    let stride = surface.stride() as usize;
-    let data = surface.data().expect("surface data");
+        let height = surface.height() as usize;
+        let stride = surface.stride() as usize;
+        let data = surface.data().expect("surface data");
 
-    let rows = sub_baseline_rows(&metrics, height);
-    let (y0, y1) = rows;
+        let rows = sub_baseline_rows(&metrics, height);
+        let (y0, y1) = rows;
 
-    // Premise: ink in the plain underline's band proves the band is aimed at the decoration rows;
-    // otherwise an empty undercurl band could mean a mis-placed band.
-    let underline = column_pixels(&data, stride, &metrics, UNDERLINE_COL, rows);
-    assert!(
+        // Premise: ink in the plain underline's band proves the band is aimed at the decoration rows;
+        // otherwise an empty undercurl band could mean a mis-placed band.
+        let underline = column_pixels(&data, stride, &metrics, UNDERLINE_COL, rows);
+        assert!(
         ink_count(&underline) > 0,
         "fixture premise: the plain-underline cell's band (rows {y0}..{y1}) holds no ink at all. \
          A single underline is drawn by this renderer independently of anything undercurl adds, so \
@@ -1098,8 +1198,8 @@ fn undercurl_draws_ink_below_the_glyph_box_in_the_special_colour() {
          reading an empty rectangle."
     );
 
-    let curl = column_pixels(&data, stride, &metrics, UNDERCURL_COL, rows);
-    assert!(
+        let curl = column_pixels(&data, stride, &metrics, UNDERCURL_COL, rows);
+        assert!(
         reddish_count(&curl) > 0,
         "the undercurl cell's band (rows {y0}..{y1}) holds {} inked pixels but none of them is \
          reddish. Two outcomes are distinguishable here and they need different fixes. Ink but no \
@@ -1111,8 +1211,8 @@ fn undercurl_draws_ink_below_the_glyph_box_in_the_special_colour() {
         ink_count(&curl)
     );
 
-    let control = column_pixels(&data, stride, &metrics, CONTROL_COL, rows);
-    assert_eq!(
+        let control = column_pixels(&data, stride, &metrics, CONTROL_COL, rows);
+        assert_eq!(
         reddish_count(&control),
         0,
         "the undecorated control cell's band holds {} reddish pixels. Its job is the DETECTOR, not \
@@ -1123,15 +1223,15 @@ fn undercurl_draws_ink_below_the_glyph_box_in_the_special_colour() {
         reddish_count(&control)
     );
 
-    let no_special = column_pixels(&data, stride, &metrics, UNDERCURL_NO_SPECIAL_COL, rows);
-    assert!(
+        let no_special = column_pixels(&data, stride, &metrics, UNDERCURL_NO_SPECIAL_COL, rows);
+        assert!(
         ink_count(&no_special) > 0,
         "the undercurl-WITHOUT-special cell's band holds no ink. Its `special` is unset, which is \
          a request to leave the colour to Pango — not a request to draw nothing. An empty band \
          means the undercurl arm is gated on a `special` being present, which silently drops the \
          decoration for every group set with a bare `cterm=undercurl`."
     );
-    assert_eq!(
+        assert_eq!(
         reddish_count(&no_special),
         0,
         "the undercurl-without-special cell's band holds {} reddish pixels. Its `special` is None, \
@@ -1141,6 +1241,7 @@ fn undercurl_draws_ink_below_the_glyph_box_in_the_special_colour() {
          acquired a `special`, which HighlightTable::resolve folds into every style.",
         reddish_count(&no_special)
     );
+    });
 }
 
 /// The undercurl is not the mark a plain underline draws.
@@ -1151,18 +1252,19 @@ fn undercurl_draws_ink_below_the_glyph_box_in_the_special_colour() {
 /// width, and the comparison is elementwise.
 #[test]
 fn undercurl_and_underline_do_not_draw_the_same_thing() {
-    let (mut surface, metrics) = render_decoration_fixture();
+    on_paint_thread(|| {
+        let (mut surface, metrics) = render_decoration_fixture();
 
-    let height = surface.height() as usize;
-    let stride = surface.stride() as usize;
-    let data = surface.data().expect("surface data");
+        let height = surface.height() as usize;
+        let stride = surface.stride() as usize;
+        let data = surface.data().expect("surface data");
 
-    let rows = sub_baseline_rows(&metrics, height);
-    let straight = column_pixels(&data, stride, &metrics, UNDERLINE_COL, rows);
-    let wavy = column_pixels(&data, stride, &metrics, UNDERCURL_COL, rows);
+        let rows = sub_baseline_rows(&metrics, height);
+        let straight = column_pixels(&data, stride, &metrics, UNDERLINE_COL, rows);
+        let wavy = column_pixels(&data, stride, &metrics, UNDERCURL_COL, rows);
 
-    // Two empty bands are also identical, so name that cause before asserting on the difference.
-    assert!(
+        // Two empty bands are also identical, so name that cause before asserting on the difference.
+        assert!(
         ink_count(&straight) > 0 && ink_count(&wavy) > 0,
         "fixture premise: the two bands hold {} and {} inked pixels. A band with no ink means no \
          decoration was drawn there at all, and the difference asserted below would then be \
@@ -1171,16 +1273,17 @@ fn undercurl_and_underline_do_not_draw_the_same_thing() {
         ink_count(&wavy)
     );
 
-    // `assert!`, not `assert_ne!`: printing two operands of hundreds of pixels buries the message.
-    assert!(
-        straight != wavy,
-        "the plain-underline band and the undercurl band are byte-identical over {} sampled \
+        // `assert!`, not `assert_ne!`: printing two operands of hundreds of pixels buries the message.
+        assert!(
+            straight != wavy,
+            "the plain-underline band and the undercurl band are byte-identical over {} sampled \
          pixels. That is what mapping `undercurl` to Underline::Single produces — a straight line \
          where Neovim asked for a wave. \
          Both columns are sampled at the same inset and the same width, so identical bytes cannot \
          be a sampling artefact: they mean one Pango attribute was used for both.",
-        straight.len()
-    );
+            straight.len()
+        );
+    });
 }
 
 /// A strikethrough adds ink across the glyph, and that ink is NOT the `special`
@@ -1190,32 +1293,33 @@ fn undercurl_and_underline_do_not_draw_the_same_thing() {
 /// deliberately never called, so Pango strikes in the layout foreground.
 #[test]
 fn strikethrough_adds_foreground_ink_across_the_glyph() {
-    let (mut surface, metrics) = render_decoration_fixture();
+    on_paint_thread(|| {
+        let (mut surface, metrics) = render_decoration_fixture();
 
-    let height = surface.height() as usize;
-    let stride = surface.stride() as usize;
-    let data = surface.data().expect("surface data");
+        let height = surface.height() as usize;
+        let stride = surface.stride() as usize;
+        let data = surface.data().expect("surface data");
 
-    let rows = cell_interior_rows(&metrics, height);
-    let struck = column_pixels(&data, stride, &metrics, STRIKETHROUGH_COL, rows);
-    let control = column_pixels(&data, stride, &metrics, CONTROL_COL, rows);
+        let rows = cell_interior_rows(&metrics, height);
+        let struck = column_pixels(&data, stride, &metrics, STRIKETHROUGH_COL, rows);
+        let control = column_pixels(&data, stride, &metrics, CONTROL_COL, rows);
 
-    let struck_ink = ink_count(&struck);
-    let control_ink = ink_count(&control);
-    assert!(
-        struck_ink >= control_ink + MIN_STRIKE_INK_PX,
-        "the struck cell's interior holds {struck_ink} inked pixels against the undecorated \
+        let struck_ink = ink_count(&struck);
+        let control_ink = ink_count(&control);
+        assert!(
+            struck_ink >= control_ink + MIN_STRIKE_INK_PX,
+            "the struck cell's interior holds {struck_ink} inked pixels against the undecorated \
          control's {control_ink} — a difference of {}, under the {MIN_STRIKE_INK_PX} px margin. \
          Both cells draw the same glyph, so the whole difference is the strike, and a strike spans \
          the run's entire advance ({} px here): a difference this small means the \
          new_strikethrough(true) attribute never reached the layout and the two cells differ only \
          by antialiasing. The margin is here because a bare `greater than` would be satisfied by \
          one stray blend pixel.",
-        struck_ink as i64 - control_ink as i64,
-        metrics.cell_w
-    );
+            struck_ink as i64 - control_ink as i64,
+            metrics.cell_w
+        );
 
-    assert_eq!(
+        assert_eq!(
         reddish_count(&struck),
         0,
         "the struck cell holds {} reddish pixels. Its `special` IS set, and it must not reach the \
@@ -1224,6 +1328,7 @@ fn strikethrough_adds_foreground_ink_across_the_glyph() {
          exists, and not calling it is the decision.",
         reddish_count(&struck)
     );
+    });
 }
 
 /// The undercurl's top edge rises and falls across the cell, which no straight
@@ -1254,33 +1359,34 @@ fn strikethrough_adds_foreground_ink_across_the_glyph() {
 /// whose top edge is CONSTANT across the cell.
 #[test]
 fn the_undercurl_is_wavy_rather_than_straight() {
-    let (mut surface, metrics) = render_decoration_fixture();
+    on_paint_thread(|| {
+        let (mut surface, metrics) = render_decoration_fixture();
 
-    let height = surface.height() as usize;
-    let stride = surface.stride() as usize;
-    let data = surface.data().expect("surface data");
+        let height = surface.height() as usize;
+        let stride = surface.stride() as usize;
+        let data = surface.data().expect("surface data");
 
-    let rows = wave_band_rows(&metrics, height);
-    let (y0, y1) = rows;
-    let tops = topmost_reddish_rows(&data, stride, &metrics, UNDERCURL_COL, rows);
+        let rows = wave_band_rows(&metrics, height);
+        let (y0, y1) = rows;
+        let tops = topmost_reddish_rows(&data, stride, &metrics, UNDERCURL_COL, rows);
 
-    assert!(
-        tops.len() >= MIN_WAVE_SAMPLED_COLUMNS,
-        "only {} of the {} sampled columns of the wave band (rows {y0}..{y1}) carry the \
+        assert!(
+            tops.len() >= MIN_WAVE_SAMPLED_COLUMNS,
+            "only {} of the {} sampled columns of the wave band (rows {y0}..{y1}) carry the \
          decoration's colour, under the {MIN_WAVE_SAMPLED_COLUMNS} this case needs. A wave is \
          drawn across the run's whole advance, so this few means one of three things: no undercurl \
          was drawn; the wave is drawn in the layout foreground rather than in `special`, which \
          `undercurl_draws_ink_below_the_glyph_box_in_the_special_colour` would also report; or the \
          band is aimed past the wave, which is what `wave_band_rows`' measured geometry exists to \
          prevent. The spread below would otherwise be describing antialiasing rather than a shape.",
-        tops.len(),
-        band_width(&metrics)
-    );
+            tops.len(),
+            band_width(&metrics)
+        );
 
-    let min = *tops.iter().min().expect("a non-empty top-edge sample");
-    let max = *tops.iter().max().expect("a non-empty top-edge sample");
-    let spread = max - min;
-    assert!(
+        let min = *tops.iter().min().expect("a non-empty top-edge sample");
+        let max = *tops.iter().max().expect("a non-empty top-edge sample");
+        let spread = max - min;
+        assert!(
         spread >= MIN_WAVE_SPREAD_PX,
         "the undercurl's topmost coloured row runs between {min} and {max} across the cell — a \
          spread of {spread} device pixels, under {MIN_WAVE_SPREAD_PX}. A spread of 0 means every \
@@ -1292,6 +1398,7 @@ fn the_undercurl_is_wavy_rather_than_straight() {
          went shallow: RE-MEASURE the band before touching this threshold, and never lower it to \
          match what was observed."
     );
+    });
 }
 
 /// A decorated cell's Pango attributes reach that cell and stop there.
@@ -1317,20 +1424,21 @@ fn the_undercurl_is_wavy_rather_than_straight() {
 /// the control band being empty, which is asserted rather than assumed.
 #[test]
 fn a_decoration_does_not_leak_onto_the_cell_after_it() {
-    let (mut surface, metrics) = render_decoration_fixture();
+    on_paint_thread(|| {
+        let (mut surface, metrics) = render_decoration_fixture();
 
-    let height = surface.height() as usize;
-    let stride = surface.stride() as usize;
-    let data = surface.data().expect("surface data");
+        let height = surface.height() as usize;
+        let stride = surface.stride() as usize;
+        let data = surface.data().expect("surface data");
 
-    let rows = sub_baseline_rows(&metrics, height);
-    let (y0, y1) = rows;
+        let rows = sub_baseline_rows(&metrics, height);
+        let (y0, y1) = rows;
 
-    // Premise: there is something to leak. A source that drew nothing makes a clean trailing cell
-    // prove nothing.
-    let source = column_pixels(&data, stride, &metrics, LEAK_SOURCE_COL, rows);
-    let source_red = reddish_count(&source);
-    assert!(
+        // Premise: there is something to leak. A source that drew nothing makes a clean trailing cell
+        // prove nothing.
+        let source = column_pixels(&data, stride, &metrics, LEAK_SOURCE_COL, rows);
+        let source_red = reddish_count(&source);
+        assert!(
         source_red > 0,
         "fixture premise: the last decorated cell of the row (column {LEAK_SOURCE_COL}) holds {} \
          inked pixels and {source_red} reddish ones in its own band (rows {y0}..{y1}). It carries \
@@ -1340,11 +1448,11 @@ fn a_decoration_does_not_leak_onto_the_cell_after_it() {
         ink_count(&source)
     );
 
-    // The reference: an undecorated cell's band holds no ink. Asserted, because the zero below would
-    // read glyph antialiasing if the guard, baseline or cell height moved.
-    let control = column_pixels(&data, stride, &metrics, CONTROL_COL, rows);
-    let control_ink = ink_count(&control);
-    assert_eq!(
+        // The reference: an undecorated cell's band holds no ink. Asserted, because the zero below would
+        // read glyph antialiasing if the guard, baseline or cell height moved.
+        let control = column_pixels(&data, stride, &metrics, CONTROL_COL, rows);
+        let control_ink = ink_count(&control);
+        assert_eq!(
         control_ink, 0,
         "fixture premise: the undecorated control at column {CONTROL_COL} — painted before every \
          decoration, so nothing can have leaked into it — holds {control_ink} inked pixels in the \
@@ -1355,11 +1463,11 @@ fn a_decoration_does_not_leak_onto_the_cell_after_it() {
          good attribute clear."
     );
 
-    let trailing = column_pixels(&data, stride, &metrics, TRAILING_CONTROL_COL, rows);
-    let trailing_red = reddish_count(&trailing);
-    let trailing_ink = ink_count(&trailing);
+        let trailing = column_pixels(&data, stride, &metrics, TRAILING_CONTROL_COL, rows);
+        let trailing_red = reddish_count(&trailing);
+        let trailing_ink = ink_count(&trailing);
 
-    assert_eq!(
+        assert_eq!(
         trailing_red, 0,
         "the undecorated cell painted AFTER every decorated one (column {TRAILING_CONTROL_COL}) \
          holds {trailing_red} reddish pixels in its sub-baseline band, where the control at column \
@@ -1371,7 +1479,7 @@ fn a_decoration_does_not_leak_onto_the_cell_after_it() {
          report this — it is painted first — which is the whole reason this cell exists."
     );
 
-    assert_eq!(
+        assert_eq!(
         trailing_ink, 0,
         "the undecorated cell painted AFTER every decorated one (column {TRAILING_CONTROL_COL}) \
          holds {trailing_ink} inked pixels in its sub-baseline band, where the control at column \
@@ -1381,6 +1489,7 @@ fn a_decoration_does_not_leak_onto_the_cell_after_it() {
          so the attribute clear is missing for that case even if the coloured one above passed. \
          Ink accompanied by red is the same failure the assertion above already named."
     );
+    });
 }
 
 // --- Face fixture: bold and italic; keep DEFAULT_FG on DEFAULT_BG -------------
@@ -1667,32 +1776,33 @@ fn left_edge_drift(lefts: &[usize]) -> Option<usize> {
 /// third assertion reddens, where the second — an upper bound — accepts it.
 #[test]
 fn bold_is_applied_and_then_restored_within_one_paint() {
-    let (mut surface, metrics) = render_face_fixture();
+    on_paint_thread(|| {
+        let (mut surface, metrics) = render_face_fixture();
 
-    let height = surface.height() as usize;
-    let stride = surface.stride() as usize;
-    let data = surface.data().expect("surface data");
+        let height = surface.height() as usize;
+        let stride = surface.stride() as usize;
+        let data = surface.data().expect("surface data");
 
-    let rows = cell_interior_rows(&metrics, height);
-    let plain_before = ink_count(&column_pixels(
-        &data,
-        stride,
-        &metrics,
-        PLAIN_BEFORE_COL,
-        rows,
-    ));
-    let bold = ink_count(&column_pixels(&data, stride, &metrics, BOLD_COL, rows));
-    let plain_after = ink_count(&column_pixels(
-        &data,
-        stride,
-        &metrics,
-        PLAIN_AFTER_BOLD_COL,
-        rows,
-    ));
+        let rows = cell_interior_rows(&metrics, height);
+        let plain_before = ink_count(&column_pixels(
+            &data,
+            stride,
+            &metrics,
+            PLAIN_BEFORE_COL,
+            rows,
+        ));
+        let bold = ink_count(&column_pixels(&data, stride, &metrics, BOLD_COL, rows));
+        let plain_after = ink_count(&column_pixels(
+            &data,
+            stride,
+            &metrics,
+            PLAIN_AFTER_BOLD_COL,
+            rows,
+        ));
 
-    // PREMISE: the plain reference drew a glyph at all. Three empty cells would
-    // satisfy the restore assertion below without anything having been restored.
-    assert!(
+        // PREMISE: the plain reference drew a glyph at all. Three empty cells would
+        // satisfy the restore assertion below without anything having been restored.
+        assert!(
         plain_before > 0,
         "fixture premise: the plain cell at column {PLAIN_BEFORE_COL} holds no ink at all over the \
          cell interior (rows {}..{}). Every count below is a difference against this one, so an \
@@ -1702,10 +1812,10 @@ fn bold_is_applied_and_then_restored_within_one_paint() {
         rows.1
     );
 
-    // Direction one: plain, then bold.
-    assert!(
-        bold >= plain_before + MIN_BOLD_INK_PX,
-        "the bold cell at column {BOLD_COL} holds {bold} inked pixels against the plain cell \
+        // Direction one: plain, then bold.
+        assert!(
+            bold >= plain_before + MIN_BOLD_INK_PX,
+            "the bold cell at column {BOLD_COL} holds {bold} inked pixels against the plain cell \
          before it at column {PLAIN_BEFORE_COL} with {plain_before} — a difference of {}, under \
          the {MIN_BOLD_INK_PX} px margin. Both cells draw `{FACE_GLYPH}` at the same size, so the \
          whole difference is the weight: bold thickens two stems and a crossbar over the full cap \
@@ -1713,12 +1823,12 @@ fn bold_is_applied_and_then_restored_within_one_paint() {
          painter never set a bold description — the `(bold, italic)` arm was skipped, or the pair \
          was resolved as (false, false) — and every bold highlight Neovim sends is drawn at the \
          regular weight.",
-        bold as i64 - plain_before as i64
-    );
+            bold as i64 - plain_before as i64
+        );
 
-    // Direction two: bold, then plain. This is the state, and the reason the
-    // painter is not stateless.
-    assert!(
+        // Direction two: bold, then plain. This is the state, and the reason the
+        // painter is not stateless.
+        assert!(
         plain_after < plain_before + MIN_BOLD_INK_PX,
         "the plain cell painted immediately AFTER the bold one (column {PLAIN_AFTER_BOLD_COL}) \
          holds {plain_after} inked pixels, against {plain_before} for the identical plain cell \
@@ -1730,10 +1840,10 @@ fn bold_is_applied_and_then_restored_within_one_paint() {
          both sides."
     );
 
-    // The floor under direction two: the bound above is one-sided, and a cell that drew nothing
-    // would report a restore that never happened.
-    let restored_floor = plain_before * MIN_RESTORED_INK_PERCENT / 100;
-    assert!(
+        // The floor under direction two: the bound above is one-sided, and a cell that drew nothing
+        // would report a restore that never happened.
+        let restored_floor = plain_before * MIN_RESTORED_INK_PERCENT / 100;
+        assert!(
         plain_after >= restored_floor,
         "the plain cell painted immediately AFTER the bold one (column {PLAIN_AFTER_BOLD_COL}) \
          holds {plain_after} inked pixels, under the floor of {restored_floor} — \
@@ -1746,6 +1856,7 @@ fn bold_is_applied_and_then_restored_within_one_paint() {
          purpose: two identical plain cells already differ by tens of pixels of sub-pixel phase, \
          so nothing between it and the bound above is a statement about the painter's state."
     );
+    });
 }
 
 /// Italic is applied to an italic cell and taken back off for the ordinary cell
@@ -1763,25 +1874,26 @@ fn bold_is_applied_and_then_restored_within_one_paint() {
 /// threshold below would then be describing the sampler rather than the face.
 #[test]
 fn italic_is_applied_and_then_restored_within_one_paint() {
-    let (mut surface, metrics) = render_face_fixture();
+    on_paint_thread(|| {
+        let (mut surface, metrics) = render_face_fixture();
 
-    let height = surface.height() as usize;
-    let stride = surface.stride() as usize;
-    let data = surface.data().expect("surface data");
+        let height = surface.height() as usize;
+        let stride = surface.stride() as usize;
+        let data = surface.data().expect("surface data");
 
-    let rows = cell_interior_rows(&metrics, height);
-    let upright = leftmost_ink_columns(&data, stride, &metrics, PLAIN_BEFORE_COL, rows);
-    let slanted = leftmost_ink_columns(&data, stride, &metrics, ITALIC_COL, rows);
-    let restored = leftmost_ink_columns(&data, stride, &metrics, PLAIN_AFTER_ITALIC_COL, rows);
+        let rows = cell_interior_rows(&metrics, height);
+        let upright = leftmost_ink_columns(&data, stride, &metrics, PLAIN_BEFORE_COL, rows);
+        let slanted = leftmost_ink_columns(&data, stride, &metrics, ITALIC_COL, rows);
+        let restored = leftmost_ink_columns(&data, stride, &metrics, PLAIN_AFTER_ITALIC_COL, rows);
 
-    // Premise: each cell drew a stem tall enough to measure. A one-row sample drifts 0 whatever the
-    // face, so the upright assertions below would pass vacuously.
-    for (col, sample) in [
-        (PLAIN_BEFORE_COL, &upright),
-        (ITALIC_COL, &slanted),
-        (PLAIN_AFTER_ITALIC_COL, &restored),
-    ] {
-        assert!(
+        // Premise: each cell drew a stem tall enough to measure. A one-row sample drifts 0 whatever the
+        // face, so the upright assertions below would pass vacuously.
+        for (col, sample) in [
+            (PLAIN_BEFORE_COL, &upright),
+            (ITALIC_COL, &slanted),
+            (PLAIN_AFTER_ITALIC_COL, &restored),
+        ] {
+            assert!(
             sample.len() >= MIN_SLANT_SAMPLED_ROWS,
             "fixture premise: only {} of the {} sampled rows of column {col} carry any ink, under \
              the {MIN_SLANT_SAMPLED_ROWS} rows a left edge needs to be an edge. `{FACE_GLYPH}` \
@@ -1791,15 +1903,17 @@ fn italic_is_applied_and_then_restored_within_one_paint() {
             sample.len(),
             rows.1 - rows.0
         );
-    }
+        }
 
-    let upright_drift = left_edge_drift(&upright).expect("a non-empty upright left-edge sample");
-    let slanted_drift = left_edge_drift(&slanted).expect("a non-empty italic left-edge sample");
-    let restored_drift = left_edge_drift(&restored).expect("a non-empty restored left-edge sample");
+        let upright_drift =
+            left_edge_drift(&upright).expect("a non-empty upright left-edge sample");
+        let slanted_drift = left_edge_drift(&slanted).expect("a non-empty italic left-edge sample");
+        let restored_drift =
+            left_edge_drift(&restored).expect("a non-empty restored left-edge sample");
 
-    // The detector, not the feature: with an upright stem drifting, the two
-    // assertions after it would be measuring the sampler.
-    assert!(
+        // The detector, not the feature: with an upright stem drifting, the two
+        // assertions after it would be measuring the sampler.
+        assert!(
         upright_drift <= MAX_UPRIGHT_SLANT_PX,
         "the leftmost inked pixel of the plain cell at column {PLAIN_BEFORE_COL} — painted before \
          any face was set — drifts {upright_drift} px down the cell, over the \
@@ -1810,8 +1924,8 @@ fn italic_is_applied_and_then_restored_within_one_paint() {
          assertions below, which are both differences against this number."
     );
 
-    // Direction one: plain, then italic.
-    assert!(
+        // Direction one: plain, then italic.
+        assert!(
         slanted_drift >= MIN_SLANT_SPREAD_PX,
         "the italic cell at column {ITALIC_COL} shows a left-edge drift of {slanted_drift} px, \
          under the {MIN_SLANT_SPREAD_PX} px floor, against {upright_drift} px for the plain cell \
@@ -1824,10 +1938,10 @@ fn italic_is_applied_and_then_restored_within_one_paint() {
          floor."
     );
 
-    // Direction two: italic, then plain.
-    assert!(
-        restored_drift <= MAX_UPRIGHT_SLANT_PX,
-        "the plain cell painted immediately AFTER the italic one (column \
+        // Direction two: italic, then plain.
+        assert!(
+            restored_drift <= MAX_UPRIGHT_SLANT_PX,
+            "the plain cell painted immediately AFTER the italic one (column \
          {PLAIN_AFTER_ITALIC_COL}) shows a left-edge drift of {restored_drift} px, over the \
          {MAX_UPRIGHT_SLANT_PX} px an upright stem is allowed and against {upright_drift} px for \
          the identical plain cell painted BEFORE the italic one. It is still being drawn in the \
@@ -1835,7 +1949,8 @@ fn italic_is_applied_and_then_restored_within_one_paint() {
          `(bold, italic)` pair changes back, and with that arm gone one italic cell slants the \
          whole rest of the paint. The plain cell at column {PLAIN_BEFORE_COL} cannot report this — \
          it is painted first — which is why there is a plain cell on both sides."
-    );
+        );
+    });
 }
 
 /// Dev aid (NOT part of the CI gate): regenerates an optional PNG golden under
@@ -1851,21 +1966,23 @@ fn italic_is_applied_and_then_restored_within_one_paint() {
 #[test]
 #[ignore = "dev aid: regenerates the optional PNG golden; never part of the CI gate"]
 fn regenerate_png_golden() {
-    use std::fs;
-    use std::path::PathBuf;
+    on_paint_thread(|| {
+        use std::fs;
+        use std::path::PathBuf;
 
-    let (surface, _metrics) = render_fixture();
+        let (surface, _metrics) = render_fixture();
 
-    let mut out_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    out_dir.push("tests");
-    out_dir.push("testdata");
-    fs::create_dir_all(&out_dir).expect("create testdata dir");
+        let mut out_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+        out_dir.push("tests");
+        out_dir.push("testdata");
+        fs::create_dir_all(&out_dir).expect("create testdata dir");
 
-    let mut out_path = out_dir;
-    out_path.push("paint_golden.png");
+        let mut out_path = out_dir;
+        out_path.push("paint_golden.png");
 
-    let mut file = fs::File::create(&out_path).expect("create golden PNG");
-    surface
-        .write_to_png(&mut file)
-        .expect("write golden PNG (is the cairo `png` feature enabled?)");
+        let mut file = fs::File::create(&out_path).expect("create golden PNG");
+        surface
+            .write_to_png(&mut file)
+            .expect("write golden PNG (is the cairo `png` feature enabled?)");
+    });
 }

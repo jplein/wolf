@@ -1,6 +1,6 @@
 # `crates/wolf-gnome/tests/paint_golden.rs`
 
-Last verified at commit `cc60afb1257ee0c5474105e363d0d452ba050afb`.
+Last verified at commit `32c017d46b739ad0714d1f53e971ed5797c8a7da`.
 
 ## Measured cell height
 
@@ -13,3 +13,13 @@ Last verified at commit `cc60afb1257ee0c5474105e363d0d452ba050afb`.
 The face cases get a third fixture and render helper. The decoration cases are calibrated against a band below the baseline of a row of `x`, while the face cases use whole-cell ink counts and a left edge, a different glyph and a different band. Keeping the fixtures apart also keeps the falsifiers' evidence apart: a decoration leaking forward would reach face cells appended to the decoration fixture, so one red run would indict two independent pieces of painter state.
 
 The pixel reader, the band helpers, `ink_count` and the colours are shared. `ink_count` measures against `DEFAULT_BG`, which is why the face fixture must keep `DEFAULT_FG` on `DEFAULT_BG`.
+
+## One paint thread
+
+Pango gives each thread a font map of its own, and libtest runs this binary's tests on parallel threads, so without `on_paint_thread` up to `RUST_TEST_THREADS` threads would load fonts at once in one fresh process. The paint thread makes every Pango and cairo call of the binary's paint tests, as wolf-gnome makes them on its main thread alone, and lives until the process exits, so no test thread makes or frees a font map.
+
+On regina's Linux worker on 2026-12-24, a C program making the Pango calls of `CellMetrics::for_font` and of a layout's paint from 16 or 32 threads at once, each run a fresh process, crashed with `SIGSEGV` in `cairo_scaled_font_create`, called from `pango_context_get_metrics`. It read the `backend` of a font face that was freed or never set up. It crashed in about 1 of 50,000 runs whose fontconfig cache was removed before each, with 8 to 16 such loops at once on the 32-thread worker, and never in about 275,000 runs with the cache in place.
+
+One crash came with every thread held until all had painted, so a font map freed at a thread's exit is not needed for it. A random delay of up to 0.3 ms around each call to `cairo_ft_font_face_create_for_pattern` and `cairo_scaled_font_create` gave no crash in about 20,000 runs without a cache, so the race is not at those calls.
+
+Under `cargo nextest run`, the Linux gate's runner, each test is a process of its own with one test thread, so the race needs `cargo test`'s threads. `cell_text_paint.rs`, `cell_shapes_paint.rs`, `grid_canvas.rs`, `strikethrough_paint.rs`, `symbols_fallback.rs`, `terminal_paint.rs` and `smoke_headless`'s metric probes load fonts on libtest's threads too, and keep them: no failure of theirs is recorded.

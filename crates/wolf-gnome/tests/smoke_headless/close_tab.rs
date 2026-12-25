@@ -239,25 +239,29 @@ hsend quit
 exit 0
 "#;
 
-/// What each of the exit codes in [`CTB_EXITS`] means, for the failure message.
+/// What each of the exit codes in [`CTB_EXITS`] and [`CTB_SYNC_EXITS`] means, for the failure
+/// message.
 const CTB_CODES: &str = "Exit 164: the launch did not restore exactly two Neovims, so the planted \
      window was not restored as two tabs.\n\
      Exit 165: setup: tab 1's `getpid()` readback is missing, or names no live process, so keys \
      do not reach tab 1 and there is no pid to watch.\n\
-     Exit 166: premise: once tab 1's timer had run while tab 2 was selected, the app did not hold \
-     exactly two Neovims, or tab 1's Neovim was gone. A third Neovim means a background tab's \
-     queue drained before its selection, so New Tab and Close Tab were not one batch; a gone \
-     tab 1 means its Close Tab drained alone. Fix the smoke's premise, not the code.\n\
+     Exit 31: setup: after the click on tab 2's entry, the readback typed there is missing or does \
+     not name tab 2's file, so the click did not select tab 2.\n\
+     Exit 32: setup: once the go file existed, tab 1's Neovim wrote no marker within the wait, so \
+     its trigger did not run in the background tab or a command it ran failed.\n\
+     Exit 166: premise: once tab 1's trigger had run while tab 2 was selected, the app did not \
+     hold exactly two Neovims, or tab 1's Neovim was gone. A third Neovim means a background \
+     tab's queue drained before its selection, so New Tab and Close Tab were not one batch; a \
+     gone tab 1 means its Close Tab drained alone. Fix the smoke's premise, not the code.\n\
      Exit 167: tab 1's Neovim is still alive after the click on tab 1 drained its New Tab and \
      Close Tab together: the drained close_tab closed the tab New Tab selected, not the tab that \
      queued it.\n\
      Exit 168: after tab 1 closed, the app did not hold exactly two Neovims, tab 2's and the new \
      tab's: New Tab opened no tab, or the close took another tab with it.";
 
-/// Tab 1's Neovim runs New Tab and then Close Tab this long after the line that arms it, while
-/// tab 2 is selected. The click on tab 2 comes after `nvim_ex`'s one-second settle, so the
-/// timer fires about two seconds after it.
-const CTB_TIMER_MS: u32 = 3000;
+/// How often tab 1's Neovim looks for the go file, in milliseconds: a poll interval and no
+/// deadline, since its trigger waits for the file however long it takes.
+const CTB_POLL_MS: u32 = 100;
 
 /// Body of [`a_drained_close_tab_closes_the_tab_that_queued_it_under_cage`], appended to
 /// [`POINTER_PREAMBLE`], [`EXTRAS_HELPERS`], [`READBACK_HELPERS`] and
@@ -265,10 +269,12 @@ const CTB_TIMER_MS: u32 = 3000;
 ///
 /// 1. Two restored Neovims, then the restore's and the bar's settles.
 /// 2. Tab 1's `getpid()`, read back.
-/// 3. In tab 1, a timer of [`CTB_TIMER_MS`] that runs `WolfNewTab` and then `WolfCloseTab`;
-///    the commands take no `-bar`, so they cannot share one Ex line. A click on tab 2's entry
-///    before it fires, then a wait past it.
-/// 4. Premise: two Neovims, and tab 1's alive, so both commands wait in tab 1's queue.
+/// 3. In tab 1, a trigger that looks for the go file every [`CTB_POLL_MS`] and then runs
+///    `WolfNewTab` and `WolfCloseTab`; the commands take no `-bar`, so they cannot share one Ex
+///    line. A click on tab 2's entry, a readback from tab 2, then the go file and a wait for the
+///    trigger's marker.
+/// 4. Premise: a settle later, two Neovims, and tab 1's alive, so both commands wait in tab 1's
+///    queue.
 /// 5. A click on tab 1's entry, which drains both in one batch; tab 1's Neovim must end, and
 ///    two Neovims remain.
 const CLOSE_TAB_BATCH_BODY: &str = r#"
@@ -284,11 +290,16 @@ if ! pid_is_live "$tab1_pid"; then
     exit 165
 fi
 
-nvim_ex "lua vim.defer_fn(function() vim.cmd('WolfNewTab') vim.cmd('WolfCloseTab') end, $CTB_TIMER_MS)"
+# Tab 1's trigger waits for $CTB_GO, which exists only once tab 2 answers, so both commands queue.
+nvim_ex "lua vim.fn.timer_start($CTB_POLL_MS, function(t) if vim.uv.fs_stat('$CTB_GO') then vim.fn.timer_stop(t) vim.cmd('WolfNewTab') vim.cmd('WolfCloseTab') vim.fn.writefile({ 'queued' }, '$CTB_QUEUED') end end, { ['repeat'] = -1 })"
 click_tab "$TAB1_X" "$TAB_Y"
-sleep "$CTB_TIMER_WAIT"
+nvim_ex "call writefile([expand('%:t')], '$CTB_READ_SEL')"
+expect_read "$CTB_READ_SEL" "$CT_FILE_B" 31
+: > "$CTB_GO"
+wait_file "$CTB_QUEUED" || exit 32
+sleep "$SETTLE"
 
-wait_nvim_count 2 166 "after tab 1's timer ran with tab 2 selected"
+wait_nvim_count 2 166 "after tab 1's trigger ran with tab 2 selected"
 if ! pid_is_live "$tab1_pid"; then
     echo "wolf-gnome close-tab smoke: tab 1's Neovim ended before its tab was selected." >&2
     exit 166
@@ -582,23 +593,25 @@ fn close_tab_with_no_answer_on_the_last_tab_closes_the_window_under_cage() {
 /// in its batch selected another tab.**
 ///
 /// The planted window holds tab 1 on [`CT_FILE_A`] and tab 2 on [`CT_FILE_B`], tab 1 selected.
-/// Tab 1's Neovim arms a timer that runs `WolfNewTab` and then `WolfCloseTab`, and tab 2 is
-/// selected before it fires, so both notifications wait in tab 1's queue. Selecting tab 1
-/// drains them in one batch: New Tab opens and selects a third tab, and Close Tab must then
-/// close tab 1, whose buffer is unmodified, so its Neovim passed its own check.
+/// Tab 1's Neovim arms a trigger that runs `WolfNewTab` and then `WolfCloseTab` once a go file
+/// exists, and the scenario makes the file only after a readback from tab 2 shows tab 2
+/// selected, so both notifications wait in tab 1's queue. Selecting tab 1 drains them in one
+/// batch: New Tab opens and selects a third tab, and Close Tab must then close tab 1, whose
+/// buffer is unmodified, so its Neovim passed its own check.
 ///
 /// The observable is tab 1's Neovim pid, read back from that Neovim, and the app's count of
 /// Neovims. Closing the selected tab instead closes the new tab, which leaves two Neovims as
 /// well, so the count alone cannot tell the two apart; the pid does.
 ///
 /// Premises: a background tab's queue drains only on its selection, as `shell.rs`'s module doc
-/// states, which exit 166 measures; and a timer in a background tab's Neovim runs.
+/// states, which exit 166 measures; and a timer in a background tab's Neovim runs, which exit 32
+/// measures.
 ///
 /// ## Assertions
 ///
 /// | ID | assertion |
 /// | --- | --- |
-/// | — | precondition: two Neovims at launch, tab 1's pid live; after the timer, two Neovims and tab 1's pid live |
+/// | — | precondition: two Neovims at launch, tab 1's pid live, tab 2 selected by its click; after the trigger, two Neovims and tab 1's pid live |
 /// | C1c | after the click on tab 1, tab 1's pid is gone, polled, and two Neovims remain |
 #[test]
 fn a_drained_close_tab_closes_the_tab_that_queued_it_under_cage() {
@@ -622,11 +635,14 @@ fn a_drained_close_tab_closes_the_tab_that_queued_it_under_cage() {
 
     let rt: &Path = &runtime_dir;
     let read_pid = rt.join("ctb_read_pid.txt");
+    let read_sel = rt.join("ctb_read_sel.txt");
+    let go = rt.join("ctb_go");
+    let queued = rt.join("ctb_queued.txt");
     let out_png = rt.join("wolf_gnome_close_tab_batch_unused.png");
-    clear_evidence(&read_pid, SMOKE);
+    for path in [&read_pid, &read_sel, &go, &queued] {
+        clear_evidence(path, SMOKE);
+    }
     let (tab0_x, tab1_x, tab_y) = (two_tab_x(0), two_tab_x(1), tab_bar_y());
-    // Past the timer, counted from the end of the click's settle.
-    let timer_wait = f64::from(CTB_TIMER_MS) / 1000.0;
 
     let body = with_nvim_pid_helper(&format!(
         "{EXTRAS_HELPERS}\n{READBACK_HELPERS}\n{CLOSE_TAB_BATCH_BODY}"
@@ -643,14 +659,19 @@ fn a_drained_close_tab_closes_the_tab_that_queued_it_under_cage() {
         .env("TAB0_X", tab0_x.to_string())
         .env("TAB1_X", tab1_x.to_string())
         .env("TAB_Y", tab_y.to_string())
+        .env("CT_FILE_B", CT_FILE_B)
         .env("CTB_READ_PID", &read_pid)
-        .env("CTB_TIMER_MS", CTB_TIMER_MS.to_string())
-        .env("CTB_TIMER_WAIT", timer_wait.to_string())
+        .env("CTB_READ_SEL", &read_sel)
+        .env("CTB_GO", &go)
+        .env("CTB_QUEUED", &queued)
+        .env("CTB_POLL_MS", CTB_POLL_MS.to_string())
         .status()
         .expect("failed to spawn `cage` for the headless Close Tab batch scenario");
 
     assert!(
-        !status.code().is_some_and(|code| CTB_EXITS.contains(&code)),
+        !status
+            .code()
+            .is_some_and(|code| CTB_EXITS.contains(&code) || CTB_SYNC_EXITS.contains(&code)),
         "{SMOKE}: the cage Close Tab batch scenario exited with one of its own codes ({status}). \
          The cage log in the runtime dir carries the scenario's own lines.\n{CTB_CODES}"
     );
