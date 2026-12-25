@@ -12,7 +12,8 @@
 //!
 //! `LINES` is the generated document's line count, [`DEFAULT_LINES`] when neither is given. It
 //! writes the edit-in-place setting on, opens the document and, in insert mode at [`COLUMN`] of
-//! the first line of the first unit from the middle on that has two lines or more, times:
+//! the first line of the first unit from the middle on that has two lines or more and a first
+//! line longer than `COLUMN + 10` characters, times:
 //!
 //! - from a typed character's `send_input` to the published snapshot whose presentation draws
 //!   it, and from a backspace that joins a line split there to the one whose frame has the row
@@ -263,7 +264,10 @@ fn main() {
         .map(|k| (units[k], units[k + 1]))
         .find(|(u, _)| u.last_line > u.first_line && long(u.first_line))
     else {
-        eprintln!("typing_cost: no unit from the middle on has two lines or more");
+        eprintln!(
+            "typing_cost: no unit from the middle on has two lines or more \
+             and a first line past COLUMN + 10 characters"
+        );
         std::process::exit(1);
     };
     // Answers the cursor's row and column and the range's rows, read again at each entry, since a
