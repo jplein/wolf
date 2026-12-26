@@ -43,8 +43,9 @@ use wolf_core::app_state::{
     TabContent, TabEntry, WindowEntry,
 };
 use wolf_core::{
-    AppStateStore, LayoutNode, Liveness, PaneEdge, PaneId, PaneLayout, PaneOp, RestorePhase,
-    SplitOrientation, TabId, TerminalTarget, WindowCursor, WindowId, WolfCore, DRAWER_SHARE,
+    AppStateStore, LayoutNode, Liveness, PaneEdge, PaneId, PaneLayout, PaneOp, PreviewTheme,
+    RestorePhase, SplitOrientation, TabId, TerminalTarget, WindowCursor, WindowId, WolfCore,
+    DRAWER_SHARE,
 };
 
 /// How long a capture that must not happen is given to happen anyway.
@@ -115,6 +116,7 @@ fn edit(path: &str) -> Node {
         cursor: None,
         top_line: None,
         in_place: false,
+        theme: PreviewTheme::Traditional,
     })
 }
 

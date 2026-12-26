@@ -228,11 +228,11 @@ pub(crate) mod command_kind {
         END_SESSION = 37,
         /// Rename the focused pane's terminal, or open the terminal picker to rename one.
         RENAME_TERMINAL = 38,
-        /// Set the active preview pane's theme to Traditional, and the default.
+        /// Set the active pane's theme to Traditional, and the default.
         PREVIEW_THEME_TRADITIONAL = 39,
-        /// Set the active preview pane's theme to Modern, and the default.
+        /// Set the active pane's theme to Modern, and the default.
         PREVIEW_THEME_MODERN = 40,
-        /// Set the active preview pane's theme to Manuscript, and the default.
+        /// Set the active pane's theme to Manuscript, and the default.
         PREVIEW_THEME_MANUSCRIPT = 41,
         /// Toggle Edit in Place: flip the active edit pane's mode and the setting with it, or the
         /// setting alone with a toast when no edit pane is active.

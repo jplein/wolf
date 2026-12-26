@@ -1098,6 +1098,7 @@ fn search_tab(project: &str, query: &str) -> Tab {
                 cursor: None,
                 top_line: None,
                 in_place: false,
+                theme: wolf_core::PreviewTheme::Traditional,
             })),
             sidebar: Sidebar {
                 visible: true,
@@ -1391,6 +1392,7 @@ fn a_zoomed_focused_drawer_restores_under_cage() {
                         cursor: None,
                         top_line: None,
                         in_place: false,
+                        theme: wolf_core::PreviewTheme::Traditional,
                     })),
                     focused: Some(PaneRef::Drawer),
                     zoomed: Some(PaneRef::Drawer),
@@ -1648,6 +1650,7 @@ fn a_restored_top_line_survives_its_grid_resize_under_cage() {
             cursor,
             top_line,
             in_place: false,
+            theme: wolf_core::PreviewTheme::Traditional,
         })
     };
     let planted = WindowState {

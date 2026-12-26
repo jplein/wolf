@@ -334,6 +334,7 @@ fn file_tab(project: &str, name: &str) -> Tab {
                 cursor: None,
                 top_line: None,
                 in_place: false,
+                theme: wolf_core::PreviewTheme::Traditional,
             })),
             ..TabContent::default()
         },

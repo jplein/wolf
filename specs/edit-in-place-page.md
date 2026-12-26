@@ -108,7 +108,9 @@ A presentation carries every row of its range that the grid holds, never only th
 
 ### The rows
 
-The rows are set in the face and at the size of a code block's text, as `base.css` sets `pre`, with no ligatures and no kerning and with white space kept, and each row is one unit of the baseline grid, `--wolf-baseline`, tall. The page's own text selection does not select them, and a press on them starts none, since a selection in raw source is Neovim's Visual mode. The pointer over them is the text cursor.
+The rows are set in the face and at the size of a code block's text in the page's theme, with no ligatures and no kerning and with white space kept, and each row is one unit of the theme's baseline grid, `--wolf-baseline`, tall. The page's own text selection does not select them, and a press on them starts none, since a selection in raw source is Neovim's Visual mode. The pointer over them is the text cursor.
+
+In Traditional and Modern the rows are in Source Code Pro at the size `base.css` sets on `pre`, and in Manuscript in iA Writer Mono S at the editor's font size, on lines of its cell height ([Manuscript](markdown-stylesheet.md#manuscript)).
 
 The slot holds one `div.wolf-rows`, and it holds a `div.wolf-row` for each row of `lines`, row `k` at `anchor + k` cells below the slot's top, with a `span` for each run. A row of the range that `lines` does not hold, as when the range is taller than the window, is left empty, and so is each row above `anchor`.
 
@@ -120,13 +122,15 @@ A `div.wolf-cursor` among the rows draws the cursor at its cell: a block one cel
 
 ### The cell
 
-The cell is the page's own: its width is the advance of one character of the rows' face, measured in the page and possibly fractional, and its height is `--wolf-baseline`. No front-end's native cell size enters it.
+The cell is the page's own: its width is the advance of one character of the rows' face, measured in the page and possibly fractional, and its height is `--wolf-baseline`, which Manuscript takes from the editor's cell height on the page's root. No front-end's native cell size enters it, but for that height in Manuscript.
 
 `metrics()` answers `{width, height, columns, rows}`: the cell's size in CSS pixels, the whole cells that fit the content column, and the rows of cells that cover `window.innerHeight` plus core's `OVERSCAN_ROWS`. It answers `null` while the code face's load has not settled, since the cell would then measure a fallback face, and asking starts the load, so a caller asks again once `document.fonts.ready` settles.
 
+The code face is the family a code block's `font-family` names first in the page's theme, Source Code Pro in Traditional and Modern and iA Writer Mono S in Manuscript, and its load has settled once every upright face of that family has.
+
 A code face whose load failed has settled, and the cell is then that of the face the engine draws the rows in. Since an engine may report `error` for a face that still loads, a face reading `error` counts as failed only while `document.fonts.status` reads `loaded`. `present()` measures the cell as `metrics()` does, for a presentation drawn whole too.
 
-The page measures the cell in a probe it keeps in the key's span: a code block's `pre > code` holding a hundred characters, in a holder positioned out of flow, of no size and clipping what it holds, so the probe lays out nothing and adds no node among the body's children.
+The page measures the cell in a probe it keeps in the key's span: a code block's `pre > code` holding a hundred characters, in a holder positioned out of flow, of no size and clipping what it holds, so the probe lays out nothing and adds no node among the body's children. The holder is a `wolf-src` element, of font size 0, so every theme sets a code block's size on `pre` itself, never by inheritance.
 
 The page places it the first time it measures a body, and in each body `swap()` swaps in, and the preview's patch rule keeps the key's span, and the probe in it, when the new body declares the same key, so no later measurement changes a node of the document, and each reads the cell as the page stands ([why](../notes/crates-wolf-core-src-markdown-decisions-active-range.md#measuring-the-cell)). A body with no key's span keeps no probe: a measurement there adds one and removes it.
 
@@ -232,4 +236,6 @@ It judges each entry of `view()`'s `shows`, and its `grown` against how far the 
 
 At every reading it judges the ranges `CSS.highlights` holds against those the latest paint step's string paints by [Painting](#painting), each by its unit, its text against the fixture's and its set's priority, and that each lies on the body's nodes. After a paint step it judges that no node of the body changed and that every unit's box stands where it stood.
 
-wolf-gnome's [`preview_active_range.rs`](../crates/wolf-gnome/tests/smoke_headless/preview_active_range.rs) and wolf-macos's [`PreviewActiveRangeDomTests.swift`](../crates/wolf-macos/Tests/WolfMacOSTests/PreviewActiveRangeDomTests.swift) run every such fixture on a capped root, and `cell.markdown` on a full-width root too. The [stylesheet's DOM tests](markdown-stylesheet.md#tests) measure each of their pages with the page logic installed and nothing active.
+wolf-gnome's [`preview_active_range.rs`](../crates/wolf-gnome/tests/smoke_headless/preview_active_range.rs) and wolf-macos's [`PreviewActiveRangeDomTests.swift`](../crates/wolf-macos/Tests/WolfMacOSTests/PreviewActiveRangeDomTests.swift) run every such fixture in each theme on a capped root, and `cell.markdown` in each theme on a full-width root too. The [stylesheet's DOM tests](markdown-stylesheet.md#tests) measure each of their pages with the page logic installed and nothing active.
+
+wolf-macos puts the theme's style into the page the app loaded, as its stylesheet's DOM tests do. Both front-ends' stylesheet tests read `metrics()` across a `present()` and a root style in Traditional, and in Manuscript with the editor's cells on the root too.

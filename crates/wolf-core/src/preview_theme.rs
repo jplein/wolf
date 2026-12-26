@@ -1,9 +1,10 @@
 //! The default preview theme, kept in the `preview_theme` table of the state database
 //! `<state_dir>/wolf.sqlite` (`specs/application-state.md` §1).
 //!
-//! A pane takes the default when it first previews, and choosing a theme for a preview pane
-//! sets it (`specs/pane-model.md#preview-themes`). The store is a silent no-op when disabled,
-//! and every read that finds nothing usable answers Traditional.
+//! A pane takes the default when it first shows a page, a preview or an edit-in-place page, and
+//! choosing a theme for a pane that shows one sets it (`specs/pane-model.md#preview-themes`).
+//! The store is a silent no-op when disabled, and every read that finds nothing usable answers
+//! Traditional.
 
 use std::path::Path;
 

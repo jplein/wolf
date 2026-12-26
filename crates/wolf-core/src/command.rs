@@ -168,14 +168,14 @@ declare_commands! {
         /// Rename the focused pane's terminal, the drawer's included, or open the terminal
         /// picker to rename one of the tab's terminals when the focused pane is no terminal.
         RenameTerminal,
-        /// Set the active preview pane's theme to Traditional and make it the default
-        /// (`specs/pane-model.md#preview-themes`); nothing on a pane that is not a preview.
+        /// Set the active pane's theme to Traditional and make it the default
+        /// (`specs/pane-model.md#preview-themes`); nothing on a pane that shows no page.
         PreviewThemeTraditional,
-        /// Set the active preview pane's theme to Modern and make it the default
-        /// (`specs/pane-model.md#preview-themes`); nothing on a pane that is not a preview.
+        /// Set the active pane's theme to Modern and make it the default
+        /// (`specs/pane-model.md#preview-themes`); nothing on a pane that shows no page.
         PreviewThemeModern,
-        /// Set the active preview pane's theme to Manuscript and make it the default
-        /// (`specs/pane-model.md#preview-themes`); nothing on a pane that is not a preview.
+        /// Set the active pane's theme to Manuscript and make it the default
+        /// (`specs/pane-model.md#preview-themes`); nothing on a pane that shows no page.
         PreviewThemeManuscript,
         /// Toggle Edit in Place: flip the active edit pane's mode and set the edit-in-place
         /// setting to it, or, with no edit pane active, flip the setting and say in the toast
@@ -548,7 +548,7 @@ impl Command {
             .expect("every Command variant has a COMMAND_SPECS row")
     }
 
-    /// The theme a Preview Theme command sets the active preview pane to, or `None` for any
+    /// The theme a Preview Theme command sets the active pane to, or `None` for any
     /// other command.
     #[must_use]
     pub fn preview_theme(self) -> Option<PreviewTheme> {

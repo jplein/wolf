@@ -87,6 +87,8 @@
 //! | K71 | [`a_cell_script_link_a_point_misses_breaks_superscript_leading`] |
 //! | K72 | [`a_script_or_cell_missing_a_key_is_an_error`] |
 //! | K73 | [`a_cell_script_on_its_cells_second_line_breaks_nothing`] |
+//! | K74 | [`a_label_line_of_the_themes_baseline_keeps_footnote_labels`] |
+//! | K75 | [`a_manuscript_link_in_a_script_is_held_to_no_cell`] |
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -281,9 +283,10 @@ const LINK_READINGS: [(&str, &str); 5] = [
     ("textDecorationColor", "--wolf-link-decoration-color"),
 ];
 
-/// One link of `MEASURE_SCRIPT`'s `links`, off the pointer and on one line: `chars` characters
-/// `width` px wide in a parent at `parent_weight` and set `normal`, whose weight and style it
-/// takes, and each reading of [`LINK_READINGS`] given by `reading` from its property.
+/// One link of `MEASURE_SCRIPT`'s `links`, off the pointer, on one line and in no superscript or
+/// subscript: `chars` characters `width` px wide in a parent at `parent_weight` and set `normal`,
+/// whose weight and style it takes, and each reading of [`LINK_READINGS`] given by `reading` from
+/// its property.
 fn link(parent_weight: f64, chars: u32, width: f64, reading: impl Fn(&str) -> String) -> Value {
     let mut link = json!({
         "fontWeight": parent_weight,
@@ -293,6 +296,7 @@ fn link(parent_weight: f64, chars: u32, width: f64, reading: impl Fn(&str) -> St
         "width": width,
         "chars": chars,
         "rects": 1,
+        "script": false,
         "hovered": false,
     });
     for (style, property) in LINK_READINGS {
@@ -2091,10 +2095,10 @@ fn a_page_whose_root_carries_no_colour_gives_its_links_the_palettes_face() {
     );
 }
 
-/// K51: under Manuscript, a link on one line is a cell wide for each of its characters: 13
-/// characters at 8.4 px cells, 109.2 px, break nothing, and 114.26 px, the width macOS WebKit
-/// lays them out at in a synthesized bold of iA Writer Mono S, breaks Manuscript at that link. The
-/// same width breaks nothing on a link over two lines, nor under Traditional.
+/// K51: under Manuscript, a link on one line in no script is a cell wide for each of its
+/// characters: 13 characters at 8.4 px cells, 109.2 px, break nothing, and 114.26 px, the width
+/// macOS WebKit lays them out at in a synthesized bold of iA Writer Mono S, breaks Manuscript at
+/// that link. The same width breaks nothing on a link over two lines, nor under Traditional.
 #[test]
 fn a_manuscript_link_off_its_cells_breaks_the_manuscript_rule() {
     let (size, line_px, cell) = MANUSCRIPT_DEFAULTS;
@@ -2457,5 +2461,83 @@ fn a_cell_script_on_its_cells_second_line_breaks_nothing() {
         "K73, the td's sup from 321.976 to 338.428 in its second line, 321 to 345",
         &page,
         &[],
+    );
+}
+
+/// [`NOTE_FIXTURE`]'s blocks under Manuscript.
+const MANUSCRIPT_NOTE_FIXTURE: &str = "<!-- expect\ntheme manuscript\nblocks p div div div\n-->\n";
+
+/// The `(rule, block)` pairs of [`Rule::FootnoteLabels`] that `check` finds in `page` under
+/// `fixture`.
+fn footnote_label_violations(fixture: &Fixture, page: &Value) -> BTreeSet<(Rule, String)> {
+    violations(fixture, page)
+        .into_iter()
+        .filter(|(rule, _)| *rule == Rule::FootnoteLabels)
+        .collect()
+}
+
+/// K74: from the note page, a definition opening with a list whose label's line is one B of
+/// Manuscript tall, 25 on a root carrying no editor cell, and an empty definition as tall, keep
+/// footnote labels under Manuscript, and break them under Traditional, whose B is 24. Only that
+/// rule is compared, since the rest of the page is on Traditional's grid.
+#[test]
+fn a_label_line_of_the_themes_baseline_keeps_footnote_labels() {
+    let (_, line, _) = MANUSCRIPT_DEFAULTS;
+    let mut page = note_page();
+    let list_top = 140.0 + line;
+    for i in [4, 5] {
+        page["blocks"][i]["top"] = json!(list_top);
+    }
+    page["blocks"][6]["bottom"] = json!(212.0 + line);
+    page["body"]["bottom"] = json!(212.0 + line);
+    let manuscript = Fixture::parse(MANUSCRIPT_NOTE_FIXTURE)
+        .unwrap_or_else(|e| panic!("the Manuscript note fixture must parse, but parse said: {e}"));
+
+    let traditional = footnote_label_violations(&note_fixture(), &page);
+    let lines_off: BTreeSet<(Rule, String)> = [
+        "body>div #3 \"2golf\"".to_string(),
+        "body>div #6 \"3\"".to_string(),
+    ]
+    .into_iter()
+    .map(|block| (Rule::FootnoteLabels, block))
+    .collect();
+    assert_eq!(
+        traditional, lines_off,
+        "premise: under Traditional, whose B is 24, the list's label line and the empty \
+         definition, each {line} tall, must break footnote labels at those two definitions; \
+         read the pairs found on the left"
+    );
+    let found = footnote_label_violations(&manuscript, &page);
+    assert_eq!(
+        found,
+        BTreeSet::new(),
+        "under Manuscript on a root carrying no editor cell, a label's line {line} tall, \
+         Manuscript's B, must keep footnote labels; the pairs found are on the left, each a \
+         definition whose label's line the checker judged against another B"
+    );
+}
+
+/// K75: under Manuscript, a link in a superscript or a subscript is held to no cell, so one
+/// character three quarters of a cell wide, as a script's `0.75em` sets it in the one monospaced
+/// face, breaks nothing, and the same link in no script breaks Manuscript at that link.
+#[test]
+fn a_manuscript_link_in_a_script_is_held_to_no_cell() {
+    let (size, line_px, cell) = MANUSCRIPT_DEFAULTS;
+    let mut page = manuscript_page(line_px, size, cell, "");
+    page["links"][0]["chars"] = json!(1);
+    page["links"][0]["width"] = json!(0.75 * cell);
+    page["links"][0]["script"] = json!(true);
+    assert_breaks_in(
+        &manuscript_fixture(),
+        "K75 (a), a link in a script, 1 character 6.3 px wide on 8.4 px cells",
+        &page,
+        &[],
+    );
+    page["links"][0]["script"] = json!(false);
+    assert_breaks_in(
+        &manuscript_fixture(),
+        "K75 (b), the same link in no script",
+        &page,
+        &[(Rule::Manuscript, "a #0")],
     );
 }

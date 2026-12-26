@@ -535,6 +535,7 @@ fn a_tab_moves_between_windows_with_its_neovim_under_cage() {
                 cursor: None,
                 top_line: None,
                 in_place: false,
+                theme: wolf_core::PreviewTheme::Traditional,
             }),
             Node::Pane(Pane::Preview {
                 path: doc.clone(),
@@ -549,6 +550,7 @@ fn a_tab_moves_between_windows_with_its_neovim_under_cage() {
             cursor: None,
             top_line: None,
             in_place: false,
+            theme: wolf_core::PreviewTheme::Traditional,
         })
     };
     let planted = WindowState {

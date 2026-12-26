@@ -17,6 +17,8 @@
 //! - A preview pane's `theme` is written by name only when it is not Traditional, and reads as
 //!   Traditional when absent, naming no theme or not a string.
 //! - An edit pane's `in_place` is written only when `true`, and reads `false` when absent.
+//! - An edit pane's `theme` follows a preview pane's rule: written by name only when it is not
+//!   Traditional, and read as Traditional when absent.
 //! - Every window and tab writes its `id`, and one read with an `id` absent or malformed takes a
 //!   fresh one, so the row still parses.
 //! - A pane reference is a depth-first pane index or the string `"drawer"`.
@@ -273,6 +275,7 @@ fn the_spec_example_parses_to_its_meaning() {
                         cursor: Some(Cursor { line: 12, col: 4 }),
                         top_line: Some(1),
                         in_place: false,
+                        theme: PreviewTheme::Traditional,
                     }),
                     Node::Pane(Pane::Preview {
                         path: readme,
@@ -335,6 +338,7 @@ fn optional_fields_read_as_nothing_to_restore() {
                 cursor: None,
                 top_line: None,
                 in_place: false,
+                theme: PreviewTheme::Traditional,
             }),
             Node::Pane(Pane::Preview {
                 path: "/srv/sparse/notes.md".to_owned(),
@@ -463,6 +467,7 @@ fn an_edit_pane_writes_in_place_only_when_true() {
         cursor: None,
         top_line: None,
         in_place,
+        theme: PreviewTheme::Traditional,
     };
 
     let in_place = to_value(&pane(true), "an edit pane that edits in place");
@@ -667,6 +672,7 @@ fn a_project_state_is_a_frame_and_a_tab_without_a_directory() {
                 cursor: Some(Cursor { line: 3, col: 1 }),
                 top_line: Some(2),
                 in_place: false,
+                theme: PreviewTheme::Traditional,
             })),
             focused: Some(PaneRef::Pane(0)),
             zoomed: None,
@@ -713,6 +719,7 @@ fn a_project_state_without_a_frame_is_its_tab_alone() {
                 cursor: None,
                 top_line: None,
                 in_place: false,
+                theme: PreviewTheme::Traditional,
             })),
             ..TabContent::default()
         },
@@ -945,4 +952,63 @@ fn a_missing_or_unknown_theme_reads_as_traditional() {
              theme it cannot read"
         );
     }
+}
+
+/// An edit pane of `/p/a.md` that edits in place, in `theme`.
+fn in_place_edit(theme: PreviewTheme) -> Pane {
+    Pane::Edit {
+        path: "/p/a.md".to_owned(),
+        cursor: None,
+        top_line: None,
+        in_place: true,
+        theme,
+    }
+}
+
+/// AS4: an edit pane in place in Modern writes `"theme": "modern"` and reads back in Modern.
+#[test]
+fn an_in_place_edit_pane_writes_its_theme_by_name() {
+    let pane = in_place_edit(PreviewTheme::Modern);
+    let value = to_value(&pane, "an in-place edit pane in Modern");
+    assert_eq!(
+        object(&value, "an edit pane").get("theme"),
+        Some(&Value::String("modern".to_owned())),
+        "an edit pane in place in Modern must write \"theme\": \"modern\", the theme's name; None \
+         means the theme is never written, so a restore cannot give it back. Written: {value}"
+    );
+    let back: Pane = serde_json::from_value(value.clone())
+        .unwrap_or_else(|err| panic!("the written in-place pane {value} must parse: {err}"));
+    assert_eq!(
+        back, pane,
+        "the in-place edit pane written as {value} must read back in Modern; read {back:?}"
+    );
+}
+
+/// AS5: an edit pane in place in Traditional writes no `theme`.
+#[test]
+fn an_edit_pane_in_traditional_writes_no_theme() {
+    let value = to_value(
+        &in_place_edit(PreviewTheme::Traditional),
+        "an in-place edit pane in Traditional",
+    );
+    assert_eq!(
+        object(&value, "an edit pane").get("theme"),
+        None,
+        "an edit pane in Traditional must write no \"theme\", as a preview pane in Traditional \
+         writes none; Some means Traditional is written by name. Written: {value}"
+    );
+}
+
+/// AS6: an edit pane saved in place with no `theme`, as a tab saved before edit panes carried
+/// one holds it, reads in place and in Traditional.
+#[test]
+fn an_edit_pane_saved_with_no_theme_reads_as_traditional() {
+    let text = r#"{"kind":"edit","path":"/p/a.md","in_place":true}"#;
+    let parsed: Result<Pane, _> = serde_json::from_str(text);
+    assert!(
+        matches!(&parsed, Ok(pane) if *pane == in_place_edit(PreviewTheme::Traditional)),
+        "an edit pane saved in place with no \"theme\", {text}, must read as an in-place edit \
+         pane of /p/a.md in Traditional, but read {parsed:?}. An error means every tab saved \
+         before edit panes carried a theme is lost"
+    );
 }

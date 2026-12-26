@@ -114,6 +114,7 @@ fn edit(path: &str) -> Node {
         cursor: None,
         top_line: None,
         in_place: false,
+        theme: wolf_core::PreviewTheme::Traditional,
     })
 }
 
@@ -124,6 +125,7 @@ fn edit_at(path: &str, line: u32, col: u32, top_line: u32) -> Node {
         cursor: Some(Cursor { line, col }),
         top_line: Some(top_line),
         in_place: false,
+        theme: wolf_core::PreviewTheme::Traditional,
     })
 }
 
@@ -371,6 +373,7 @@ fn a_missing_edit_file_restores_as_an_empty_pane() {
         cursor: Some(Cursor { line: 4, col: 0 }),
         top_line: Some(2),
         in_place: false,
+        theme: wolf_core::PreviewTheme::Traditional,
     });
     let saved = content(Some(layout(
         PaneOrientation::Horizontal,

@@ -101,11 +101,11 @@ public enum CommandKind: CaseIterable {
   /// Rename the focused pane's terminal, the drawer's included, or open the terminal picker to
   /// rename one of the tab's terminals when the focused pane is no terminal.
   case renameTerminal
-  /// Set the active preview pane's theme to Traditional and make it the default.
+  /// Set the active pane's theme to Traditional and make it the default.
   case previewThemeTraditional
-  /// Set the active preview pane's theme to Modern and make it the default.
+  /// Set the active pane's theme to Modern and make it the default.
   case previewThemeModern
-  /// Set the active preview pane's theme to Manuscript and make it the default.
+  /// Set the active pane's theme to Manuscript and make it the default.
   case previewThemeManuscript
   /// Toggle Edit in Place: flip the active edit pane's mode and set the edit-in-place setting to
   /// it, or, with no edit pane active, flip the setting and say in the toast what it became

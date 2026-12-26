@@ -478,8 +478,8 @@ impl WolfCoreHandle {
 
     /// Sets the active pane's theme to the theme of the Preview Theme command whose
     /// `command_kind` discriminant is `command_kind`, and makes it the default, through
-    /// [`PaneOp::SetTheme`]. Nothing for another command, with no active pane, for a pane that is
-    /// not a preview, or once the core is shut down.
+    /// [`PaneOp::SetTheme`]. Nothing for another command, with no active pane, for a pane that
+    /// shows no page, or once the core is shut down.
     pub fn apply_preview_theme_command(&self, command_kind: u8) {
         guarded(Some(self), (), || {
             let theme = COMMAND_SPECS
@@ -500,7 +500,7 @@ impl WolfCoreHandle {
 
     /// Sets pane `pane`'s theme to the theme whose [`PreviewTheme::name`] is `theme`, and makes it
     /// the default, through [`PaneOp::SetTheme`]. Nothing for a name no theme has, for a pane that
-    /// is not a preview, or once the core is shut down.
+    /// shows no page, or once the core is shut down.
     pub fn pane_set_theme(&self, pane: u64, theme: String) {
         guarded(Some(self), (), || {
             let named = PreviewTheme::ALL.into_iter().find(|t| t.name() == theme);

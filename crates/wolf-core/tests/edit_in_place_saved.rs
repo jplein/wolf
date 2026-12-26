@@ -93,6 +93,7 @@ fn edit(path: &str, in_place: bool) -> Node {
         cursor: None,
         top_line: None,
         in_place,
+        theme: PreviewTheme::Traditional,
     })
 }
 

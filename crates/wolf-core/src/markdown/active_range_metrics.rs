@@ -226,11 +226,12 @@ const tags = (root) => {
   }
   return found;
 };
-// A code block's face and advance, measured as the page logic measures its cell.
+// A code block's face and advance as one among the body's children has them, in a holder of no
+// class, where the page's probe has a `wolf-src` one. See specs/edit-in-place-page.md#the-cell
 const probe = () => {
   const holder = document.createElement('div');
-  holder.className = 'wolf-src';
-  holder.setAttribute('style', 'position: absolute; top: 0; left: 0');
+  const clip = 'position: absolute; top: 0; left: 0; width: 0; height: 0; overflow: hidden';
+  holder.setAttribute('style', clip);
   const pre = document.createElement('pre');
   const code = document.createElement('code');
   const span = document.createElement('span');

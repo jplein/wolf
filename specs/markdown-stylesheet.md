@@ -109,7 +109,7 @@ nix develop --command tools/webview-probe.sh --markdown "$p/fn.md" \
   --js "for (const sheet of document.styleSheets) { for (let i = sheet.cssRules.length - 1; i >= 0; i -= 1) { if (/ su[bp]$/.test(sheet.cssRules[i].selectorText ?? '')) { sheet.deleteRule(i); } } } const sup = getComputedStyle(document.querySelector('sup')); return [[...document.querySelectorAll('p')].map((p) => p.getBoundingClientRect().height), sup.verticalAlign, sup.lineHeight]"
 ```
 
-`base.css` gives `sup` and `sub` `font-size: 0.75em` and `line-height: 0`, and shifts them by `vertical-align` lengths, `0.35em` up for `sup` and `0.15em` down for `sub`. With no leading the box adds nothing to its line's height at those shifts, so a line holding one is as tall as it is without one: a paragraph's, a list item's, a block quote's, a table cell's and each heading level's, as [Baseline grid](#baseline-grid) gives them. The [DOM tests](#tests) check it on both engines at a block's first line, partway through a wrapped paragraph and with two references on one line.
+`base.css` gives `sup` and `sub` `font-size: 0.75em` and `line-height: 0`, and shifts them by `vertical-align` lengths, `0.35em` up for `sup` and `0.15em` down for `sub`. With no leading the box adds nothing to its line's height at those shifts, so a line holding one is as tall as it is without one: a paragraph's, a list item's, a block quote's, a table cell's and each heading level's, as [Baseline grid](#baseline-grid) gives them. The [DOM tests](#tests) check it in each theme on both engines at a block's first line, partway through a wrapped paragraph and with two references on one line.
 
 The shifts are bounded by the line. Outside a heading, a superscript's or subscript's box, the content area its font gives it, stays inside its own line's box, so it reaches into neither the line above nor the one below, which the [DOM tests](#tests) check in a paragraph, a list item, a definition's label and a table cell. In a heading the box can rise past its line's top, as an h3's own text's box overflows both its line's edges, and that a heading's superscript glyphs stay inside the line is a reading of their ink in `WKWebView` and in WebKitGTK that no test repeats.
 
@@ -121,11 +121,13 @@ Do not undo it either way. Giving either element leading again, its own or the i
 
 ## Footnote labels
 
-A footnote definition's label, the `sup` a render writes as the definition's first child, stands on the note's first line when the definition's first block is a paragraph, as a footnote's number stands in print: at the definition's left edge, then a gap of `0.31em`, then the paragraph's first word. It is smaller than the text beside it and raised as a reference's number is, its box inside its own line's box, and the paragraph's later lines start at the definition's left edge, under it.
+A footnote definition's label, the `sup` a render writes as the definition's first child, stands on the note's first line when the definition's first block is a paragraph, as a footnote's number stands in print: at the definition's left edge, then a gap of about a space's advance, then the paragraph's first word. It is smaller than the text beside it and raised as a reference's number is, its box inside its own line's box, and the paragraph's later lines start at the definition's left edge, under it.
 
 The paragraph's first line takes no indent but the label and its gap, and the note's later blocks stand as [Paragraphs](#paragraphs) places them. So a definition whose first block is a paragraph is a line shorter than one whose label has a line of its own.
 
 `base.css` floats the label, and its `margin-right: 0.31em`, 3.72 px at the label's 12 px, is within 0.05 px of a space's advance in Source Serif 4 at the body's 16 px on both engines. A float leaves its line nothing to lay out, and `vertical-align` does not apply to a float, so a `::before` of every label is a strut of the body's line, `font-size: 16px` and `line-height: 24px`, lowered by `4.2px`, the sup's `0.35em` at 12 px. In a float it makes one body line with the label's baseline where a reference's stands, and in a label that stays inline it is that line's own strut and moves nothing.
+
+Manuscript sets its own gap and strut, at the editor's cells ([Manuscript](#manuscript)).
 
 The renderer opens the label of a definition whose first block is a paragraph with the class `wolf-beside-p`, and `base.css` floats the label by that class, never by a selector that finds the paragraph ([Selector cost](#selector-cost)), so a long label floats whatever run of position markers it puts before its paragraph. An HTML block of nothing but comments and whitespace is no block here, as in [Paragraphs](#paragraphs).
 
@@ -240,9 +242,13 @@ Modern is Traditional with its body text set as its headings are, in Source Sans
 
 Modern's head inlines Source Sans 3 and Source Code Pro, and not Source Serif 4, which no element of Modern is set in.
 
+Its code blocks are Traditional's, so an edit-in-place page's rows and [cell](edit-in-place-page.md#the-cell) are too, and it sets no rule of its own for the slot, the rows or the cursor.
+
 ## Manuscript
 
-Manuscript sets every element but MathML, which keeps the Latin Modern Math face every theme's head inlines, in iA Writer Mono S, the editor's default face, at the editor's font size, so that its text falls on the editor's character grid, and B is the editor's cell height. Its head inlines the face's four static files, Regular, Italic, Bold and Bold Italic, as `data:font/woff2` URIs at weights 400 and 700, upright and italic, and no other text face. Each file's source is in [the decisions of `src/markdown/`](../notes/crates-wolf-core-src-markdown-decisions.md#the-text-faces).
+Manuscript sets every element but MathML, which keeps the Latin Modern Math face every theme's head inlines, in iA Writer Mono S, the editor's default face, at the editor's font size, so that its text falls on the editor's character grid, and B is the editor's cell height. A superscript and a subscript keep the `0.75em` of [Superscript leading](#superscript-leading), so their text, a footnote reference's link included, takes less than a cell for each character.
+
+Its head inlines the face's four static files, Regular, Italic, Bold and Bold Italic, as `data:font/woff2` URIs at weights 400 and 700, upright and italic, and no other text face. Each file's source is in [the decisions of `src/markdown/`](../notes/crates-wolf-core-src-markdown-decisions.md#the-text-faces).
 
 Core cannot measure the editor's cells, so Manuscript reads them from custom properties on the page's root element, as every theme reads the [colours](#colours). Each is a px length, and its default applies while the root carries none:
 
@@ -251,9 +257,13 @@ Core cannot measure the editor's cells, so Manuscript reads them from custom pro
 | `--wolf-editor-font-size`   | font size      | 14px    |
 | `--wolf-editor-cell-height` | cell height, B | 25px    |
 
-The defaults are the macOS editor's own, iA Writer Mono S at 14pt with a line height of 180%. Manuscript declares `--wolf-baseline` as the cell height, and every vertical value it sets is that token or a `calc()` over it.
+The defaults are the macOS editor's own, iA Writer Mono S at 14pt with a line height of 180%. Manuscript declares `--wolf-baseline` as the cell height, and every vertical value it sets is that token or a `calc()` over it, but for the shift of a footnote label's strut below.
 
 Headings are body size at weight 700, told apart by weight and by their colours, and keep a line above and below each. Every vertical margin, padding and border-box height but a table's is a whole number of lines: a paragraph, a list, a quote and a code block have B below them, a code block has B of padding above and below its text, and the rule is a box of B with B above it. Paragraphs and scene breaks follow [Paragraphs](#paragraphs) and [Scene breaks](#scene-breaks) with Manuscript's B, and a centred line, such as a scene marker, may fall off the grid's columns but stays on its lines.
+
+A code block takes that size from a declaration on `pre` itself, never by inheritance, since the probe of an edit-in-place page's [cell](edit-in-place-page.md#the-cell) stands in a holder of no font size. That page's rows and cell are therefore iA Writer Mono S at the editor's font size and B tall, and Manuscript sets no rule of its own for the slot, the rows or the cursor.
+
+A footnote definition's label stands as [Footnote labels](#footnote-labels) places it, at the editor's cells: its gap is one cell, `calc(4ch / 3)` at the label's `0.75em`, and its `::before` strut is the editor's line, its font size and B, lowered by `0.2625` times that font size, a reference's `0.35em` shift at its `0.75em` size.
 
 Every horizontal inset is whole cells, written in `ch`: the first-line indent is the `--wolf-indent` token, 4ch, a quote is inset by the same token either side, a list 4ch and a code block 2ch. Inline code takes no padding, which would move the text after it off the columns, and code blocks are told apart by their background alone.
 
@@ -281,7 +291,9 @@ The macOS tests put the fixture's theme's style, as `wolf_ffi_dom_fixture_style`
 
 `superscripts.markdown` holds a footnote reference on a paragraph's first line, partway through a wrapped paragraph, twice on one line, in a list item, a block quote, a table's header cell and body cell and each heading level, beside the definitions, an authored `sup` and `sub`, and an authored `sub` in that body cell. Its first link is a reference's, so the colour check of a link, which reads the page's first, judges that one.
 
-`markdown_render.rs` checks each declaration of [Superscript leading](#superscript-leading) and [Footnote labels](#footnote-labels), and that no element of a rendered formula is one those rules select.
+`superscripts-modern.markdown` and `superscripts-manuscript.markdown` hold the same in Modern and Manuscript, and `footnotes-modern.markdown` and `footnotes-manuscript.markdown` hold the notes of `footnotes.markdown` below.
+
+`markdown_render.rs` checks each declaration of [Superscript leading](#superscript-leading) and [Footnote labels](#footnote-labels), and that no element of a rendered formula is one those rules select. It also fails a selector of Modern's or Manuscript's own sheet that names the slot, its rows, the cursor or a `::highlight()`, so the call checks over Traditional's sheets time every rule those take in every theme.
 
 `MEASURE_SCRIPT` reads a table cell's superscript or subscript with its table, beside the cell's tag, first word, top, top border, top padding and line height, so that `check` judges it against its cell's line, as [Superscript leading](#superscript-leading) says, and names the cell in a failure.
 

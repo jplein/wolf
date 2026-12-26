@@ -773,6 +773,53 @@ fn no_theme_styles_a_link_under_the_pointer() {
     }
 }
 
+/// The selectors of the page logic's own elements and of the search highlight, which a theme's
+/// own sheet must not name, re-typed from `ACTIVE_RANGE_SCRIPT`'s class names.
+const PAGE_LOGIC_SELECTORS: [&str; 5] = [
+    ".wolf-slot",
+    ".wolf-rows",
+    ".wolf-row",
+    ".wolf-cursor",
+    "::highlight(",
+];
+
+/// Neither Modern's nor Manuscript's own sheet, the part of its CSS after Traditional's, names
+/// an element of the page logic or the search highlight, so those take Traditional's rules in
+/// every theme (specs/markdown-stylesheet.md#selector-cost).
+#[test]
+fn no_theme_restyles_the_page_logics_elements() {
+    let traditional = theme_css(PreviewTheme::Traditional);
+    for theme in [PreviewTheme::Modern, PreviewTheme::Manuscript] {
+        let css = theme_css(theme);
+        let own = css.strip_prefix(traditional).unwrap_or_else(|| {
+            panic!(
+                "premise: {theme:?}'s CSS, {} bytes, must open with Traditional's, {} bytes, so \
+                 its own sheet is what follows",
+                css.len(),
+                traditional.len()
+            )
+        });
+        let own = strip_comments(own);
+        // `.wolf-row` is a prefix of `.wolf-rows`, so a match counts only where a name ends.
+        let names = |selector: &str| {
+            own.match_indices(selector).any(|(at, _)| {
+                selector.ends_with('(')
+                    || !own[at + selector.len()..]
+                        .starts_with(|c: char| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+            })
+        };
+        let found: Vec<&str> = PAGE_LOGIC_SELECTORS
+            .into_iter()
+            .filter(|s| names(s))
+            .collect();
+        assert!(
+            found.is_empty(),
+            "{theme:?}'s own sheet must name none of {PAGE_LOGIC_SELECTORS:?}, but it names \
+             {found:?}"
+        );
+    }
+}
+
 // --- Baseline-grid assertions: base.css is `include_str!`'d verbatim, so these audit the
 // shipped stylesheet through the public `render_html` surface.
 

@@ -131,7 +131,7 @@ pub enum UiAction {
     /// pane is no terminal.
     RenameTerminal,
     /// Set the selected tab's active pane's preview theme, and the default, through core's
-    /// `PaneOp::SetTheme`, which does nothing for a pane that is not a preview.
+    /// `PaneOp::SetTheme`, which does nothing for a pane that shows no page.
     SetPreviewTheme(PreviewTheme),
     /// Bind the Markdown preview for the focused buffer into its own pane, at the
     /// gate [`crate::preview_ui::preview_press`] gives.
@@ -538,18 +538,17 @@ mod tests {
             want: Want::Exact(UiAction::RenameTerminal),
         },
         Case {
-            desc: "38 PreviewThemeTraditional: sets the active preview pane's theme to \
-                   Traditional",
+            desc: "38 PreviewThemeTraditional: sets the active pane's theme to Traditional",
             command: Command::PreviewThemeTraditional,
             want: Want::Exact(UiAction::SetPreviewTheme(PreviewTheme::Traditional)),
         },
         Case {
-            desc: "39 PreviewThemeModern: sets the active preview pane's theme to Modern",
+            desc: "39 PreviewThemeModern: sets the active pane's theme to Modern",
             command: Command::PreviewThemeModern,
             want: Want::Exact(UiAction::SetPreviewTheme(PreviewTheme::Modern)),
         },
         Case {
-            desc: "40 PreviewThemeManuscript: sets the active preview pane's theme to Manuscript",
+            desc: "40 PreviewThemeManuscript: sets the active pane's theme to Manuscript",
             command: Command::PreviewThemeManuscript,
             want: Want::Exact(UiAction::SetPreviewTheme(PreviewTheme::Manuscript)),
         },

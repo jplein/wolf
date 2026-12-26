@@ -1,5 +1,5 @@
 // The macOS program of tools/webview-probe.sh, which builds it and runs it as
-// `webview_probe ANSWERS ERROR WIDTH HEIGHT KIND PAGE ROOT_STYLE STEP...`.
+// `webview_probe ANSWERS ERROR WIDTH HEIGHT KIND PAGE ROOT_STYLE THEME STEP...`.
 
 import AppKit
 import WebKit
@@ -57,15 +57,15 @@ final class Probe: NSObject, WKNavigationDelegate {
   /// Runs the probe on `arguments`, the command line after the program's name, appending each
   /// step's answer to `ANSWERS` as it comes; returns how the run fell short, or `nil`.
   func run(_ arguments: [String]) -> ProbeFailure? {
-    guard arguments.count >= 8, let width = Int(arguments[2]), width > 0,
+    guard arguments.count >= 9, let width = Int(arguments[2]), width > 0,
       let height = Int(arguments[3]), height > 0, ["html", "markdown"].contains(arguments[4])
     else {
       return ProbeFailure(
         status: 2,
-        line: "usage: webview_probe ANSWERS ERROR WIDTH HEIGHT KIND PAGE ROOT_STYLE STEP...")
+        line: "usage: webview_probe ANSWERS ERROR WIDTH HEIGHT KIND PAGE ROOT_STYLE THEME STEP...")
     }
     var texts: [String] = []
-    for path in [arguments[5]] + arguments[7...] {
+    for path in [arguments[5]] + arguments[8...] {
       guard let text = try? String(contentsOfFile: path, encoding: .utf8) else {
         return ProbeFailure(status: 2, line: "cannot read \(path)")
       }
@@ -78,7 +78,11 @@ final class Probe: NSObject, WKNavigationDelegate {
       return ProbeFailure(status: 2, line: "cannot write \(arguments[0])")
     }
     let page =
-      arguments[4] == "html" ? source : wolf_ffi_markdown_page(source, arguments[6]).toString()
+      arguments[4] == "html"
+      ? source : wolf_ffi_markdown_page(source, arguments[6], arguments[7]).toString()
+    if page.isEmpty, arguments[4] == "markdown" {
+      return ProbeFailure(status: 2, line: "no theme is named \"\(arguments[7])\"")
+    }
 
     let world = WKContentWorld.world(name: PreviewSeam.contentWorldName)
     let config = WKWebViewConfiguration()

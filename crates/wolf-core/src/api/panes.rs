@@ -236,6 +236,7 @@ impl WolfCore {
                 .iter()
                 .map(|(win, preview)| (*win, preview.source_path.clone()))
                 .collect(),
+            in_place: snap.in_place.keys().copied().collect(),
             reports,
             generation,
             alive,
@@ -300,9 +301,7 @@ impl WolfCore {
                 PaneEffect::ReadDefaultTheme => {
                     let theme = self.preview_theme.read_default();
                     let view = self.pane_view_now();
-                    self.pane_model
-                        .borrow_mut()
-                        .theme_new_previews(theme, &view);
+                    self.pane_model.borrow_mut().theme_new_pages(theme, &view);
                     Vec::new()
                 }
                 PaneEffect::WriteDefaultTheme(theme) => {

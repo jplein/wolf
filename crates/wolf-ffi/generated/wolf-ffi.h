@@ -1146,7 +1146,7 @@ void* __swift_bridge__$wolf_ffi_parts_script(void* check);
 void* __swift_bridge__$wolf_ffi_parts_check(void* check, void* reading);
 void* __swift_bridge__$wolf_ffi_calls_script(void* check);
 void* __swift_bridge__$wolf_ffi_calls_check(void* check, void* reading);
-void* __swift_bridge__$wolf_ffi_markdown_page(void* source, void* root_style);
+void* __swift_bridge__$wolf_ffi_markdown_page(void* source, void* root_style, void* theme);
 uint32_t __swift_bridge__$wolf_ffi_cell_shapes_first(void);
 void* __swift_bridge__$wolf_ffi_cell_shapes(uint32_t code_point, double width, double height, double underline_thickness);
 uint8_t __swift_bridge__$FfiCommand$kind(void* self);

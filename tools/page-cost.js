@@ -273,6 +273,7 @@ window.__wolfPageCost = (name) => {
   return groups[name]();
 };
 const body = document.body;
+const face = getComputedStyle(body).fontFamily.split(',')[0].trim().replace(/^["']|["']$/g, '');
 return 'the body: ' + body.childNodes.length + ' child nodes, ' + body.children.length +
-  ' elements, ' + html.length + ' characters of HTML; the page ' + layout() + ' px tall\n' +
-  'cost'.padEnd(LABEL) + 'best ms'.padStart(10) + 'median ms'.padStart(10);
+  ' elements, ' + html.length + ' characters of HTML; the page ' + layout() + ' px tall, in ' +
+  face + '\n' + 'cost'.padEnd(LABEL) + 'best ms'.padStart(10) + 'median ms'.padStart(10);

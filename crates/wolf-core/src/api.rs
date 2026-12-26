@@ -279,8 +279,8 @@ pub struct WolfCore {
     /// the handle handed out by [`WolfCore::command_mru`].
     command_mru: CommandMru,
     /// The default preview theme (`preview_theme` in `<state_dir>/wolf.sqlite`), read when a pane
-    /// first previews and written when a preview pane's theme is set. Read anew each time, since
-    /// a session server of another process may have set it.
+    /// first shows a page and written when Set Theme sets a pane's theme. Read anew each time,
+    /// since a session server of another process may have set it.
     preview_theme: PreviewThemeStore,
     /// The durable settings (`settings` in `<state_dir>/wolf.sqlite`), on the recency stores'
     /// connection, or [`SettingsStore::disabled`] when [`state_dir`] cannot be resolved. Read

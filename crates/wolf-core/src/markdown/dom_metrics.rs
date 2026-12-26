@@ -45,7 +45,8 @@ use crate::markdown::PreviewTheme;
 /// the computed properties that table reads, of the pseudo-element after `::` for a name that has
 /// one; its list of elements and properties is that table's, re-typed. Under `links` it reports
 /// each link's computed face, its parent's weight and style, its width, its characters, its client
-/// rects, and as `hovered` whether the pointer is over it, which only a front-end's test reads.
+/// rects, as `script` whether it lies in a superscript or a subscript, and as `hovered` whether the
+/// pointer is over it, which only a front-end's test reads.
 pub const MEASURE_SCRIPT: &str = r#"await document.fonts.ready;
 const px = (value) => {
   const n = parseFloat(value);
@@ -298,6 +299,7 @@ const links = Array.from(document.body.querySelectorAll('a')).map((el) => {
     width: el.getBoundingClientRect().width,
     chars: Array.from(el.textContent).length,
     rects: el.getClientRects().length,
+    script: el.closest('sup, sub') !== null,
     hovered: el.matches(':hover'),
   };
 });
@@ -678,7 +680,7 @@ pub enum Rule {
     Modern,
     /// § Manuscript: Manuscript's face for every element, its lines of the editor's cell height,
     /// its whole-line margins, paddings and heights, its indent of whole cells, and a cell for
-    /// each character of a link.
+    /// each character of a link outside a superscript or a subscript.
     Manuscript,
 }
 
@@ -801,6 +803,7 @@ struct Link {
     width: f64,
     chars: u32,
     rects: u32,
+    script: bool,
 }
 
 #[derive(Deserialize)]
@@ -1192,7 +1195,7 @@ pub fn check(fixture: &Fixture, metrics: &str) -> Result<Vec<Violation>, CheckEr
         check_borders(&mut judge, &wants, i, is_first, Some(i) == last);
         check_inline_code(&mut judge, i);
         check_scripts(&mut judge, i);
-        check_note(&mut judge, i);
+        check_note(&mut judge, &wants, i);
         check_block_faces(&mut judge, &wants, i);
     }
     check_page_faces(&mut judge, &wants, fixture);
@@ -1642,7 +1645,7 @@ fn check_scripts(judge: &mut Judge, i: usize) {
 /// lie in that line, the box where the page's first reference in a paragraph lies in its line, the
 /// line's text starts a space's advance after the label, and every later line starts at the
 /// definition's edge; before any other first block, or none, the label's line is one B tall.
-fn check_note(judge: &mut Judge, i: usize) {
+fn check_note(judge: &mut Judge, wants: &Wants, i: usize) {
     let rule = Rule::FootnoteLabels;
     let metrics = judge.metrics;
     let block = &metrics.blocks[i];
@@ -1665,10 +1668,11 @@ fn check_note(judge: &mut Judge, i: usize) {
             None => Some(block.rect.bottom),
         };
         let tall = below.map(|y| y - block.rect.top);
-        if !tall.is_some_and(|tall| eq(tall, BASELINE_PX)) {
+        if !tall.is_some_and(|tall| eq(tall, wants.line)) {
             let name = judge.name(i);
             let detail = format!(
-                "the label's line reads {tall:?} tall above the first block, wants {BASELINE_PX}"
+                "the label's line reads {tall:?} tall above the first block, wants {}",
+                wants.line
             );
             judge.fail(rule, name, detail);
         }
@@ -1928,7 +1932,8 @@ const BOLD_WEIGHT: f64 = 700.0;
 /// `Colours`: every link computes the colours and the decoration its root's custom properties give
 /// it, or its palette's for the page's scheme where the root carries none, and the weight and the
 /// style [`LINK_WEIGHT`] and [`LINK_STYLE`] give it, or its parent's where the root carries
-/// neither. `Manuscript`: a link on one line is as wide as a cell for each of its characters.
+/// neither. `Manuscript`: a link on one line is as wide as a cell for each of its characters,
+/// unless it lies in a superscript or a subscript, whose smaller size Manuscript keeps.
 fn check_links(judge: &mut Judge, wants: &Wants) {
     let metrics = judge.metrics;
     let root = metrics.root.style.as_str();
@@ -1981,7 +1986,7 @@ fn check_links(judge: &mut Judge, wants: &Wants) {
             let detail = format!("font-style reads {:?}, wants {style}", link.font_style);
             judge.fail(Rule::Colours, name.clone(), detail);
         }
-        if wants.theme != PreviewTheme::Manuscript || link.rects != 1 {
+        if wants.theme != PreviewTheme::Manuscript || link.rects != 1 || link.script {
             continue;
         }
         let cells = cell.map(|cell| link.width / cell);

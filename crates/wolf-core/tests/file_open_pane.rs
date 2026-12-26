@@ -36,6 +36,7 @@ fn e(path: &str) -> Node {
         cursor: None,
         top_line: None,
         in_place: false,
+        theme: wolf_core::PreviewTheme::Traditional,
     })
 }
 
@@ -45,6 +46,7 @@ fn ei(path: &str) -> Node {
         cursor: None,
         top_line: None,
         in_place: true,
+        theme: wolf_core::PreviewTheme::Traditional,
     })
 }
 

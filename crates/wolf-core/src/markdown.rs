@@ -569,7 +569,7 @@ pub const PREVIEW_CSP: &str = concat!(
 /// `specs/markdown-stylesheet.md` sets them out.
 ///
 /// [`PreviewTheme::Traditional`] is the default, and what [`PreviewTheme::from_name`] answers for
-/// a name no theme has. A pane that first previews takes the stored default, not
+/// a name no theme has. A pane that first shows a page takes the stored default, not
 /// `PreviewTheme::default` (`specs/pane-model.md#preview-themes`). Every theme takes every colour
 /// from the custom properties [`preview_colour_properties`] writes and a front-end puts on the
 /// page's root element (see [`preview_page`]), and each colour of its palettes, a dark one and a
@@ -583,9 +583,9 @@ pub enum PreviewTheme {
     /// Traditional with Source Sans 3 body text, no first-line indent and a line after every
     /// paragraph.
     Modern,
-    /// Every element in iA Writer Mono S at the editor's font size, on lines of the editor's cell
-    /// height, both read from the custom properties [`editor_cell_properties`] writes and a
-    /// front-end puts on the page's root element.
+    /// Every element in iA Writer Mono S, at the editor's font size but in a superscript or a
+    /// subscript, on lines of the editor's cell height, both read from the custom properties
+    /// [`editor_cell_properties`] writes and a front-end puts on the page's root element.
     Manuscript,
 }
 

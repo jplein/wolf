@@ -190,6 +190,7 @@ fn plant_two_file_tabs(smoke: &str, cwd: &Path, project: &str, files: [(&str, &s
                 cursor: None,
                 top_line: None,
                 in_place: false,
+                theme: wolf_core::PreviewTheme::Traditional,
             })),
             ..TabContent::default()
         },

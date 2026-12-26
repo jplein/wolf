@@ -1709,7 +1709,7 @@ impl PaneHandle {
     }
 
     /// Sets the active pane's preview theme to `theme` and makes it the default: core's
-    /// `PaneOp::SetTheme`, which does nothing for a pane that is not a preview.
+    /// `PaneOp::SetTheme`, which does nothing for a pane that shows no page.
     pub fn set_preview_theme(&self, theme: PreviewTheme) {
         if let Some(pane) = self.inner.active_pane() {
             self.inner.pane_op(PaneOp::SetTheme { pane, theme });

@@ -53,7 +53,9 @@ use wolf_core::app_state::{Node, Pane, Tab, TabContent};
 use wolf_core::session::attach::Host;
 use wolf_core::session::protocol::PROTOCOL_VERSION;
 use wolf_core::session::{end_session, identify, registry, SessionDaemon, SessionStore};
-use wolf_core::{ClientOptions, CoreApi as _, ServerOptions, SessionClient, SessionId, TabId};
+use wolf_core::{
+    ClientOptions, CoreApi as _, PreviewTheme, ServerOptions, SessionClient, SessionId, TabId,
+};
 
 /// The daemons' state dir, relative to the base [`daemon_env`] enters.
 const STATE: &str = "s";
@@ -334,6 +336,7 @@ fn saved_session_in(dir: &Path) -> SessionId {
                 cursor: None,
                 top_line: None,
                 in_place: false,
+                theme: PreviewTheme::Traditional,
             })),
             ..TabContent::default()
         },

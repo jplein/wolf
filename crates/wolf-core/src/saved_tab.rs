@@ -95,8 +95,9 @@ pub fn may_capture(
 }
 
 /// The tab `id` that `layout` captures in `directory` with `sidebar`, each leaf's pane read from
-/// `contents`, its view from `views` and a preview's theme from its binding, Traditional for one
-/// with none; `None` with no tree, or with any tree leaf missing from `contents`.
+/// `contents`, its view from `views`, and the theme of a preview or of an edit pane that edits in
+/// place from its binding, Traditional for one with none; `None` with no tree, or with any tree
+/// leaf missing from `contents`.
 ///
 /// An empty `directory` is an empty tab, which writes its sidebar and no root, focus, zoom or
 /// drawer, since §2 allows a null root only there. Any other tab writes its root, a lone empty
@@ -106,9 +107,9 @@ pub fn may_capture(
 ///
 /// An edit leaf takes a [`PaneView::Edit`] and a preview leaf a [`PaneView::Preview`]; a view
 /// of the other kind applies nothing, since the pane's kind changed after its capture. An edit
-/// leaf writes `in_place` when its binding's `edit_mode` is [`EditMode::InPlace`], so one no
-/// report has yet shown an edit pane writes none. The weights are copied verbatim: equal ones
-/// would re-centre every dragged divider at the next launch.
+/// leaf writes `in_place`, and its theme, when its binding's `edit_mode` is
+/// [`EditMode::InPlace`], so one no report has yet shown an edit pane writes neither. The weights
+/// are copied verbatim: equal ones would re-centre every dragged divider at the next launch.
 #[must_use]
 pub fn captured_tab(
     id: TabId,
@@ -179,12 +180,17 @@ fn saved_node(
                         Some(PaneView::Edit { cursor, top_line }) => (Some(cursor), Some(top_line)),
                         _ => (None, None),
                     };
+                    let binding = layout.pane(*id);
+                    let in_place = binding.and_then(|p| p.edit_mode) == Some(EditMode::InPlace);
                     Pane::Edit {
                         path: path.clone(),
                         cursor,
                         top_line,
-                        in_place: layout.pane(*id).and_then(|p| p.edit_mode)
-                            == Some(EditMode::InPlace),
+                        in_place,
+                        theme: binding
+                            .and_then(|b| b.theme)
+                            .filter(|_| in_place)
+                            .unwrap_or_default(),
                     }
                 }
             };

@@ -1171,7 +1171,7 @@ final class WolfWindowController: NSObject, NSWindowDelegate, HistoryNavigating,
   /// Returns the active preview pane to its source in place: `PaneContainerView.editSource()`.
   func editSource() { paneContainer?.editSource() }
 
-  /// Sets the active preview pane's theme to Preview Theme command `kind`'s:
+  /// Sets the active pane's theme to Preview Theme command `kind`'s:
   /// `PaneContainerView.applyPreviewTheme(_:)`.
   func applyPreviewTheme(_ kind: CommandKind) { paneContainer?.applyPreviewTheme(kind) }
 

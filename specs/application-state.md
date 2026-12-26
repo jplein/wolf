@@ -20,7 +20,7 @@ All persistent state lives in one SQLite database, `wolf.sqlite`, in `wolf_core:
 
 The window state, each project state and each saved tab are JSON columns rather than normalized tables, because each tree is always read and written whole. Splitting tabs, layouts and panes into rows would add joins and buy nothing.
 
-The default preview theme is the theme a pane takes when it first previews, which the person's last choice of a theme for a preview pane sets ([Pane model](pane-model.md#preview-themes)). It is kept by the name `PreviewTheme::name` gives it, and no row, or a name no theme has, reads as Traditional. Each machine's `wolf.sqlite` keeps its own, which that machine's session servers read and set.
+The default preview theme is the theme a pane takes when it first shows a page, a preview or an edit-in-place page, which the person's last choice of a theme for a pane of either kind sets ([Pane model](pane-model.md#preview-themes)). It is kept by the name `PreviewTheme::name` gives it, and no row, or a name no theme has, reads as Traditional. Each machine's `wolf.sqlite` keeps its own, which that machine's session servers read and set.
 
 The edit-in-place setting is the `edit_in_place` row of `settings`, off while there is none, and [Edit in place](pane-model.md#edit-in-place) says what it decides. Each machine's `wolf.sqlite` holds one, which the application and every session server on that machine share, and another process may change it at any time, so a reader takes the stored value each time it needs one. A front-end reads and flips it through its tab's core, which every tab has, an empty tab included (§8).
 
@@ -126,7 +126,10 @@ The saved tab the reference's session holds:
 A pane is one leaf of a tab's tree. `kind` is exactly one of `edit`, `preview` or `terminal`, and `path` means something different for each:
 
 - `edit` — the buffer's absolute file path, or `""` for a buffer that is not a file, such as an unnamed buffer, help or quickfix. It carries `cursor`, with `line` 1-based and `col` a 0-based byte column as `nvim_win_get_cursor` reports them, and `top_line`, the 1-based first visible line, the active range's first while [the refit](edit-in-place.md#the-refit) pins the window of a pane that edits in place. Its `in_place` is `true` for a pane that edits in place and omitted otherwise ([Edit in place](pane-model.md#edit-in-place)).
-- `preview` — the absolute path of the Markdown source. It carries `scroll`, the fraction of the page's scrollable height above the viewport, from `0` to `1`, and `theme`, the name of the pane's preview theme ([Pane model](pane-model.md#preview-themes)). A pane in Traditional is saved with no `theme`, and a missing `theme`, or one that names no theme, reads as Traditional.
+
+  A pane that edits in place carries `theme` too, as a `preview` pane does, and no other edit pane carries one.
+
+- `preview` — the absolute path of the Markdown source. It carries `scroll`, the fraction of the page's scrollable height above the viewport, from `0` to `1`, and `theme`, the name of the pane's preview theme ([Pane model](pane-model.md#preview-themes)). A pane in Traditional is saved with no `theme`, and a missing `theme`, or one that names no theme, reads as Traditional, for an `edit` pane as for a `preview`.
 - `terminal` — the directory the shell starts in, the terminal's `number`, and the `name` a person gave it, which is absent while it has its default name ([terminal-panes.md](terminal-panes.md#terminal-names)). A shell process cannot be restored, so it carries nothing else.
 
 ### Layout
@@ -181,7 +184,7 @@ Each window also keeps its tabs in order of recency, most recently selected firs
 
 ## 4. Saving
 
-Core captures each tab: its directory, its pane tree with each pane's kind and path, each edit pane's mode, each preview's theme and each terminal's number and name, the weights, the focus, the zoom, the drawer, how many terminals its session has started, and the tab's ID, its sidebar and whether it has a folder, which its front-end hands it.
+Core captures each tab: its directory, its pane tree with each pane's kind and path, each edit pane's mode, the theme of each preview and of each edit pane that edits in place, each terminal's number and name, the weights, the focus, the zoom, the drawer, how many terminals its session has started, and the tab's ID, its sidebar and whether it has a folder, which its front-end hands it.
 
 The front-end submits only its windows: each one's ID and frame, its tabs in tab-bar order, the selected one, whether it is minimized, and its tabs' selection recency. It submits after each change of a window, a tab or the stacking order, and reports the window holding the keyboard after each change of focus, which is not saved; the `wolf` command's `list-` and `get-` read both ([wolf-command.md §3](wolf-command.md#3-commands)).
 
@@ -237,9 +240,9 @@ A tab left out goes on contributing the saved tab launch read (§4), whole, unti
 - A frame that intersects no screen is discarded on macOS, and the window is placed as a new one (§7). GNOME applies the size alone.
 - A tab of this machine whose directory is missing restores as an empty tab.
 - Each `edit` pane restores in the mode it was saved in, whatever the edit-in-place setting is at the restore, and the restore never writes the setting ([Restoring a saved tab](pane-model.md#restoring-a-saved-tab)).
-- An `edit` pane whose file is missing, or a `preview` pane whose source is missing, restores as an empty pane in the same position. That pane is an edit pane: it keeps the saved mode of an `edit` pane, and one that was a `preview` takes the setting, as a new pane does.
+- An `edit` pane whose file is missing, or a `preview` pane whose source is missing, restores as an empty pane in the same position. That pane is an edit pane: it keeps the saved mode of an `edit` pane, and one that was a `preview` takes the setting, as a new pane does. Neither takes its saved `theme`.
 - A `terminal` pane, and an open drawer, start a fresh shell in the saved directory, falling back to the tab's directory when it is gone. The terminal keeps its saved number and name, and the session counts on from the saved `started`, so no saved number is handed out again.
-- A cursor beyond the end of its file is clamped. A preview's `scroll` applies once the page has rendered, and its pane takes its saved `theme`.
+- A cursor beyond the end of its file is clamped. A preview's `scroll` applies once the page has rendered. A `preview` pane, and an `edit` pane that edits in place, takes its saved `theme`, and one that carries none takes Traditional.
 - `focused` and `zoomed` restore with their panes. A zoomed pane that restored empty, or whose zoom would hide nothing, restores unzoomed.
 - A window whose saved JSON does not parse is skipped, and the other windows restore.
 

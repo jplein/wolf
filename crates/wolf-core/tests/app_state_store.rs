@@ -119,6 +119,7 @@ fn content(directory: &str, marker: &str) -> TabContent {
             cursor: None,
             top_line: None,
             in_place: false,
+            theme: wolf_core::PreviewTheme::Traditional,
         })),
         ..TabContent::default()
     }
@@ -190,6 +191,7 @@ fn full_state() -> WindowState {
             cursor: Some(Cursor { line, col: 2 }),
             top_line: Some(line - 1),
             in_place: false,
+            theme: wolf_core::PreviewTheme::Traditional,
         })
     };
     let front = TabContent {
@@ -926,6 +928,7 @@ fn non_finite_content(w0: f64, w1: f64, scroll: Option<f64>, share: f64) -> TabC
                     cursor: None,
                     top_line: None,
                     in_place: false,
+                    theme: wolf_core::PreviewTheme::Traditional,
                 }),
                 Node::Pane(Pane::Preview {
                     path: format!("{NON_FINITE_DIR}/a.md"),

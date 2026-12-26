@@ -62,8 +62,9 @@ use wolf_core::session::{
 };
 use wolf_core::state::swap_dir_name;
 use wolf_core::{
-    ClientOptions, CoreApi as _, FileSearch, InputEvent, SearchOptions, SearchSession,
-    ServerOptions, SessionClient, SessionError, SessionId, TabId, TerminalTarget, TreeNode, WakeFn,
+    ClientOptions, CoreApi as _, FileSearch, InputEvent, PreviewTheme, SearchOptions,
+    SearchSession, ServerOptions, SessionClient, SessionError, SessionId, TabId, TerminalTarget,
+    TreeNode, WakeFn,
 };
 use wolf_test_support::ssh_stand_in;
 
@@ -412,6 +413,7 @@ fn lone_pane_tab(dir: &str, file: &Path) -> Tab {
                 cursor: None,
                 top_line: None,
                 in_place: false,
+                theme: PreviewTheme::Traditional,
             })),
             ..TabContent::default()
         },

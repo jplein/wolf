@@ -23,7 +23,7 @@ use std::time::{Duration, Instant};
 use rusqlite::{Connection, OptionalExtension};
 use wolf_core::app_state::{Node, Pane, Tab, TabContent};
 use wolf_core::session::SessionStore;
-use wolf_core::{SessionId, TabId};
+use wolf_core::{PreviewTheme, SessionId, TabId};
 
 /// The shared database's file name, from §1.
 const DB_NAME: &str = "wolf.sqlite";
@@ -79,6 +79,7 @@ fn step_tab(session: SessionId, directory: &str, i: usize) -> Tab {
                 cursor: None,
                 top_line: None,
                 in_place: false,
+                theme: PreviewTheme::Traditional,
             })),
             ..TabContent::default()
         },

@@ -43,7 +43,8 @@ import XCTest
 /// script `wolf_ffi_calls_script` gives, and assert that `wolf_ffi_calls_check` answers no line:
 /// D18 times each call of the page logic in the long document against a tenth of it, and D19 a
 /// `swap()` after the calls that could leave a live range against one before them. D20 reads the
-/// cell across a `present()` and a root style, and D21 measures every fixture with the cell's
+/// cell across a `present()` and a root style, D32 reads it in Manuscript's style under the
+/// editor's cells and without them, and D21 measures every fixture with the cell's
 /// probe in place.
 ///
 /// D22 to D28 run wolf-core's patch checks (specs/edit-in-place-page.md#the-patch) through the
@@ -82,6 +83,7 @@ import XCTest
 /// | D29 | `testThePreviewRuleLeavesThePageAsASwapDoes` | `paragraphs` |
 /// | D30 | `testASwapCostsInProportionToItsBodyInModern` | `paragraphs` in Modern |
 /// | D31 | `testASwapCostsInProportionToItsBodyInManuscript` | `paragraphs` in Manuscript |
+/// | D32 | `testTheManuscriptCellFollowsTheEditorsCells` | `paragraphs` in Manuscript |
 @MainActor
 final class PreviewStylesheetDomTests: XCTestCase {
 
@@ -232,7 +234,7 @@ final class PreviewStylesheetDomTests: XCTestCase {
   func testManuscriptTakesTheEditorsCells() {
     guard let fixture = loadedFixture("manuscript") else { return }
     defer { fixture.shutdown() }
-    guard putFixtureStyle("manuscript", in: fixture) else { return }
+    guard fixture.putFixtureStyle("manuscript") else { return }
     guard
       fixture.base.wake(until: {
         (fixture.container.previewRootStyle(forWin: fixture.previewWin) ?? "")
@@ -472,6 +474,60 @@ final class PreviewStylesheetDomTests: XCTestCase {
         + " second m1")
   }
 
+  /// D32. On a page in Manuscript's style, `metrics()` answers a cell as tall as the page's own
+  /// `--wolf-baseline` on a root carrying no editor cell, the editor's cell height and a code
+  /// block's advance under the editor's cells on the root, and the first cell again once they are
+  /// gone: the cell's height and width follow the theme's rows, as wolf-gnome's DG17 reads them
+  /// (specs/edit-in-place-page.md#the-cell).
+  func testTheManuscriptCellFollowsTheEditorsCells() {
+    let cellHeight = 30.0
+    let cells = wolf_ffi_editor_cell_properties("manuscript", 17, cellHeight).toString()
+    guard !cells.isEmpty else {
+      XCTFail("premise: wolf_ffi_editor_cell_properties gave Manuscript no editor cells")
+      return
+    }
+    guard let fixture = loadedFixture("paragraphs") else { return }
+    defer { fixture.shutdown() }
+    guard fixture.putFixtureStyle("manuscript") else { return }
+    let script = wolf_ffi_active_range_script().toString() + "\n" + Self.manuscriptCellScript
+    guard let reading = fixture.evaluateInPage(script, arguments: ["cells": cells]) else {
+      return
+    }
+    print("PreviewStylesheetDomTests Manuscript cell readings, the cells \(cells): \(reading)")
+    guard
+      let read = (try? JSONSerialization.jsonObject(with: Data(reading.utf8))) as? [String: Any]
+    else {
+      XCTFail("premise: the script's answer is no JSON object: \(reading)")
+      return
+    }
+    let cell = { (key: String) in read[key] as? [String: Any] }
+    let field = { (key: String, name: String) in (cell(key)?[name] as? Double) ?? .nan }
+    let baseline = read["baseline"] as? Double ?? .nan
+    XCTAssertEqual(
+      field("m1", "height"), baseline, accuracy: 0.01,
+      "metrics() on a root carrying no editor cell must answer the page's own --wolf-baseline,"
+        + " \(baseline): m1 reads \(String(describing: read["m1"])). NaN is no cell, a null"
+        + " meaning the code face's load never settled")
+    XCTAssertEqual(
+      field("m2", "height"), cellHeight, accuracy: 0.01,
+      "metrics() under the editor's cells \(cells) must answer their cell height, \(cellHeight):"
+        + " m2 reads \(String(describing: read["m2"])). \(baseline) is Manuscript's own height,"
+        + " kept over the root's")
+    let advance = read["advance"] as? Double ?? .nan
+    XCTAssertGreaterThan(
+      advance, 0, "premise: a code block's advance under the editor's cells reads \(advance)")
+    XCTAssertEqual(
+      field("m2", "width"), advance, accuracy: 0.01,
+      "metrics() under the editor's cells \(cells) must answer a cell as wide as a code block's"
+        + " advance there, \(advance), read in a holder of no class: m2 reads"
+        + " \(String(describing: read["m2"])). A 0 is a cell measured at no font size")
+    XCTAssertEqual(
+      cell("m3").map { NSDictionary(dictionary: $0) },
+      cell("m1").map { NSDictionary(dictionary: $0) },
+      "metrics() once the editor's cells are gone must answer the first cell again, first m3,"
+        + " second m1")
+  }
+
   // MARK: - Helpers
 
   /// Runs render wakes until the preview's root style carries each of `wanted`, and returns
@@ -527,7 +583,7 @@ final class PreviewStylesheetDomTests: XCTestCase {
     _ fixture: PreviewViewFixture, file: StaticString = #filePath, line: UInt = #line
   ) {
     for name in Self.linkFixtures {
-      guard putFixtureStyle(name, in: fixture, file: file, line: line) else { return }
+      guard fixture.putFixtureStyle(name, file: file, line: line) else { return }
       let bounds = fixture.web.bounds
       let corner = NSPoint(x: bounds.maxX - 2, y: bounds.maxY - 2)
       guard movePointer(fixture, to: corner, file: file, line: line),
@@ -581,46 +637,6 @@ final class PreviewStylesheetDomTests: XCTestCase {
     }
   }
 
-  /// Puts the style of the head of the theme the stylesheet fixture `name` names, as
-  /// `wolf_ffi_dom_fixture_style` answers it, into `fixture`'s loaded page in place of the style
-  /// the app's path gave it, and waits for the faces that style declares; false, with the test
-  /// failed, when the bridge answers no style or the page's style is not it afterwards.
-  private func putFixtureStyle(
-    _ name: String, in fixture: PreviewViewFixture, file: StaticString = #filePath,
-    line: UInt = #line
-  ) -> Bool {
-    let css = wolf_ffi_dom_fixture_style(name).toString()
-    guard !css.isEmpty else {
-      XCTFail(
-        "premise: wolf_ffi_dom_fixture_style(\"\(name)\") answered nothing, so the bridge has no"
-          + " fixture by that name or does not parse it", file: file, line: line)
-      return false
-    }
-    guard
-      let answer = fixture.evaluateInPage(
-        """
-        const style = document.head.querySelector('style');
-        if (!style) {
-          return 'the page has no style element in its head';
-        }
-        if (style.textContent !== css) {
-          style.textContent = css;
-        }
-        document.body.getBoundingClientRect();
-        await document.fonts.ready;
-        return style.textContent === css ? 'equal' : 'the style reads another text';
-        """, arguments: ["css": css], file: file, line: line)
-    else { return false }
-    guard answer == "equal" else {
-      XCTFail(
-        "premise: the page's style must be the \(css.utf8.count) bytes of \(name)'s theme after"
-          + " the test puts it in, but \(answer), so the reading would be of another theme's page",
-        file: file, line: line)
-      return false
-    }
-    return true
-  }
-
   /// Runs wolf-core's swap check on the `paragraphs` fixture's loaded page, with the style of the
   /// theme the stylesheet fixture `theme` names put in first when `theme` is not `nil`, prints its
   /// reading, and asserts that `wolf_ffi_swap_check` answers no line for it.
@@ -630,7 +646,7 @@ final class PreviewStylesheetDomTests: XCTestCase {
     guard let fixture = loadedFixture("paragraphs", file: file, line: line) else { return }
     defer { fixture.shutdown() }
     if let theme {
-      guard putFixtureStyle(theme, in: fixture, file: file, line: line) else { return }
+      guard fixture.putFixtureStyle(theme, file: file, line: line) else { return }
     }
     guard
       let reading = fixture.evaluateInPage(
@@ -702,6 +718,44 @@ final class PreviewStylesheetDomTests: XCTestCase {
     document.documentElement.style.removeProperty('letter-spacing');
     const m4 = W.metrics();
     return JSON.stringify({ m1, m2, m3, whole, m4 });
+    """
+
+  /// What D32 runs after `ACTIVE_RANGE_SCRIPT`, as wolf-gnome's DG17 runs it, with `cells` the
+  /// root-style declarations of the editor's cells: the page's `--wolf-baseline` and `metrics()`
+  /// once the faces have loaded, `metrics()` and a code block's advance read in a holder of no
+  /// class among the body's children once the root carries `cells`, and `metrics()` once they
+  /// are gone.
+  private static let manuscriptCellScript = """
+    const W = window.__wolfInPlace;
+    W.metrics();
+    await document.fonts.ready;
+    const baseline =
+      parseFloat(getComputedStyle(document.body).getPropertyValue('--wolf-baseline'));
+    const m1 = W.metrics();
+    const root = document.documentElement.style;
+    const declared = cells.split(';').map((d) => d.split(':'));
+    for (const [name, value] of declared) {
+      root.setProperty(name, value);
+    }
+    const m2 = W.metrics();
+    const holder = document.createElement('div');
+    holder.setAttribute('style', 'position: absolute; top: 0; left: 0; width: 0; height: 0; ' +
+      'overflow: hidden');
+    const pre = document.createElement('pre');
+    const code = document.createElement('code');
+    const span = document.createElement('span');
+    span.textContent = '0'.repeat(100);
+    code.appendChild(span);
+    pre.appendChild(code);
+    holder.appendChild(pre);
+    document.body.appendChild(holder);
+    const advance = span.getBoundingClientRect().width / 100;
+    holder.remove();
+    for (const [name] of declared) {
+      root.removeProperty(name);
+    }
+    const m3 = W.metrics();
+    return JSON.stringify({ baseline, m1, m2, advance, m3 });
     """
 
   /// What D21 runs between `ACTIVE_RANGE_SCRIPT` and `MEASURE_SCRIPT`, as wolf-gnome's DG10 runs
@@ -870,7 +924,7 @@ final class PreviewStylesheetDomTests: XCTestCase {
     else { return }
     defer { fixture.shutdown() }
     guard fixture.waitForPage(file: file, line: line),
-      putFixtureStyle(name, in: fixture, file: file, line: line),
+      fixture.putFixtureStyle(name, file: file, line: line),
       let metrics = fixture.evaluateInPage(
         wolf_ffi_active_range_script().toString() + "\n" + prefix
           + wolf_ffi_dom_measure_script().toString(), file: file, line: line)

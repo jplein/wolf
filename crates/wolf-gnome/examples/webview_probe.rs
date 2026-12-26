@@ -1,13 +1,14 @@
 //! The Linux program of `tools/webview-probe.sh`, which builds it and runs it under `cage` as
-//! `webview_probe ANSWERS ERROR WIDTH HEIGHT KIND PAGE ROOT_STYLE STEP...`.
+//! `webview_probe ANSWERS ERROR WIDTH HEIGHT KIND PAGE ROOT_STYLE THEME STEP...`.
 //!
 //! It loads `PAGE` into a preview web view from [`wolf_gnome::pane_view::new_preview_view`], sized
 //! `WIDTH`×`HEIGHT` CSS pixels: the file's text when `KIND` is `html`, or core's page for it under
-//! `ROOT_STYLE` when `KIND` is `markdown`. It then runs each `STEP` file's text in order, as the
-//! body of an async function in the view's default world, and appends each answer, which must be a
-//! string, to `ANSWERS` as one line. It exits `0` when every step answered; `1`, after writing one
-//! line to `ERROR`, when the page did not load, a step failed or answered no string, or either
-//! outran [`STEP_TIMEOUT`]; and `2`, writing `ERROR` too, on arguments or a file it cannot use.
+//! `ROOT_STYLE` in the theme whose [`PreviewTheme::name`] is `THEME` when `KIND` is `markdown`.
+//! It then runs each `STEP` file's text in order, as the body of an async function in the view's
+//! default world, and appends each answer, which must be a string, to `ANSWERS` as one line. It
+//! exits `0` when every step answered; `1`, after writing one line to `ERROR`, when the page did
+//! not load, a step failed or answered no string, or either outran [`STEP_TIMEOUT`]; and `2`,
+//! writing `ERROR` too, on arguments, a `THEME` no theme has or a file it cannot use.
 
 use std::cell::RefCell;
 use std::fs::File;
@@ -83,12 +84,19 @@ fn run(args: &[String]) -> Result<(), Failure> {
     let usage = || {
         Failure::new(
             2,
-            "usage: webview_probe ANSWERS ERROR WIDTH HEIGHT KIND PAGE ROOT_STYLE STEP...",
+            "usage: webview_probe ANSWERS ERROR WIDTH HEIGHT KIND PAGE ROOT_STYLE THEME STEP...",
         )
     };
-    let [answers_path, _, width, height, kind, page_path, root_style, step_paths @ ..] = args
+    let [answers_path, _, width, height, kind, page_path, root_style, theme, step_paths @ ..] =
+        args
     else {
         return Err(usage());
+    };
+    let Some(theme) = PreviewTheme::ALL
+        .into_iter()
+        .find(|t| t.name() == theme.as_str())
+    else {
+        return Err(Failure::new(2, format!("no theme is named {theme:?}")));
     };
     let size = |text: &str| text.parse::<i32>().ok().filter(|&n| n > 0);
     let (Some(width), Some(height)) = (size(width), size(height)) else {
@@ -107,11 +115,7 @@ fn run(args: &[String]) -> Result<(), Failure> {
     let page = if kind == "html" {
         source
     } else {
-        preview_page(
-            PreviewTheme::Traditional,
-            &render_body(&source, &[]),
-            root_style,
-        )
+        preview_page(theme, &render_body(&source, &[]), root_style)
     };
 
     gtk::init().map_err(|e| Failure::new(2, format!("GTK did not initialise: {e}")))?;

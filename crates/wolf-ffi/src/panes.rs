@@ -219,7 +219,7 @@ impl FfiPaneLayout {
     }
 
     /// Per bound pane: its preview theme's [`wolf_core::PreviewTheme::name`], `""` until it first
-    /// previews.
+    /// shows a page or a restore gives it a theme.
     #[must_use]
     pub fn pane_themes(&self) -> Vec<String> {
         guarded(None, Vec::new(), || {

@@ -50,7 +50,7 @@ use common::{
     ch, ex_command, key, poll_until, type_str, FlushWaiter, FLUSH_TIMEOUT, POLL_INTERVAL,
 };
 use wolf_core::app_state::{tab_rebuild_spec, Node, Pane, TabContent};
-use wolf_core::{InputEvent, Key, WolfCore};
+use wolf_core::{InputEvent, Key, PreviewTheme, WolfCore};
 
 /// The executable in the core's directory that every case's name invokes as `./x.md`.
 const PAYLOAD: &str = "x.md";
@@ -476,6 +476,7 @@ fn rebuild_layout_edits_each_hostile_name_literally() {
                 cursor: None,
                 top_line: None,
                 in_place: false,
+                theme: PreviewTheme::Traditional,
             })),
             ..TabContent::default()
         };

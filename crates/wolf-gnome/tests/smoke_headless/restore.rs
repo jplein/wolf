@@ -3173,6 +3173,7 @@ fn three_windows_restore_in_their_stacking_order_under_cage() {
                     cursor: None,
                     top_line: None,
                     in_place: false,
+                    theme: wolf_core::PreviewTheme::Traditional,
                 })),
                 ..TabContent::default()
             },

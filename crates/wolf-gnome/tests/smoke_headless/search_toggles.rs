@@ -1318,6 +1318,7 @@ fn a_restored_search_sidebar_runs_its_query_under_cage() {
                         cursor: None,
                         top_line: None,
                         in_place: false,
+                        theme: wolf_core::PreviewTheme::Traditional,
                     })),
                     sidebar: planted_sidebar.clone(),
                     ..TabContent::default()

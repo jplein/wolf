@@ -34,6 +34,7 @@ fn edit(path: &Path, in_place: bool) -> Node {
         cursor: None,
         top_line: None,
         in_place,
+        theme: wolf_core::PreviewTheme::Traditional,
     })
 }
 

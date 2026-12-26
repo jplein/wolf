@@ -22,9 +22,10 @@
 //! against a layout of the whole body. DG10 and DG11 run wolf-core's call checks there
 //! (specs/edit-in-place-page.md#active-range): DG10 times each call of the page logic in the long
 //! document against a tenth of it, and DG11 a `swap()` after the calls that could leave a live
-//! range against one before them. DG12 reads the cell across a `present()` and a root style, DG13
-//! loads every stylesheet fixture with the cell's probe in place, and DG14 reads a painted
-//! range's colour from the view's own snapshot. PG1 to PG6 and PG8 run wolf-core's patch checks
+//! range against one before them. DG12 reads the cell across a `present()` and a root style,
+//! DG17 reads it in Manuscript under the editor's cells and without them, DG13 loads every
+//! stylesheet fixture with the cell's probe in place, and DG14 reads a painted range's colour
+//! from the view's own snapshot. PG1 to PG6 and PG8 run wolf-core's patch checks
 //! there (specs/edit-in-place-page.md#the-patch), each group of cases played by `patch()` and by
 //! `swap()` and the cost check timing one against the other in the long document, and PG7 reads
 //! a patched page's painted ranges from the snapshot. PG9 plays the `preview` group, whose newer
@@ -51,9 +52,9 @@ use gtk::{gio, glib};
 use webkit6::prelude::WebViewExt;
 
 use wolf_core::markdown::active_range::ACTIVE_RANGE_SCRIPT;
-use wolf_core::markdown::dom_metrics::{check, Fixture, MEASURE_SCRIPT};
+use wolf_core::markdown::dom_metrics::{check, Fixture, MANUSCRIPT_CELL_HEIGHT_PX, MEASURE_SCRIPT};
 use wolf_core::markdown::{call_metrics, part_metrics, patch_metrics, swap_metrics};
-use wolf_core::markdown::{preview_page, render_body, PreviewTheme};
+use wolf_core::markdown::{editor_cell_properties, preview_page, render_body, PreviewTheme};
 use wolf_core::preview::link::base_uri_for;
 use wolf_core::{LinkFace, PreviewColours, Rgb, UnderlineStyle};
 use wolf_gnome::editor_inset::{ColumnCap, EDITOR_PADDING_PX};
@@ -613,20 +614,32 @@ fn page_of(
     preview_page(theme, &render_body(text, &[]), &root)
 }
 
-/// The fixture at `source_path` as a preview in Traditional loads it: its text, the page and the
-/// base URI.
-///
-/// The page is the app's: [`page_of`] the whole fixture under `cap` and `colours` with no editor
-/// cell, and the base URI of the fixture's own path, so the content security policy, the inlined
-/// faces and the stylesheet are those a preview loads.
+/// The fixture at `source_path` as a preview in Traditional loads it: [`fixture_page_in`]
+/// Traditional.
 pub(crate) fn fixture_page(
     test: &str,
     source_path: &Path,
     cap: ColumnCap,
     colours: Option<&PreviewColours>,
 ) -> (String, String, String) {
+    fixture_page_in(PreviewTheme::Traditional, test, source_path, cap, colours)
+}
+
+/// The fixture at `source_path` as a preview in `theme` loads it: its text, the page and the
+/// base URI.
+///
+/// The page is the app's: [`page_of`] the whole fixture in `theme` under `cap` and `colours` with
+/// no editor cell, and the base URI of the fixture's own path, so the content security policy,
+/// the inlined faces and the stylesheet are those a preview loads.
+pub(crate) fn fixture_page_in(
+    theme: PreviewTheme,
+    test: &str,
+    source_path: &Path,
+    cap: ColumnCap,
+    colours: Option<&PreviewColours>,
+) -> (String, String, String) {
     let (text, base) = fixture_source(test, source_path);
-    let page = page_of(PreviewTheme::Traditional, &text, cap, "", colours);
+    let page = page_of(theme, &text, cap, "", colours);
     (text, page, base)
 }
 
@@ -1185,6 +1198,105 @@ fn the_cell_holds_across_a_present_and_follows_the_root_style_under_cage() {
         cells["m4"], cells["m1"],
         "{TEST}: metrics() once the root letter-spacing is gone must answer the first cell again, \
          left m4, right m1"
+    );
+}
+
+/// What DG17 runs after `ACTIVE_RANGE_SCRIPT`, with `CELLS` the root-style declarations of the
+/// editor's cells: `metrics()` once the faces have loaded, `metrics()` and a code block's advance
+/// read in a holder of no class among the body's children once the root carries `CELLS`, and
+/// `metrics()` once they are gone.
+const MANUSCRIPT_CELL_SCRIPT: &str = r#"const W = window.__wolfInPlace;
+W.metrics();
+await document.fonts.ready;
+const m1 = W.metrics();
+const root = document.documentElement.style;
+const cells = CELLS.split(';').map((d) => d.split(':'));
+for (const [name, value] of cells) {
+  root.setProperty(name, value);
+}
+const m2 = W.metrics();
+const holder = document.createElement('div');
+holder.setAttribute('style', 'position: absolute; top: 0; left: 0; width: 0; height: 0; ' +
+  'overflow: hidden');
+const pre = document.createElement('pre');
+const code = document.createElement('code');
+const span = document.createElement('span');
+span.textContent = '0'.repeat(100);
+code.appendChild(span);
+pre.appendChild(code);
+holder.appendChild(pre);
+document.body.appendChild(holder);
+const advance = span.getBoundingClientRect().width / 100;
+holder.remove();
+for (const [name] of cells) {
+  root.removeProperty(name);
+}
+const m3 = W.metrics();
+return JSON.stringify({ m1, m2, advance, m3 });
+"#;
+
+/// DG17. In WebKitGTK a Manuscript page's `metrics()` answers a cell of Manuscript's own height
+/// on a root carrying no editor cell, the editor's cell height and a code block's advance under
+/// the editor's cells on the root, and the first cell again once they are gone: the cell's
+/// height and width follow the theme's rows (specs/edit-in-place-page.md#the-cell).
+#[test]
+fn the_manuscript_cell_follows_the_editors_cells_under_cage() {
+    const TEST: &str = "the_manuscript_cell_follows_the_editors_cells_under_cage";
+    const CELL_HEIGHT: f64 = 30.0;
+    let source_path = fixture_dir().join("paragraphs.markdown");
+    let (_, page, base) = fixture_page_in(
+        PreviewTheme::Manuscript,
+        TEST,
+        &source_path,
+        ColumnCap::uncapped(1.0),
+        None,
+    );
+    let cells = editor_cell_properties(PreviewTheme::Manuscript, 17.0, CELL_HEIGHT);
+    let script =
+        format!("{ACTIVE_RANGE_SCRIPT}\nconst CELLS = {cells:?};\n{MANUSCRIPT_CELL_SCRIPT}");
+    let reading = cage_reading(
+        TEST,
+        "paragraphs.markdown in Manuscript",
+        &page,
+        &base,
+        &script,
+    );
+    writeln!(
+        std::io::stderr(),
+        "{TEST} readings, the cells {cells}: {reading}"
+    )
+    .unwrap_or_else(|e| panic!("{TEST}: failed to write the readings to stderr: {e}"));
+    let read: serde_json::Value = serde_json::from_str(&reading)
+        .unwrap_or_else(|e| panic!("{TEST}: the script's answer is not JSON: {e}: {reading}"));
+    let field = |key: &str, name: &str| read[key][name].as_f64().unwrap_or(f64::NAN);
+    let h1 = field("m1", "height");
+    assert!(
+        (h1 - MANUSCRIPT_CELL_HEIGHT_PX).abs() < 0.01,
+        "{TEST}: metrics() on a root carrying no editor cell must answer Manuscript's cell \
+         height, {MANUSCRIPT_CELL_HEIGHT_PX}: m1 reads {}. NaN is no cell, a null meaning the \
+         code face's load never settled",
+        read["m1"]
+    );
+    let (h2, w2) = (field("m2", "height"), field("m2", "width"));
+    assert!(
+        (h2 - CELL_HEIGHT).abs() < 0.01,
+        "{TEST}: metrics() under the editor's cells {cells} must answer their cell height, \
+         {CELL_HEIGHT}: m2 reads {}. {MANUSCRIPT_CELL_HEIGHT_PX} is Manuscript's own height, kept \
+         over the root's",
+        read["m2"]
+    );
+    let advance = read["advance"].as_f64().unwrap_or(f64::NAN);
+    assert!(
+        advance > 0.0 && (w2 - advance).abs() < 0.01,
+        "{TEST}: metrics() under the editor's cells {cells} must answer a cell as wide as a code \
+         block's advance there, {advance}, read in a holder of no class: m2 reads {} wide. A 0 is \
+         a cell measured at no font size; NaN on the right is no advance read",
+        read["m2"]
+    );
+    assert_eq!(
+        read["m3"], read["m1"],
+        "{TEST}: metrics() once the editor's cells are gone must answer the first cell again, \
+         left m3, right m1"
     );
 }
 

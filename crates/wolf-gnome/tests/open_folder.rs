@@ -164,6 +164,7 @@ fn two_panes() -> Node {
             cursor: None,
             top_line: None,
             in_place: false,
+            theme: wolf_core::PreviewTheme::Traditional,
         })
     };
     Node::Layout(Layout {

@@ -1049,8 +1049,8 @@ extension PaneContainerView {
     onRenderWake()
   }
 
-  /// Sets the active preview pane's theme to Preview Theme command `kind`'s, and the default,
-  /// as core's pane model decides, which does nothing for a pane that is not a preview; then
+  /// Sets the active pane's theme to Preview Theme command `kind`'s, and the default, as core's
+  /// pane model decides, which does nothing for a pane that shows no page; then
   /// follows the layout it publishes, whose theme change reloads the page.
   func applyPreviewTheme(_ kind: CommandKind) {
     handle.apply_preview_theme_command(kind.ffi)

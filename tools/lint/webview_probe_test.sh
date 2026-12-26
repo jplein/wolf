@@ -154,6 +154,30 @@ want_status 0 "a step failed or timed out"
 want_stdout "is not 42: null means the step ran without the file's text" 42
 done_case
 
+# Traditional sets the body in Source Serif 4 and Manuscript in iA Writer Mono S.
+family="const family = getComputedStyle(document.body).fontFamily.split(',')[0].trim();"
+run_case "--theme composes the Markdown page in that theme" \
+  "${probe}" --markdown "$s/doc.md" --theme manuscript \
+  --js "${family} return family.replace(/^[\"']|[\"']\$/g, '')"
+want_status 0 "1 means a step failed; 2 that --theme or its name was refused"
+want_stdout "is not \"iA Writer Mono S\": Source Serif 4 means the page is Traditional's" \
+  '"iA Writer Mono S"'
+done_case
+
+run_case "a --theme no theme has exits 2" \
+  "${probe}" --markdown "$s/doc.md" --theme nosuch --js 'return 1'
+want_status 2 "0 means a page loaded in some theme for a name no theme has; 1 a step failure"
+want_stdout "is not empty: the step ran on a page the probe should have refused"
+want_stderr "nosuch" "the refusal does not name the theme it was given"
+done_case
+
+run_case "--theme with --html exits 2" \
+  "${probe}" --html "$s/plain.html" --theme modern --js 'return 1'
+want_status 2 "0 means --theme was taken for an HTML page, which no theme composes"
+want_stdout "is not empty: the probe answered instead of refusing"
+want_stderr "--theme" "the usage error does not name the option it refuses"
+done_case
+
 # A usage error names the option it lacks and stops before building anything.
 run_case "a run with no page exits 2" "${probe}" --js 'return 1'
 want_status 2 "0 means the probe ran a step with no page given; 1 a step failure, not the refusal"

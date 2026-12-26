@@ -440,10 +440,10 @@ mod ffi {
         // Makes pane `pane` active at once and moves Neovim to its window.
         fn pane_focus(&self, pane: u64);
         // Sets the active pane's theme to Preview Theme command `command_kind`'s, and the default;
-        // nothing for another command or a pane that is not a preview.
+        // nothing for another command or a pane that shows no page.
         fn apply_preview_theme_command(&self, command_kind: u8);
         // Sets pane `pane`'s theme to the one `theme` names, a `theme_names` name, and the
-        // default; nothing for another name or a pane that is not a preview.
+        // default; nothing for another name or a pane that shows no page.
         fn pane_set_theme(&self, pane: u64, theme: String);
         // The pane area's size in cells, which a resize keeps the smallest pane in.
         fn pane_set_area(&self, cols: u16, rows: u16);
@@ -1495,7 +1495,7 @@ mod ffi {
         fn pane_wins(&self) -> Vec<i64>;
         fn pane_grids(&self) -> Vec<u64>;
         fn pane_terminals(&self) -> Vec<u64>;
-        // Per bound pane, as above: its preview theme's name, "" until it first previews.
+        // Per bound pane, as above: its preview theme's name, "" until it first shows a page.
         fn pane_themes(&self) -> Vec<String>;
         // Every theme a pane may take, Traditional first, by name and by display name.
         fn theme_names(&self) -> Vec<String>;
@@ -1578,8 +1578,8 @@ mod ffi {
         // call check `check` passes `reading`, else the line it fails it with.
         fn wolf_ffi_calls_check(check: String, reading: String) -> Vec<String>;
         // A free fn needing no live core, which the app does not call: the page core composes for
-        // Markdown `source` under `root_style`, which tools/webview-probe.sh loads on macOS.
-        fn wolf_ffi_markdown_page(source: String, root_style: String) -> String;
+        // Markdown `source` under `root_style` in theme `theme`, which tools/webview-probe.sh loads.
+        fn wolf_ffi_markdown_page(source: String, root_style: String, theme: String) -> String;
         // A free fn needing no live core: the lowest code point `wolf_ffi_cell_shapes` draws,
         // `wolf_core::FIRST_SHAPED_CHAR`.
         fn wolf_ffi_cell_shapes_first() -> u32;
@@ -2312,6 +2312,7 @@ fn empty_edit_pane() -> app::Pane {
         cursor: None,
         top_line: None,
         in_place: false,
+        theme: wolf_core::PreviewTheme::Traditional,
     }
 }
 
@@ -2505,6 +2506,7 @@ pub fn wolf_ffi_app_state_push_pane(kind: u8, path: String, weight: f64) {
                 cursor: None,
                 top_line: None,
                 in_place: false,
+                theme: wolf_core::PreviewTheme::Traditional,
             },
             pane_kind::PREVIEW => app::Pane::Preview {
                 path,
@@ -3804,7 +3806,7 @@ pub fn wolf_ffi_editor_cell_properties(theme: String, font_size: f64, cell_heigh
 
 /// The stylesheet fixtures of wolf-core's `tests/testdata/stylesheet/`, each by its file stem,
 /// which [`wolf_ffi_dom_fixture`] and [`wolf_ffi_dom_check`] serve.
-const DOM_FIXTURES: [(&str, &str); 17] = [
+const DOM_FIXTURES: [(&str, &str); 21] = [
     (
         "authored-attribute",
         include_str!("../../wolf-core/tests/testdata/stylesheet/authored-attribute.markdown"),
@@ -3870,8 +3872,24 @@ const DOM_FIXTURES: [(&str, &str); 17] = [
         include_str!("../../wolf-core/tests/testdata/stylesheet/superscripts.markdown"),
     ),
     (
+        "superscripts-modern",
+        include_str!("../../wolf-core/tests/testdata/stylesheet/superscripts-modern.markdown"),
+    ),
+    (
+        "superscripts-manuscript",
+        include_str!("../../wolf-core/tests/testdata/stylesheet/superscripts-manuscript.markdown"),
+    ),
+    (
         "footnotes",
         include_str!("../../wolf-core/tests/testdata/stylesheet/footnotes.markdown"),
+    ),
+    (
+        "footnotes-modern",
+        include_str!("../../wolf-core/tests/testdata/stylesheet/footnotes-modern.markdown"),
+    ),
+    (
+        "footnotes-manuscript",
+        include_str!("../../wolf-core/tests/testdata/stylesheet/footnotes-manuscript.markdown"),
     ),
 ];
 
@@ -4392,17 +4410,24 @@ pub fn wolf_ffi_calls_check(check: String, reading: String) -> Vec<String> {
     })
 }
 
-/// Returns the page core composes for the Markdown `source` under the root style `root_style`:
+/// Returns the page core composes for the Markdown `source` under the root style `root_style`,
+/// in the theme whose [`wolf_core::PreviewTheme::name`] is `theme`:
 /// [`wolf_core::markdown::preview_page`] around [`wolf_core::markdown::render_body`] of `source`,
-/// with every code block plain.
+/// with every code block plain. Answers the empty string for a name no theme has.
 ///
 /// A free FFI fn (no live core required), which the macOS program of `tools/webview-probe.sh`
 /// loads; the app does not call it.
 #[must_use]
-pub fn wolf_ffi_markdown_page(source: String, root_style: String) -> String {
+pub fn wolf_ffi_markdown_page(source: String, root_style: String, theme: String) -> String {
     guarded(None, String::new(), || {
+        let Some(theme) = wolf_core::PreviewTheme::ALL
+            .into_iter()
+            .find(|t| t.name() == theme)
+        else {
+            return String::new();
+        };
         wolf_core::markdown::preview_page(
-            wolf_core::markdown::PreviewTheme::Traditional,
+            theme,
             &wolf_core::markdown::render_body(&source, &[]),
             &root_style,
         )

@@ -5,7 +5,7 @@ set -euo pipefail
 
 here="$(cd "$(dirname "$0")" && pwd)"
 root="$(cd "${here}/.." && pwd)"
-usage='webview-probe.sh [--size WIDTHxHEIGHT] [--root-style STYLE] (--html FILE | --markdown FILE) STEP...
+usage='webview-probe.sh [--size WIDTHxHEIGHT] [--root-style STYLE] [--theme NAME] (--html FILE | --markdown FILE) STEP...
 STEP is --js BODY or --js-file FILE'
 
 if [[ "${WOLF_DEV_SHELL:-}" != 1 ]]; then
@@ -31,12 +31,13 @@ page=""
 size=""
 root_style=""
 root_style_set=0
+theme=""
 step_kinds=()
 step_values=()
 while [[ "$#" -gt 0 ]]; do
   option="$1"
   case "${option}" in
-    --html | --markdown | --size | --root-style | --js | --js-file) ;;
+    --html | --markdown | --size | --root-style | --theme | --js | --js-file) ;;
     *) usage_error "unknown option '${option}'" ;;
   esac
   if [[ "$#" -lt 2 ]]; then
@@ -70,6 +71,15 @@ while [[ "$#" -gt 0 ]]; do
       root_style="${value}"
       root_style_set=1
       ;;
+    --theme)
+      if [[ -n "${theme}" ]]; then
+        usage_error "--theme given twice"
+      fi
+      if [[ -z "${value}" ]]; then
+        usage_error "--theme needs a theme's name"
+      fi
+      theme="${value}"
+      ;;
     --js)
       step_kinds+=(js)
       step_values+=("${value}")
@@ -86,6 +96,9 @@ if [[ -z "${kind}" ]]; then
 fi
 if [[ "${kind}" == html && "${root_style_set}" == 1 ]]; then
   usage_error "--root-style applies to --markdown alone"
+fi
+if [[ "${kind}" == html && -n "${theme}" ]]; then
+  usage_error "--theme applies to --markdown alone"
 fi
 if [[ "${#step_kinds[@]}" -eq 0 ]]; then
   usage_error "no step: give --js BODY or --js-file FILE"
@@ -171,7 +184,8 @@ if ! program="$("${build}" 2>"$p/build.log")" || [[ ! -x "${program}" ]]; then
   exit 2
 fi
 
-args=("$p/answers" "$p/error" "${width}" "${height}" "${kind}" "$p/page" "${root_style}")
+args=("$p/answers" "$p/error" "${width}" "${height}" "${kind}" "$p/page" "${root_style}"
+  "${theme:-traditional}")
 status=0
 if [[ "$(uname -s)" == Darwin ]]; then
   "${program}" "${args[@]}" "${steps[@]}" </dev/null >"$p/program.log" 2>&1 || status=$?

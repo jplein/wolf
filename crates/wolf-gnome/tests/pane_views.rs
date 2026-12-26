@@ -35,6 +35,7 @@ fn restored_views_seed_each_restored_leaf() {
                 cursor: Some(Cursor { line: 5, col: 1 }),
                 top_line: Some(2),
                 in_place: false,
+                theme: PreviewTheme::Traditional,
             }),
             Node::Pane(Pane::Preview {
                 path: "/p/a.md".to_owned(),
@@ -46,6 +47,7 @@ fn restored_views_seed_each_restored_leaf() {
                 cursor: Some(Cursor { line: 7, col: 0 }),
                 top_line: None,
                 in_place: false,
+                theme: PreviewTheme::Traditional,
             }),
             Node::Pane(Pane::Terminal {
                 path: "/p".to_owned(),

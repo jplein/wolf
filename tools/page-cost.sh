@@ -5,11 +5,11 @@ set -euo pipefail
 
 here="$(cd "$(dirname "$0")" && pwd)"
 root="$(cd "${here}/.." && pwd)"
-usage='page-cost.sh [--lines N | FILE]
+usage='page-cost.sh [--lines N | FILE] [--theme NAME]
 Loads into the web view the long document the long_document example of wolf-core prints, of N
-lines or of its default count, or FILE, runs page-cost.js in the page, and prints the shape of
-the document and of the page, then a line per cost with the best and the median of its runs, in
-milliseconds.'
+lines or of its default count, or FILE, in the theme NAME names, Traditional unless given, runs
+page-cost.js in the page, and prints the shape of the document and of the page, then a line per
+cost with the best and the median of its runs, in milliseconds.'
 
 # The view and the root style of the readings: a capped page 688 px wide inside 16 px of padding.
 size=900x800
@@ -31,6 +31,7 @@ usage_error() {
 
 lines=""
 file=""
+theme=""
 while [[ "$#" -gt 0 ]]; do
   case "$1" in
     --lines)
@@ -41,6 +42,13 @@ while [[ "$#" -gt 0 ]]; do
         usage_error "--lines '$2' is not a line count"
       fi
       lines="$2"
+      shift 2
+      ;;
+    --theme)
+      if [[ "$#" -lt 2 || -z "$2" ]]; then
+        usage_error "--theme needs a theme's name"
+      fi
+      theme="$2"
       shift 2
       ;;
     -*) usage_error "unknown option '$1'" ;;
@@ -117,8 +125,8 @@ for group in ${groups}; do
   steps+=(--js "return window.__wolfPageCost('${group}')")
 done
 status=0
-"${here}/webview-probe.sh" --size "${size}" --root-style "${root_style}" --markdown "$p/doc.md" \
-  "${steps[@]}" >"$p/answers" || status=$?
+"${here}/webview-probe.sh" --size "${size}" --root-style "${root_style}" \
+  --theme "${theme:-traditional}" --markdown "$p/doc.md" "${steps[@]}" >"$p/answers" || status=$?
 
 # Each answer is a JSON string whose lines' text holds no quote or backslash.
 if ! awk '

@@ -749,6 +749,12 @@ wolf_nvim_test(
     size = "medium",
 )
 
+wolf_nvim_test(
+    name = "in_place_theme",
+    # Medium: every case holds `hold_setting`'s lock on the setting, so the cases run one at a time.
+    size = "medium",
+)
+
 rust_test(
     name = "preview_theme_store",
     srcs = ["tests/preview_theme_store.rs"],

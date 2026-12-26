@@ -27,10 +27,16 @@ import XCTest
 /// root's padding, so the cell's columns are judged against the widest column. There a content
 /// column that starts past the root's padding and 1 pt fails as a premise.
 ///
+/// AM3 runs what AM1 and AM2 run on a page in Modern's style and AM4 on one in Manuscript's,
+/// each putting that style into the page the app loaded, as the stylesheet's DOM tests put in
+/// the `modern` and `manuscript` fixtures' theme.
+///
 /// | ID | Test | Fixture |
 /// | --- | --- | --- |
 /// | AM1 | `testEveryActiveRangeFixtureHoldsInThePreview` | each the bridge names |
 /// | AM2 | `testTheCellFixtureHoldsOnAFullWidthPreview` | `cell`, full width |
+/// | AM3 | `testEveryActiveRangeFixtureHoldsInModern` | AM1's and AM2's, in Modern |
+/// | AM4 | `testEveryActiveRangeFixtureHoldsInManuscript` | AM1's and AM2's, in Manuscript |
 @MainActor
 final class PreviewActiveRangeDomTests: XCTestCase {
 
@@ -57,13 +63,45 @@ final class PreviewActiveRangeDomTests: XCTestCase {
     assertFixtureHolds("cell", fullWidth: true)
   }
 
+  /// AM3. Every fixture the bridge names, and the `cell` fixture on a full-width root, keeps the
+  /// active range's rules at every step on a page in Modern's style.
+  func testEveryActiveRangeFixtureHoldsInModern() {
+    assertEveryFixtureHolds(theme: "modern")
+  }
+
+  /// AM4. Every fixture the bridge names, and the `cell` fixture on a full-width root, keeps the
+  /// active range's rules at every step on a page in Manuscript's style, whose rows are set in
+  /// its own face and size and whose cell is its own line tall.
+  func testEveryActiveRangeFixtureHoldsInManuscript() {
+    assertEveryFixtureHolds(theme: "manuscript")
+  }
+
   // MARK: - Helpers
 
+  /// Every fixture the bridge names on a capped preview, and the `cell` fixture on a full-width
+  /// one, each previewed alone in a pane of its own with the style of the stylesheet fixture
+  /// `theme` names put in, through `assertFixtureHolds`.
+  private func assertEveryFixtureHolds(theme: String) {
+    let names = wolf_ffi_active_range_fixture_names().map { $0.as_str().toString() }
+    guard !names.isEmpty else {
+      XCTFail(
+        "premise: wolf_ffi_active_range_fixture_names() named no fixture, so this test would run"
+          + " none")
+      return
+    }
+    for name in names {
+      assertFixtureHolds(name, theme: theme)
+    }
+    assertFixtureHolds("cell", fullWidth: true, theme: theme)
+  }
+
   /// Previews the active-range fixture `name` alone in a pane, capped or with `fullWidth` full
-  /// width, runs its scenario in the loaded page and asserts that the check answers no line for
+  /// width, puts the style of the stylesheet fixture `theme` names into the loaded page when
+  /// `theme` is not `nil`, runs its scenario there and asserts that the check answers no line for
   /// the readings.
   private func assertFixtureHolds(
-    _ name: String, fullWidth: Bool = false, file: StaticString = #filePath, line: UInt = #line
+    _ name: String, fullWidth: Bool = false, theme: String? = nil,
+    file: StaticString = #filePath, line: UInt = #line
   ) {
     let source = wolf_ffi_active_range_fixture(name).toString()
     let scenario = wolf_ffi_active_range_scenario(name).toString()
@@ -89,9 +127,11 @@ final class PreviewActiveRangeDomTests: XCTestCase {
       // The wake that saw the flag may have synced before it landed.
       fixture.container.onRenderWake()
     }
-    guard fixture.waitForPage(file: file, line: line),
-      let readings = fixture.evaluateInPage(scenario, file: file, line: line)
-    else { return }
+    guard fixture.waitForPage(file: file, line: line) else { return }
+    if let theme {
+      guard fixture.putFixtureStyle(theme, file: file, line: line) else { return }
+    }
+    guard let readings = fixture.evaluateInPage(scenario, file: file, line: line) else { return }
 
     let parsed =
       (try? JSONSerialization.jsonObject(with: Data(readings.utf8))) as? [String: Any] ?? [:]
@@ -103,7 +143,8 @@ final class PreviewActiveRangeDomTests: XCTestCase {
 
     let lines = wolf_ffi_active_range_check(name, readings).map { $0.as_str().toString() }
     print(
-      "PreviewActiveRangeDomTests \(name) readings, full width \(fullWidth): viewport"
+      "PreviewActiveRangeDomTests \(name) readings in \(theme ?? "traditional"), full width"
+        + " \(fullWidth): viewport"
         + " \(before["innerHeight"] ?? "?") tall; column left \(column); scrollY before"
         + " \(before["scrollY"] ?? "?") and after each step \(scrolls); \(lines.count) line(s)")
     if fullWidth {
@@ -122,7 +163,8 @@ final class PreviewActiveRangeDomTests: XCTestCase {
     }
     XCTAssertTrue(
       lines.isEmpty,
-      "WebKit's page of \(name).markdown in the preview breaks the active range's rules. Each"
+      "WebKit's page of \(name).markdown in the preview, in \(theme ?? "traditional")'s style,"
+        + " breaks the active range's rules. Each"
         + " line is a rule's anchor, the step and what it read against what the rule wants, or"
         + " why the check judged nothing:\n\(lines.joined(separator: "\n"))", file: file,
       line: line)

@@ -212,6 +212,45 @@ final class PreviewViewFixture {
     return nil
   }
 
+  /// Puts the style of the head of the theme the stylesheet fixture `name` names, as
+  /// `wolf_ffi_dom_fixture_style` answers it, into the loaded page in place of the style the
+  /// app's path gave it, and waits for the faces that style declares; false, with the test
+  /// failed, when the bridge answers no style or the page's style is not it afterwards.
+  func putFixtureStyle(_ name: String, file: StaticString = #filePath, line: UInt = #line)
+    -> Bool
+  {
+    let css = wolf_ffi_dom_fixture_style(name).toString()
+    guard !css.isEmpty else {
+      XCTFail(
+        "premise: wolf_ffi_dom_fixture_style(\"\(name)\") answered nothing, so the bridge has no"
+          + " fixture by that name or does not parse it", file: file, line: line)
+      return false
+    }
+    guard
+      let answer = evaluateInPage(
+        """
+        const style = document.head.querySelector('style');
+        if (!style) {
+          return 'the page has no style element in its head';
+        }
+        if (style.textContent !== css) {
+          style.textContent = css;
+        }
+        document.body.getBoundingClientRect();
+        await document.fonts.ready;
+        return style.textContent === css ? 'equal' : 'the style reads another text';
+        """, arguments: ["css": css], file: file, line: line)
+    else { return false }
+    guard answer == "equal" else {
+      XCTFail(
+        "premise: the page's style must be the \(css.utf8.count) bytes of \(name)'s theme after"
+          + " the test puts it in, but \(answer), so the reading would be of another theme's page",
+        file: file, line: line)
+      return false
+    }
+    return true
+  }
+
   func shutdown() {
     base.shutdown()
   }

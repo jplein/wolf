@@ -227,8 +227,9 @@ pub struct PaneBinding {
     pub grid: Option<u64>,
     /// The terminal session the window shows, for a terminal pane.
     pub terminal: Option<TerminalId>,
-    /// The pane's preview theme: `None` until it first previews, then the theme it keeps while it
-    /// exists, previewing or not.
+    /// The pane's preview theme: `None` until it first shows a page, a preview or an
+    /// edit-in-place page, or a restore gives it one, then the theme it keeps while it exists,
+    /// whatever it shows.
     pub theme: Option<PreviewTheme>,
     /// The edit pane's mode; `None` for a preview pane, a terminal pane, the drawer, and a pane
     /// whose window no report has named.
@@ -351,8 +352,8 @@ pub enum PaneOp {
     ToggleZoom,
     /// Open, focus or hide the drawer, as `WolfCore::toggle_terminal` does.
     ToggleDrawer,
-    /// Set preview pane `pane`'s theme and make it the default; nothing for a pane that is not a
-    /// preview.
+    /// Set the theme of pane `pane`, which shows a preview or an edit-in-place page, and make it
+    /// the default; nothing for a pane that shows neither.
     SetTheme {
         /// The pane.
         pane: PaneId,
@@ -385,6 +386,8 @@ pub(crate) struct View {
     pub(crate) buffers: HashMap<i64, WinBuffer>,
     /// The source of each preview window.
     pub(crate) previews: HashMap<i64, PathBuf>,
+    /// Every window with an entry in `Snapshot.in_place`, which shows an edit-in-place page.
+    pub(crate) in_place: HashSet<i64>,
     /// The `wolf_windows` reports applied, read before the snapshot.
     pub(crate) reports: u64,
     /// The restart generation.
@@ -409,6 +412,11 @@ impl View {
     /// The session window `win` shows, by its last report.
     fn terminal(&self, win: i64) -> Option<TerminalId> {
         self.buffers.get(&win).and_then(|b| b.terminal)
+    }
+
+    /// Whether window `win` shows a page: a preview, or an edit-in-place page.
+    fn shows_page(&self, win: i64) -> bool {
+        self.previews.contains_key(&win) || self.in_place.contains(&win)
     }
 
     /// What window `win` shows, by the last reports; `None` while none names it.
@@ -488,7 +496,7 @@ pub(crate) enum PaneEffect {
         path: PathBuf,
     },
     /// Read the stored default theme; it goes back, with a view read after it, through
-    /// [`PaneModel::theme_new_previews`].
+    /// [`PaneModel::theme_new_pages`].
     ReadDefaultTheme,
     /// Store this theme as the default.
     WriteDefaultTheme(PreviewTheme),
@@ -746,8 +754,8 @@ impl PaneModel {
             }
             PaneOp::SetTheme { pane, theme } => {
                 let win = self.win_of(pane);
-                let previewing = win.is_some_and(|w| view.previews.contains_key(&w));
-                if let Some(target) = self.bound.get_mut(&pane).filter(|_| previewing) {
+                let showing = win.is_some_and(|w| view.shows_page(w));
+                if let Some(target) = self.bound.get_mut(&pane).filter(|_| showing) {
                     target.theme = Some(theme);
                     fx.push(PaneEffect::WriteDefaultTheme(theme));
                 }
@@ -757,21 +765,21 @@ impl PaneModel {
         fx
     }
 
-    /// Asks for the stored default when a bound pane previews with no theme yet. It is read anew
-    /// each time, never kept, since every session server is a process of its own and another
-    /// may have changed it.
+    /// Asks for the stored default when a bound pane shows a page with no theme yet. It is read
+    /// anew each time, never kept, since every session server is a process of its own and
+    /// another may have changed it.
     fn ask_default_theme(&self, view: &View, fx: &mut Vec<PaneEffect>) {
-        let unthemed = |b: &Bound| b.theme.is_none() && view.previews.contains_key(&b.win);
+        let unthemed = |b: &Bound| b.theme.is_none() && view.shows_page(b.win);
         if self.bound.values().any(unthemed) {
             fx.push(PaneEffect::ReadDefaultTheme);
         }
     }
 
     /// The stored `default`, read for [`PaneEffect::ReadDefaultTheme`] with `view` read after
-    /// it: every bound pane previewing with no theme yet takes it.
-    pub(crate) fn theme_new_previews(&mut self, default: PreviewTheme, view: &View) {
+    /// it: every bound pane showing a page with no theme yet takes it.
+    pub(crate) fn theme_new_pages(&mut self, default: PreviewTheme, view: &View) {
         for bound in self.bound.values_mut() {
-            if bound.theme.is_none() && view.previews.contains_key(&bound.win) {
+            if bound.theme.is_none() && view.shows_page(bound.win) {
                 bound.theme = Some(default);
             }
         }
@@ -1152,6 +1160,7 @@ impl PaneModel {
             cursor: None,
             top_line: None,
             in_place: false,
+            theme: PreviewTheme::Traditional,
         };
         let Some(win) = self.win_of(pane) else {
             return edit(String::new());

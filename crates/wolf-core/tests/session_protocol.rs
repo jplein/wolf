@@ -120,7 +120,8 @@ fn split_content() -> TabContent {
                     path: ODD_PATH.to_owned(),
                     cursor: Some(PaneCursor { line: 7, col: 3 }),
                     top_line: Some(2),
-                    in_place: false,
+                    in_place: true,
+                    theme: PreviewTheme::Manuscript,
                 }),
                 Node::Pane(Pane::Preview {
                     path: ODD_PATH.to_owned(),
@@ -1425,7 +1426,7 @@ fn frozen_messages_are_the_contracts_bytes() {
     .concat();
 
     assert_eq!(
-        PROTOCOL_VERSION, 29,
+        PROTOCOL_VERSION, 30,
         "the frozen bytes below are unchanged since protocol 1; another PROTOCOL_VERSION needs no \
          change to them, only to this check"
     );

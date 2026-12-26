@@ -412,6 +412,7 @@ fn reveal_tab(project: &str, current: &str) -> Tab {
                         cursor: None,
                         top_line: None,
                         in_place: false,
+                        theme: wolf_core::PreviewTheme::Traditional,
                     }),
                     Node::Pane(Pane::Preview {
                         path: current.to_owned(),
