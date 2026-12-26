@@ -37,7 +37,7 @@ After the attach and its setup, and after each step, it has Neovim flush what it
 
 It takes Linux's `WOLF_NVIM_BIN`, and on macOS always builds `//bazel/nvim:nvim_tree`, never reading an exported `WOLF_NVIM_BIN`. It writes nothing in the checkout. Its client, `nvim-probe.lua`, is Lua that the pinned Neovim runs as `nvim --clean -l`, and every read, `--mode` included, is a request Neovim answers only after the keys fed before it, so no step sleeps ([why](../notes/tools-decisions.md#the-neovim-probe)).
 
-[`lint/nvim_probe_test.sh`](lint/nvim_probe_test.sh) tests it in both platforms' gates, and fails when `ui_attach` in `nvim.rs` passes an option the probe's attach lacks or sets one to another value, when the probe's `--wolf` arguments differ from `spawn`'s, when `spawn` sets a variable the probe leaves unset, or when the probe's helpers or their order differ from `set_up`'s. A difference outside these, such as an option only the probe passes or a variable's value, does not fail it.
+[`lint/nvim_probe_test.sh`](lint/nvim_probe_test.sh) tests it in both platforms' gates, and fails when `ui_attach` in `nvim.rs` passes an option the probe's attach lacks or sets one to another value, when the probe's `--wolf` arguments differ from `spawn`'s, when `spawn` sets a variable the probe leaves unset, or when the probe's helpers or their order differ from `set_up`'s.
 
 What a probe cannot show:
 
@@ -48,10 +48,10 @@ What a probe cannot show:
 
 ## The web-view probe
 
-`webview-probe.sh [--size WIDTHxHEIGHT] [--root-style STYLE] (--html FILE | --markdown FILE) STEP...`, with each `STEP` a `--js BODY` or a `--js-file FILE`, loads a page into the platform's web view in the dev shell, runs each step in it and prints each step's answer, as [`build.md`](../build.md#running-a-script-in-a-web-view) shows. Options and steps stand in any order, and a relative `FILE` resolves against the caller's directory.
+`webview-probe.sh [--size WIDTHxHEIGHT] [--root-style STYLE] [--theme NAME] (--html FILE | --markdown FILE) STEP...`, with each `STEP` a `--js BODY` or a `--js-file FILE`, loads a page into the platform's web view in the dev shell, runs each step in it and prints each step's answer, as [`build.md`](../build.md#running-a-script-in-a-web-view) shows. Options and steps stand in any order, and a relative `FILE` resolves against the caller's directory.
 
 - `--html FILE` loads the file as it is.
-- `--markdown FILE` loads core's page of an edit pane for the file's text, ended with a newline when it lacks one: `preview_page` around `render_body`, under `--root-style`'s style. Every code block is plain, since core highlights a block through Neovim, which the probe does not start.
+- `--markdown FILE` loads core's page of an edit pane for the file's text, ended with a newline when it lacks one: `preview_page` around `render_body`, under `--root-style`'s style, in the theme whose `PreviewTheme::name` `--theme` gives, else Traditional. Every code block is plain, since core highlights a block through Neovim, which the probe does not start.
 - `--size` is the view's size in CSS pixels, `800x600` unless given.
 
 The steps run in order on one loaded page. Each is the body of an async function, and prints one line: the JSON `JSON.stringify` writes for its awaited value, or `null` when it writes none, as for `undefined`. The probe waits for the page's load, then for `document.fonts.ready` inside the first step's function, before that step's body; a face nothing on the page uses yet stays `unloaded` after it ([Measuring the cell](../notes/crates-wolf-core-src-markdown-decisions-active-range.md#measuring-the-cell)).
@@ -62,7 +62,7 @@ On Linux, the `webview_probe` example of wolf-gnome runs them through `call_asyn
 
 It exits 0 when every step answered. It exits 1, with a `webview-probe.sh:` line, when the page does not load, a step throws, rejects or answers what `JSON.stringify` cannot serialize, or the load or a step outruns the step timeout, `stepTimeout` in `main.swift` and `STEP_TIMEOUT` in the example, and the steps after it do not run.
 
-It exits 2 on a usage or setup error: a run outside the dev shell, a bad option, a failed build, no `cage` or `dbus-run-session` on Linux, or a program that exits another way, whose log's tail it prints. The answers printed before a failure stay on stdout, which carries nothing else ([why](../notes/tools-decisions.md#the-web-view-probe)).
+It exits 2 on a usage or setup error: a run outside the dev shell, a bad option or theme, a failed build, no `cage` or `dbus-run-session` on Linux, or a program that exits another way, whose log's tail it prints. The answers printed before a failure stay on stdout, which carries nothing else ([why](../notes/tools-decisions.md#the-web-view-probe)).
 
 It builds its program with the build the platform's gate uses, Bazel on macOS and `cargo build --locked --workspace --example webview_probe` on Linux. It writes nothing in the checkout but Cargo's output under `target/`, and everything else in a scratch directory under `TMPDIR` that it removes.
 

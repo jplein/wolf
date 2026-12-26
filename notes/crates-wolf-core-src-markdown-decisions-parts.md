@@ -8,7 +8,7 @@ Unless a paragraph names another source, each reading here is a step of [the pro
 
 ## A part for each block
 
-In a flat body a block that gets shorter, is hidden or is left by the active range lays out every block below it, as [the second cause](edit-in-place-measurements-typing.md#the-causes) of a slow page has it. In a part it lays out its own part, and the parts below it move as wholes. The person chose to keep `text-wrap: pretty`, which makes each paragraph's layout dearer, so the parts and not a cheaper wrap keep a change's layout to its block.
+In a flat body a block that gets shorter, is hidden or is left by the active range lays out every block below it, as [the second cause](edit-in-place-measurements-typing-causes.md#the-causes) of a slow page has it. In a part it lays out its own part, and the parts below it move as wholes. The person chose to keep `text-wrap: pretty`, which makes each paragraph's layout dearer, so the parts and not a cheaper wrap keep a change's layout to its block.
 
 Each change near the top as a fraction of a layout of the whole body, by the probe's `cost` steps. A layout of the whole body took 305 ms flat and 282 ms with parts in `WKWebView`, and 1,362 ms and 1,221 ms in WebKitGTK.
 
@@ -59,7 +59,7 @@ The classes stay where the renderer writes them, so a slot in a part of comments
 
 By the probe's `append` steps, a box fixed over the viewport, appended to the body and removed with a layout after each, took 61 ms flat in `WKWebView` and 149.3 ms in WebKitGTK, moving the page's end by a line, since the last block's edge rule stopped matching, and 8.2 ms and 17.2 ms with parts, moving nothing.
 
-The cell's probe as `measure()` appended it to the body at each `present()`, a marker the edge rules pass over, took 2.55 ms flat and 8.2 ms with parts in `WKWebView`, and 6.9 ms and 17.35 ms in WebKitGTK. So with parts a `present()` of a typed character paid more for that probe than it did flat, as [the page's costs](edit-in-place-measurements-typing.md#the-readings) show, and the page keeps its probe out of the body's children ([Measuring the cell](crates-wolf-core-src-markdown-decisions-active-range.md#measuring-the-cell)).
+The cell's probe as `measure()` appended it to the body at each `present()`, a marker the edge rules pass over, took 2.55 ms flat and 8.2 ms with parts in `WKWebView`, and 6.9 ms and 17.35 ms in WebKitGTK. So with parts a `present()` of a typed character paid more for that probe than it did flat, as [the page's costs](edit-in-place-measurements-typing-parts.md#with-the-parts) show, and the page keeps its probe out of the body's children ([Measuring the cell](crates-wolf-core-src-markdown-decisions-active-range.md#measuring-the-cell)).
 
 ## The patch
 
@@ -67,7 +67,7 @@ Core answers a [patch](../specs/edit-in-place-page.md#the-patch) as a pure funct
 
 A part's text decides whether the patch keeps it, never a digest of the text: two texts can share a digest, and a part kept on a shared one would show a stale block.
 
-A part whose start tag gains or loses an edge class is replaced, rather than kept with the class's move in the patch. That costs the part's HTML in the patch and a parse and a layout of that part in the page, which `a paragraph replaced by a copy` reads in [Reading through the parts](edit-in-place-measurements-typing.md#reading-through-the-parts). Naming the class would save them, at the cost of a comparison that reads a part's start tag apart from the rest of it and a step of the page that moves the class.
+A part whose start tag gains or loses an edge class is replaced, rather than kept with the class's move in the patch. That costs the part's HTML in the patch and a parse and a layout of that part in the page, which `a paragraph replaced by a copy` reads in [Reading through the parts](edit-in-place-measurements-typing-parts.md#reading-through-the-parts). Naming the class would save them, at the cost of a comparison that reads a part's start tag apart from the rest of it and a step of the page that moves the class.
 
 `SHARE` is 0.75 by [the share probe](crates-wolf-core-src-markdown-decisions-parts-probes.md#the-share-probe), on the long document. In `WKWebView` a swap of the whole body with its layout took 355 and 357 ms, a run of parts that held 0.75 of the body's HTML replaced by a parse of that HTML, with its layout, 323 and 326 ms, and the lines of every part from the sixth on moved by one 8 and 8.5 ms more, so a patch of that share costs less than a swap, and one of the whole body, at 433 and 434 ms, costs more.
 

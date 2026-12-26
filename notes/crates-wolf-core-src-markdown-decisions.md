@@ -141,7 +141,7 @@ The cost is that an element wanting other leading must declare it, as `h1`, `h2`
 
 Values are literal px, not `calc()` over `--wolf-baseline`, because the grid sweep can check that `48px` is a multiple of 24 but could only string-match a `calc()` expression. The compensated 23, 12 and 11 values are not clean multiples anyway, so wrapping them would hide the compensation. They are not `rem`, because `rem` resolves against a root font size this document never sets, so a minimum-font-size preference or OS text scaling could silently detune the grid.
 
-Manuscript's line is the editor's cell height, a property of the page's root that the head cannot know, so `manuscript.css` writes each vertical value as `var(--wolf-baseline)`, which it declares over the root's cell height, or a `calc()` over it. The declared-value sweep of `markdown_render.rs` cannot check those, and the DOM tests do, on a page with cells on its root and on one without.
+Manuscript's line is the editor's cell height, a property of the page's root that the head cannot know, so `manuscript.css` writes each vertical value as `var(--wolf-baseline)`, which it declares over the root's cell height, or a `calc()` over it, but for a footnote label's shift, a length in `em` that follows the editor's font size. The declared-value sweep of `markdown_render.rs` cannot check those, and the DOM tests do, on a page with cells on its root and on one without.
 
 ## The edge selectors
 

@@ -166,7 +166,7 @@ What held ranges cost a swap, over the long document with its parts: three `swap
 | 5,000 static, registered       | 38, 38, 36   | 91, 91, 96   |
 | 50,000 static, registered      | 38, 39, 36   | 91, 90, 98   |
 
-Each row ran as this command, with `$style`, `doc.md` and `swap-once.js` as [Live ranges from `view()`](edit-in-place-measurements-typing.md#live-ranges-from-view) gives them, `KIND` one of `live` and `static`, `REGISTERED` one of `true` and `false`, and `N` the count:
+Each row ran as this command, with `$style`, `doc.md` and `swap-once.js` as [Live ranges from `view()`](edit-in-place-measurements-typing-causes.md#live-ranges-from-view) gives them, `KIND` one of `live` and `static`, `REGISTERED` one of `true` and `false`, and `N` the count:
 
 ```sh
 nix develop --command tools/webview-probe.sh --size 900x800 --root-style "$style" --markdown "$p/doc.md" --js "window.__kind = 'KIND'; window.__registered = REGISTERED; window.__n = N; return 1" --js-file "$p/swap-once.js" --js-file "$p/hold-kind.js" --js-file "$p/swap-once.js" --js-file "$p/swap-once.js"
