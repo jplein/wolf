@@ -463,7 +463,7 @@ bazel run  //tools/lint:fix       # every fixer, in place
 bazel build --config=lint //...   # clippy and rustfmt over every Rust target, tests included
 ```
 
-The checks gate on both platforms, under `bazel test //...` on macOS and through [the verification gate](#the-verification-gate) on Linux. The `--config=lint` build gates on macOS through the verification gate's `lint-rust` step. How each runs, its toolchain and its caveats are in [`tools/lint/README.md`](tools/lint/README.md).
+The checks gate on both platforms, under `bazel test //...` on macOS and through [the verification gate](#the-verification-gate) on Linux. The `--config=lint` build gates on macOS through the verification gate's `lint-rust` step. It requests only clippy's and rustfmt's output groups, so it compiles no Swift: `bazel build //crates/wolf-macos:WolfMacOSTests` is the Swift compile check, which builds the `WolfMacOS` and `WolfKeyMap` modules with that suite. How each runs, its toolchain and its caveats are in [`tools/lint/README.md`](tools/lint/README.md).
 
 Linux has no Bazel, so the Rust fixers run through the devShell instead:
 
