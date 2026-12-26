@@ -39,6 +39,10 @@ const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(5);
 /// than replying, so this normally elapses or errors — both are fine).
 const QUIT_GRACE: Duration = Duration::from_secs(2);
 
+/// The buffer variable `init.lua` keeps each buffer's use stamp in, which
+/// [`NvimProcess::list_buffers`] reads.
+const LAST_USE_VAR: &str = "wolf_last_use";
+
 /// How long [`launch`] lets Neovim's attach and setup chain run, unless
 /// `WOLF_START_TIMEOUT_MS` overrides it.
 ///
@@ -335,11 +339,12 @@ impl NvimProcess {
     /// Calls `nvim_call_function("getbufinfo", [ {buflisted=1} ])` — the single
     /// argument is an array holding ONE map `{"buflisted": 1}`, so only
     /// `buflisted` buffers are returned (regardless of whether they are loaded,
-    /// e.g. a `:badd` buffer appears with `lastused` possibly 0). The result is an
-    /// array of maps; each is decoded into a [`BufInfo`] by reading `bufnr` (i64),
-    /// `name` (str), `lastused` (i64), and `changed` (i64 → `modified = changed !=
-    /// 0`). Malformed entries (missing `bufnr`) are skipped defensively. The caller
-    /// MRU-orders + ranks these via [`crate::buffer_picker::rank_buffers`].
+    /// e.g. a `:badd` buffer appears with no use stamp). The result is an array of
+    /// maps; each is decoded into a [`BufInfo`] by reading `bufnr` (i64), `name`
+    /// (str), the use stamp `init.lua` keeps in `variables` as `wolf_last_use` (i64,
+    /// `0` when absent), and `changed` (i64 → `modified = changed != 0`). Malformed
+    /// entries (missing `bufnr`) are skipped defensively. The caller MRU-orders +
+    /// ranks these via [`crate::buffer_picker::rank_buffers`].
     pub fn list_buffers(
         &self,
     ) -> impl std::future::Future<Output = Result<Vec<BufInfo>, NvimError>> + Send + 'static {
@@ -366,7 +371,7 @@ impl NvimProcess {
                 let Value::Map(fields) = entry else { continue };
                 let mut bufnr: Option<i64> = None;
                 let mut name = String::new();
-                let mut lastused: i64 = 0;
+                let mut last_use: i64 = 0;
                 let mut changed: i64 = 0;
                 for (k, v) in fields {
                     let Some(key) = k.as_str() else { continue };
@@ -377,9 +382,13 @@ impl NvimProcess {
                                 name = s.to_string();
                             }
                         }
-                        "lastused" => {
-                            if let Some(n) = v.as_i64() {
-                                lastused = n;
+                        "variables" => {
+                            if let Value::Map(vars) = v {
+                                last_use = vars
+                                    .iter()
+                                    .find(|(var, _)| var.as_str() == Some(LAST_USE_VAR))
+                                    .and_then(|(_, n)| n.as_i64())
+                                    .unwrap_or(0);
                             }
                         }
                         "changed" => {
@@ -394,7 +403,7 @@ impl NvimProcess {
                 buffers.push(BufInfo {
                     bufnr,
                     name,
-                    lastused,
+                    last_use,
                     modified: changed != 0,
                 });
             }

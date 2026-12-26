@@ -181,6 +181,33 @@ vim.api.nvim_create_autocmd({ "FocusGained", "BufEnter", "CursorHold", "CursorHo
 	end,
 })
 
+-- Each buffer's use stamp, greater than every one before it, orders the buffer picker.
+-- See specs/init-lua-contract.md#the-use-stamp.
+local last_use = 0
+local function stamp_use(buf)
+	last_use = last_use + 1
+	vim.b[buf].wolf_last_use = last_use
+end
+local use_group = vim.api.nvim_create_augroup("WolfUseStamp", { clear = true })
+-- Not in the autocmd window bufload() shows a buffer in, where Neovim stamps no lastused.
+vim.api.nvim_create_autocmd("BufWinEnter", {
+	group = use_group,
+	callback = function(ev)
+		if vim.fn.win_gettype() ~= "autocmd" then
+			stamp_use(ev.buf)
+		end
+	end,
+})
+-- Neovim's Normal-mode redraw, which follows SafeState, stamps the current buffer's lastused.
+vim.api.nvim_create_autocmd("SafeState", {
+	group = use_group,
+	callback = function()
+		if vim.api.nvim_get_mode().mode:find("^[nvVsS\22\19]") then
+			stamp_use(vim.api.nvim_get_current_buf())
+		end
+	end,
+})
+
 opt.shadafile = "NONE"
 opt.undofile = false
 

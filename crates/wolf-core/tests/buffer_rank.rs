@@ -23,22 +23,21 @@ const CWD: &str = "/tmp/proj";
 /// ordering tests (a handful of buffers stays well under this).
 const A_LARGE_MAX: usize = 100;
 
-/// Distinct `lastused` timestamps, oldest -> newest. Values >= 5 live in named
-/// constants to keep the magic-number lint quiet.
-const LASTUSED_OLD: i64 = 10;
-const LASTUSED_MID: i64 = 20;
-const LASTUSED_NEW: i64 = 30;
+/// Distinct use stamps, oldest -> newest. Values >= 5 live in named constants to
+/// keep the magic-number lint quiet.
+const STAMP_OLD: i64 = 10;
+const STAMP_MID: i64 = 20;
+const STAMP_NEW: i64 = 30;
 
-/// A shared `lastused` used by the two tie-break buffers (they collide, so the
-/// tie must break on `bufnr` ascending).
-const LASTUSED_TIE: i64 = 15;
+/// The stamp of a buffer that has none.
+const UNSTAMPED: i64 = 0;
 
 /// Builds an unmodified [`BufInfo`] (the common case for ordering tests).
-fn buf(bufnr: i64, name: &str, lastused: i64) -> BufInfo {
+fn buf(bufnr: i64, name: &str, last_use: i64) -> BufInfo {
     BufInfo {
         bufnr,
         name: name.to_string(),
-        lastused,
+        last_use,
         modified: false,
     }
 }
@@ -58,15 +57,15 @@ fn pos_of_bufnr(rows: &[BufferRow], bufnr: i64) -> Option<usize> {
     rows.iter().position(|r| r.bufnr == bufnr)
 }
 
-/// (a) An empty query returns every buffer in `lastused`-DESCending (MRU) order,
-/// with the highest-`lastused` (current) buffer at index 0.
+/// (a) An empty query returns every buffer in use-stamp-DESCending (MRU) order,
+/// with the greatest-stamp (current) buffer at index 0.
 #[test]
-fn empty_query_orders_by_lastused_desc_current_first() {
+fn empty_query_orders_by_stamp_desc_current_first() {
     // Deliberately shuffled input order so the sort — not the input — decides.
     let buffers = [
-        buf(1, "/tmp/proj/old.md", LASTUSED_OLD),
-        buf(2, "/tmp/proj/new.md", LASTUSED_NEW),
-        buf(3, "/tmp/proj/mid.md", LASTUSED_MID),
+        buf(1, "/tmp/proj/old.md", STAMP_OLD),
+        buf(2, "/tmp/proj/new.md", STAMP_NEW),
+        buf(3, "/tmp/proj/mid.md", STAMP_MID),
     ];
 
     let rows = rank_buffers(&buffers, Some(cwd()), "", A_LARGE_MAX);
@@ -75,23 +74,24 @@ fn empty_query_orders_by_lastused_desc_current_first() {
     assert_eq!(
         order,
         vec![2, 3, 1],
-        "empty query must yield lastused-DESC (MRU) order, current (highest) first: {rows:?}"
+        "empty query must yield stamp-DESC (MRU) order, current (greatest) first: {rows:?}"
     );
     assert_eq!(
         rows.first().map(|r| r.bufnr),
         Some(2),
-        "the highest-lastused (current) buffer must be at index 0"
+        "the greatest-stamp (current) buffer must be at index 0"
     );
 }
 
-/// (b) Equal `lastused` breaks deterministically on `bufnr` ASCending.
+/// (b) Buffers that have no stamp follow every stamped buffer, by `bufnr` ASCending.
 #[test]
-fn equal_lastused_breaks_tie_by_bufnr_ascending() {
-    // Input order puts the higher bufnr FIRST so a stable sort alone would not
-    // reorder it — the tie-break must actively put bufnr 2 ahead of bufnr 4.
+fn unstamped_buffers_follow_the_stamped_by_bufnr() {
+    // Input order puts the higher unstamped bufnr FIRST, so a stable sort alone would not
+    // reorder them: the tie-break must actively put bufnr 2 ahead of bufnr 4.
     let buffers = [
-        buf(4, "/tmp/proj/four.md", LASTUSED_TIE),
-        buf(2, "/tmp/proj/two.md", LASTUSED_TIE),
+        buf(4, "/tmp/proj/four.md", UNSTAMPED),
+        buf(2, "/tmp/proj/two.md", UNSTAMPED),
+        buf(3, "/tmp/proj/three.md", STAMP_OLD),
     ];
 
     let rows = rank_buffers(&buffers, Some(cwd()), "", A_LARGE_MAX);
@@ -99,8 +99,9 @@ fn equal_lastused_breaks_tie_by_bufnr_ascending() {
     let order: Vec<i64> = rows.iter().map(|r| r.bufnr).collect();
     assert_eq!(
         order,
-        vec![2, 4],
-        "equal lastused must break on bufnr ASCending (2 before 4): {rows:?}"
+        vec![3, 2, 4],
+        "the stamped buffer (3) must lead, then the unstamped by bufnr ASCending (2 before 4): \
+         {rows:?}"
     );
 }
 
@@ -108,13 +109,13 @@ fn equal_lastused_breaks_tie_by_bufnr_ascending() {
 /// order among the survivors. Query "rs":
 ///   - "main.rs" / "lib.rs" contain the subsequence r..s -> KEPT.
 ///   - "README.md" has no 's' after its 'r' -> DROPPED.
-///     Among the survivors, the higher-`lastused` (lib.rs) sorts ahead of main.rs.
+///     Among the survivors, the higher-stamped lib.rs sorts ahead of main.rs.
 #[test]
 fn query_narrows_and_keeps_mru_first() {
     let buffers = [
-        buf(1, "/tmp/proj/main.rs", LASTUSED_OLD),
-        buf(2, "/tmp/proj/lib.rs", LASTUSED_NEW),
-        buf(3, "/tmp/proj/README.md", LASTUSED_MID),
+        buf(1, "/tmp/proj/main.rs", STAMP_OLD),
+        buf(2, "/tmp/proj/lib.rs", STAMP_NEW),
+        buf(3, "/tmp/proj/README.md", STAMP_MID),
     ];
 
     let rows = rank_buffers(&buffers, Some(cwd()), "rs", A_LARGE_MAX);
@@ -143,14 +144,14 @@ fn query_narrows_and_keeps_mru_first() {
 #[test]
 fn display_is_cwd_relative_absolute_or_no_name() {
     let buffers = [
-        buf(1, "/tmp/proj/src/main.rs", LASTUSED_NEW),
+        buf(1, "/tmp/proj/src/main.rs", STAMP_NEW),
         BufInfo {
             bufnr: 2,
             name: "/etc/hosts".to_string(),
-            lastused: LASTUSED_MID,
+            last_use: STAMP_MID,
             modified: true,
         },
-        buf(3, "", LASTUSED_OLD),
+        buf(3, "", STAMP_OLD),
     ];
 
     let rows = rank_buffers(&buffers, Some(cwd()), "", A_LARGE_MAX);
@@ -183,9 +184,9 @@ fn display_is_cwd_relative_absolute_or_no_name() {
 #[test]
 fn max_truncates_output() {
     let buffers = [
-        buf(1, "/tmp/proj/a.md", LASTUSED_OLD),
-        buf(2, "/tmp/proj/b.md", LASTUSED_MID),
-        buf(3, "/tmp/proj/c.md", LASTUSED_NEW),
+        buf(1, "/tmp/proj/a.md", STAMP_OLD),
+        buf(2, "/tmp/proj/b.md", STAMP_MID),
+        buf(3, "/tmp/proj/c.md", STAMP_NEW),
     ];
 
     let truncated = 2;
@@ -213,8 +214,8 @@ fn max_truncates_output() {
 #[test]
 fn query_puts_the_recent_buffer_before_a_stronger_match() {
     let buffers = [
-        buf(1, "/tmp/proj/main.rs", LASTUSED_OLD),
-        buf(2, "/tmp/proj/xmaz.md", LASTUSED_NEW),
+        buf(1, "/tmp/proj/main.rs", STAMP_OLD),
+        buf(2, "/tmp/proj/xmaz.md", STAMP_NEW),
     ];
 
     let rows = rank_buffers(&buffers, Some(cwd()), "ma", A_LARGE_MAX);

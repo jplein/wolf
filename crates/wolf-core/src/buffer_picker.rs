@@ -10,14 +10,21 @@
 //!
 //! ## Ordering + assembly
 //!
-//! 1. The buffers are sorted by `lastused` DESCending (a stable sort, tie-broken
-//!    by `bufnr` ASCending). This puts the current buffer (highest `lastused`) at
-//!    index 0 — INCLUDED in the result, not filtered out.
+//! 1. The buffers are sorted by their use stamp, [`BufInfo::last_use`], greatest
+//!    first, and the buffers that have none follow by `bufnr` ASCending. `init.lua`
+//!    takes the stamps by `specs/init-lua-contract.md#the-use-stamp`, and no two
+//!    buffers share one. The current buffer is INCLUDED in the result, not filtered
+//!    out.
 //! 2. Each sorted buffer is projected into a [`FileEntry`](crate::files::FileEntry)
 //!    (empty path, its cwd-relative display string), its sorted index is its rank
 //!    in an [`MruRanks`], and the entries are ranked via
 //!    [`rank_matches`](crate::rank::rank_matches), truncated to `max`, and each
 //!    surviving `Match.index` maps back to a cloned [`BufferRow`].
+//!
+//! So with an empty query the current buffer is row 0 and the buffer used before it
+//! row 1, the row both front-ends preselect, however close together the switches
+//! came. A bind into a window that is not current ranks its buffer at row 1 instead,
+//! or at row 0 while Neovim is in Insert or Command-line mode.
 //!
 //! ## Display string (no `~`-home fold)
 //!
@@ -38,8 +45,9 @@ pub struct BufInfo {
     pub bufnr: i64,
     /// The buffer's full name (an absolute path, or `""` for an unnamed buffer).
     pub name: String,
-    /// The `lastused` timestamp (higher = more recently used); the MRU key.
-    pub lastused: i64,
+    /// The buffer's use stamp, `b:wolf_last_use`, greater for a later use, or `0` for
+    /// a buffer never stamped; the MRU key.
+    pub last_use: i64,
     /// Whether the buffer has unsaved modifications.
     pub modified: bool,
 }
@@ -61,7 +69,7 @@ pub struct BufferRow {
 /// MRU-orders the buffers, projects them to display strings, and ranks them
 /// best-first for `query`.
 ///
-/// See the module docs for the ordering (lastused DESC, tie-broken by bufnr ASC)
+/// See the module docs for the ordering (use stamp DESC, then bufnr ASC)
 /// and the reuse of [`rank_matches`](crate::rank::rank_matches) (which applies the
 /// fuzzy match and the MRU-first ordering). An empty `query` returns all buffers
 /// MRU-first; the result is truncated to at most `max` rows.
@@ -72,10 +80,10 @@ pub fn rank_buffers(
     query: &str,
     max: usize,
 ) -> Vec<BufferRow> {
-    // Sort a copy by lastused DESC, stable, tie-broken by bufnr ASC. The current
-    // buffer (highest lastused) lands at index 0 and IS included.
+    // Sort a copy by use stamp DESC, then by bufnr ASC, which orders the unstamped. The
+    // current buffer IS included.
     let mut sorted: Vec<&BufInfo> = buffers.iter().collect();
-    sorted.sort_by(|a, b| b.lastused.cmp(&a.lastused).then(a.bufnr.cmp(&b.bufnr)));
+    sorted.sort_by(|a, b| b.last_use.cmp(&a.last_use).then(a.bufnr.cmp(&b.bufnr)));
 
     let rows: Vec<BufferRow> = sorted
         .iter()
@@ -87,7 +95,7 @@ pub fn rank_buffers(
         .collect();
 
     // Project into parallel FileEntry candidates (path is unused by ranking), each
-    // ranked by its index in the lastused-sorted order.
+    // ranked by its index in the stamp-sorted order.
     let entries: Vec<FileEntry> = rows
         .iter()
         .map(|row| FileEntry {

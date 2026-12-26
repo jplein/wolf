@@ -187,7 +187,7 @@ const PALETTE_MRU_KEY: &str = "new_buffer";
 // See notes/crates/wolf-gnome/tests/smoke_headless/editor.rs.md#buffer-picker-fixtures
 
 /// Buffer-picker smoke: the file opened FIRST, and the one [`BUFPICK_QUERY`] must
-/// select. Opened first, so it is the OLDEST of the three by `lastused` and lands
+/// select. Opened first, so it is the OLDEST of the three by use stamp and lands
 /// at index 2 or later in the picker's MRU-first list.
 pub(crate) const BUFPICK_FILE_TARGET: &str = "bpzulu.md";
 
@@ -270,21 +270,21 @@ pub(crate) const BUFPICK_OCR_CURRENT: &str = "bufpickcharlie";
 const BUFPICK_QUERY: &str = "bpzulu";
 
 /// Name, in each buffer-picker smoke's own temp cwd, of the file the captive Neovim
-/// writes its own `getbufinfo({'buflisted': 1})` into — one `bufnr lastused tail`
-/// line per listed buffer.
+/// writes its own `getbufinfo({'buflisted': 1})` into — one `bufnr stamp tail`
+/// line per listed buffer, the stamp being its use stamp or 0.
 ///
 /// One const for every buffer-picker smoke, and one row in `RELAUNCH_FIXTURE_NAMES`: each runs in
 /// a FRESH temp cwd, so the two files never meet, and a second row carrying the same
 /// name would trip that guard's distinct-names check.
 ///
 /// It is each smoke's PREMISE, read back rather than assumed: the Rust side sorts
-/// those lines by the same rule `rank_buffers` uses (lastused DESC, bufnr ASC) and
+/// those lines by the same rule `rank_buffers` uses (stamp DESC, then bufnr ASC) and
 /// asserts the resulting order really does put the CURRENT file at index 0, the
 /// PRESELECT file at index 1 and the target below both. Without it, a picker that
-/// ignored the query would activate the preselected row — and if the three `:e`s had
-/// landed inside one `lastused` second, that row could BE the target, making the
-/// query smoke a permanent silent pass; the bare-Enter smoke would meanwhile be
-/// asserting on whichever row the collision happened to promote.
+/// ignored the query would activate the preselected row — and if an `:e` had taken
+/// no use stamp, that row could BE the target, making the query smoke a permanent
+/// silent pass; the bare-Enter smoke would meanwhile be asserting on whichever row
+/// the missing stamp happened to promote.
 pub(crate) const BUFPICK_READBACK_NAME: &str = "bp_buffers.txt";
 
 /// The whole interactive scenario, run as a single `sh -c` string INSIDE `cage`
@@ -656,25 +656,12 @@ exit 0
 
 /// The BUFFER-PICKER scenario, run as a single `sh -c` string INSIDE `cage` (same
 /// structure as [`PALETTE_SCENARIO`]): launch the app, wait until it is ready for input
-/// (`wait_ready`), open the three fixtures in a known order with a gap between them,
-/// read the resulting buffer list back out of Neovim, fire Ctrl+Shift+E, type the
-/// query, press Enter, park the block cursor off the asserted row, settle, and
-/// screenshot.
+/// (`wait_ready`), open the three fixtures in a known order, read the resulting
+/// buffer list back out of Neovim, fire Ctrl+Shift+E, type the query, press Enter,
+/// park the block cursor off the asserted row, settle, and screenshot.
 ///
 /// Standalone — it does NOT need `with_nvim_pid_helper`, because nothing here
 /// identifies or signals the Neovim child.
-///
-/// ## `MRU_GAP` is not a settle, and it must exceed one second
-///
-/// `getbufinfo().lastused` is a WHOLE-SECOND Unix timestamp. Three `:e`s inside one
-/// second all tie, and `wolf_core::rank_buffers` then falls back to `bufnr` ASC —
-/// which INVERTS the MRU order: the startup buffer takes row 0 and the FIRST-opened
-/// file, the query's target, takes row 1. Row 1 is exactly the row
-/// `buffer_picker::initial_selection` preselects, so the collision does not merely
-/// reorder the list — it makes a picker that ignores the typed query activate the
-/// target anyway, i.e. a permanent silent pass rather than a flake. The gap is what
-/// buys distinct seconds; the readback in step 3 is what proves it worked on this
-/// run.
 ///
 /// ## Exit codes
 ///
@@ -689,15 +676,6 @@ WAIT_INTERVAL=0.2
 SETTLE=1.0
 # How many WAIT_INTERVAL polls to allow for the readback file.
 FILE_TRIES=100
-#
-# MRU_GAP -- READ THIS BEFORE TRIMMING IT. It is NOT a settle.
-#
-# getbufinfo().lastused is a WHOLE-SECOND unix timestamp, so two `:e`s inside one
-# second tie and rank_buffers falls back to bufnr ASC -- which INVERTS the MRU
-# order and puts the query's target on row 1, the row initial_selection preselects.
-# The smoke would then pass with the picker ignoring the query entirely. It must
-# therefore exceed 1.0 with margin; the readback in step 3 is what proves it did.
-MRU_GAP=1.2
 
 # Launch the real app in the background; remember its pid.
 "$WOLF_BIN" &
@@ -722,32 +700,26 @@ wait_file() {
 
 # --- Step 2: open the three fixtures, OLDEST FIRST --------------------------
 #
-# The order is the whole fixture. TARGET first makes it the oldest by `lastused`
+# The order is the whole fixture. TARGET first makes it the oldest by its use stamp
 # and therefore index 2 or later in the picker's MRU-first list; CURRENT last makes
 # it row 0. PRESELECT lands in between, at row 1, which is the row
 # buffer_picker::initial_selection preselects -- so it is the row a picker that
 # ignored the typed query would activate, and the smoke asserts its heading is
 # ABSENT.
-#
-# The MRU_GAP sleeps are load-bearing, not settles: see the knob comment above.
 wtype -- ":e $BUFPICK_FILE_TARGET"
 wtype -k Return
-sleep "$MRU_GAP"
-
 wtype -- ":e $BUFPICK_FILE_PRESELECT"
 wtype -k Return
-sleep "$MRU_GAP"
-
 wtype -- ":e $BUFPICK_FILE_CURRENT"
 wtype -k Return
-sleep "$MRU_GAP"
 
 # --- Step 3: the PREMISE, read back out of Neovim ---------------------------
 #
-# One `bufnr lastused tail` line per listed buffer -- exactly the fields
-# wolf_core::rank_buffers orders by, so the Rust side can re-derive the picker's
-# list order from Neovim's own answer instead of assuming the sleeps above worked.
-wtype -- ":call writefile(map(getbufinfo({'buflisted':1}), {_, b -> printf('%d %d %s', b.bufnr, b.lastused, fnamemodify(b.name, ':t'))}), '$BUFPICK_READBACK')"
+# One `bufnr stamp tail` line per listed buffer, the stamp being its `b:wolf_last_use`
+# or 0 -- exactly the fields wolf_core::rank_buffers orders by, so the Rust side can
+# re-derive the picker's list order from Neovim's own answer instead of assuming the
+# typed order.
+wtype -- ":call writefile(map(getbufinfo({'buflisted':1}), {_, b -> printf('%d %d %s', b.bufnr, get(b.variables, 'wolf_last_use', 0), fnamemodify(b.name, ':t'))}), '$BUFPICK_READBACK')"
 wtype -k Return
 wait_file "$BUFPICK_READBACK" || exit 14
 
@@ -805,9 +777,9 @@ exit 0
 ///
 /// [`BUFPICK_SCENARIO`] up to and including the chord, and then deliberately
 /// different: **no query is typed**, and `Enter` is pressed immediately. Everything
-/// else — the same three `:e`s in the same order, the same `MRU_GAP`, the same
-/// readback, and the same cursor parking before the capture — is reused verbatim, so
-/// the two captures differ in exactly one input.
+/// else — the same three `:e`s in the same order, the same readback, and the same
+/// cursor parking before the capture — is reused verbatim, so the two captures differ
+/// in exactly one input.
 ///
 /// Standalone: like [`BUFPICK_SCENARIO`] it never identifies or signals the Neovim
 /// child, so it does not need `with_nvim_pid_helper`.
@@ -819,15 +791,6 @@ exit 0
 /// rather than `restored_index` — the branch the query scenario never reaches,
 /// because typing re-enters `refresh` with `initial_open` already cleared. `Enter`
 /// then activates row 1, the most-recently-used OTHER buffer.
-///
-/// ## `MRU_GAP` is not a settle, and it must exceed one second
-///
-/// Same reason as in [`BUFPICK_SCENARIO`], with one clause more. `lastused` is a
-/// WHOLE-SECOND Unix timestamp; three `:e`s inside one second tie, `rank_buffers`
-/// falls back to `bufnr` ASC, and the order inverts. Here that does not merely move
-/// the target — it moves the row `initial_selection` PRESELECTS, which is the row
-/// this smoke's must-contain term is written against. The readback in step 3 is what
-/// proves the gap did its job on this run.
 ///
 /// ## Exit codes
 ///
@@ -842,16 +805,6 @@ WAIT_INTERVAL=0.2
 SETTLE=1.0
 # How many WAIT_INTERVAL polls to allow for the readback file.
 FILE_TRIES=100
-#
-# MRU_GAP -- READ THIS BEFORE TRIMMING IT. It is NOT a settle.
-#
-# getbufinfo().lastused is a WHOLE-SECOND unix timestamp, so two `:e`s inside one
-# second tie and rank_buffers falls back to bufnr ASC -- which INVERTS the MRU
-# order. This smoke asserts on the heading of the file it expects at ROW 1, the row
-# initial_selection preselects, so an inverted order makes it assert against the
-# wrong file entirely. It must therefore exceed 1.0 with margin; the readback in
-# step 3 is what proves it did.
-MRU_GAP=1.2
 
 # Launch the real app in the background; remember its pid.
 "$WOLF_BIN" &
@@ -877,30 +830,24 @@ wait_file() {
 # --- Step 2: open the three fixtures, OLDEST FIRST --------------------------
 #
 # Identical to BUFPICK_SCENARIO, and identical on purpose: the two smokes differ in
-# exactly one input, the query. TARGET first makes it the oldest by `lastused` and
+# exactly one input, the query. TARGET first makes it the oldest by its use stamp and
 # therefore index 2 or later; CURRENT last makes it row 0, the buffer on screen when
 # the chord fires. PRESELECT lands at row 1 -- the row initial_selection preselects,
 # and the one this smoke asserts we end up in.
-#
-# The MRU_GAP sleeps are load-bearing, not settles: see the knob comment above.
 wtype -- ":e $BUFPICK_FILE_TARGET"
 wtype -k Return
-sleep "$MRU_GAP"
-
 wtype -- ":e $BUFPICK_FILE_PRESELECT"
 wtype -k Return
-sleep "$MRU_GAP"
-
 wtype -- ":e $BUFPICK_FILE_CURRENT"
 wtype -k Return
-sleep "$MRU_GAP"
 
 # --- Step 3: the PREMISE, read back out of Neovim ---------------------------
 #
-# One `bufnr lastused tail` line per listed buffer -- exactly the fields
-# wolf_core::rank_buffers orders by, so the Rust side can re-derive the picker's
-# list order from Neovim's own answer instead of assuming the sleeps above worked.
-wtype -- ":call writefile(map(getbufinfo({'buflisted':1}), {_, b -> printf('%d %d %s', b.bufnr, b.lastused, fnamemodify(b.name, ':t'))}), '$BUFPICK_READBACK')"
+# One `bufnr stamp tail` line per listed buffer, the stamp being its `b:wolf_last_use`
+# or 0 -- exactly the fields wolf_core::rank_buffers orders by, so the Rust side can
+# re-derive the picker's list order from Neovim's own answer instead of assuming the
+# typed order.
+wtype -- ":call writefile(map(getbufinfo({'buflisted':1}), {_, b -> printf('%d %d %s', b.bufnr, get(b.variables, 'wolf_last_use', 0), fnamemodify(b.name, ':t'))}), '$BUFPICK_READBACK')"
 wtype -k Return
 wait_file "$BUFPICK_READBACK" || exit 14
 
@@ -1104,17 +1051,17 @@ wait "$app_pid" 2>/dev/null
 exit 0
 "#;
 
-/// Reads the buffer-picker smoke's MRU readback — one `bufnr lastused tail` line
-/// per `buflisted` buffer — and returns it as `(bufnr, lastused, tail)` SORTED by
-/// the rule `wolf_core::rank_buffers` uses: `lastused` DESCending, ties broken by
-/// `bufnr` ASCending.
+/// Reads the buffer-picker smoke's MRU readback — one `bufnr stamp tail` line per
+/// `buflisted` buffer, the stamp being its use stamp or 0 — and returns it as
+/// `(bufnr, stamp, tail)` SORTED by the rule `wolf_core::rank_buffers` uses: the
+/// stamp DESCending, then `bufnr` ASCending.
 ///
 /// Sorting here rather than trusting the file's own order is the point of the
 /// helper. `getbufinfo()` answers in `bufnr` order, which is the order the buffers
 /// were CREATED in; what the picker shows is the MRU order derived from it. Applying
 /// the production rule to Neovim's own numbers is what makes the caller's check a
 /// premise about the run rather than a restatement of the order the scenario typed
-/// its `:e`s in — and it is why a collided whole-second `lastused` shows up as a
+/// its `:e`s in — and it is why a use stamp an `:e` did not take shows up as a
 /// named, actionable failure instead of as a mysterious OCR miss.
 fn read_buffer_mru_order(path: &Path, smoke: &str) -> Vec<(i64, i64, String)> {
     const LINE_TOKENS: usize = 3;
@@ -1131,7 +1078,7 @@ fn read_buffer_mru_order(path: &Path, smoke: &str) -> Vec<(i64, i64, String)> {
         assert!(
             tokens.len() == LINE_TOKENS,
             "{smoke}: buffer readback line {line:?} in {} holds {} whitespace-separated token(s), \
-             expected {LINE_TOKENS} (bufnr, lastused, filename tail). Raw contents were {raw:?}. \
+             expected {LINE_TOKENS} (bufnr, stamp, filename tail). Raw contents were {raw:?}. \
              Each line is one `printf('%d %d %s', …)` over a `getbufinfo({{'buflisted':1}})` \
              entry, so a different shape means the typed Ex command did not execute as written — \
              a stray keystroke landing in the buffer rather than the cmdline is the usual cause. \
@@ -1140,8 +1087,8 @@ fn read_buffer_mru_order(path: &Path, smoke: &str) -> Vec<(i64, i64, String)> {
             tokens.len()
         );
         let bufnr = parse_readback_int(tokens[0], path, &raw, smoke);
-        let lastused = parse_readback_int(tokens[1], path, &raw, smoke);
-        rows.push((bufnr, lastused, tokens[2].to_string()));
+        let stamp = parse_readback_int(tokens[1], path, &raw, smoke);
+        rows.push((bufnr, stamp, tokens[2].to_string()));
     }
 
     assert!(
@@ -1824,16 +1771,13 @@ fn command_palette_chord_runs_the_selected_command_under_cage() {
 /// `buffer_picker::initial_selection` preselects ROW 1, so a picker that ignored
 /// the typed query entirely would still activate a buffer — the most-recently-used
 /// OTHER one. The smoke is only a test of FILTERING while the target is neither row
-/// 0 nor row 1, and that ordering rests on `getbufinfo().lastused`, a WHOLE-SECOND
-/// timestamp: three `:e`s inside one second tie, `rank_buffers` falls back to
-/// `bufnr` ASC, the order inverts, and the target lands on exactly the row the
-/// preselection would have picked. The scenario therefore writes Neovim's own
-/// buffer list to [`BUFPICK_READBACK_NAME`] and assertion 3 re-derives the picker's
-/// order from it with the production rule. The same arithmetic is pinned headlessly
-/// by
+/// 0 nor row 1, and that ordering rests on the use stamp each `:e` takes: a stamp
+/// not taken can put the target on exactly the row the preselection would have
+/// picked. The scenario therefore writes Neovim's own buffer list to
+/// [`BUFPICK_READBACK_NAME`] and assertion 3 re-derives the picker's order from it
+/// with the production rule. The same arithmetic is pinned headlessly by
 /// `buffer_picker::tests::buffer_rows_for_the_smoke_query_select_exactly_the_target`,
-/// so a ranking change reddens the fast suite rather than making this smoke
-/// stochastic.
+/// so a ranking change reddens the fast suite too.
 ///
 /// ## Assertions, classified
 ///
@@ -1927,7 +1871,7 @@ fn buffer_picker_chord_switches_to_the_queried_buffer_under_cage() {
     assert_png_present(SMOKE, &out_png);
 
     // Assertion 3 (precondition): the MRU order, from `getbufinfo()` with the production rule
-    // (`lastused` desc, ties by `bufnr` asc), never assumed from the typed `:e` order.
+    // (use stamp desc, then `bufnr` asc), never assumed from the typed `:e` order.
     let order = read_buffer_mru_order(&readback, SMOKE);
     let tails: Vec<&str> = order.iter().map(|(_, _, tail)| tail.as_str()).collect();
 
@@ -1946,11 +1890,10 @@ fn buffer_picker_chord_switches_to_the_queried_buffer_under_cage() {
         Some(BUFPICK_FILE_CURRENT),
         "{SMOKE}: the MRU-ordered buffer list opens on {:?}, not the last-opened file \
          {BUFPICK_FILE_CURRENT:?}. The order was re-derived from Neovim's own \
-         `bufnr lastused tail` readback with the same rule `rank_buffers` uses, so this is a \
-         PREMISE failure rather than a product one: the three `:e`s landed inside one \
-         `lastused` second (it is a WHOLE-SECOND timestamp), the tie fell back to `bufnr` ASC, \
-         and the whole order inverted. RAISE `MRU_GAP` in `BUFPICK_SCENARIO` — it must exceed \
-         1.0s with margin. Full order was {tails:?}; readback kept at {}.",
+         `bufnr stamp tail` readback with the same rule `rank_buffers` uses, so the picker \
+         would open on that file too: an `:e` did not land, or took no use stamp greater than \
+         the one before it (specs/init-lua-contract.md#the-use-stamp). Full order was \
+         {tails:?}; readback kept at {}.",
         tails.first(),
         readback.display()
     );
@@ -1962,8 +1905,7 @@ fn buffer_picker_chord_switches_to_the_queried_buffer_under_cage() {
          picker that IGNORED the typed query would activate — and assertion 5 asserts that \
          file's heading is absent. With a different file there, assertion 5 names the wrong \
          buffer and stops discriminating anything. The usual cause is the same one as above: \
-         three `:e`s inside one whole-second `lastused` tick, fixed by raising `MRU_GAP`. Full \
-         order was {tails:?}; readback kept at {}.",
+         an `:e` that took no greater use stamp. Full order was {tails:?}; readback kept at {}.",
         tails.get(1),
         readback.display()
     );
@@ -1986,10 +1928,9 @@ fn buffer_picker_chord_switches_to_the_queried_buffer_under_cage() {
          or 1 it is the row `initial_selection` preselects, so a picker that ignored the typed \
          query ENTIRELY would still activate it: assertion 4 would pass permanently while proving \
          nothing about filtering, and assertion 5 would pass because the preselected row and the \
-         target are the same file. This is a PREMISE failure, and its cause is timing rather than \
-         source: `lastused` is a whole-second timestamp, so three `:e`s inside one second tie and \
-         the order inverts. Raise `MRU_GAP` in `BUFPICK_SCENARIO`; do NOT relax this bound. Full \
-         order was {tails:?}; readback kept at {}.",
+         target are the same file. This is a PREMISE failure: the three `:e`s' use stamps did not \
+         order the files as they were typed. Do NOT relax this bound. Full order was {tails:?}; \
+         readback kept at {}.",
         readback.display()
     );
 
@@ -2059,8 +2000,8 @@ fn buffer_picker_chord_switches_to_the_queried_buffer_under_cage() {
 ///
 /// ## It shares the query smoke's fixtures, and pulls them the other way
 ///
-/// Same three files, same `:e` order, same `MRU_GAP`, same readback — so the two
-/// captures differ in exactly one input. [`BUFPICK_OCR_ABSENT`] is asserted PRESENT
+/// Same three files, same `:e` order, same readback — so the two captures differ in
+/// exactly one input. [`BUFPICK_OCR_ABSENT`] is asserted PRESENT
 /// here and ABSENT there, and [`BUFPICK_OCR_PRESENT`] the reverse. That opposition is
 /// what makes the pair discriminating rather than either alone: the other smoke's
 /// green run, over the same fixture set in the same shape of cwd, is measured
@@ -2069,14 +2010,12 @@ fn buffer_picker_chord_switches_to_the_queried_buffer_under_cage() {
 ///
 /// ## The premises, and how each is measured rather than assumed
 ///
-/// * **The MRU order the preselection lands in.** `getbufinfo().lastused` is a
-///   WHOLE-SECOND timestamp: three `:e`s inside one second tie, `rank_buffers` falls
-///   back to `bufnr` ASC and the order inverts — which moves the row
-///   `initial_selection` picks, i.e. the row this smoke's must-contain term names.
-///   The scenario therefore writes Neovim's own buffer list to
-///   [`BUFPICK_READBACK_NAME`] and assertion 2 re-derives the picker's order from it
-///   with the production rule. `MRU_GAP` is what buys the distinct seconds; the
-///   readback is what proves it worked on THIS run.
+/// * **The MRU order the preselection lands in.** It rests on the use stamp each `:e`
+///   takes, and a stamp not taken moves the row `initial_selection` picks, i.e. the
+///   row this smoke's must-contain term names. The scenario therefore writes Neovim's
+///   own buffer list to [`BUFPICK_READBACK_NAME`] and assertion 2 re-derives the
+///   picker's order from it with the production rule, which proves the order on THIS
+///   run.
 /// * **`Enter` in an EMPTY `gtk::SearchEntry` still emits `activate`.** The query
 ///   smoke cannot say so — its entry holds text — and no headless test can reach a
 ///   real `SearchEntry` at all. This smoke is what measures it against the real
@@ -2185,13 +2124,11 @@ fn buffer_picker_bare_enter_switches_to_the_previous_buffer_under_cage() {
         Some(BUFPICK_FILE_CURRENT),
         "{SMOKE}: the MRU-ordered buffer list opens on {:?}, not the last-opened file \
          {BUFPICK_FILE_CURRENT:?}. The order was re-derived from Neovim's own \
-         `bufnr lastused tail` readback with the same rule `rank_buffers` uses, so this is a \
-         PREMISE failure rather than a product one: the three `:e`s landed inside one `lastused` \
-         second (it is a WHOLE-SECOND timestamp), the tie fell back to `bufnr` ASC, and the whole \
-         order inverted. Row 0 is the buffer the user is IN, so with a different file there \
-         assertion 4's must-be-absent term names the wrong buffer as well. RAISE `MRU_GAP` in \
-         `BUFPICK_BARE_SCENARIO` — it must exceed 1.0s with margin. Full order was {tails:?}; \
-         readback kept at {}.",
+         `bufnr stamp tail` readback with the same rule `rank_buffers` uses, so the picker \
+         would open on that file too: an `:e` did not land, or took no use stamp greater than \
+         the one before it (specs/init-lua-contract.md#the-use-stamp). Row 0 is the buffer the \
+         user is IN, so with a different file there assertion 4's must-be-absent term names the \
+         wrong buffer as well. Full order was {tails:?}; readback kept at {}.",
         tails.first(),
         readback.display()
     );
@@ -2204,9 +2141,8 @@ fn buffer_picker_bare_enter_switches_to_the_previous_buffer_under_cage() {
          3 is entitled to demand. With a different file there, assertion 3 asserts the wrong \
          row's heading: it would fail on a perfectly working preselection, or (if the file that \
          moved into row 1 happened to be the one it names) pass without the preselection working \
-         at all. The usual cause is timing, not source: three `:e`s inside one whole-second \
-         `lastused` tick, fixed by raising `MRU_GAP`. Full order was {tails:?}; readback kept at \
-         {}.",
+         at all. The usual cause is the same one as above: an `:e` that took no greater use \
+         stamp. Full order was {tails:?}; readback kept at {}.",
         tails.get(1),
         readback.display()
     );
@@ -2232,10 +2168,8 @@ fn buffer_picker_bare_enter_switches_to_the_previous_buffer_under_cage() {
          `initial_selection` preselects, so assertions 3 and 5 would demand that one capture both \
          show and not show a heading — an unsatisfiable pair that would read as a product bug. At \
          index 0 it is the buffer already on screen and assertion 5 merely duplicates assertion 4. \
-         This is a PREMISE failure and its cause is timing rather than source: `lastused` is a \
-         whole-second timestamp, so three `:e`s inside one second tie and the order inverts. Raise \
-         `MRU_GAP` in `BUFPICK_BARE_SCENARIO`; do NOT relax this bound. Full order was {tails:?}; \
-         readback kept at {}.",
+         This is a PREMISE failure: the three `:e`s' use stamps did not order the files as they \
+         were typed. Do NOT relax this bound. Full order was {tails:?}; readback kept at {}.",
         readback.display()
     );
 
@@ -2279,7 +2213,7 @@ fn buffer_picker_bare_enter_switches_to_the_previous_buffer_under_cage() {
          exactly as it was\" — two states no other assertion here can tell apart, because both \
          simply lack the preselected row's heading. The likeliest cause is the preselection \
          falling through to row 0, which is the buffer the user is already in (`rank_buffers` \
-         sorts by `lastused` DESC): check that `refresh`'s `initial_open` branch still calls \
+         sorts by use stamp DESC): check that `refresh`'s `initial_open` branch still calls \
          `initial_selection` rather than `restored_index`. Assertion 3 is red alongside this one \
          in that case. PNG kept at {} for inspection. OCR output was:\n{ocr_text}",
         out_png.display()
@@ -4231,8 +4165,6 @@ set -eu
 WAIT_INTERVAL=0.2
 SETTLE=1.0
 FILE_TRIES=100
-# Whole-second `lastused`; see BUFPICK_SCENARIO's MRU_GAP.
-MRU_GAP=1.2
 
 cleanup() {
     set +e
@@ -4278,12 +4210,13 @@ ex "call writefile([expand('%:t')], '$OV_READ_PICKER')"
 wait_file "$OV_READ_PICKER" || exit 61
 
 # --- Leg 2: the buffer picker, the decoy the more recent buffer -----------------
-ex "e $OV_BUF_TARGET"
-sleep "$MRU_GAP"
-ex "e $OV_BUF_DECOY"
-sleep "$MRU_GAP"
-ex "e $OV_BASE"
-ex "call writefile(map(getbufinfo({'buflisted': 1}), {_, b -> printf('%d %d %s', b.bufnr, b.lastused, b.name)}), '$OV_READ_BUFFERS')"
+wtype -- ":e $OV_BUF_TARGET"
+wtype -k Return
+wtype -- ":e $OV_BUF_DECOY"
+wtype -k Return
+wtype -- ":e $OV_BASE"
+wtype -k Return
+ex "call writefile(map(getbufinfo({'buflisted': 1}), {_, b -> printf('%d %d %s', b.bufnr, get(b.variables, 'wolf_last_use', 0), b.name)}), '$OV_READ_BUFFERS')"
 wait_file "$OV_READ_BUFFERS" || exit 62
 wtype -M ctrl -M shift -k e -m shift -m ctrl
 sleep "$SETTLE"
@@ -4332,7 +4265,8 @@ fn palette_top(project: &Path, query: &str) -> Option<wolf_core::Command> {
         .and_then(|row| row.command)
 }
 
-/// The listed buffers the scenario read back, one `bufnr lastused name` line each.
+/// The listed buffers the scenario read back, one `bufnr stamp name` line each, the stamp
+/// being the buffer's use stamp or 0.
 fn read_buffer_infos(path: &Path, smoke: &str) -> Vec<wolf_core::BufInfo> {
     let raw = read_readback(path, smoke);
     raw.lines()
@@ -4341,11 +4275,11 @@ fn read_buffer_infos(path: &Path, smoke: &str) -> Vec<wolf_core::BufInfo> {
             let mut parts = line.trim().splitn(3, ' ');
             let mut int = || parse_readback_int(parts.next().unwrap_or(""), path, &raw, smoke);
             let bufnr = int();
-            let lastused = int();
+            let last_use = int();
             wolf_core::BufInfo {
                 bufnr,
                 name: parts.next().unwrap_or_default().to_owned(),
-                lastused,
+                last_use,
                 modified: false,
             }
         })
@@ -4362,7 +4296,7 @@ fn read_buffer_infos(path: &Path, smoke: &str) -> Vec<wolf_core::BufInfo> {
 /// Premises, checked before the launch against the production rankers: each decoy query ranks
 /// its decoy first, and each full query ranks its target first. The buffer picker's is checked
 /// again on Neovim's own buffer list, read back before the buffer picker opens, since its order
-/// rests on whole-second `lastused` stamps. The delay's length is GTK's documented 150 ms and is
+/// rests on the use stamp each `:e` takes. The delay's length is GTK's documented 150 ms and is
 /// not measured here: `SETTLE` outlasts it, and one `wtype` invocation stays inside it.
 ///
 /// ## Assertions
@@ -4476,7 +4410,7 @@ fn enter_inside_the_search_delay_activates_the_new_querys_top_row_under_cage() {
         (bufnr_of(OV_BUF_DECOY), bufnr_of(OV_BUF_TARGET)),
         "{SMOKE}: premise: on Neovim's own buffer list the buffer picker must rank \
          {OV_BUF_DECOY} first for {OV_BUF_QUERY:?} and {OV_BUF_TARGET} first for {full_buf:?}; \
-         a tie in whole-second `lastused` reorders them. Buffers: {infos:?}"
+         a use stamp an `:e` did not take reorders them. Buffers: {infos:?}"
     );
 
     let mut stale: Vec<String> = Vec::new();

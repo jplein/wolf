@@ -1,6 +1,8 @@
 # The `init.lua` contract
 
-This spec owns the `_G.wolf_*` functions of [`runtime/nvim/init.lua`](../runtime/nvim/init.lua) and the wolf-core call sites that invoke them, in [`nvim.rs`](../crates/wolf-core/src/nvim.rs) and [`input.rs`](../crates/wolf-core/src/input.rs), but for those of a window that edits in place, whose headings here link [Edit in place](edit-in-place.md). A difference between this file and either side is a bug in one of the two. How `init.lua` is launched and resolved, and the Decisions and Limitations its entries cite, are in [`runtime/nvim/README.md`](../runtime/nvim/README.md).
+This spec owns the `_G.wolf_*` functions of [`runtime/nvim/init.lua`](../runtime/nvim/init.lua) and the wolf-core call sites that invoke them, in [`nvim.rs`](../crates/wolf-core/src/nvim.rs) and [`input.rs`](../crates/wolf-core/src/input.rs), but for those of a window that edits in place, whose headings here link [Edit in place](edit-in-place.md), and the [use stamp](#the-use-stamp) `init.lua` keeps on each buffer. A difference between this file and either side is a bug in one of the two.
+
+How `init.lua` is launched and resolved, and the Decisions and Limitations its entries cite, are in [`runtime/nvim/README.md`](../runtime/nvim/README.md).
 
 ## The `_G.wolf_*` contract
 
@@ -272,7 +274,7 @@ Close Window's and Quit's silent ask: whether [`wolf_refuse_unsaved`](#wolf_refu
 
 #### `wolf_switch_buffer(win, buf)`
 
-Binds `buf` into `win` with a window-scoped `nvim_win_set_buf` — never `:edit`, so there is no disk re-read and no MRU churn — then restores that pane's saved view for that buffer, forcing the top of the buffer when the pane has never shown it. A `win` that already shows `buf` is left as it is, and its live view wins over a saved one, which predates it.
+Binds `buf` into `win` with a window-scoped `nvim_win_set_buf` — never `:edit`, so there is no disk re-read — then restores that pane's saved view for that buffer, forcing the top of the buffer when the pane has never shown it. It records no recent file, but the bind takes a [use stamp](#the-use-stamp). A `win` that already shows `buf` is left as it is, and its live view wins over a saved one, which predates it.
 
 The body is `pcall`-wrapped and the helper returns that `ok` flag, so a bind that throws after the caller's validity checks (an open cmdwin, a `'winfixbuf'` window, an unabandonable modified buffer) is reportable rather than silent.
 
@@ -336,7 +338,7 @@ It sends the source buffer's cursor before the bind, while a normal window still
 
 The inverse of `wolf_open_preview`: replaces the active pane's preview with its source file in place and returns the source bufnr, or `0` unless the current buffer is a preview scratch.
 
-Binding prefers `nvim_win_set_buf` with the recorded source bufnr and falls back to `:edit`ing the recorded path when that bufnr is stale. No MRU is recorded. Ends with the same two re-emits.
+Binding prefers `nvim_win_set_buf` with the recorded source bufnr and falls back to `:edit`ing the recorded path when that bufnr is stale. It records no recent file. Ends with the same two re-emits.
 
 #### `wolf_preview_buffer(win, bufnr)`
 
@@ -360,7 +362,7 @@ A usable target, a valid window other than the current one and not a terminal pa
 
 Edits the active preview pane's source in another pane and returns `nvim_win_get_buf` of the bound window, or `0` unless the current buffer carries `b:wolf_preview_source` — gated before any split, like its sibling. Returning the bound window's buffer rather than the recorded bufnr is deliberate: the stale-bufnr `:edit` fallback still reports non-zero, a divergence from `wolf_edit_source`.
 
-A target `wolf_preview_in_other` would use has the source bound into it, as `wolf_edit_source` binds, and is focused. On the split path the new right window keeps the scratch and the original window takes the source and focus: editor left, preview right. No MRU is recorded, and the re-emits are `wolf_edit_source`'s.
+A target `wolf_preview_in_other` would use has the source bound into it, as `wolf_edit_source` binds, and is focused. On the split path the new right window keeps the scratch and the original window takes the source and focus: editor left, preview right. It records no recent file, and the re-emits are `wolf_edit_source`'s.
 
 #### `wolf_open_split_left(path)`
 
@@ -399,3 +401,14 @@ Runs `:enew` and names the resulting buffer. The previous buffer stays listed if
 Whether a Wolf-owned swap file already exists for `abspath`, meaning a crashed nvim left unsaved edits for that exact path. Every naming call site passes it as the `extra_collision` predicate, so no naming path opens a swap beside a stale one ([Decisions](../runtime/nvim/README.md#decisions)).
 
 Two criteria, either sufficient: the `%`-mangled `.swp` nvim's own `findswapname` would pick, and any swap in `WOLF_SWAP_DIR` whose recorded owner path, expanded forward from nvim's `~<user>/…` form, is `abspath` ([why](../notes/runtime/nvim/init.lua.md#owner-path-matching)).
+
+## The use stamp
+
+`init.lua` keeps each buffer's use stamp in `b:wolf_last_use`: a number greater than every stamp taken before it in that Neovim, which a buffer never stamped lacks. `list_buffers` in [`nvim.rs`](../crates/wolf-core/src/nvim.rs) reads it from `getbufinfo()`'s `variables` for the buffer picker's order, which [`buffer_picker.rs`](../crates/wolf-core/src/buffer_picker.rs) owns.
+
+A stamp is taken where Neovim stamps a buffer's `lastused`, whose whole seconds let two uses tie:
+
+- `BufWinEnter` stamps the buffer it shows, so an `:edit`, a [`wolf_switch_buffer`](#wolf_switch_bufferwin-buf) bind, an `nvim_win_set_buf` into a window that is not current and a bind inside [`wolf_suppress_windows`](#wolf_suppress_windowsfn) each take one. It takes none in the autocmd window `bufload()` loads a buffer in.
+- `SafeState` in Normal, Visual or Select mode stamps the current buffer, as Neovim's Normal-mode redraw after each command and event stamps its `lastused`. So a move to another window stamps the buffer that window shows.
+
+A `:badd`, a `bufload()` and an `nvim_buf_call` take none, and nor does the current buffer in Insert or Command-line mode. So a bind into another window in those modes ranks that window's buffer ahead of the current one, until a `SafeState` in Normal mode stamps the current buffer again.

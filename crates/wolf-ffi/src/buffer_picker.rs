@@ -16,7 +16,7 @@ impl FfiBufferPicker {
     /// [`FfiBufferRow`].
     ///
     /// Delegates to [`wolf_core::rank_buffers`], which MRU-orders the buffers
-    /// (lastused-DESC) and ranks them best-first for the query.
+    /// (greatest use stamp first) and ranks them best-first for the query.
     #[must_use]
     pub fn ranked(&self, query: String, max: usize) -> Vec<FfiBufferRow> {
         guarded(None, Vec::new(), || {

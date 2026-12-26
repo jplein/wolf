@@ -935,6 +935,8 @@ wolf_nvim_test(name = "pane_buffers")
 
 wolf_nvim_test(name = "buffer_switch")
 
+wolf_nvim_test(name = "buffer_use_stamp")
+
 wolf_nvim_test(name = "nav_history_live")
 
 wolf_nvim_test(name = "rebuild_layout")

@@ -1660,7 +1660,7 @@ mod ffi {
     extern "Rust" {
         type FfiBufferPicker;
 
-        // The top `max` rows for `query`, ordered by lastused among matches via `rank_buffers` over
+        // The top `max` rows for `query`, ordered by use stamp among matches via `rank_buffers` over
         // the `buffer_picker()` snapshot; an empty query lists all, current buffer at row 0.
         fn ranked(&self, query: String, max: usize) -> Vec<FfiBufferRow>;
     }
