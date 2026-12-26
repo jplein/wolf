@@ -92,7 +92,7 @@ The tests that still fail intermittently, and the timing checks whose worst read
   bazel test --keep_going --color=no --curses=no --show_progress_rate_limit=30 --lockfile_mode=error --test_output=errors --test_summary=short --nocache_test_results --runs_per_test=20 '--test_filter=^(EditInPlaceClickTests/testAPressOnThePanesStripSendsNeovimNothing|EditInPlaceClickTests/testAShiftPressOnACellExtendsTheSelectionInNeovim|EditInPlaceScrollCommandTests/testZtPutsTheCursorsRowAtTheViewportsTop|PreviewActiveRangeDomTests/testEveryActiveRangeFixtureHoldsInThePreview|EditInPlaceActiveRangeTests/testMovingTheCursorIntoAnotherUnitRetargets|EditInPlaceScrollTests/testAKindChangeRoundTripNamesANewerBodyInThePagesView)$' //crates/wolf-macos:WolfMacOSTests
   ```
 
-- Of the 6 runs of that command that failed, 4 were among the first 12, which Bazel started at once.
+- Runs 1, 2, 3, 4, 10 and 14 of that command failed.
 - Rate on the merged tree, alone: each of those tests passed 20 of 20 under the same command with `--local_test_jobs=1`.
 - Cause: unknown. A guess, not measured: under the whole suite's load, the navigation failed or WebKit's content process started late.
 
