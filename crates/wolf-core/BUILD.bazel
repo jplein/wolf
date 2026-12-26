@@ -42,6 +42,7 @@ rust_library(
         "src/markdown/assets/*.b64",
         "src/markdown/assets/*.txt",
         "src/licenses/*.txt",
+        "tests/testdata/parts/*.markdown",
     ]),
     crate_name = "wolf_core",
     edition = "2021",
@@ -170,6 +171,53 @@ rust_binary(
         "@crates//:rmpv",
         "@crates//:tempfile",
         "@crates//:tracing",
+    ],
+)
+
+# Times one search_paint call at init.lua's MATCH_LIMIT, staged as local_hop is; run it at -c opt.
+rust_binary(
+    name = "search_paint_cost",
+    srcs = ["examples/search_paint_cost.rs"],
+    edition = "2021",
+    data = [
+        "//bazel/nvim:nvim_tree",
+        "//runtime/nvim:init.lua",
+    ],
+    env = {
+        "WOLF_NVIM_BIN": "$(rootpath //bazel/nvim:nvim_tree)/nvim/bin/nvim",
+        "WOLF_TEST_INIT_LUA": "$(rootpath //runtime/nvim:init.lua)",
+    },
+    deps = [
+        ":wolf_core",
+        "@crates//:tempfile",
+    ],
+)
+
+# Prints the long document, which tools/page-cost.sh loads; it needs no Neovim.
+rust_binary(
+    name = "long_document",
+    srcs = ["examples/long_document.rs"],
+    edition = "2021",
+    deps = [":wolf_core"],
+)
+
+# Times typing in the long document, staged as local_hop is; run it at -c opt.
+rust_binary(
+    name = "typing_cost",
+    srcs = ["examples/typing_cost.rs"],
+    edition = "2021",
+    data = [
+        "//bazel/nvim:nvim_tree",
+        "//runtime/nvim:init.lua",
+    ],
+    env = {
+        "WOLF_NVIM_BIN": "$(rootpath //bazel/nvim:nvim_tree)/nvim/bin/nvim",
+        "WOLF_TEST_INIT_LUA": "$(rootpath //runtime/nvim:init.lua)",
+    },
+    deps = [
+        ":wolf_core",
+        "@crates//:serde_json",
+        "@crates//:tempfile",
     ],
 )
 
@@ -329,6 +377,15 @@ rust_test(
     name = "command_mru",
     srcs = ["tests/command_mru.rs"],
     crate_root = "tests/command_mru.rs",
+    size = "small",
+    edition = "2021",
+    deps = [":wolf_core"] + all_crate_deps(normal = True, normal_dev = True),
+)
+
+rust_test(
+    name = "settings_store",
+    srcs = ["tests/settings_store.rs"],
+    crate_root = "tests/settings_store.rs",
     size = "small",
     edition = "2021",
     deps = [":wolf_core"] + all_crate_deps(normal = True, normal_dev = True),
@@ -512,6 +569,71 @@ rust_test(
     deps = [":wolf_core"] + all_crate_deps(normal = True, normal_dev = True),
 )
 
+rust_test(
+    name = "markdown_footnotes",
+    srcs = ["tests/markdown_footnotes.rs"],
+    crate_root = "tests/markdown_footnotes.rs",
+    size = "small",
+    edition = "2021",
+    deps = [":wolf_core"] + all_crate_deps(normal = True, normal_dev = True),
+)
+
+rust_test(
+    name = "markdown_long_document",
+    srcs = ["tests/markdown_long_document.rs"],
+    crate_root = "tests/markdown_long_document.rs",
+    size = "small",
+    edition = "2021",
+    deps = [":wolf_core"] + all_crate_deps(normal = True, normal_dev = True),
+)
+
+rust_test(
+    name = "markdown_swap_metrics",
+    srcs = ["tests/markdown_swap_metrics.rs"],
+    crate_root = "tests/markdown_swap_metrics.rs",
+    size = "small",
+    edition = "2021",
+    deps = [":wolf_core"] + all_crate_deps(normal = True, normal_dev = True),
+)
+
+rust_test(
+    name = "markdown_call_metrics",
+    srcs = ["tests/markdown_call_metrics.rs"],
+    crate_root = "tests/markdown_call_metrics.rs",
+    size = "small",
+    edition = "2021",
+    deps = [":wolf_core"] + all_crate_deps(normal = True, normal_dev = True),
+)
+
+rust_test(
+    name = "markdown_units",
+    srcs = ["tests/markdown_units.rs"],
+    crate_root = "tests/markdown_units.rs",
+    size = "small",
+    edition = "2021",
+    deps = [":wolf_core"] + all_crate_deps(normal = True, normal_dev = True),
+)
+
+rust_test(
+    name = "markdown_projection",
+    srcs = ["tests/markdown_projection.rs"],
+    crate_root = "tests/markdown_projection.rs",
+    size = "small",
+    edition = "2021",
+    deps = [":wolf_core"] + all_crate_deps(normal = True, normal_dev = True),
+)
+
+rust_test(
+    name = "markdown_key",
+    srcs = ["tests/markdown_key.rs"],
+    crate_root = "tests/markdown_key.rs",
+    # Re-executes its own binary, which the macOS build sandbox does not allow.
+    tags = ["no-sandbox"],
+    size = "small",
+    edition = "2021",
+    deps = [":wolf_core"] + all_crate_deps(normal = True, normal_dev = True),
+)
+
 # The stylesheet fixtures, which wolf-ffi also compiles in for the macOS DOM tests.
 filegroup(
     name = "stylesheet_fixtures",
@@ -525,6 +647,68 @@ rust_test(
     crate_root = "tests/markdown_dom_metrics.rs",
     data = [":stylesheet_fixtures"],
     env = {"WOLF_TEST_STYLESHEET_FIXTURES": "$(rootpaths :stylesheet_fixtures)"},
+    size = "small",
+    edition = "2021",
+    deps = [":wolf_core"] + all_crate_deps(normal = True, normal_dev = True),
+)
+
+# The parts fixtures, which wolf-ffi also compiles in for the macOS parts tests.
+filegroup(
+    name = "part_fixtures",
+    srcs = glob(["tests/testdata/parts/*.markdown"]),
+    visibility = ["//crates/wolf-ffi:__pkg__"],
+)
+
+rust_test(
+    name = "markdown_parts",
+    srcs = ["tests/markdown_parts.rs"],
+    crate_root = "tests/markdown_parts.rs",
+    data = [":part_fixtures"],
+    env = {"WOLF_TEST_PART_FIXTURES": "$(rootpaths :part_fixtures)"},
+    size = "small",
+    edition = "2021",
+    deps = [":wolf_core"] + all_crate_deps(normal = True, normal_dev = True),
+)
+
+rust_test(
+    name = "markdown_patch",
+    srcs = ["tests/markdown_patch.rs"],
+    crate_root = "tests/markdown_patch.rs",
+    data = [
+        ":part_fixtures",
+        ":stylesheet_fixtures",
+    ],
+    env = {
+        "WOLF_TEST_PART_FIXTURES": "$(rootpaths :part_fixtures)",
+        "WOLF_TEST_STYLESHEET_FIXTURES": "$(rootpaths :stylesheet_fixtures)",
+    },
+    size = "small",
+    edition = "2021",
+    deps = [":wolf_core"] + all_crate_deps(normal = True, normal_dev = True),
+)
+
+rust_test(
+    name = "markdown_part_metrics",
+    srcs = ["tests/markdown_part_metrics.rs"],
+    crate_root = "tests/markdown_part_metrics.rs",
+    size = "small",
+    edition = "2021",
+    deps = [":wolf_core"] + all_crate_deps(normal = True, normal_dev = True),
+)
+
+# The active-range fixtures, which wolf-ffi also compiles in for the macOS active-range tests.
+filegroup(
+    name = "active_range_fixtures",
+    srcs = glob(["tests/testdata/active-range/*.markdown"]),
+    visibility = ["//crates/wolf-ffi:__pkg__"],
+)
+
+rust_test(
+    name = "markdown_active_range",
+    srcs = ["tests/markdown_active_range.rs"],
+    crate_root = "tests/markdown_active_range.rs",
+    data = [":active_range_fixtures"],
+    env = {"WOLF_TEST_ACTIVE_RANGE_FIXTURES": "$(rootpaths :active_range_fixtures)"},
     size = "small",
     edition = "2021",
     deps = [":wolf_core"] + all_crate_deps(normal = True, normal_dev = True),
@@ -660,6 +844,86 @@ wolf_nvim_test(
 
 # Unsandboxed also for the real shells in ptys.
 wolf_nvim_test(name = "pane_model_targets")
+
+# Unsandboxed also for the real shells in ptys.
+wolf_nvim_test(
+    name = "edit_in_place_modes",
+    # Medium: every case holds `hold_setting`'s lock on the setting, so the cases run one at a time.
+    size = "medium",
+)
+
+wolf_nvim_test(
+    name = "file_open_placement",
+    # Medium: every case holds `hold_setting`'s lock on the setting, so the cases run one at a time.
+    size = "medium",
+)
+
+# Unsandboxed also for the real shells in ptys.
+wolf_nvim_test(
+    name = "edit_in_place_toggle",
+    # Medium: every case holds `hold_setting`'s lock on the setting, so the cases run one at a time.
+    size = "medium",
+)
+
+wolf_nvim_test(
+    name = "edit_in_place_saved",
+    # Medium: every case holds `hold_setting`'s lock on the setting, so the cases run one at a time.
+    size = "medium",
+)
+
+wolf_nvim_test(
+    name = "edit_in_place_page",
+    # Medium: every case holds `hold_setting`'s lock on the setting, so the cases run one at a time.
+    size = "medium",
+)
+
+wolf_nvim_test(
+    name = "edit_in_place_search",
+    # Medium: every case holds `hold_setting`'s lock on the setting, so the cases run one at a time.
+    size = "medium",
+)
+
+wolf_nvim_test(
+    name = "edit_in_place_incsearch",
+    # Medium: every case holds `hold_setting`'s lock on the setting, so the cases run one at a time.
+    size = "medium",
+)
+
+wolf_nvim_test(
+    name = "edit_in_place_marks",
+    # Medium: every case holds `hold_setting`'s lock on the setting, so the cases run one at a time.
+    size = "medium",
+)
+
+wolf_nvim_test(
+    name = "edit_in_place_frames",
+    # Medium: every case holds `hold_setting`'s lock on the setting, so the cases run one at a time.
+    size = "medium",
+)
+
+wolf_nvim_test(
+    name = "edit_in_place_bodies",
+    # Medium: every case holds `hold_setting`'s lock on the setting, so the cases run one at a time.
+    size = "medium",
+)
+
+wolf_nvim_test(
+    name = "edit_in_place_presentation",
+    # Medium: every case holds `hold_setting`'s lock on the setting, so the cases run one at a time.
+    size = "medium",
+)
+
+wolf_nvim_test(
+    name = "edit_in_place_scroll",
+    # Medium: every case holds `hold_setting`'s lock on the setting, so the cases run one at a time.
+    size = "medium",
+)
+
+wolf_nvim_test(
+    name = "edit_in_place_click",
+    # Medium: every case holds `hold_setting`'s lock on the setting, so the cases run one at a time.
+    size = "medium",
+)
 
 wolf_nvim_test(name = "pane_buffers")
 

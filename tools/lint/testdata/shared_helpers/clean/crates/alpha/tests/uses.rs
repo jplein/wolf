@@ -12,6 +12,8 @@ fn local_key() {}
 
 fn deescaped() {}
 
+type Pairs = (u8, u8);
+
 fn method() {}
 
 fn poll_frame() {}

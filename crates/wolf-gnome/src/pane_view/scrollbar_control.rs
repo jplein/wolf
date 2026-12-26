@@ -49,7 +49,7 @@ impl PaneInner {
         let (win, grid, session, width, rect) = {
             let panes = self.panes.borrow();
             let p = panes.get(&pane_id)?;
-            if p.preview.borrow().is_some() {
+            if p.page.borrow().is_some() {
                 return None;
             }
             let rect = self.pane_grid_rect(&p.area, self.pane_cap(p.full_width.get()));

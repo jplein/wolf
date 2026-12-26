@@ -145,9 +145,9 @@ const SAMPLE_MAX_OTHER_FRACTION: f64 = 0.01;
 /// The fewest pixels that are not the launch's `Normal` the theme smoke's ink band must carry.
 ///
 /// An acceptance criterion, as `packaged.rs`'s `PACKAGED_PREVIEW_MIN_DOC_INK_PX` is. The
-/// palette's body text alone, counted exactly, read a few hundred pixels at either appearance
-/// on the base code, too few to set a floor well under; the antialiased text draws many more
-/// pixels that are not the background. A page that drew no document, an empty page, an editor
+/// palette's body text alone, counted exactly, reads a few hundred pixels at either appearance,
+/// too few to set a floor well under; the antialiased text draws many more pixels that are not
+/// the background. A page that drew no document, an empty page, an editor
 /// grid and a view that never painted all show `Normal`'s background there and read none.
 const THEME_MIN_INK_PX: usize = 200;
 
@@ -500,8 +500,8 @@ pub(crate) const PREVIEW_THEME_EXITS: &str = "Exit 11: run 1's app died before i
 ///
 /// So the new pane is the right half whatever Neovim's `'splitright'` says, and the
 /// source stays in the left one. Assertion 5's ceiling on the palette's own background is
-/// what makes that self-checking: the editor never paints that colour, and the base code's
-/// page painted the whole band with it.
+/// what makes that self-checking: the editor never paints that colour, and a page that keeps
+/// its palette's background paints the whole band with it.
 ///
 /// ## Why the background alone cannot show a document
 ///

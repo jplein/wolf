@@ -9,13 +9,11 @@ nix develop --command cargo test -p wolf-gnome --test smoke_headless
 nix develop --command cargo test -p wolf-gnome --test smoke_headless -- --exact <module>::<name>
 ```
 
-The smokes run in the standard suite, inside the devShell, which supplies `cage`.
-
 The file-open and window-command smokes run the `wolf` command at `target/debug/wolf`, which a bare `cargo test -p wolf-gnome` does not build: run `cargo build -p wolf-core --bin wolf` first.
 
-Several cages run at once. Under `cargo test`, `WOLF_SMOKE_JOBS=<n>` sets how many, and `1` runs them serially, and one above `RUST_TEST_THREADS` needs that raised, within the limits of [test threads](../../../wolf-test-support/README.md#test-threads).
+Several cages run at once. Under `cargo test`, `WOLF_SMOKE_JOBS=<n>` sets how many, `1` runs them serially, and one above `RUST_TEST_THREADS` needs that raised, within the limits of [test threads](../../../wolf-test-support/README.md#test-threads).
 
-Under `cargo nextest run`, the `cage-smokes` test group of [`.config/nextest.toml`](../../../../.config/nextest.toml) sets how many, at `DEFAULT_SMOKE_JOBS_CAP` whatever the host, and `WOLF_SMOKE_JOBS` bounds nothing. `-j <n>` lowers it, with every other test, and a smoke that nextest runs outside the group fails. Never overlap two runs of either runner: each sizes its bound for the whole host.
+Under `cargo nextest run`, the `cage-smokes` group of [`.config/nextest.toml`](../../../../.config/nextest.toml) caps them at `DEFAULT_SMOKE_JOBS_CAP`, `WOLF_SMOKE_JOBS` bounds nothing, and a smoke run outside the group fails. Never overlap two runs of either runner: each sizes its bound for the whole host.
 
 A guard in `main.rs` takes `--exact` by its bare name. The `#[ignore]`d smokes of `packaged.rs` drive the installed package, and [The Nix package](../../../../build.md#the-nix-package) says what runs them.
 
@@ -23,21 +21,31 @@ A guard in `main.rs` takes `--exact` by its bare name. The `#[ignore]`d smokes o
 
 Each file's `//!` doc says what its smokes cover, and each smoke's doc its scenario and evidence. Every `*_under_cage` test runs under `cage` and every other test is a compositor-free guard.
 
-A smoke asserts on OCR of a capture, on raw pixels, or, for a claim no capture carries, on readbacks the captive Neovim writes, files, the frozen saved state, the cage log or the exit status.
-
 ## The stylesheet's DOM tests
 
-`preview_dom.rs` loads every fixture of wolf-core's `tests/testdata/stylesheet/` into the app's own preview view, each in a cage of its own and in the theme it names, and asserts that [`check`](../../../wolf-core/src/markdown/README.md) finds no violation ([why](../../../../notes/crates-wolf-gnome-tests-smoke_headless-decisions.md#the-stylesheets-dom-tests)). `stylesheet_manuscript_takes_the_editors_cells_under_cage` runs the Manuscript fixture again with editor cells of its own on the page's root. `-- preview_dom::` runs them.
+`preview_dom.rs` loads every fixture of wolf-core's `tests/testdata/stylesheet/` into the app's own preview view, each in a cage of its own and in the theme it names, and asserts that [`check`](../../../wolf-core/src/markdown/README.md) finds no violation ([why](../../../../notes/crates-wolf-gnome-tests-smoke_headless-decisions.md#the-stylesheets-dom-tests)). `stylesheet_manuscript_takes_the_editors_cells_under_cage` runs the Manuscript fixture again with editor cells of its own on the page's root.
+
+`-- preview_dom::` runs them. Each page is measured with the active range's page logic installed and nothing active.
 
 `stylesheet_links_take_lighthouses_face_under_cage` and `stylesheet_links_take_a_bold_italic_undercurl_face_under_cage` load each link fixture under Lighthouse's link face and under a bold italic undercurl one. Each reads the page with the pointer off its links, and again with [`wolf-pointer-inject`](../../../../tools/wolf-pointer-inject/README.md)'s pointer over its first link.
 
-A new fixture needs no test of its own here. It holds no image, and nothing clicks a link in one.
+A new fixture needs no test of its own here. It holds no image but a `data:` one, and nothing clicks a link in one.
+
+`preview_dom.rs` also runs wolf-core's swap check in a cage of its own, which times the page logic's `swap()` of two bodies and asserts that the sheets keep their [selector cost](../../../../specs/markdown-stylesheet.md#selector-cost). It also runs wolf-core's [parts](../../../../specs/markdown-stylesheet.md#parts) checks, each in a cage of its own: the tree check over every fixture of wolf-core's stylesheet, active-range and parts directories, and the layout and cost checks on the long document.
+
+It runs wolf-core's [call checks](../../../../specs/edit-in-place-page.md#active-range) and [patch checks](../../../../specs/edit-in-place-page.md#the-patch), each in a cage of its own, reads the cell across a `present()` and a root style, loads every stylesheet fixture with the cell's probe in place, and reads a painted range's colour from the view's snapshot, before a patch and after one, which no wolf-macos test can ([why](../../../../notes/crates-wolf-core-src-markdown-decisions-projection.md#the-pages-ranges)).
 
 ## The typing path's DOM tests
 
 `preview_patch.rs` loads a page core renders into the app's own preview view, in a cage of its own per test as the stylesheet's DOM tests do ([why](../../../../notes/crates-wolf-gnome-tests-smoke_headless-decisions.md#the-stylesheets-dom-tests)), patches it with the app's `preview_patch_script` and core's body for an edit, and asserts which top-level elements and images the page keeps, that its body equals core's, where its scroll offset and the cursor's anchor stay, and that the page reports the offset the update leaves. `-- preview_patch::` runs them.
 
 Their images are `data:` URIs, since a view that belongs to no pane gets no image through the `wolf-preview:` scheme.
+
+## The active range's DOM tests
+
+`preview_active_range.rs` runs every fixture of wolf-core's `tests/testdata/active-range/` the same way, and asserts that [`check`](../../../wolf-core/src/markdown/README.md) finds no violation of [Active range](../../../../specs/edit-in-place-page.md#active-range) in its scenario's readings ([why](../../../../notes/crates-wolf-gnome-tests-smoke_headless-decisions.md#the-stylesheets-dom-tests)). `-- preview_active_range::` runs them.
+
+Each page's root is capped narrower than the cage's viewport, and a page whose content column starts within the root's padding fails as a premise. `cell.markdown` also runs on a full-width root, whose content column must start within its padding.
 
 ## Smoke conventions
 
@@ -60,7 +68,7 @@ Their images are `data:` URIs, since a view that belongs to no pane gets no imag
 
 ### Fixtures and OCR
 
-- **A fixture must not be named after the term its smoke asserts on.** A smoke whose subject is a tree row, such as the launch reveal, is the exception, and `fixture_guards.rs` lists each such term.
+- **A fixture must not be named after the term its smoke asserts on.** A smoke whose subject is a tree row is the exception, and `fixture_guards.rs` lists each such term.
 - A smoke that OCRs a capture registers each term it asserts on in `fixture_guards.rs`'s `ASSERTED_OCR_TERMS`, and each fixture and readback in its cwd in `RELAUNCH_FIXTURE_NAMES`. It writes its fixtures through `write_relaunch_fixtures`, which checks each.
 - A fixture sits where only the feature can answer for it, as the preview-link smoke's source and target sit in a subdirectory, which a guard asserts.
 - A new scenario parks the cursor off the asserted row with a normal-mode `o` then Escape, and keeps the sparse-text segmentation the helpers pass.
@@ -68,18 +76,20 @@ Their images are `data:` URIs, since a view that belongs to no pane gets no imag
 - A terminal marker sits on a row of its own, ending its line as `; echo` does.
 - A colour claim is read from pixels, never OCR. Its sample band is derived from the pane-area constants and paired with a control band in the counterpart pane.
 - A smoke that tells the preview's pixels from the editor's by a seeded colour keeps that element out of every editor pane it samples.
+- A smoke that OCRs a term on an edit-in-place page keeps the cursor out of that term's unit.
 - A message smoke presses no key after the one that produced the message, which [dismisses a toast](../../../../specs/architecture.md#input-events-front-end--core), and the completion popup closes on the next key too.
 
 ### Evidence
 
 - **A red-run demonstration is a deliverable, not a formality**, and a red is measured, never predicted. A leg table names each row's ID, assertion and kind, and nothing a run decides: the disabling edit and its red belong to the plan and the coder's report. [`falsifier-text`](../../../../tools/lint/README.md#falsifier_text) keeps both out of the source.
-- A doc or message outside a smoke, such as a guard's or a shared helper's, names the smoke whose assertion it cites, as "the appearance smoke's assertion 6", never "assertion 6" alone.
+- A doc or message outside a smoke names the smoke whose assertion it cites, as "the appearance smoke's assertion 6", never "assertion 6" alone.
 - A smoke's doc states its own reason, and never points to another file's heading by its words.
 - A smoke that compares a reading against a constant prints it on a `<smoke> readings:` line before the assertion, and a floor or ceiling keeps its argument in its constant's doc.
-- A doc or message gives a reading taken off a capture or a clock, such as a pixel count or a duration, as an order of magnitude or a bound, never exactly, and a reading of nothing as none. A figure derived from the constants is exact and says so ([why](../../../../notes/crates-wolf-gnome-tests-smoke_headless-decisions.md#evidence)).
+- A doc or message gives a reading taken off a capture or a clock as an order of magnitude or a bound, never exactly, and a reading of nothing as none. A figure derived from the constants is exact and says so ([why](../../../../notes/crates-wolf-gnome-tests-smoke_headless-decisions.md#evidence)).
 - **Frozen evidence is asserted before the exit status.** A frozen file that tells one cause from another is read before `status.success()`, guarded on its existence.
+- A smoke runs a script in a page through the test-only `smoke-page-script` action, which `WOLF_SMOKE_PAGE_SCRIPT` arms, over the cage's bus as `edit_in_place_view.rs` does, and waits for its answer line ([why](../../../../notes/crates-wolf-gnome-tests-smoke_headless-decisions.md#evidence)).
 - Run 2 of a relaunch smoke reads what it restored live, from Neovim or the page ([why](../../../../notes/wolf-gnome/application-state.md#restoring-the-extras)).
-- **Exit codes carry meaning**: each cause has a code of its own. A scenario's band is declared in `main.rs`'s `exit_bands!` table, which `exit_bands_do_not_overlap` guards. The table holds none of the codes scenarios share, the preambles' and `quit_app`'s (`QUIT_APP_TIMEOUT_EXIT` and `QUIT_APP_STATUS_EXIT` in `readiness.rs`), so a new band is checked against them by hand.
+- **Exit codes carry meaning**, with the line a scenario echoes as it exits. `main.rs`'s `exit_bands!` table, which `exit_bands_do_not_overlap` guards, declares each scenario's band and is full, so a new scenario declares none and reuses the shared preamble's codes and its helpers', as `edit_in_place_click.rs` does. The table holds none of the codes scenarios share, the preambles' and `quit_app`'s (`QUIT_APP_TIMEOUT_EXIT` and `QUIT_APP_STATUS_EXIT` in `readiness.rs`), so a new band is checked against them by hand.
 - A smoke closes a tab by its close button or a middle-click only once the tab is unmodified, typing `:set nomodified` in it first.
 - A smoke clicks a pane before typing into it, and never moves to it with a focus chord.
 
@@ -88,6 +98,7 @@ Their images are `data:` URIs, since a view that belongs to no pane gets no imag
 - **No pointer smoke hardcodes a pixel inside a pane.** It measures the cell through the metrics path, font size and line height the app launches with, takes the origin from one probe click, and expresses every later target as a delta from it. The header bar's toggle group and the search panel's toggles are clicked at targets built from libadwaita's metrics instead.
 - A change that could move a pane's chrome owes `PANE_ORIGIN_X_EXPECTED` and `PANE_ORIGIN_Y_EXPECTED` a fresh derivation, which their docs give.
 - A probe click gives the text grid's corner, and the crash overlay is anchored to the pane area's corner: neither origin is derived from the other.
+- A page's view starts at the pane area's corner moved down by the statusbar strip, and ends at the tab's command-line strip, which `preview_theme_pane_area()` counts in the area, so a smoke takes the page's height from its `innerHeight`, not from the area ([measurement](../../../../notes/edit-in-place-measurements-clicks.md#the-click-smokes-view)).
 - A divider handle of a single `gtk::Paned` whose span is known is pressed at a modelled position, as `zoom_pane.rs`'s `tree_handle_x` models it, and its drag precondition names a missed press first. The `pointer.rs` divider smokes bisect instead, clicking at the low bound before each probe.
 
 ### Neovim readbacks
@@ -101,11 +112,11 @@ Their images are `data:` URIs, since a view that belongs to no pane gets no imag
 
 A failing smoke keeps its runtime directory, with its captures and `cage.log`, and prints its path and the log's tail, whose length `WOLF_SMOKE_CAGE_LOG_LINES` sets. Under `regina on linux` it ends with the command's container, so read it in the command that ran the smoke ([why](../../../../notes/gates.sh.md#temporary-directory)).
 
-**Readings lines.** `-- --nocapture` shows each smoke's `<smoke> readings:` lines on a green run.
+**`WOLF_GEOMETRY_LOG=1`** in the test's environment makes each smoke print its cage log's `wolf-geometry:` lines as it ends, in [`window.rs`](../../src/window.rs)'s format.
 
-**`WOLF_GEOMETRY_LOG=1`** in the test's environment reaches every cage's app, and each smoke then prints its cage log's `wolf-geometry:` lines as it ends in [`window.rs`](../../src/window.rs)'s format.
+**`WOLF_ACTIVE_RANGE_LOG=1`** makes an app write to its cage log the lines `ACTIVE_RANGE_LOG_ENV`'s doc in [`page_presentation.rs`](../../src/preview/page_presentation.rs) lists, of an edit-in-place page's active range, popup, views and presses. A smoke that reads them sets it on its own command and prints them as readings.
 
-**`capture_row_hits`** reads a kept capture through the pixel smokes' own `decode_capture` and prints a colour's per-row hits, run as its doc in `capture.rs` says.
+**`capture_row_hits`** prints a kept capture's per-row hits of a colour, run as its doc in `capture.rs` says.
 
 **A hung smoke hangs rather than fails**: a scenario's trailing `wait "$app_pid"` has no timeout. Libtest's `has been running for over 60 seconds` line also names a smoke waiting for a slot, or slow under load.
 

@@ -11,28 +11,15 @@ mod common;
 use std::path::Path;
 
 use common::{
-    ex_command, focus_pane_now, interactive_sh, open_session, pane_window, poll_layout, poll_until,
-    self_sigkill, split_by_op, start_panes, win_terminal, window_file, FlushWaiter,
+    edit_in, focus_pane_now, interactive_sh, open_session, pane_window, poll_layout, poll_until,
+    self_sigkill, split_by_op, start_panes, win_terminal, window_file,
 };
-use wolf_core::{
-    LayoutNode, Liveness, OtherSide, PaneOp, SplitOrientation, TerminalTarget, WolfCore,
-};
+use wolf_core::{LayoutNode, Liveness, OtherSide, PaneOp, SplitOrientation, TerminalTarget};
 
 /// Writes `name` into `cwd`.
 fn write_md(cwd: &Path, name: &str) {
     std::fs::write(cwd.join(name), format!("# {name}\n"))
         .unwrap_or_else(|e| panic!("writing {name}: {e}"));
-}
-
-/// Edits `name` in Neovim's current window and waits until `win` shows it.
-fn edit_in(core: &WolfCore, waiter: &FlushWaiter, win: i64, name: &str) {
-    ex_command(core, &format!("e {name}"));
-    poll_until(
-        waiter,
-        &format!("premise: window {win} to show {name}"),
-        || window_file(core, win),
-        |file| file.as_deref() == Some(name),
-    );
 }
 
 /// O1: the other-pane window: a split from a lone pane, the neighbour on the preferred side,

@@ -50,6 +50,10 @@ A busy terminal publishes a frame every `TERMINAL_PUBLISH_INTERVAL`, and only th
 
 `open_terminal`'s contract holds the terminal's first frame when it returns. A writer sends frames after each pass, so a reply queued plainly would reach the client before the frame its call published, and `poll_frame` right after `open_terminal` would find none. The marker sends the newer frames at the reply's place.
 
+## The edit-in-place setting is the server's
+
+A pane takes its mode in the server's pane model as it binds, where only the server machine's `wolf.sqlite` is at hand, so a session follows its server's machine, and Toggle Edit in Place and its checkmark go to the server as requests to read and write that same setting. `open_stores` hands a client a `SettingsStore` of its own machine too, which it drops, since nothing in a client reads that machine's setting.
+
 ## Images as a binary
 
 `wire::to_value` goes through `serde_json`'s tree, where each byte of an image up to `PREVIEW_ASSET_MAX_BYTES` would be a number node and the frame an array of integers. So `protocol::asset_value` builds the reply's `Value` with the bytes as one `Value::Binary`, and `asset_of` reads it back, taking its `mime` from `preview::asset::image_mime`'s table. The request runs on the front-end's calling thread, its main thread, so a large image over a slow link holds the window for its transfer, a present limitation of both front-ends.
@@ -147,6 +151,8 @@ The commands a core queues act on a window: Close Tab closes it, Open File puts 
 Neovim merges every client's keys into one queue and cannot say whose key raised a command, so the server makes the sender of input the driver before it applies the input, and the command is queued while that client drives. The claim is the server's, so it holds whatever the front-end, and lands ahead of the input. An `end` is not input, so End Session on a tab's own connection claims nothing, and `session::end_session` sends the hello of version `0` that [identifying](#identifying-attaches-nothing) sends, so a connection that only ends a session takes it from no client.
 
 A Neovim UI and a pty each have one size, so the session takes the driver's sizes and appearance, and the pane area every resize is clamped in. The server drops another client's rather than trusting each client to stop sending, since a size the old driver sent before it read the claim would otherwise land after the new driver's. A client holds the last of each and sends them as it becomes the driver, under the lock it holds them under, so one its front-end gives meanwhile is neither lost nor overtaken, and only then reads itself the driver, so its next call follows them.
+
+A page's view is the driver's, as a size is. A front-end forwards it after each scroll and each presentation, with no act of the user's ([The slice](../specs/edit-in-place.md#the-slice)), so as input it would hand the drive to a tab in the background, and applied from any client it would let one that does not drive move the driver's slice and cursor through `wolf_show_slice`. A click on a page is the user acting, so it is input and claims the drive as a key does.
 
 A terminal's pointer position arrives in pixels, which core reads at the terminal's cell size, the driver's. The input that makes a client the driver applies before the sizes it then sends, so each mouse and scroll event carries its sender's cell size, and core rescales the position to its own.
 

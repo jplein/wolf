@@ -98,24 +98,6 @@ final class PreviewScrollSeamTests: XCTestCase {
         + "it, \(cores); another value rounds a cursor column to a marker core never emits")
   }
 
-  // MARK: - the patch rule is core's, read across the bridge
-
-  /// `stateScriptJS` holds core's `PREVIEW_PATCH_JS` verbatim, the rule wolf-gnome's
-  /// `preview_patch_script` embeds too, so a rule of the script's own, which could drift from
-  /// core's, fails here.
-  func testStateScriptJSCarriesCoresPatchRule() {
-    let rule = wolf_ffi_preview_patch_js().toString()
-    XCTAssertTrue(
-      rule.contains("var patch = function"),
-      "premise: the bridge's patch rule must declare `patch`; an empty one is the bridge's"
-        + " neutral value, which every script holds: \(rule)")
-    let js = PreviewScrollSeam.stateScriptJS()
-    XCTAssertTrue(
-      js.contains(rule),
-      "stateScriptJS must hold core's patch rule verbatim, so __wolfUpdate patches by the rule"
-        + " wolf-gnome embeds; a copy of its own can drift from it: \(js)")
-  }
-
   // MARK: - anchorColumn rounds DOWN to a multiple of the marker stride
 
   func testAnchorColumnRoundsDownToStride() {
@@ -1140,15 +1122,15 @@ final class PreviewScrollSeamTests: XCTestCase {
   /// `scrollIntoView`; the sweep below additionally proves the injected script contains no
   /// `scrollIntoView` (or any other viewport-mutating API) of its own.
   ///
-  /// `__wolfUpdate` (the in-place patch) is the fourth entry point that moves the
+  /// `__wolfUpdate` (the in-place body swap) is the fourth entry point that moves the
   /// viewport, and it is bound by exactly the same invariant: it must
   /// reach the viewport ONLY through `scrollAnchorTo` / `moveTo` / `__wolfFollow`, and
   /// must introduce neither a second `scrollTo(` nor any of the bypass APIs swept below.
   /// It is deliberately defined AFTER `moveTo` in the script, which is what keeps the
   /// "no `function` token between `moveTo=function` and the sole `scrollTo(`" analysis
   /// above valid. Do NOT "optimize" a direct `window.scrollTo` / `el.scrollIntoView` into
-  /// the patch to save the re-anchor's layout flush: the patch's whole point is that the
-  /// patch AND the re-anchor happen in ONE JavaScript task, and routing the
+  /// the swap to save the re-anchor's layout flush: the swap's whole point is that the
+  /// page logic's `swap()` AND the re-anchor happen in ONE JavaScript task, and routing the
   /// re-anchor around `moveTo` would fire an unarmed `scroll` event that the listener
   /// classifies as the USER's, defeating the programmatic-scroll guard. If this test
   /// ever fails because of `__wolfUpdate`, the fix is to keep `__wolfUpdate`'s
@@ -1271,7 +1253,7 @@ final class PreviewScrollSeamTests: XCTestCase {
       .fullLoad,
       "a cross-file `other.md#anchor` link stashes the fragment in "
         + "pendingPreviewFragments and it is delivered from previewDidFinishLoad — "
-        + "which an in-place update NEVER fires. Patching the body here would strand "
+        + "which an in-place update NEVER fires. Swapping the body here would strand "
         + "the anchor forever")
   }
 
@@ -1287,7 +1269,7 @@ final class PreviewScrollSeamTests: XCTestCase {
       .fullLoad,
       "an otherwise PERFECT same-buffer edit must still take the full path while a "
         + "loadHTMLString is outstanding: the in-flight navigation will discard the "
-        + "patch, and the patch would race that load's didFinish restore. This rule is "
+        + "swap, and the swap would race that load's didFinish restore. This rule is "
         + "also what structurally guarantees pendingPreviewRestores[win] == nil on "
         + "every in-place path, since a pending restore exists ONLY between "
         + "loadHTMLString and didFinish")
@@ -1302,7 +1284,7 @@ final class PreviewScrollSeamTests: XCTestCase {
         bufnr: sourceBufnr,
         liveDocument: nil),
       .fullLoad,
-      "with no live document there is no page to patch and `window.__wolfUpdate` "
+      "with no live document there is no page to swap into and `window.__wolfUpdate` "
         + "may not exist at all. This covers first bind AND recovery after a failed "
         + "in-place update, which clears previewLiveDocuments[win] precisely to force "
         + "this rule")
@@ -1332,7 +1314,7 @@ final class PreviewScrollSeamTests: XCTestCase {
         liveDocument: live(bufnr: sourceBufnr, theme: "modern")),
       .fullLoad,
       "the committed page is in Modern and the load in Traditional: the head is the theme's, so"
-        + " a body patched in place would render under Modern's head. `.inPlace` keeps the page"
+        + " a body swapped in place would render under Modern's head. `.inPlace` keeps the page"
         + " in the old theme")
     XCTAssertEqual(
       strategy(
@@ -1356,7 +1338,7 @@ final class PreviewScrollSeamTests: XCTestCase {
       carried, body,
       "same source buffer, nothing in flight, no fragment pending: the keystroke path, and "
         + "the whole reason this strategy exists. The carried payload must be the pushed body "
-        + "exactly, MathML and highlight spans included; an empty or altered payload patches the "
+        + "exactly, MathML and highlight spans included; an empty or altered payload swaps the "
         + "wrong content into the page")
   }
 
@@ -1373,7 +1355,7 @@ final class PreviewScrollSeamTests: XCTestCase {
           liveDocument: live(bufnr: sourceBufnr)),
         .inPlace(body: body),
         "LiveDocument deliberately carries NO version: what is committed is a DOCUMENT, and "
-          + "how many bodies it is behind is irrelevant to whether its body can be patched "
+          + "how many bodies it is behind is irrelevant to whether its body can be swapped "
           + "(version=\(version))")
     }
   }
@@ -1408,7 +1390,7 @@ final class PreviewScrollSeamTests: XCTestCase {
     XCTAssertEqual(
       strategy(body: body, bufnr: otherBufnr, liveDocument: live(bufnr: sourceBufnr)),
       .fullLoad,
-      "only rule 4 stands between a cross-file link and an in-place patch that would open the "
+      "only rule 4 stands between a cross-file link and an in-place swap that would open the "
         + "new file at the old one's scroll offset — what the source-switch reset prevents")
     XCTAssertEqual(
       strategy(body: body, bufnr: sourceBufnr, liveDocument: live(bufnr: sourceBufnr)),
@@ -1425,7 +1407,7 @@ final class PreviewScrollSeamTests: XCTestCase {
   /// arriving before that load's `didFinish` sees both. Each must force `.fullLoad` on
   /// its own, for its own reason — the fragment because it is delivered from
   /// `previewDidFinishLoad`, which an in-place update never fires; the in-flight load
-  /// because the patch would be discarded by the navigation and would race its restore.
+  /// because the swap would be discarded by the navigation and would race its restore.
   /// If one silently masked the other, removing the masked rule would look harmless.
   func testUpdateStrategyFullLoadWhenALoadIsInFlightAndAFragmentIsPending() {
     let body = "<p>edited</p>"
@@ -1438,7 +1420,7 @@ final class PreviewScrollSeamTests: XCTestCase {
         hasPendingFragment: true),
       .fullLoad,
       "a body landing while a fragment-carrying load is still in flight must "
-        + "navigate — the anchor would otherwise be stranded AND the patch would race "
+        + "navigate — the anchor would otherwise be stranded AND the swap would race "
         + "the outstanding load's didFinish restore")
     XCTAssertEqual(
       strategy(
@@ -1479,7 +1461,7 @@ final class PreviewScrollSeamTests: XCTestCase {
   /// before the restore is consumed. They key on different state —
   /// `previewLiveDocuments[win]` (what is COMMITTED) versus `lastPreviewLoads[win]`
   /// (what was last DISPATCHED) — so nothing but a test stops them from drifting
-  /// apart. If they ever disagreed, a cross-file link would either patch the new file's
+  /// apart. If they ever disagreed, a cross-file link would either swap the new file's
   /// body into the old document, or restore the old file's offset into the new one.
   /// Both break the source-switch reset.
   func testASourceSwitchIsBothAFullLoadAndADrop() {
@@ -1657,7 +1639,7 @@ final class PreviewScrollSeamTests: XCTestCase {
       "the absent-entry-point branch must return a FALSY `0` sentinel (one of "
         + "\(sentinels) ignoring whitespace), because that is what the Swift "
         + "completion handler bridges and routes to previewInPlaceUpdateFailed. "
-        + "Returning undefined would be indistinguishable from a successful patch that "
+        + "Returning undefined would be indistinguishable from a successful swap that "
         + "simply returned nothing: \(js)")
     XCTAssertTrue(
       js.contains("return"),
@@ -1789,107 +1771,78 @@ final class PreviewScrollSeamTests: XCTestCase {
 
   func testStateScriptJSDefinesTheInPlaceUpdateEntryPoint() {
     let js = PreviewScrollSeam.stateScriptJS()
-    XCTAssertTrue(
-      js.contains("__wolfUpdate"),
-      "the injected script must install the in-place update entry point: \(js)")
-    XCTAssertTrue(
-      js.contains("DOMParser"),
-      "the incoming body is parsed with DOMParser — the SAME HTML parser a document "
-        + "load uses, including the foreign-content rules that make `<math>` markup "
-        + "parse correctly: \(js)")
-    XCTAssertTrue(
-      js.contains("parseFromString"),
-      "DOMParser is used via parseFromString: \(js)")
-    XCTAssertTrue(
-      js.contains("text/html"),
-      "the parse MIME type must be `text/html`, not an XML mode — the rendered body "
-        + "is HTML-parser input, and an XML parse would reject it: \(js)")
-    XCTAssertTrue(
-      js.contains("createDocumentFragment"),
-      "the parsed children are collected into a document fragment first: \(js)")
     let squeezed = String(js.filter { !$0.isWhitespace })
     guard let region = inPlaceUpdateRegion(squeezed) else { return }
     XCTAssertTrue(
-      region.contains("patch(document.body,parsed.body)"),
-      "__wolfUpdate must PATCH the parsed body into the live one, so a top-level node the "
-        + "edit left alone keeps its identity, its images and the selection, and the whole "
-        + "update — patch and re-anchor — happens in a single JavaScript task: \(region)")
-    XCTAssertFalse(
-      squeezed.contains("replaceChildren"),
-      "the script must not swap the whole body with replaceChildren, which rebuilds every "
-        + "node of the page on every keystroke: \(js)")
+      region.contains("__wolfInPlace.swap("),
+      "__wolfUpdate must swap the pushed body in through the page logic's `swap()`, the one "
+        + "parse wolf-gnome's swap and the active-range check share "
+        + "(specs/markdown-stylesheet.md#the-key): \(region)")
+    for own in ["DOMParser", "parseFromString"] {
+      XCTAssertFalse(
+        squeezed.contains(own),
+        "the injected script must hold no `\(own)` of its own: the body's parse is the page "
+          + "logic's `swap()` in core, and a second copy here can part from it with no test "
+          + "noticing: \(js)")
+    }
   }
 
-  // MARK: - stateScriptJS: the patch must not spread thousands of nodes into apply()
+  // MARK: - stateScriptJS: the swap must not spread thousands of nodes into apply()
 
-  func testStateScriptJSInPlaceUpdateDoesNotUseApplyForThePatch() {
+  /// The swap's own loop is the page logic's, which wolf-core's
+  /// `the_page_logics_swap_parses_once_into_one_fragment` reads; this test keeps the seam's own
+  /// script free of the same hazard.
+  func testStateScriptJSInPlaceUpdateDoesNotUseApplyForTheSwap() {
     let js = PreviewScrollSeam.stateScriptJS()
     let squeezed = String(js.filter { !$0.isWhitespace })
     for hazard in ["replaceChildren.apply", ".apply(", "Array.from("] {
       XCTAssertFalse(
         squeezed.contains(hazard),
-        "the patch must not go through `\(hazard)`. A long README has thousands of "
+        "the swap must not go through `\(hazard)`. A long README has thousands of "
           + "top-level children, and Function.prototype.apply with a very large "
           + "argument list can throw RangeError — which would fail the update on "
           + "exactly the documents that flicker worst: \(js)")
     }
-    guard let body = stateScriptFunctionBody(squeezed, named: "patch") else { return }
-    XCTAssertTrue(
-      body.contains("while("),
-      "the unchanged runs at each end are found with a LOOP instead: \(body)")
-    XCTAssertTrue(
-      body.contains("childNodes"),
-      "the loops index the live and parsed bodies' childNodes, never a copied array: \(body)")
-    XCTAssertTrue(
-      body.contains("removeChild("),
-      "the live nodes between the unchanged runs are removed one by one: \(body)")
-    XCTAssertTrue(
-      body.contains("appendChild("),
-      "appendChild into the fragment ADOPTS each parsed node into the live document "
-        + "automatically, so no explicit document.adoptNode is needed: \(body)")
-    XCTAssertTrue(
-      body.contains("insertBefore("),
-      "the fragment goes in with one insertBefore, where the removed nodes were: \(body)")
   }
 
-  // MARK: - stateScriptJS: the anchor is read BEFORE the patch (the load-bearing order)
+  // MARK: - stateScriptJS: the anchor is read BEFORE the swap (the load-bearing order)
 
-  /// The in-place path keeps the page still through this ordering. `beforeTop` must be
-  /// measured on the OLD document with the INCOMING `(line, col)` — not the stale
-  /// `__wolfLine`/`__wolfCol` — so the freshly moved cursor is what stays visually
-  /// stationary; reading `getBoundingClientRect()` there also forces the pending layout, so
-  /// the value is exact. After the patch the anchor is resolved AGAIN in the patched DOM and
+  /// The whole flicker fix is this ordering. `beforeTop` must be measured on the OLD
+  /// document with the INCOMING `(line, col)` — not the stale `__wolfLine`/`__wolfCol`
+  /// — so the freshly moved cursor is what stays visually stationary; reading
+  /// `getBoundingClientRect()` there also forces the pending layout, so the value is
+  /// exact. After the swap the anchor is resolved AGAIN in the new DOM and
   /// `scrollAnchorTo(afterEl, beforeTop)` pins it back to the same viewport offset —
   /// which is exactly the correction needed when content ABOVE the cursor changed
-  /// height. Measure after the patch and the old offset is gone; re-anchor before it
-  /// and you re-anchor to a node that may be about to be removed.
-  func testStateScriptJSInPlaceUpdateReadsTheAnchorBeforeThePatch() {
+  /// height. Measure after the swap and the old offset is gone; re-anchor before it
+  /// and you re-anchor to a node that is about to be discarded.
+  func testStateScriptJSInPlaceUpdateReadsTheAnchorBeforeTheSwap() {
     let squeezed = String(PreviewScrollSeam.stateScriptJS().filter { !$0.isWhitespace })
     guard let region = inPlaceUpdateRegion(squeezed) else { return }
     guard let firstResolve = region.range(of: "resolve("),
       let measured = region.range(of: "getBoundingClientRect"),
-      let patched = region.range(of: "patch(document.body")
+      let swapped = region.range(of: ".swap(")
     else {
       return XCTFail(
         "__wolfUpdate must resolve the anchor, measure it with getBoundingClientRect "
-          + "and then patch the body with patch(document.body, …): \(region)")
+          + "and then swap through the page logic's swap(): \(region)")
     }
     XCTAssertLessThan(
       firstResolve.lowerBound, measured.lowerBound,
       "the anchor must be RESOLVED before it is measured: \(region)")
     XCTAssertLessThan(
-      measured.lowerBound, patched.lowerBound,
-      "the measurement must happen BEFORE the patch — after it the old element may be "
-        + "detached and its viewport offset is unrecoverable, so the update "
+      measured.lowerBound, swapped.lowerBound,
+      "the measurement must happen BEFORE the swap — after it the old "
+        + "element is detached and its viewport offset is unrecoverable, so the update "
         + "would have nothing to re-anchor to and the preview would sit wherever the "
         + "new content put it: \(region)")
 
-    let afterPatch = region[patched.upperBound...]
-    guard let secondResolve = afterPatch.range(of: "resolve("),
-      let follow = afterPatch.range(of: "__wolfFollow(")
+    let afterSwap = region[swapped.upperBound...]
+    guard let secondResolve = afterSwap.range(of: "resolve("),
+      let follow = afterSwap.range(of: "__wolfFollow(")
     else {
       return XCTFail(
-        "after the patch __wolfUpdate must resolve the anchor AGAIN in the patched DOM and "
+        "after the swap __wolfUpdate must resolve the anchor AGAIN in the new DOM and "
           + "then compose __wolfFollow on top: \(region)")
     }
     XCTAssertLessThan(
@@ -1900,17 +1853,16 @@ final class PreviewScrollSeamTests: XCTestCase {
         + "the comfort band (and it also post()s, refreshing the Swift cache): "
         + "\(region)")
     XCTAssertTrue(
-      afterPatch.contains("scrollAnchorTo(") || afterPatch.contains("moveTo("),
+      afterSwap.contains("scrollAnchorTo(") || afterSwap.contains("moveTo("),
       "the re-anchor must reach the viewport through scrollAnchorTo/moveTo — the "
         + "single funnel that arms and clamps __wolfProgrammatic: \(region)")
   }
 
   // MARK: - stateScriptJS: only the document-start init, restore and fraction clear the flag
 
-  /// The squeezed body of `stateScriptJS`'s `<name> = function (…) { … }`, such as
-  /// `__wolfRestore`'s or `patch`'s, from the `{` after its parameter list to the matching `}`,
-  /// brace for brace. Searches by name, so no definition order is pinned; fails naming the
-  /// function when it is absent or unbalanced.
+  /// The squeezed body of `stateScriptJS`'s `__wolf<name> = function (…) { … }`, from the `{`
+  /// after its parameter list to the matching `}`, brace for brace. Searches by name, so no
+  /// definition order is pinned; fails naming the function when it is absent or unbalanced.
   private func stateScriptFunctionBody(
     _ squeezed: String,
     named name: String,
@@ -1921,8 +1873,8 @@ final class PreviewScrollSeamTests: XCTestCase {
       let open = squeezed[definition.upperBound...].firstIndex(of: "{")
     else {
       XCTFail(
-        "stateScriptJS must define `\(name) = function (…) { … }` at document start; it is"
-          + " missing, so its body cannot be located: \(squeezed)",
+        "stateScriptJS must define `window.\(name) = function (…) { … }` at document "
+          + "start; it is missing, so its user-scroll clear cannot be located: \(squeezed)",
         file: file, line: line)
       return nil
     }
@@ -2125,7 +2077,7 @@ final class PreviewScrollSeamTests: XCTestCase {
   /// rule 2 stays on, and every later body takes a full load, reloading the page on every
   /// keystroke. A callback of N that settled the window would instead clear the in-flight
   /// gate while N+1 still navigates and consume N+1's descriptor into the live slot, so the
-  /// next tick would patch a body into the document N+1 is about to replace.
+  /// next tick would swap a body into the document N+1 is about to replace.
   ///
   /// Run for each fate of N once N+1 is issued: no callback at all, `didFinish(N)` and
   /// `didFail(N)`. Which one WebKit delivers is not under our control and must not change
@@ -2197,7 +2149,7 @@ final class PreviewScrollSeamTests: XCTestCase {
           + "which N+1's own callback still needs")
 
       // Steps 4-5, the next coalescer tick: every other full-load rule passes, so rule 2 (a load in
-      // flight) alone stops the straddling-load defect's patch into a doomed document.
+      // flight) alone stops the straddling-load defect's body swap into a doomed document.
       XCTAssertEqual(
         strategy(
           body: "<p>a third keystroke</p>",
@@ -2206,8 +2158,8 @@ final class PreviewScrollSeamTests: XCTestCase {
           loadInFlight: latest != nil),
         .fullLoad,
         "\(flavor): with N+1 outstanding the tick must NOT choose .inPlace. Choosing it "
-          + "here patches a body into the document N+1 is about to replace, and the "
-          + "commit then reverts the patch — the visible flicker")
+          + "here swaps a body into the document N+1 is about to replace, and the "
+          + "commit then reverts the swap — the visible flicker")
 
       // Step 6: N+1 commits.
       callback(navigation: navigationNPlus1, succeeded: true)
@@ -2222,7 +2174,7 @@ final class PreviewScrollSeamTests: XCTestCase {
       XCTAssertNil(
         pendingSlot, "\(flavor): the descriptor moved to the live slot, so nothing pends")
 
-      // Step 7: the very next edit is therefore the cheap in-place patch, instead of
+      // Step 7: the very next edit is therefore the cheap in-place swap, instead of
       // another ~2 MiB navigation.
       let nextBody = "<p>after the straddle</p>"
       XCTAssertEqual(

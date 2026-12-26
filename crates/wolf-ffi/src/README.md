@@ -25,7 +25,7 @@ The rationale for these conventions is in [the bridge's decisions](../../../note
 
 The `wolf_ffi_set_*wake` registrations are `extern "C"` functions declared in the hand-written `generated/wolf_ffi_wake.h`, outside `mod ffi`, so the rlib links with no Swift runtime. An unregistered wake is a no-op ([why](../../../notes/crates-wolf-ffi-src-decisions.md#the-wake-is-a-registered-c-function-pointer-not-extern-swift)).
 
-Each per-core wake carries its core's token, minted by the function that made the handle. Tokens start at 1, leaving 0 as the front-end's "no core", and the process-wide open wake carries 0.
+One process-global callback per channel serves every tab's core, so each per-core wake carries its core's token, minted by the function that made the handle, and the front-end resolves the token to the owning tab. Tokens start at 1, leaving 0 as the front-end's "no core", and the process-wide open wake carries 0.
 
 A wake fires on whichever thread made the change, the caller's own inside a core call included. So a registered callback defers to the main queue and touches no handle.
 
@@ -53,9 +53,15 @@ A discriminant module declares its constants through `discriminants!`, which als
 
 ## Preview
 
-Core pushes a preview's body, and `FfiPreview.body_version` moves with each push. `preview_body` reads that body for an in-place swap and `preview_page` the page around it, in its pane's theme, for a full load, both from the snapshot, with no Neovim call. `preview_asset` answers a `wolf-preview:` image request under core's guard ([Preview trust §5](../../../specs/preview-trust.md#5-the-image-url-scheme)).
+Core pushes a preview's body, and `FfiPreview.body_version` moves with each push. `in_place()` bridges `Snapshot.in_place`, the page of each window of an edit pane that edits in place, as `previews()` bridges `previews`, and `FfiInPlace.body_version` moves as a preview's does.
 
-Swift keeps no copy of core's link classification, scheme, marker stride or patch rule, or of which theme reads the editor's cells: it reads them through `wolf_ffi_classify_preview_link`, `wolf_ffi_preview_scheme`, `wolf_ffi_marker_column_stride`, `wolf_ffi_preview_patch_js` and `wolf_ffi_editor_cell_properties`.
+`pushed_body` reads that body whole in one snapshot read, with no Neovim call: its HTML for an in-place swap and the page around it, in its pane's theme, for a full load.
+
+`in_place_frame` reads one such window's frame the same way: the body the frame names, core's presentation of the frame, built with the focus the front-end gives its pane, and the string the page's `paint()` takes, from one snapshot read, so the rows the presentation holds are the ones the frame describes. It holds nothing while the window has no frame.
+
+`FfiInPlaceFrame.body` answers the body a frame names as an `FfiPushedBody`, which a front-end keeps for the body its page holds, and `FfiPushedBody.patch` and `FfiInPlaceFrame.patch` answer the [patch](../../../specs/edit-in-place-page.md#the-patch) from such a kept body to their own, `""` for none.
+
+`preview_asset` answers a `wolf-preview:` image request under core's guard ([Preview trust §5](../../../specs/preview-trust.md#5-the-image-url-scheme)). Swift keeps no copy of core's link classification, scheme, marker stride or patch rule, or of which theme reads the editor's cells: it reads them through `wolf_ffi_classify_preview_link`, `wolf_ffi_preview_scheme`, `wolf_ffi_marker_column_stride`, `wolf_ffi_preview_patch_js` and `wolf_ffi_editor_cell_properties`.
 
 `is_markdown_active()` is true from launch, because the startup buffer is the Markdown-typed `Untitled.md`, and it stays true across a Markdown-to-Markdown `:e`. So it never shows that a file opened: wait on `current_file()` for that.
 

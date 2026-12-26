@@ -914,7 +914,7 @@ impl Server {
     }
 
     /// Whether to apply `call` from connection `id`: from a connection that is not the driver,
-    /// input first makes it the driver, and a size or the appearance is dropped
+    /// input first makes it the driver, and a size, the appearance or a page's view is dropped
     /// (`specs/sessions.md#the-driver`).
     fn admit(&mut self, id: u64, call: &Call) -> bool {
         if self.driver == Some(id) {
@@ -1633,6 +1633,8 @@ impl Server {
             Call::RestorePanes { content } => core.restore_panes(&content),
             Call::PlaceFile { path, at, .. } => core.place_file(path, at, wait),
             Call::OtherPaneWindow { side } => return to_value(&core.other_pane_window(side)),
+            Call::ToggleEditInPlace => return to_value(&core.toggle_edit_in_place()),
+            Call::IsEditInPlaceActive => return to_value(&core.is_edit_in_place_active()),
             Call::SaveTabTo { id } => core.save_tab_as(id),
             Call::SeedTab { tab } => core.seed_tab(tab),
             Call::SetHasFolder { has_folder } => core.set_has_folder(has_folder),

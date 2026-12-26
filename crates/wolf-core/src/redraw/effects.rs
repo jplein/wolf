@@ -16,8 +16,8 @@ use crate::preview::PreviewRenderer;
 use crate::recency::{RecencyWrite, RecencyWriter};
 use crate::redraw::fold::{Effect, Facet, FoldOutcome, NavStep, RedrawFold};
 use crate::render::{
-    MarkdownCursor, PreviewInfo, ScrollRows, SharedSnapshot, Snapshot, TabFiles, ThemeColors,
-    ToastDismissal, WinBuffer,
+    InPlaceFrame, InPlaceInfo, MarkdownCursor, PreviewInfo, ScrollRows, SearchMatches,
+    SharedSnapshot, Snapshot, TabFiles, ThemeColors, ToastDismissal, WinBuffer,
 };
 use crate::session::protocol::{EditorRecord, RecordedEvent};
 use crate::shared::{CommandQueue, EndRequest, IntentQueue, NavHistoryCell, TrackedCwd, WakeFn};
@@ -151,6 +151,7 @@ struct RedrawFields {
     mode_infos: Vec<crate::render::ModeInfo>,
     cmdline: crate::render::Cmdline,
     pum: crate::render::Pum,
+    in_place_frames: HashMap<i64, InPlaceFrame>,
 }
 
 impl RedrawFields {
@@ -163,6 +164,7 @@ impl RedrawFields {
             mode_infos: state.mode_infos.clone(),
             cmdline: state.cmdline.clone(),
             pum: state.pum.clone(),
+            in_place_frames: state.in_place_frames.clone(),
         }
     }
 
@@ -175,6 +177,7 @@ impl RedrawFields {
         snap.mode_infos = self.mode_infos;
         snap.cmdline = self.cmdline;
         snap.pum = self.pum;
+        snap.publish_frames(self.in_place_frames);
         snap.toast = state.toast.clone();
         snap.seq = state.seq;
     }
@@ -195,6 +198,7 @@ enum FacetFields {
         win_buffers: HashMap<i64, WinBuffer>,
         full_width: HashMap<i64, bool>,
         previews: HashMap<i64, PreviewInfo>,
+        in_place: HashMap<i64, InPlaceInfo>,
     },
     /// [`Facet::ActiveWin`].
     ActiveWin(Option<i64>),
@@ -207,9 +211,14 @@ enum FacetFields {
     /// [`Facet::MarkdownTicks`].
     MarkdownTicks(HashMap<i64, u64>),
     /// [`Facet::MarkdownCursors`].
-    MarkdownCursors(HashMap<i64, MarkdownCursor>),
+    MarkdownCursors {
+        markdown_cursors: HashMap<i64, MarkdownCursor>,
+        in_place: HashMap<i64, InPlaceInfo>,
+    },
     /// [`Facet::ScrollRows`].
     ScrollRows(HashMap<i64, ScrollRows>),
+    /// [`Facet::SearchMatches`].
+    SearchMatches(HashMap<i64, SearchMatches>),
 }
 
 impl FacetFields {
@@ -227,14 +236,19 @@ impl FacetFields {
                 win_buffers: state.win_buffers.clone(),
                 full_width: state.full_width.clone(),
                 previews: state.previews.clone(),
+                in_place: state.in_place.clone(),
             },
             Facet::ActiveWin => Self::ActiveWin(state.active_win),
             Facet::TabCwd => Self::TabCwd(state.tab_cwd.clone()),
             Facet::OpenFiles => Self::OpenFiles(state.open_files.clone()),
             Facet::Theme => Self::Theme(state.theme),
             Facet::MarkdownTicks => Self::MarkdownTicks(state.markdown_ticks.clone()),
-            Facet::MarkdownCursors => Self::MarkdownCursors(state.markdown_cursors.clone()),
+            Facet::MarkdownCursors => Self::MarkdownCursors {
+                markdown_cursors: state.markdown_cursors.clone(),
+                in_place: state.in_place.clone(),
+            },
             Facet::ScrollRows => Self::ScrollRows(state.scroll_rows.clone()),
+            Facet::SearchMatches => Self::SearchMatches(state.search_matches.clone()),
         }
     }
 
@@ -257,19 +271,32 @@ impl FacetFields {
                 win_buffers,
                 full_width,
                 previews,
+                in_place,
             } => {
                 snap.buffers = buffers;
                 snap.win_buffers = win_buffers;
                 snap.full_width = full_width;
                 snap.previews = previews;
+                snap.in_place = in_place;
+                snap.drop_stale_frames();
+                // A body goes with its last page, rather than at the renderer's next publish.
+                let shown = snap.page_sources();
+                snap.preview_bodies.retain(|bufnr, _| shown.contains(bufnr));
             }
             Self::ActiveWin(win) => snap.active_win = win,
             Self::TabCwd(cwd) => snap.tab_cwd = cwd,
             Self::OpenFiles(files) => snap.open_files = files,
             Self::Theme(theme) => snap.theme = theme,
             Self::MarkdownTicks(ticks) => snap.markdown_ticks = ticks,
-            Self::MarkdownCursors(cursors) => snap.markdown_cursors = cursors,
+            Self::MarkdownCursors {
+                markdown_cursors,
+                in_place,
+            } => {
+                snap.markdown_cursors = markdown_cursors;
+                snap.in_place = in_place;
+            }
             Self::ScrollRows(rows) => snap.scroll_rows = rows,
+            Self::SearchMatches(matches) => snap.search_matches = matches,
         }
     }
 }
@@ -309,8 +336,9 @@ pub(crate) struct Effects {
 
 impl Effects {
     /// Carries out `outcome`: the [`publish`], handing `record` to the session server's tap, then
-    /// each effect in order, then the wake, and asks the preview renderer to render after a
-    /// change to the previews, a source's tick or the colours.
+    /// for a windows report the renderer's [`PreviewRenderer::windows_reported`], then each effect
+    /// in order, then the wake, and asks the preview renderer to render after a change to the
+    /// previews, a source's tick or the colours.
     pub(crate) async fn perform(
         &self,
         fold: &mut RedrawFold,
@@ -318,6 +346,9 @@ impl Effects {
         record: Option<PendingRecord>,
     ) {
         publish_recorded(&self.snapshot, fold, &outcome, record).await;
+        if matches!(outcome.facet, Some(Facet::Windows)) {
+            self.previews.windows_reported(&fold.state().in_place);
+        }
         let previews_may_be_due =
             matches!(outcome.facet, Some(Facet::Windows | Facet::MarkdownTicks))
                 || outcome

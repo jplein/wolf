@@ -1,12 +1,12 @@
 # The `init.lua` contract
 
-This spec owns the `_G.wolf_*` functions of [`runtime/nvim/init.lua`](../runtime/nvim/init.lua) and the wolf-core call sites that invoke them, in [`nvim.rs`](../crates/wolf-core/src/nvim.rs) and [`input.rs`](../crates/wolf-core/src/input.rs). A difference between this file and either side is a bug in one of the two. How `init.lua` is launched and resolved, and the Decisions and Limitations its entries cite, are in [`runtime/nvim/README.md`](../runtime/nvim/README.md).
+This spec owns the `_G.wolf_*` functions of [`runtime/nvim/init.lua`](../runtime/nvim/init.lua) and the wolf-core call sites that invoke them, in [`nvim.rs`](../crates/wolf-core/src/nvim.rs) and [`input.rs`](../crates/wolf-core/src/input.rs), but for those of a window that edits in place, whose headings here link [Edit in place](edit-in-place.md). A difference between this file and either side is a bug in one of the two. How `init.lua` is launched and resolved, and the Decisions and Limitations its entries cite, are in [`runtime/nvim/README.md`](../runtime/nvim/README.md).
 
 ## The `_G.wolf_*` contract
 
 ### Setup helpers
 
-wolf-core invokes these once after `ui_attach`, in the order [`api.rs`](../crates/wolf-core/src/api.rs) gives. Each takes core's own RPC channel id, creates a `clear = true` augroup so re-invoking is idempotent, and emits once immediately so startup state is reflected without an event.
+wolf-core invokes these once after `ui_attach`, in the order `set_up` in [`nvim.rs`](../crates/wolf-core/src/nvim.rs) gives. Each takes core's own RPC channel id, creates a `clear = true` augroup so re-invoking is idempotent, and emits once immediately so startup state is reflected without an event.
 
 None of the notifications below is a redraw frame, so none bumps the snapshot `seq`. Which of them wake the front-end is the condition in [the core↔front-end contract](architecture.md#the-corefront-end-contract). [`redraw/decode.rs`](../crates/wolf-core/src/redraw/decode.rs) holds the decoding rules.
 
@@ -18,13 +18,17 @@ A preview scratch pane (carrying `b:wolf_preview_source`) reports `("", "", true
 
 #### `wolf_setup_window_tracking(chan)`
 
-Reports what every window shows, so the front-end can draw each pane and core can derive a per-pane navigation-history target. Notifies **`wolf_windows`** with one list of seven-element tuples `{ win, nvim_buf_get_name(buf), buf, is_drawer, terminal_id, full_width, preview }`, one per window of `nvim_list_wins()`.
+Reports what every window shows, so the front-end can draw each pane and core can derive a per-pane navigation-history target. Notifies **`wolf_windows`** with one list of tuples `{ win, nvim_buf_get_name(buf), buf, is_drawer, terminal_id, full_width, preview, filetype, in_place }`, one per window of `nvim_list_wins()`.
 
-`BufEnter`/`BufWinEnter`/`BufFilePost`/`WinEnter`/`WinNew`/`WinClosed`/`BufWinLeave` each schedule the emit through `vim.schedule`, so a burst of them sends one notification after the change is done, when a closed window has left `nvim_list_wins()` ([why](../runtime/nvim/README.md#decisions)).
+`BufEnter`/`BufWinEnter`/`BufFilePost`/`FileType`/`WinEnter`/`WinNew`/`WinClosed`/`BufWinLeave` each schedule the emit through `vim.schedule`, so a burst of them sends one notification after the change is done, when a closed window has left `nvim_list_wins()` ([why](../runtime/nvim/README.md#decisions)).
 
 `terminal_id` is the buffer's `b:wolf_terminal_id`, the core terminal session a placeholder shows, or `0`. `is_drawer` is the drawer window's tag `w:wolf_drawer`, set by `wolf_toggle_terminal`, and `full_width` is `vim.b[buf].wolf_full_width == true`. `preview` is `false` unless the buffer carries `b:wolf_preview_source`, and is otherwise `{ source_bufnr, source_abs_path, source_full_width }`: `source_bufnr` is `-1` when the source is unknown, and `source_full_width` is the source buffer's flag, which decides whether the preview renders capped or full-width.
 
-Core applies the list whole, replacing `Snapshot.buffers`, `win_buffers`, `full_width` and `previews` together, so a closed window leaves all four at once. A window whose `preview` is `false` enters `win_buffers`, with `path = nil` when unnamed, and `buffers` when named. A preview window enters `previews` and neither buffer map, which keeps the two disjoint for the history fold. Every window enters `full_width`, where a preview's own flag is unused, since the front-end caps a preview by `source_full_width`.
+`filetype` is the buffer's `'filetype'`, which the `FileType` event keeps current, since a `:set filetype` fires none of the others. `in_place` is `false` unless the window is one that [`wolf_set_in_place`](edit-in-place.md#which-windows-edit-in-place) last listed, and is otherwise `{ line, char_col }`, the window's cursor as `wolf_markdown_cursor` reads one.
+
+Core applies the list whole, replacing `Snapshot.buffers`, `win_buffers`, `full_width`, `previews` and `in_place` together, so a closed window leaves them all at once. A window whose `preview` is `false` enters `win_buffers`, with `path = nil` when unnamed, and `buffers` when named. A preview window enters `previews` and neither buffer map, which keeps the two disjoint for the history fold. Every window enters `full_width`, where a preview's own flag is unused, since the front-end caps a preview by `source_full_width`.
+
+A window whose `preview` is `false` and whose `in_place` is a cursor also enters `in_place`, with that cursor, when its buffer is named, its `filetype` is `markdown` and its `terminal_id` is `0` ([Edit-in-place pages](preview.md#edit-in-place-pages)). A nameless buffer enters it no more than a preview of one enters `previews`.
 
 **A preview whose `b:wolf_preview_source` is present but empty enters neither `previews` nor `win_buffers`**, so a preview of a genuinely nameless buffer never becomes a preview pane. An unsaved buffer is not that case: [`wolf_new_untitled`](#wolf_new_untitled) names it `Untitled N.md` first.
 
@@ -104,17 +108,25 @@ Takes no channel id and emits nothing, so no scroll or cursor payload ever cross
 
 Registers the autocmds of the Markdown notifications in one augroup.
 
-Markdown-guarded `TextChanged`/`TextChangedI`/`BufWritePost` autocmds notify **`wolf_markdown_dirty`** with `{ source_bufnr, changedtick }` for a [previewed](#when-wolf_markdown_dirty-and-wolf_markdown_cursor-are-sent) buffer, which core upserts into `Snapshot.markdown_ticks` and joins to a preview's source to decide when to render it again. `init.lua` never renders Markdown; `wolf_core::markdown` does.
+Markdown-guarded `TextChanged`/`TextChangedI`/`BufWritePost` autocmds notify **`wolf_markdown_dirty`** with `{ source_bufnr, changedtick }` for a buffer [a page shows](#when-wolf_markdown_dirty-and-wolf_markdown_cursor-are-sent), which core upserts into `Snapshot.markdown_ticks` and joins to a page's buffer to decide when to render it again. `init.lua` never renders Markdown; `wolf_core::markdown` does.
 
-`CursorMoved`/`CursorMovedI`/`BufEnter`/`BufWinEnter` autocmds notify **`wolf_markdown_cursor`** with three flat scalars `(source_bufnr, line, char_col)` for a [previewed](#when-wolf_markdown_dirty-and-wolf_markdown_cursor-are-sent) buffer: a 1-based `line('.')` and a 0-based `charcol('.') - 1`, a character index so it pairs with the `wl-{L}-{C}` markers with no conversion. Core upserts it into `Snapshot.markdown_cursors`. Only the valid markdown buffer of a normal window that is no preview scratch emits, its cursor read from that window ([why](../runtime/nvim/README.md#decisions)).
+`CursorMoved`/`CursorMovedI`/`BufEnter`/`BufWinEnter` autocmds notify **`wolf_markdown_cursor`** with flat scalars `(source_bufnr, line, char_col, win)` for a buffer [a page shows](#when-wolf_markdown_dirty-and-wolf_markdown_cursor-are-sent): a 1-based `line('.')` and a 0-based `charcol('.') - 1`, a character index so it pairs with the `wl-{L}-{C}` markers with no conversion, read from window `win`. Only the valid markdown buffer of a normal window that is no preview scratch emits, its cursor read from that window ([why](../runtime/nvim/README.md#decisions)).
+
+Core upserts the cursor into `Snapshot.markdown_cursors`, and gives it to the `Snapshot.in_place` entry of `win` when that entry shows `source_bufnr`.
 
 Exposes `_G.wolf_emit_markdown_cursor`.
 
+The helper also sets up [the refit](edit-in-place.md#the-refit) of each window that edits in place.
+
 #### When `wolf_markdown_dirty` and `wolf_markdown_cursor` are sent
 
-Only for a previewed buffer: one a window on any tabpage shows the preview scratch of, as the window scan of [`wolf_setup_window_tracking`](#wolf_setup_window_trackingchan) finds them. The autocmds send neither for any other buffer, so typing in a Markdown buffer no preview shows sends nothing.
+Only for a buffer a page shows: one a window on any tabpage shows the preview scratch of, and one a window that [`wolf_set_in_place`](edit-in-place.md#which-windows-edit-in-place) last listed shows, named and with the `filetype` `markdown`, as the window scan of [`wolf_setup_window_tracking`](#wolf_setup_window_trackingchan) finds them. The autocmds send neither for any other buffer, so typing in a Markdown buffer that neither a preview nor an edit-in-place window shows sends nothing.
 
-When the window scan finds a preview of a buffer that the scan before it did not, it sends that buffer's `wolf_markdown_dirty`, and its `wolf_markdown_cursor` from a normal window showing it if one does, before the `wolf_windows` that reports the preview, so the preview starts current. `wolf_emit_markdown_cursor(buf)` sends whether or not `buf` is previewed, because its callers call it for a buffer a preview is about to show.
+When the window scan finds such a buffer that the scan before it did not, it sends that buffer's `wolf_markdown_dirty`, and its `wolf_markdown_cursor` from a normal window showing it if one does, before the `wolf_windows` that reports the page, so the page starts current. `wolf_emit_markdown_cursor(buf)` sends whether or not a page shows `buf`, because its callers call it for a buffer a preview is about to show.
+
+#### When `wolf_search_matches` is sent
+
+[`wolf_setup_preview`](#wolf_setup_previewchan) also notifies **`wolf_search_matches`** with the search matches of each buffer a window that edits in place shows, when they change, as [Search matches](edit-in-place.md#search-matches) says. It shows such a window whole for a `/` or `?` line entered from it and for a `:` line that [turns it](edit-in-place.md#a-colon-line), as [A search command line](edit-in-place.md#a-search-command-line) says, and follows the rows a `:` line's preview draws in it, as [A preview's rows](edit-in-place.md#a-previews-rows) says.
 
 #### `wolf_setup_terminals(chan)`
 
@@ -130,11 +142,13 @@ A scroll moves `above` by the rows between the window's old first visible row an
 
 A fold opened or closed, or a virtual line added or removed, with no change to the text, waits for the next count. It defines `_G.wolf_scroll_to_row` and `_G.wolf_recount_scroll_rows` as closures over the counts.
 
-No window it counts shows rows past its document's end unless the whole document fits: one that does, as `nvim_win_text_height` counts the rows from its first visible row, is scrolled back by Neovim's own `<C-y>` until its last row is at its bottom or its first row at its top. So its rows above never pass its limit, its document's rows less its height, or `0` when the document fits. With `'smoothscroll'` the limit can lie partway into a wrapped line; without it `<C-y>` scrolls by whole lines, so the window can stop short of its limit, at the start of a line.
+No window it counts, but one that shows its page, shows rows past its document's end unless the whole document fits: one that does, as `nvim_win_text_height` counts the rows from its first visible row, is scrolled back by Neovim's own `<C-y>` until its last row is at its bottom or its first row at its top. So its rows above never pass its limit, its document's rows less its height, or `0` when the document fits. With `'smoothscroll'` the limit can lie partway into a wrapped line; without it `<C-y>` scrolls by whole lines, so the window can stop short of its limit, at the start of a line.
 
 The scroll back comes before the redraw, on `WinScrolled`, on a change to the window's text and on a `SafeState` that finds a window's view moved since it was followed, and again once the redraw after a scroll is done and at each count. A window that a grid resize makes taller or wider, or whose rows a change to an option `SCROLL_ROWS_OPTIONS` names lowers, waits for that count, so it can show rows past the end until `SCROLL_ROWS_RECOUNT_MS` passes, and one whose rows a fold or a virtual line lowers, its view unchanged, waits for its next scroll, change to its text or count.
 
 The scroll back puts back a cursor it moved within its line, as `:normal!` moves one past its line's end onto the last character in insert mode, and under `'smoothscroll'`, which keeps the cursor in view, one it moved to another line.
+
+A window that shows its page, one that [`wolf_set_in_place`](#wolf_set_in_placewins) lists whose buffer took a [unit table](edit-in-place.md#the-unit-marks), is never scrolled back: [the refit](edit-in-place.md#the-refit) sets its view, or Neovim's own search while the window is [shown whole](edit-in-place.md#a-search-command-line), so its rows above can pass its limit. One that stops showing its page waits for its next scroll, change to its text or count.
 
 **Decisions**
 
@@ -191,13 +205,13 @@ It ends with `_G.wolf_sync_windows`, so core reports every returned window befor
 
 #### `wolf_set_window_cursor(win, line, col, top_line)`
 
-Applies a saved view to `win` inside `nvim_win_call`, so `win` need not be current and the current window is left alone; an invalid `win` does nothing. Core's `WolfCore::set_window_cursor` calls it.
+Applies a saved view to `win` inside `nvim_win_call`, so `win` need not be current and the current window is left alone, then [refits](edit-in-place.md#the-refit) `win`; an invalid `win` does nothing. Core's `WolfCore::set_window_cursor` calls it.
 
 It shares one local function with `wolf_rebuild_layout`'s edit leaves, so their clamps cannot drift apart. The line is clamped to the buffer, the column goes as given, and `top_line` is clamped to `[1, line_count]`.
 
 #### `wolf_scroll_to_row(win, row)`
 
-Scrolls `win` so that row `row` of its document, counted as [`wolf_scroll_rows`](#wolf_setup_scroll_rowschan) counts it, is its first visible row, then sends `wolf_scroll_rows` when the scroll changed it. A row past the window's limit, where [`wolf_setup_scroll_rows`](#wolf_setup_scroll_rowschan) stops every scroll, scrolls to the limit. `win` need not be current, and a window `wolf_scroll_rows` does not count, invalid or floating, does nothing. Core's `ScrollToRow` calls it.
+Scrolls `win` so that row `row` of its document, counted as [`wolf_scroll_rows`](#wolf_setup_scroll_rowschan) counts it, is its first visible row, then sends `wolf_scroll_rows` when the scroll changed it. A row past the window's limit, as [`wolf_setup_scroll_rows`](#wolf_setup_scroll_rowschan) gives it, scrolls to the limit. `win` need not be current, and a window `wolf_scroll_rows` does not count, invalid or floating, does nothing. Core's `ScrollToRow` calls it.
 
 With `'smoothscroll'` off, which `init.lua` turns on, `<C-e>` and `<C-y>` scroll by lines, so the scroll lands off its row.
 
@@ -209,6 +223,26 @@ With `'smoothscroll'` off, which `init.lua` turns on, `<C-e>` and `<C-y>` scroll
 #### `wolf_recount_scroll_rows()`
 
 Has [`wolf_setup_scroll_rows`](#wolf_setup_scroll_rowschan) count the windows again, as after a change to a window's text width: once `SCROLL_ROWS_RECOUNT_MS` passes with no further change, a window whose text width changed is counted whole, and every window's height is read again, so a window the resize made taller is stopped at its limit. Core's `ResizeGrid` calls it after `nvim_ui_try_resize_grid`, which changes a window's text width and height but fires no `WinScrolled`, `WinResized` or `VimResized`.
+
+#### `wolf_set_in_place(wins)`
+
+Records the windows of the panes that edit in place, as [Which windows edit in place](edit-in-place.md#which-windows-edit-in-place) says.
+
+#### `wolf_set_unit_table(buf, tick, units)`
+
+Holds a buffer's unit table as extmarks, which the lookup `_G.wolf_units_at` reads, as [The unit marks](edit-in-place.md#the-unit-marks) says.
+
+#### `wolf_show_slice(win, tick, table_first, table_last, anchor, low, high)`
+
+Moves a window's view to the slice of its active range that the page's viewport covers, the cursor with it, as [The slice](edit-in-place.md#the-slice) says.
+
+#### `wolf_set_page_view(win, tick, view)`
+
+Holds the page's view of a window that edits in place, which the remapped scroll commands read, as [Vim's scroll commands](edit-in-place.md#vims-scroll-commands) says.
+
+#### `wolf_page_click(win, tick, unit_first, line, col, top)`
+
+Moves a window's cursor to where a click on its page's rendered text landed, and counts the click, as [Clicks](edit-in-place.md#clicks) says.
 
 #### `wolf_close_tab()`
 
@@ -296,7 +330,7 @@ Unlisted is deliberate: the buffer picker lists one row per file, the source buf
 
 Replaces the active pane's buffer with its preview scratch and returns the preview buffer's number, or `0` when the active buffer's filetype is not `markdown`, the same gate as the Preview command.
 
-It sends the source buffer's cursor before the bind, while a normal window still shows the source to read it from; a front-end follows it only once an editor pane shows the source ([Cursor position](architecture.md#output-preview-core--front-end)). Ends with the windows and current-file re-emits.
+It sends the source buffer's cursor before the bind, while a normal window still shows the source to read it from; a front-end follows it only once an editor pane shows the source ([Cursor position](preview.md#cursor-position)). Ends with the windows and current-file re-emits.
 
 #### `wolf_edit_source()`
 

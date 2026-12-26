@@ -1,0 +1,44 @@
+# Retrospective: the GNOME page of an edit pane that edits in place (edit-in-place e08)
+
+Last verified at commit `54521e0981b242adaaee59f5dfc4d5f1030661a9`.
+
+The task made the GTK front-end host the page core publishes for an edit pane that edits in place. Two pure modules were added, `preview/page_host.rs` and `preview/page_follow.rs`. `page_host::hosted_page` joins a window's preview and in-place entries into one `HostedPage`, which replaces `PreviewInfo` in every reader of `pane_view.rs` and `pane_view/preview.rs`. The pane's strip forwards no pointer, the page follows its own cursor, and a clicked local file is refused.
+
+It ran once through with no rework: one plan, no rejection, dispute, discrepancy or resume. Every gate run passed on its first try on both workers, implementation 1 and documentation 1. Review 1 approved with notes for the retrospective only, so no notes pass ran.
+
+The task cost $40.54 (measured: each transcript's `result` record):
+
+| Invocation           | Cost   | Turns | Minutes |
+| -------------------- | ------ | ----- | ------- |
+| `architect-1`        | $20.73 | 185   | 34.9    |
+| `test-writer-1`      | $9.81  | 94    | 19.9    |
+| `coder-1`            | $1.68  | 42    | 20.5    |
+| `technical-writer-1` | $2.57  | 57    | 4.8     |
+| `reviewer-1`         | $5.75  | 64    | 7.1     |
+
+## What went well
+
+- **The preview's hosting was keyed by window, so a second kind of page cost one join and kind answers.** Review 1 §1 found `hosted_page` the one join, the strip and the content-width cap chosen by kind, and `PaneBody::Page` driving the grid skip. No hosting was copied. This repeats what [edit-in-place-7](edit-in-place-7.md) found on macOS: keep the per-window maps and the pure rulebooks under `crates/wolf-gnome/src/preview/`.
+- **The plan's diff compiled and applied with no edit, though its author could not compile it.** `architect-1` drafted the coder's diff in a scratch tree and checked it with rustfmt only, since macOS has no `cargo` and its definition forbids a compiling `cargo` on Linux. `test-writer-1` ran clippy on Linux with the coder's block applied, which was the first compile, and it was clean. `coder-1` applied it with `tools/plan-diff.sh extract … | git apply` and clippy passed at its first run, for $1.68 (measured: `coder-1`'s report and command 1).
+- **Premises on GTK were measured on the base code through a stand-in, and two false ones died before any smoke was written.** Plan 1 sent the OCR terms, the link point and the page-or-grid tell to the test writer, to measure with a preview of the same fixture in the same pane. Its probe runs showed that `:vsplit <file>` makes the right window current, and that the grid does not paint `OrlandoCodeBlock`'s seeded colour (measured: `test-writer-1`'s probe runs 1 and 2). Neither cost a round trip, which review 1's note 4 calls the practice worth keeping.
+- **Smoke helpers were shared, not copied.** `test-writer-1` made `preview_margins.rs`'s and `preview_link.rs`'s geometry and link helpers `pub(crate)` rather than copy them, as plan 1 asked, and `shared_helpers_check.sh` passed. This is the opposite of the copies [edit-in-place-4](edit-in-place-4.md) and [edit-in-place-5](edit-in-place-5.md) found in the wolf-core tests.
+- **doc-lint caught a one-way decisions link in the writer's own run.** `technical-writer-1` first linked the preview decisions file from `pane_view/README.md`, and `decisions-link` flagged it before the gate (measured: its report). It linked `notes/wolf-gnome/window-structure.md` instead, and documentation gate run 1 passed.
+
+## What did not go well
+
+- **The architect was half the task's cost.** `architect-1` cost $20.73 of $40.54, more than e05 to e07's architects at $11.74, $16.59 and $13.62 by their reports. Its transcript holds about 95 reading calls, `git grep` sweeps for `PreviewInfo`, `.preview` and `PaneBody` among them, then about 45 calls drafting the diff hunk by hunk with heredocs and `tools/plan-diff.sh replace`.
+- **No GNOME note mapped the preview's hosting readers before this task.** macOS has "How a preview reaches its web view", which [edit-in-place-7](edit-in-place-7.md) credits with mapping the code for its architect. That its absence drove `architect-1`'s sweeps is a guess. The new "One hosting for both kinds of page" section in `notes/crates-wolf-gnome-src-preview-decisions.md` names `hosted_page` as the join every reader goes through, which a later GNOME page task can start from.
+- **Plan 1 is 89,259 bytes and `coder-1`'s report 68,827, both over the 50,000 a reader takes whole.** The report holds 36 falsifier entries, each with its command, disabling edit, verbatim failure and checksums, as the coder's definition requires. `reviewer-1` spot-checked all 36 Linux command logs as well (review 1 §4), so the verbatim failures were read twice. An oversized coder report came up in [edit-in-place-5](edit-in-place-5.md) too.
+- **The 19 smoke falsifiers ran one at a time, about a minute each.** `coder-1`'s report says they took about 20 minutes in sequence, with a background loop and a poll around the Bash tool's limit. Each needs its own build in the one Linux workspace, so nothing in this repository could have run them together. It cost wall time, not money.
+- **Review 1 found a defect in e07's landed macOS work.** In `crates/wolf-macos/Sources/WolfMacOS/PaneContainerView+Input.swift`, `mouseDown` sends `MouseAction.press` for any pane with a bound grid, while `scrollWheel` returns when `pageKinds[win]` does not forward scroll. A press on an edit-in-place pane's strip therefore places the cursor, though the request says "No click places the cursor yet". I confirmed the missing check by reading the code; it is unmeasured on a display. `notes/crates-wolf-gnome-src-preview-decisions.md` records the divergence from GNOME.
+- **Plan 1 gave no reason GTK cannot re-follow after a body swap.** The task asks that where GTK does not follow e07, the plan say why. Decision 5 states that macOS's `__wolfUpdate` re-follows and GNOME does not, but not why (review 1 note 2). The page can lag a keystroke behind a newly typed line; `notes/wolf-gnome/present-limitations.md` records the gap.
+- **Copy reads no page selection on GNOME** (review 1 note 3). Plan 1 decision 8 lists it as a known gap, with the reason the task asked for: a page-selection path for Copy would change Copy beyond keeping it from breaking.
+- **No note of review 1 was fixed, because none was asked for.** The review approved with no note to fix, so the notes pass did not run: every owner cost $0, and `check-implementation-notes`, `check-implementation-notes-last` and `check-documentation-notes` did not run.
+- **e08's task file missed an earlier recommendation addressed to it.** [edit-in-place-3](edit-in-place-3.md) recommendation 2 asked whoever writes e08's file to name the GNOME empty tab whose toggle shows no toast. The instructions do not mention it, and plan 1 left it as it was: `crates/wolf-gnome/tests/README.md` still lists the toast with no edit pane active as a person's check.
+
+## Recommendations
+
+1. **Let macOS forward no press from an edit-in-place pane's strip.** Give `PageHostSeam.Kind` in `crates/wolf-macos/Sources/WolfKeyMap/PageHostSeam.swift` a pointer answer, as GNOME's `page_host` has, and have `mouseDown` return after `focusClickedPane` when the pane's page does not forward it. Add the case to `PageHostSeamTests.swift` and a falsifier as EP17 is on GNOME. It closes review 1 note 1 and lets the preview decisions note drop its divergence.
+2. **Settle GNOME's re-follow after a body swap before e11.** Either queue a `page_follow` script after the swap script in `apply_pushed_bodies` in `crates/wolf-gnome/src/pane_view/preview.rs`, as macOS's `__wolfUpdate` does, or say under "Following the cursor" in `notes/crates-wolf-gnome-src-preview-decisions.md` why GTK does not. e11 activates the cursor's unit on the page, and a page a keystroke behind would show it late. For whoever writes e11's file: name review 1 note 2 there.
+3. **Carry the GNOME empty-tab toast into a task file.** This is [edit-in-place-3](edit-in-place-3.md) recommendation 2 again, missed by e08. For whoever writes e09 to e11: name it in e11's file, the GNOME activation, or in a cleanup task, with the design question of whether the hidden edit pane under the empty state counts as active.
+4. **Let a coder's falsifier entry cite its Linux command log.** In `.claude/skills/regina/agents/coder.md`, where an entry must hold "the failure output verbatim", allow an entry for a red run through `regina on linux` to give the command's number and its `panicked at` line, since Regina keeps that run's log for the reviewer. Here `reviewer-1` read both the 68,827-byte report and all 36 logs; the saving is reading time, unmeasured.

@@ -97,7 +97,7 @@ public enum PreviewScrollSeam {
   /// DISPATCHED and must stay exactly `(sourceBufnr, bodyVersion, theme)` so a cursor-only
   /// change can never arm a reload. This type carries no version on purpose: what
   /// is committed is a page of one source in one theme, and how many bodies behind it is says
-  /// nothing about whether a body can be patched into it.
+  /// nothing about whether a body can be swapped into it.
   public struct LiveDocument: Equatable {
     /// The SOURCE buffer whose page is committed in the web view.
     public let sourceBufnr: Int64
@@ -163,11 +163,6 @@ public enum PreviewScrollSeam {
   /// The column spacing of the emitted position markers: core's
   /// `wolf_core::markdown::MARKER_COLUMN_STRIDE`, read across the bridge.
   public static let markerColumnStride: UInt32 = UInt32(wolf_ffi_marker_column_stride())
-
-  /// The preview's patch rule, the JavaScript that declares `same` and `patch` for
-  /// `__wolfUpdate`: core's `wolf_core::markdown::PREVIEW_PATCH_JS`, read across the bridge, so
-  /// Swift keeps no copy of it.
-  public static let patchRuleJS: String = wolf_ffi_preview_patch_js().toString()
 
   /// The floor on the viewport-edge comfort band, in CSS pixels. Two rows of
   /// `base.css`'s 24px baseline grid — and the same 48px `scroll-margin-top`
@@ -376,7 +371,7 @@ public enum PreviewScrollSeam {
   ///  1. **`.fullLoad` when `hasPendingFragment`.** A cross-file `other.md#anchor`
   ///     link stashes its fragment in `pendingPreviewFragments`, and that fragment is
   ///     delivered from `previewDidFinishLoad` — which an in-place update NEVER
-  ///     fires. Patching the body here would strand the anchor forever.
+  ///     fires. Swapping the body here would strand the anchor forever.
   ///  2. **`.fullLoad` when `loadInFlight`.** Mutating a document that an outstanding
   ///     `loadHTMLString` is about to replace is pointless, and it would race that
   ///     load's `didFinish` restore. What the caller passes here is
@@ -400,10 +395,10 @@ public enum PreviewScrollSeam {
   ///     reset, mirrored here at the strategy layer. The version is irrelevant: only the
   ///     bufnr may decide.
   ///  5. **`.fullLoad` when the theme changed.** The page's head is the theme's, so a body
-  ///     patched under another theme's head would render in that one.
+  ///     swapped under another theme's head would render in that one.
   ///  6. **`.inPlace`** otherwise — the typing path, and the whole reason this
   ///     function exists. Every page of a theme carries the head core builds once for it,
-  ///     so a body patched in always lands under the head it was rendered for.
+  ///     so a body swapped in always lands under the head it was rendered for.
   ///
   /// **Relationship to ``captureDecision(previousLoad:currentLoad:cursor:cachedState:pendingRestore:)``.**
   /// That function is UNCHANGED by the in-place path and is still called exactly
@@ -417,7 +412,7 @@ public enum PreviewScrollSeam {
   /// removed on the strength of the other.
   ///
   /// - Parameters:
-  ///   - body: The body core pushed (`preview_body`).
+  ///   - body: The body core pushed (`pushed_body`).
   ///   - currentLoad: The `(sourceBufnr, bodyVersion, theme)` this tick is loading.
   ///   - liveDocument: `previewLiveDocuments[win]` — what is committed NOW.
   ///   - loadInFlight: `previewNavigations[win] != nil` — whether the window's latest
@@ -430,12 +425,26 @@ public enum PreviewScrollSeam {
     loadInFlight: Bool,
     hasPendingFragment: Bool
   ) -> UpdateStrategy {
-    if hasPendingFragment { return .fullLoad }
-    if loadInFlight { return .fullLoad }
-    guard let liveDocument else { return .fullLoad }
-    if liveDocument.sourceBufnr != currentLoad.sourceBufnr { return .fullLoad }
-    if liveDocument.theme != currentLoad.theme { return .fullLoad }
-    return .inPlace(body: body)
+    let swaps = swapsInPlace(
+      currentLoad: currentLoad, liveDocument: liveDocument, loadInFlight: loadInFlight,
+      hasPendingFragment: hasPendingFragment)
+    return swaps ? .inPlace(body: body) : .fullLoad
+  }
+
+  /// Whether ``updateStrategy(body:currentLoad:liveDocument:loadInFlight:hasPendingFragment:)``
+  /// answers ``UpdateStrategy/inPlace(body:)``, by the rules it lists, none of which reads the
+  /// body, so a caller asks before it reads one.
+  public static func swapsInPlace(
+    currentLoad: PreviewSeam.PreviewLoad,
+    liveDocument: LiveDocument?,
+    loadInFlight: Bool,
+    hasPendingFragment: Bool
+  ) -> Bool {
+    if hasPendingFragment { return false }
+    if loadInFlight { return false }
+    guard let liveDocument else { return false }
+    if liveDocument.sourceBufnr != currentLoad.sourceBufnr { return false }
+    return liveDocument.theme == currentLoad.theme
   }
 
   /// What a preview navigation's terminal callback may commit, given whether a later
@@ -454,18 +463,18 @@ public enum PreviewScrollSeam {
   ///    says. A superseded load's callback decides nothing: it may not commit, and it
   ///    may not destructively consume the pending descriptor that the load STILL
   ///    navigating needs. (Consuming it would let the next coalescer tick choose
-  ///    `.inPlace` and patch a body into a document that is about to be replaced — a
+  ///    `.inPlace` and swap a body into a document that is about to be replaced — a
   ///    visible flicker, i.e. the exact symptom the in-place path exists to remove.)
   ///  * `!superseded && succeeded` → ``LoadCommitOutcome/commit(_:)`` carrying
   ///    `pending` VERBATIM, including `nil`: a successful load that staged no descriptor
   ///    must positively clear the live slot, or
   ///    ``updateStrategy(body:currentLoad:liveDocument:loadInFlight:hasPendingFragment:)``
-  ///    would patch a body into a page nothing describes.
+  ///    would swap a body into a page nothing describes.
   ///  * `!superseded && !succeeded` → ``LoadCommitOutcome/discard``, which is
   ///    deliberately NOT `.commit(nil)`. A failed navigation never commits, so WebKit
   ///    keeps displaying the PREVIOUS document and the previous live descriptor stays
   ///    accurate; erasing it would force one pointless extra full load and, worse,
-  ///    would let rule 3 fire against a page that is perfectly patchable.
+  ///    would let rule 3 fire against a page that is perfectly swappable.
   ///
   /// The caller's whole bookkeeping is: compare the callback's navigation with the
   /// window's latest, which it stops waiting for when they are one, hand `superseded`
@@ -506,8 +515,8 @@ public enum PreviewScrollSeam {
   ///    composition is deliberate: the restore satisfies "the edited region stays
   ///    stationary", and the follow is then a no-op unless the user typed past an
   ///    edge, which satisfies "cursor-follow" — one entry point, no ordering hazard.
-  ///  * `__wolfUpdate(html, line, col)` — the IN-PLACE patch of the body that replaces
-  ///    a navigation on the typing path. See the ordering contract below.
+  ///  * `__wolfUpdate(html, line, col, version)` — the IN-PLACE body swap that replaces a
+  ///    navigation on the typing path. See the ordering contract below.
   ///  * a rAF-throttled, PASSIVE `scroll` listener that keeps the Swift-side cache
   ///    fresh when the user wheel-scrolls independently of the cursor.
   ///
@@ -516,42 +525,42 @@ public enum PreviewScrollSeam {
   /// The in-place path keeps the page still through this ordering, and every step is
   /// load-bearing:
   ///
-  ///  1. **The anchor is resolved and measured BEFORE the patch**, using the INCOMING
+  ///  1. **The anchor is resolved and measured BEFORE the swap**, using the INCOMING
   ///     `(line, col)` rather than the stale `__wolfLine`/`__wolfCol`, so the freshly
   ///     moved cursor is what stays visually stationary. Every hard line emits a
   ///     `wl-{L}-0` marker, so a line the edit just created resolves through the
   ///     existing bounded backward scan to the preceding line. Reading
   ///     `getBoundingClientRect()` here also forces the pending layout, so `beforeTop`
   ///     is exact.
-  ///  2. **The parsed body is PATCHED into the live one** by ``patchRuleJS``'s `patch`, core's
-  ///     rule, which keeps every top-level node the edit left alone, with its images, math and
-  ///     selection, and replaces only the others. `PREVIEW_PATCH_JS`'s doc comment in
-  ///     `crates/wolf-core/src/markdown.rs` states the rule.
-  ///  3. **After the patch the anchor is resolved AGAIN and re-anchored to
-  ///     `beforeTop`.** `getBoundingClientRect()` on the element forces the
-  ///     post-patch layout (which also clamps `scrollTop` if the document shrank), and
+  ///  2. **The swap is the page logic's `swap(html, version)`**, core's `ACTIVE_RANGE_SCRIPT`,
+  ///     which every page web view carries, so the parse has one source for both front-ends
+  ///     (specs/edit-in-place-page.md#active-range). A refused swap answers the falsy
+  ///     sentinel.
+  ///  3. **After the swap the anchor is resolved AGAIN and re-anchored to
+  ///     `beforeTop`.** `getBoundingClientRect()` on the new element forces the
+  ///     post-swap layout (which also clamps `scrollTop` if the document shrank), and
   ///     `scrollAnchorTo(afterEl, beforeTop)` sets `scrollY = anchorDocY_new -
   ///     beforeTop` — pinning the anchor to the SAME viewport offset it had, no matter
   ///     how much content above it grew or shrank. That IS the height correction; no
-  ///     separate one is needed. WebKit's own CSS scroll anchoring, which is on, can move
-  ///     the page first when the patch keeps the nodes in view; the re-anchor reads the
-  ///     rect after it, so the anchor still lands on `beforeTop`. When no anchor resolves
-  ///     on either side, `moveTo` restores the raw pre-patch `scrollY`.
+  ///     separate one is needed. WebKit's own CSS scroll anchoring is on, and the re-anchor
+  ///     reads the rect after any move it makes, so the anchor still lands on `beforeTop`.
+  ///     When no anchor resolves on either side, `moveTo` restores the raw pre-swap
+  ///     `scrollY`.
   ///  4. **`__wolfFollow`**, exactly mirroring `__wolfRestore`'s restore-then-follow
   ///     composition: the re-anchor satisfies "the edited region stays stationary" and
   ///     the follow is a no-op unless the cursor left the comfort band. It also
   ///     `post()`s, refreshing the Swift-side cache.
   ///  5. **The selection is posted LAST**, through the `__wolfSelectionPost` that
   ///     `PreviewCopySeam.selectionScriptJS` installs: the container clears its selection
-  ///     cache before every update, and the patch can keep the page's selection.
+  ///     cache before every update, and the post reports the selection the swap leaves.
   ///
-  /// The patch AND the re-anchor happen in ONE JavaScript task, so rendering cannot
+  /// The swap AND the re-anchor happen in ONE JavaScript task, so rendering cannot
   /// interleave and no frame at scrollY 0 can ever be painted. That is a structural
   /// guarantee, not a race won on average.
   ///
   /// Neither path runs a `<script>` the document carries: page script is off in the preview
   /// web view (specs/preview-trust.md), and a `DOMParser`-created script adopted by the
-  /// patch is flagged "already started" by the HTML spec and would not run regardless.
+  /// in-place swap is flagged "already started" by the HTML spec and would not run regardless.
   ///
   /// `__wolfUpdate` deliberately does NOT touch `__wolfUserScrolled`. `__wolfRestore`
   /// clears it only to re-open the gate on ``restoreJS(_:)``'s rAF /
@@ -559,10 +568,9 @@ public enum PreviewScrollSeam {
   /// fonts were never unloaded and layout is forced synchronously), so clearing it
   /// would buy nothing and would silently discard a genuine user scroll.
   ///
-  /// It and the `same` and `patch` helpers ``patchRuleJS`` declares are defined AFTER
-  /// `moveTo`/`__wolfRestore` and BEFORE the scroll listener, and it reaches the viewport ONLY
-  /// through `scrollAnchorTo` / `moveTo` / `__wolfFollow` — it adds no second `scrollTo`, and
-  /// none of `scrollBy`, `scrollIntoView` or `scrollTop =`. Keep it that way (see the funnel
+  /// It is defined AFTER `moveTo`/`__wolfRestore` and BEFORE the scroll listener, and it reaches
+  /// the viewport ONLY through `scrollAnchorTo` / `moveTo` / `__wolfFollow` — it adds no second
+  /// `scrollTo`, and none of `scrollBy`, `scrollIntoView` or `scrollTop =`. Keep it that way (see the funnel
   /// invariant below); a direct scroll here would fire an unarmed `scroll` event that the
   /// listener classifies as the USER's.
   ///
@@ -713,15 +721,12 @@ public enum PreviewScrollSeam {
           moveTo(f * Math.max(0, doc.scrollHeight - W.innerHeight));
           post();
         };
-        \(patchRuleJS)
-        W.__wolfUpdate = function (html, line, col) {
+        W.__wolfUpdate = function (html, line, col, version) {
           if (!document.body) { return 0; }
           var beforeEl = resolve(line, col);
           var beforeTop = beforeEl ? beforeEl.getBoundingClientRect().top : null;
           var beforeY = W.scrollY;
-          var parsed = new DOMParser().parseFromString(html, 'text/html');
-          if (!parsed || !parsed.body) { return 0; }
-          patch(document.body, parsed.body);
+          if (!W.__wolfInPlace || !W.__wolfInPlace.swap(html, version)) { return 0; }
           W.__wolfLine = line;
           W.__wolfCol = col;
           var afterEl = resolve(line, col);

@@ -14,6 +14,12 @@
 
 use wolf_core::MARKDOWN_EXTENSIONS;
 
+use super::edit_in_place_frames::{FB_OCR_TYPED, FB_W0_NAME, FB_W1_NAME, FR_DOC_FILE};
+use super::edit_in_place_page::{
+    EP_DOC_FILE, EP_FROM_FILE, EP_INTO_FILE, EP_LEFT_FILE, EP_LINK_DIR, EP_NOTE_FILE, EP_OCR_FAR,
+    EP_OCR_HEAD, EP_OCR_HIDDEN, EP_OCR_NOTE, EP_OCR_SOURCE, EP_OCR_STATUS, EP_OCR_TOP,
+    EP_OCR_TYPED, EP_R0_NAME, EP_R1_NAME, EP_R2_NAME, EP_R3_NAME, EP_R4_NAME, EP_R5_NAME,
+};
 use super::editor::{
     BUFPICK_FILE_CURRENT, BUFPICK_FILE_PRESELECT, BUFPICK_FILE_TARGET, BUFPICK_OCR_ABSENT,
     BUFPICK_OCR_CURRENT, BUFPICK_OCR_PRESENT, BUFPICK_READBACK_NAME, CONFIRM_OCR_OPTIONS,
@@ -284,10 +290,12 @@ use super::*;
 ///   OCRed nowhere. Its observables are a CHROMATIC-PIXEL count inside each of two
 ///   self-located code blocks, plus the Neovim readback naming the injected langtree.
 ///   No rendered word is a colour, so no fixture filename can reach either half.
-/// * The `preview_dom` and `preview_patch` tests capture nothing and OCR nothing: their
-///   observables are what their payloads' scripts return from a page each payload loads itself,
-///   the stylesheet's metrics and the typing path's node identities, body, scroll offset and
-///   cursor anchor, with no app, sidebar or cwd listing on screen for a filename to reach.
+/// * The `preview_dom`, `preview_patch` and `preview_active_range` tests capture nothing and OCR
+///   nothing: their observables are what their payloads' scripts return from a page each payload
+///   loads itself, the stylesheet's metrics, the typing path's node identities, body, scroll
+///   offset and cursor anchor, and the active range's readings, with no app, sidebar or cwd
+///   listing on screen for a filename to reach. The `preview_loads` tests likewise read only the
+///   load events their payload's view reports.
 /// * `file_picker_covers_the_live_preview_under_cage` is another: two captures,
 ///   OCRed neither. Its observables are pixel counts inside one self-located
 ///   rectangle, read once with the picker closed and once with it open, and the
@@ -352,6 +360,20 @@ use super::*;
 ///   its observables are colour extents and a frozen state's scroll.
 /// * `an_edit_beside_a_scrolled_preview_keeps_its_scroll_under_cage` captures nothing it reads:
 ///   its observables are a Neovim readback and a frozen state's scroll.
+/// * `edit_in_place_page_width_and_colours_under_cage` captures two PNGs and OCRs none: its
+///   observables are colour extents and probes.
+/// * `edit_in_place_page_presents_the_cursors_unit_under_cage` captures nothing: its
+///   observables are the active-range log the app writes to the cage log, the page's own
+///   readings, and readbacks of its window's size.
+/// * `edit_in_place_pages_of_two_panes_and_of_an_unfocused_window_under_cage` captures nothing
+///   either: its observables are the same log and readbacks of its windows' handles and buffer.
+///   Nor does `edit_in_place_grid_takes_the_wider_pages_answer_under_cage`, which reads the same
+///   log and a readback of its window's size.
+/// * `edit_in_place_menu_opens_under_the_cursors_cell_under_cage` captures nothing either: its
+///   observables are the menu lines the app writes to the cage log and a readback of its window.
+/// * The smokes of `edit_in_place_view.rs` capture nothing: their observables are the
+///   active-range and view lines the app writes to the cage log, the answers of the page scripts
+///   it runs, and readbacks of the cursor, the top line and the window's size.
 /// * The New Tab smokes in `new_tab.rs` assert on [`EMPTY_STATE_OCR`] and
 ///   [`TG_OCR_TREE_ROW`], covered through their owners' rows, and on the empty tab's title,
 ///   `new_tab::NT_OCR_TITLE`, which has no row: [`TEMP_CWD_PREFIX`] spells it, so the
@@ -930,6 +952,56 @@ const ASSERTED_OCR_TERMS: &[(&str, &str, &str)] = &[
         "IF_OCR_AFTER_END",
         "a_body_pushed_during_a_full_load_shows_once_the_load_finishes_under_cage",
     ),
+    (
+        EP_OCR_HEAD,
+        "EP_OCR_HEAD",
+        "edit_in_place_page_shows_the_rendered_buffer_under_cage",
+    ),
+    (
+        EP_OCR_SOURCE,
+        "EP_OCR_SOURCE",
+        "edit_in_place_page_shows_the_rendered_buffer_under_cage",
+    ),
+    (
+        EP_OCR_TYPED,
+        "EP_OCR_TYPED",
+        "edit_in_place_page_shows_the_rendered_buffer_under_cage",
+    ),
+    (
+        EP_OCR_NOTE,
+        "EP_OCR_NOTE",
+        "edit_in_place_page_shows_the_rendered_buffer_under_cage",
+    ),
+    (
+        EP_OCR_STATUS,
+        "EP_OCR_STATUS",
+        "edit_in_place_page_shows_the_rendered_buffer_under_cage",
+    ),
+    (
+        EP_OCR_TOP,
+        "EP_OCR_TOP",
+        "edit_in_place_page_pointer_and_cursor_under_cage",
+    ),
+    (
+        EP_OCR_FAR,
+        "EP_OCR_FAR",
+        "edit_in_place_page_pointer_and_cursor_under_cage",
+    ),
+    (
+        EP_OCR_HIDDEN,
+        "EP_OCR_HIDDEN",
+        "edit_in_place_page_pointer_and_cursor_under_cage",
+    ),
+    (
+        FB_OCR_TYPED,
+        "FB_OCR_TYPED",
+        "edit_in_place_grid_follows_the_pane_width_and_a_preview_beside_it_under_cage",
+    ),
+    (
+        EP_OCR_STATUS,
+        "EP_OCR_STATUS",
+        "edit_in_place_grid_follows_the_pane_width_and_a_preview_beside_it_under_cage",
+    ),
 ];
 
 /// Turns `"owner" => [CONST, …]` groups into `(CONST, stringify!(CONST), "owner")` rows, so a
@@ -1120,6 +1192,29 @@ const RELAUNCH_FIXTURE_NAMES: &[(&str, &str, &str)] = fixture_rows! {
         IF_FIRST_FILE,
         IF_SECOND_FILE,
         IF_THIRD_FILE,
+    ],
+    "edit_in_place_page_shows_the_rendered_buffer_under_cage" => [
+        EP_DOC_FILE,
+        EP_NOTE_FILE,
+    ],
+    // The readbacks live under XDG_RUNTIME_DIR, but some are typed on screen before a capture.
+    "edit_in_place_page_pointer_and_cursor_under_cage" => [
+        EP_LINK_DIR,
+        EP_FROM_FILE,
+        EP_INTO_FILE,
+        EP_LEFT_FILE,
+        EP_R0_NAME,
+        EP_R1_NAME,
+        EP_R2_NAME,
+        EP_R3_NAME,
+        EP_R4_NAME,
+        EP_R5_NAME,
+    ],
+    // The readbacks live under XDG_RUNTIME_DIR, but are typed on screen before the capture.
+    "edit_in_place_grid_follows_the_pane_width_and_a_preview_beside_it_under_cage" => [
+        FR_DOC_FILE,
+        FB_W0_NAME,
+        FB_W1_NAME,
     ],
 };
 

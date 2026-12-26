@@ -1,4 +1,4 @@
-// An edit patches a preview's loaded page, keeping the nodes it left alone, over a live core.
+// An edit swaps a preview's body into its loaded page in place, over a live core.
 
 import AppKit
 import WebKit
@@ -8,9 +8,9 @@ import XCTest
 @testable import WolfMacOS
 
 /// The typing path of a preview's loaded page, through the container's production
-/// `callAsyncJavaScript` in `PaneContainerView.previewWorld`: an edit to the source patches the
-/// page's body, so every top-level node the edit left alone stays the same node, with its images,
-/// and the patched body equals core's new body.
+/// `callAsyncJavaScript` in `PaneContainerView.previewWorld`: an edit to the source swaps the
+/// pushed body into the page in place, keeping the page's `window`, and the swapped body equals
+/// core's new body.
 ///
 /// Each test previews a source in the default split, writes `dot.png` beside it before the
 /// page's first load (`PreviewBackgroundTests` P1), waits for the page and its images, and makes
@@ -18,34 +18,30 @@ import XCTest
 /// buffer changed from another window, so core would render nothing (measured with
 /// `tools/nvim-probe.sh`; the measurement is in `notes/preview-typing-path.md`).
 ///
-/// Before each edit a test sets `window.__wolfPatchProbe` in the world, and its first assertion
+/// Before each edit a test sets `window.__wolfUpdateProbe` in the world, and its first assertion
 /// after the edit is that the probe survived: a navigation gives the page a new `window` in every
 /// world, so a lost probe means the edit took the full-load path. A script `evaluateInPage` runs
 /// after `PreviewViewFixture.waitForBody(after:)` runs after the update that body started, since
 /// a web view runs its scripts in order.
 ///
 /// "Equal to core's body" compares `document.body.innerHTML` with the `innerHTML` of a
-/// `DOMParser` parse of `preview_body`, read while core's body version is the one the container
-/// gave the page.
-///
-/// A window that is never shown runs no `requestAnimationFrame` callback, so the selection
-/// script's `selectionchange` push never comes here; PP9's selection reaches the container only
-/// through the push the update itself makes.
+/// `DOMParser` parse of `pushed_body`'s html, read while core's body version is the one the
+/// container gave the page. The page's is read without the cell's probe, which the page logic
+/// keeps in the key's span of every body it swaps in (specs/edit-in-place-page.md#the-cell) and
+/// core's body does not hold.
 ///
 /// | ID | Test | Kind |
 /// | --- | --- | --- |
-/// | PP1 | `testAnEditToOneParagraphKeepsEveryOtherNode` | node identity |
-/// | PP2 | `testAnInsertionKeepsTheNodesAfterItAndMatchesCoresBody` | node identity |
+/// | PP2 | `testAnInsertionMatchesCoresBody` | equality |
 /// | PP3 | `testADeletionMatchesCoresBody` | equality |
 /// | PP4 | `testAJoinOfTwoParagraphsMatchesCoresBody` | equality |
 /// | PP5 | `testAnEditOfTheFirstLineMatchesCoresBody` | equality |
 /// | PP6 | `testAnAppendAtTheEndMatchesCoresBody` | equality |
 /// | PP7 | `testAnEditAboveTheViewportKeepsTheCursorAnchorWhereItWas` | scroll |
-/// | PP8 | `testTheTypingPathPatchesAfterTwoLoadsStraddleOneAnother` | straddled loads |
-/// | PP9 | `testThePatchKeepsAndPostsTheSelection` | selection |
+/// | PP8 | `testTheTypingPathSwapsInPlaceAfterTwoLoadsStraddleOneAnother` | straddled loads |
 @MainActor
 final class PreviewPatchTests: XCTestCase {
-  /// The source PP1 to PP6, PP8 and PP9 preview. Lines 7 and 21 run past the marker stride, so
+  /// The source PP2 to PP6 and PP8 preview. Lines 7 and 21 run past the marker stride, so
   /// each holds an inline column marker, and every paragraph is a plain one, so no edit below
   /// changes a neighbour's paragraph classes.
   private static let source = #"""
@@ -73,14 +69,12 @@ final class PreviewPatchTests: XCTestCase {
 
     """#
 
-  /// The line of `source`'s second plain paragraph, the one PP1, PP8 and PP9 edit.
+  /// The line of `source`'s second plain paragraph, the one PP3, PP4 and PP8 edit.
   private static let editedLine = 9
   /// Text of the paragraph on `editedLine` before the edit.
   private static let editedBefore = "The second plain paragraph"
   /// What the edit puts on `editedLine`, in no other line of `source`.
   private static let editedAfter = "An edited second paragraph."
-  /// Text of the third plain paragraph, on line 11, the one PP9 selects.
-  private static let selectedText = "The third plain paragraph"
 
   /// How many paragraphs PP7's source holds after its heading, paragraph `i` on line `2i + 1`.
   private static let longParagraphs = 60
@@ -99,109 +93,13 @@ final class PreviewPatchTests: XCTestCase {
     return lines.joined(separator: "\n") + "\n"
   }()
 
-  // MARK: - PP1: an edit to one paragraph keeps every other node
-
-  /// PP1. The edit keeps the paragraph's line count and stays under the marker stride. Every
-  /// index listed as changed but the edited paragraph's means that node was rebuilt; all of them
-  /// listed means the whole body was.
-  func testAnEditToOneParagraphKeepsEveryOtherNode() {
-    guard let fixture = loadedFixture(source: Self.source) else { return }
-    defer { fixture.shutdown() }
-    guard
-      let before = reading(
-        fixture,
-        """
-        const kids = Array.prototype.slice.call(document.body.children);
-        window.__wolfPatchChildren = kids;
-        window.__wolfPatchImages = Array.prototype.slice.call(document.images);
-        const edited = kids.findIndex((e) => e.tagName === 'P' && e.textContent.includes(old));
-        window.__wolfPatchEdited = edited;
-        return JSON.stringify({ count: kids.length, edited: edited });
-        """, arguments: ["old": Self.editedBefore]),
-      let count = before["count"] as? Int, let edited = before["edited"] as? Int, edited >= 0
-    else {
-      XCTFail("premise: the page holds no paragraph reading '\(Self.editedBefore)' to edit")
-      return
-    }
-    guard setProbe(fixture),
-      edit(fixture, "call setline(\(Self.editedLine), '\(Self.editedAfter)')"),
-      assertPatchedInPlace(fixture),
-      let after = reading(
-        fixture,
-        """
-        const was = window.__wolfPatchChildren;
-        const now = document.body.children;
-        const changed = [];
-        for (let i = 0; i < Math.min(was.length, now.length); i++) {
-          if (now[i] !== was[i]) { changed.push(i); }
-        }
-        const k = window.__wolfPatchEdited;
-        const images = window.__wolfPatchImages.map((img, i) => ({
-          same: document.images[i] === img, complete: img.complete, width: img.naturalWidth,
-        }));
-        return JSON.stringify({
-          count: now.length, changed: changed, text: now[k] ? now[k].textContent : '',
-          images: images,
-        });
-        """)
-    else { return }
-
-    let nowCount = after["count"] as? Int ?? -1
-    XCTAssertEqual(
-      nowCount, count,
-      "the body must hold as many top-level elements after an edit that keeps the paragraph's"
-        + " line count: \(count) before, \(nowCount) after")
-    let changed = (after["changed"] as? [Int] ?? []).filter { $0 != edited }
-    XCTAssertEqual(
-      changed, [],
-      "every top-level element but the edited paragraph, at index \(edited) of \(count), must"
-        + " be the node it was before the edit; these indices are new nodes: \(changed)")
-    let text = after["text"] as? String ?? ""
-    XCTAssertTrue(
-      text.contains(Self.editedAfter) && !text.contains(Self.editedBefore),
-      "the element at the edited paragraph's index \(edited) must read the new text"
-        + " '\(Self.editedAfter)' and not the old '\(Self.editedBefore)'; it reads '\(text)'")
-    let images = after["images"] as? [[String: Any]] ?? []
-    XCTAssertEqual(images.count, 2, "premise: the source holds two images: \(images)")
-    for (index, image) in images.enumerated() {
-      XCTAssertTrue(
-        image["same"] as? Bool == true && image["complete"] as? Bool == true
-          && (image["width"] as? Int ?? 0) > 0,
-        "image \(index), in a block the edit left alone, must be the node it was, still"
-          + " complete with a non-zero natural width: \(image)")
-    }
-  }
-
-  // MARK: - PP2: an insertion keeps the nodes after it
+  // MARK: - PP2: an insertion leaves the body equal to core's
 
   /// PP2. The insertion goes between the second and third plain paragraphs, with an image, math,
   /// code and a paragraph holding a column marker after it, so every node after it differs from
   /// its new counterpart only in its markers' line numbers.
-  func testAnInsertionKeepsTheNodesAfterItAndMatchesCoresBody() {
-    guard let fixture = loadedFixture(source: Self.source) else { return }
-    defer { fixture.shutdown() }
-    guard
-      fixture.evaluateInPage(
-        "window.__wolfPatchChildren = Array.prototype.slice.call(document.body.children);"
-          + " return 'recorded';") == "recorded",
-      setProbe(fixture),
-      edit(fixture, "call append(\(Self.editedLine), ['', 'An inserted paragraph.'])"),
-      assertPatchedInPlace(fixture),
-      let after = reading(
-        fixture,
-        """
-        const was = window.__wolfPatchChildren;
-        const gone = [];
-        was.forEach((node, i) => { if (node.parentNode !== document.body) { gone.push(i); } });
-        return JSON.stringify({ count: was.length, gone: gone });
-        """)
-    else { return }
-    let gone = after["gone"] as? [Int] ?? []
-    XCTAssertEqual(
-      gone, [],
-      "every one of the \(after["count"] ?? "?") top-level elements recorded before the insertion"
-        + " must still be a child of the body; these recorded indices are not: \(gone)")
-    assertMatchesCoresBody(fixture)
+  func testAnInsertionMatchesCoresBody() {
+    assertEditMatchesCoresBody("call append(\(Self.editedLine), ['', 'An inserted paragraph.'])")
   }
 
   // MARK: - PP3 to PP6: edits that leave the body equal to core's
@@ -280,7 +178,7 @@ final class PreviewPatchTests: XCTestCase {
 
     guard setProbe(fixture),
       edit(fixture, "call setline(\(Self.tallLine), repeat('taller ', 30))"),
-      assertPatchedInPlace(fixture),
+      assertSwappedInPlace(fixture),
       let after = reading(fixture, measure)
     else { return }
     guard let topAfter = after["top"] as? Double, let scrollAfter = after["scrollY"] as? Double,
@@ -311,12 +209,13 @@ final class PreviewPatchTests: XCTestCase {
         + " was at \(topBefore) and is at \(topAfter), with \(added) px added above it")
   }
 
-  // MARK: - PP8: the typing path patches after two loads straddle one another
+  // MARK: - PP8: the typing path swaps in place after two loads straddle one another
 
   /// PP8. Two full loads are issued back to back, with no run-loop turn between, as
   /// `previewInPlaceUpdateFailed` issues one, so the first is superseded before WebKit starts it.
-  /// Once the second commits, the page must be live again and an edit must patch it.
-  func testTheTypingPathPatchesAfterTwoLoadsStraddleOneAnother() {
+  /// Once the second commits, the page must be live again and an edit must swap its body in
+  /// place.
+  func testTheTypingPathSwapsInPlaceAfterTwoLoadsStraddleOneAnother() {
     guard let fixture = loadedFixture(source: Self.source) else { return }
     defer { fixture.shutdown() }
     let container = fixture.container
@@ -348,60 +247,13 @@ final class PreviewPatchTests: XCTestCase {
 
     guard setProbe(fixture),
       edit(fixture, "call setline(\(Self.editedLine), '\(Self.editedAfter)')"),
-      assertPatchedInPlace(fixture),
+      assertSwappedInPlace(fixture),
       let text = fixture.evaluateInPage("return document.body.textContent;")
     else { return }
     XCTAssertTrue(
       text.contains(Self.editedAfter) && !text.contains(Self.editedBefore),
       "the page must read the edit's '\(Self.editedAfter)' in place of '\(Self.editedBefore)';"
         + " it reads: \(text.prefix(600))")
-  }
-
-  // MARK: - PP9: the patch keeps the page's selection and posts it
-
-  /// PP9. The third plain paragraph is selected, then the second is edited. The container
-  /// clears its selection cache before the update, so the cache holds the selection again only
-  /// when the patch kept it and posted it.
-  func testThePatchKeepsAndPostsTheSelection() {
-    guard let fixture = loadedFixture(source: Self.source) else { return }
-    defer { fixture.shutdown() }
-    guard
-      let expected = fixture.evaluateInPage(
-        """
-        const p = Array.prototype.slice.call(document.body.children)
-          .find((e) => e.tagName === 'P' && e.textContent.includes(wanted));
-        if (!p) { return ''; }
-        const range = document.createRange();
-        range.selectNodeContents(p);
-        const selection = window.getSelection();
-        selection.removeAllRanges();
-        selection.addRange(range);
-        return selection.toString();
-        """, arguments: ["wanted": Self.selectedText])
-    else { return }
-    guard expected.contains(Self.selectedText) else {
-      XCTFail(
-        "premise: selecting the paragraph reading '\(Self.selectedText)' must select its text;"
-          + " the page's selection reads '\(expected)'")
-      return
-    }
-
-    guard setProbe(fixture),
-      edit(fixture, "call setline(\(Self.editedLine), '\(Self.editedAfter)')"),
-      assertPatchedInPlace(fixture)
-    else { return }
-    let win = fixture.previewWin
-    let posted = LiveCore.spin(timeout: TerminalViewFixture.timeout) {
-      fixture.container.previewSelections[win]?.text == expected
-    }
-    if !posted {
-      let page = fixture.evaluateInPage("return window.getSelection().toString();") ?? "?"
-      XCTFail(
-        "after an edit elsewhere the container's selection must be the page's kept selection"
-          + " '\(expected)'; within \(TerminalViewFixture.timeout) s it holds"
-          + " \(String(describing: fixture.container.previewSelections[win]?.text)), and the"
-          + " page's selection reads '\(page)'")
-    }
   }
 
   // MARK: - Helpers
@@ -487,7 +339,7 @@ final class PreviewPatchTests: XCTestCase {
     return true
   }
 
-  /// PP3 to PP6: previews `source`, runs the Ex `command` from the source window, and asserts the
+  /// PP2 to PP6: previews `source`, runs the Ex `command` from the source window, and asserts the
   /// in-place probe and then that the body equals core's.
   private func assertEditMatchesCoresBody(
     _ command: String, file: StaticString = #filePath, line: UInt = #line
@@ -496,7 +348,7 @@ final class PreviewPatchTests: XCTestCase {
     defer { fixture.shutdown() }
     guard setProbe(fixture, file: file, line: line),
       edit(fixture, command, file: file, line: line),
-      assertPatchedInPlace(fixture, file: file, line: line)
+      assertSwappedInPlace(fixture, file: file, line: line)
     else { return }
     assertMatchesCoresBody(fixture, file: file, line: line)
   }
@@ -505,7 +357,7 @@ final class PreviewPatchTests: XCTestCase {
   private func setProbe(
     _ fixture: PreviewViewFixture, file: StaticString = #filePath, line: UInt = #line
   ) -> Bool {
-    fixture.evaluateInPage("window.__wolfPatchProbe = 1; return 'set';", file: file, line: line)
+    fixture.evaluateInPage("window.__wolfUpdateProbe = 1; return 'set';", file: file, line: line)
       == "set"
   }
 
@@ -522,13 +374,13 @@ final class PreviewPatchTests: XCTestCase {
 
   /// Asserts that the in-place probe survived the edit, once no navigation is loading, and
   /// returns whether it did.
-  private func assertPatchedInPlace(
+  private func assertSwappedInPlace(
     _ fixture: PreviewViewFixture, file: StaticString = #filePath, line: UInt = #line
   ) -> Bool {
     let web = fixture.web
     LiveCore.spin(timeout: PreviewViewFixture.pageTimeout) { !web.isLoading }
     let probe = fixture.evaluateInPage(
-      "return String(window.__wolfPatchProbe ?? 'gone');", file: file, line: line)
+      "return String(window.__wolfUpdateProbe ?? 'gone');", file: file, line: line)
     guard probe == "1" else {
       XCTFail(
         "the edit must update the loaded page in place, but the probe set in the page before it"
@@ -539,8 +391,8 @@ final class PreviewPatchTests: XCTestCase {
     return true
   }
 
-  /// Asserts that the page's body equals a parse of core's body for the preview, read while
-  /// core's body version is the one the container gave the page.
+  /// Asserts that the page's body, without the cell's probe, equals a parse of core's body for the
+  /// preview, read while core's body version is the one the container gave the page.
   private func assertMatchesCoresBody(
     _ fixture: PreviewViewFixture, file: StaticString = #filePath, line: UInt = #line
   ) {
@@ -548,7 +400,7 @@ final class PreviewPatchTests: XCTestCase {
       XCTFail("premise: the container gave the page no load", file: file, line: line)
       return
     }
-    let body = fixture.handle.preview_body(load.sourceBufnr).toString()
+    let body = fixture.handle.pushed_body(load.sourceBufnr).html().toString()
     let core = fixture.coreBodyVersion
     guard core == load.bodyVersion else {
       XCTFail(
@@ -561,7 +413,14 @@ final class PreviewPatchTests: XCTestCase {
         fixture,
         """
         const next = new DOMParser().parseFromString(h, 'text/html').body.innerHTML;
-        const live = document.body.innerHTML;
+        const mine = document.body.cloneNode(true);
+        const head = mine.firstElementChild;
+        if (head && head === mine.firstChild && head.hasAttribute('data-wolf-key')) {
+          for (const c of Array.from(head.children)) {
+            if (c.querySelector('pre > code')) { head.removeChild(c); }
+          }
+        }
+        const live = mine.innerHTML;
         let at = 0;
         while (at < live.length && at < next.length && live[at] === next[at]) { at++; }
         return JSON.stringify({
@@ -573,7 +432,7 @@ final class PreviewPatchTests: XCTestCase {
     else { return }
     XCTAssertEqual(
       compared["equal"] as? Bool, true,
-      "the patched body must equal core's body at version \(core): the page's is"
+      "the swapped body must equal core's body at version \(core): the page's is"
         + " \(compared["live"] ?? "?") characters and core's \(compared["core"] ?? "?"), first"
         + " differing at \(compared["at"] ?? "?"), where the page reads"
         + " \(compared["liveNear"] ?? "?") and core \(compared["coreNear"] ?? "?")",

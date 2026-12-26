@@ -458,6 +458,7 @@ fn saved_session(machine: &Machine, dir: &Path) -> SessionId {
                 path: text(&file),
                 cursor: None,
                 top_line: None,
+                in_place: false,
             })),
             ..TabContent::default()
         },

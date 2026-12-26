@@ -1,7 +1,7 @@
 //! Real-nvim integration test for the bridge to each pane's preview theme
 //! (`specs/pane-model.md#preview-themes`): `FfiPaneLayout`'s `pane_themes`, `theme_names` and
-//! `theme_titles` columns, `apply_preview_theme_command`, `pane_set_theme`, and `preview_page`'s
-//! theme by name; and `wolf_ffi_editor_cell_properties`, the editor's cells for a theme by name.
+//! `theme_titles` columns, `apply_preview_theme_command`, `pane_set_theme`, and
+//! `FfiPushedBody::page`'s theme by name; and `wolf_ffi_editor_cell_properties`, the editor's cells for a theme by name.
 //!
 //! Every case with a core seeds the default in the binary's hermetic `wolf.sqlite` through
 //! `wolf_core::PreviewThemeStore` and reads it back the same way, so each holds [`STORE_LOCK`].
@@ -249,10 +249,12 @@ fn preview_page_takes_the_theme_by_name() {
         preview_head(PreviewTheme::Manuscript),
         preview_head(PreviewTheme::Traditional),
     );
-    let page = handle.preview_page(src, "manuscript".to_owned(), String::new());
+    let page = handle
+        .pushed_body(src)
+        .page("manuscript".to_owned(), String::new());
     assert!(
         page.contains(manuscript),
-        "preview_page in \"manuscript\" must carry Manuscript's head; the page is {} bytes{}",
+        "the pushed body's page in \"manuscript\" must carry Manuscript's head; the page is {} bytes{}",
         page.len(),
         if page.contains(traditional) {
             " and carries Traditional's"
@@ -260,10 +262,12 @@ fn preview_page_takes_the_theme_by_name() {
             ""
         }
     );
-    let unknown = handle.preview_page(src, "gothic".to_owned(), String::new());
+    let unknown = handle
+        .pushed_body(src)
+        .page("gothic".to_owned(), String::new());
     assert!(
         unknown.contains(traditional) && !unknown.contains(manuscript),
-        "preview_page in \"gothic\", a name no theme has, must carry Traditional's head; the \
+        "the pushed body's page in \"gothic\", a name no theme has, must carry Traditional's head; the \
          page is {} bytes, with Traditional's head {} and Manuscript's {}",
         unknown.len(),
         unknown.contains(traditional),

@@ -23,18 +23,13 @@
 mod common;
 
 use std::collections::HashSet;
-use std::path::PathBuf;
-use std::sync::Arc;
 use std::time::Duration;
 
 use common::{
     ch, ctrl, ex_command, focus_pane_now, pane_window, poll_layout, poll_until, probe_values,
-    split_by_op, start_panes, start_served_panes, sync_settle, FlushWaiter,
+    split_by_op, start_panes, start_served_panes, sync_settle, Panes,
 };
 use wolf_core::{Command, CoreApi, Key, LayoutNode, PaneLayout, PaneOp, SplitOrientation};
-
-/// A core, its waiter, its cwd and its first pane's layout, as `start_panes` returns them.
-type Panes<C> = (C, FlushWaiter, PathBuf, Arc<PaneLayout>);
 
 /// How long a close that must not happen is given to happen anyway.
 const NEGATIVE_SETTLE: Duration = Duration::from_millis(1500);

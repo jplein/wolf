@@ -139,18 +139,7 @@ final class PreviewViewFixture {
   /// message.
   @discardableResult
   func waitForPage(file: StaticString = #filePath, line: UInt = #line) -> Bool {
-    let loaded = base.live.waitFor(timeout: Self.pageTimeout) {
-      container.onRenderWake()
-      return container.previewLoadedWins.contains(previewWin)
-    }
-    if !loaded {
-      XCTFail(
-        "premise: the preview's page in window \(previewWin) did not finish loading within"
-          + " \(Self.pageTimeout) s, at \(String(describing: web.url)): the navigation failed or"
-          + " was cancelled, or WebKit's content process did not run, as under a Seatbelt profile"
-          + " without seatbelt-webkit's grants", file: file, line: line)
-    }
-    return loaded
+    waitForLoadedPage(of: previewWin, in: container, live: base.live, file: file, line: line)
   }
 
   /// The load the container last gave the page: the source buffer and the body version.
@@ -225,5 +214,98 @@ final class PreviewViewFixture {
 
   func shutdown() {
     base.shutdown()
+  }
+}
+
+/// A `WKNavigationAction` whose type, URL and modifier flags the test chooses, so a page's
+/// navigation delegate can be asked about a navigation no page produced.
+///
+/// Premise, measured on this worker: a subclass overriding `navigationType` and `request` builds
+/// with `super.init()`, and its `targetFrame` is `nil`.
+final class StubNavigationAction: WKNavigationAction {
+  private let stubType: WKNavigationType
+  private let stubURL: URL
+  private let stubFlags: NSEvent.ModifierFlags
+
+  init(_ type: WKNavigationType, _ url: URL, modifierFlags: NSEvent.ModifierFlags = []) {
+    stubType = type
+    stubURL = url
+    stubFlags = modifierFlags
+    super.init()
+  }
+
+  override var navigationType: WKNavigationType { stubType }
+  override var request: URLRequest { URLRequest(url: stubURL) }
+  override var modifierFlags: NSEvent.ModifierFlags { stubFlags }
+}
+
+/// Runs render wakes of `container` until window `win`'s page has finished loading, and returns
+/// whether it did within `PreviewViewFixture.pageTimeout`; when it did not, it fails the calling
+/// test with a `premise:` message.
+@MainActor
+@discardableResult
+func waitForLoadedPage(
+  of win: Int64, in container: PaneContainerView, live: LiveCore, file: StaticString, line: UInt
+) -> Bool {
+  let loaded = live.waitFor(timeout: PreviewViewFixture.pageTimeout) {
+    container.onRenderWake()
+    return container.previewLoadedWins.contains(win)
+  }
+  if !loaded {
+    let url = container.previewWebViews[win]?.url
+    XCTFail(
+      "premise: the page in window \(win) did not finish loading within"
+        + " \(PreviewViewFixture.pageTimeout) s, at \(String(describing: url)): the navigation"
+        + " failed or was cancelled, or WebKit's content process did not run, as under a Seatbelt"
+        + " profile without seatbelt-webkit's grants", file: file, line: line)
+  }
+  return loaded
+}
+
+/// Why a script run by `runInPage(_:in:)` answered no string.
+struct PageScriptError: Error, CustomStringConvertible {
+  let description: String
+}
+
+/// Runs `script` in `web`'s loaded page as the body of an async function, in
+/// `PaneContainerView.previewWorld`, and answers the string it returns, or why there is none:
+/// it threw, answered anything but a string, or did not settle within
+/// `PreviewViewFixture.pageTimeout`. No render wake runs meanwhile, so no reload replaces the
+/// page.
+@MainActor
+func runInPage(_ script: String, in web: WKWebView) -> Result<String, PageScriptError> {
+  var answer: Result<Any, Error>?
+  web.callAsyncJavaScript(
+    script, arguments: [:], in: nil, in: PaneContainerView.previewWorld
+  ) { answer = $0 }
+  LiveCore.spin(timeout: PreviewViewFixture.pageTimeout) { answer != nil }
+  switch answer {
+  case .success(let value as String):
+    return .success(value)
+  case .success(let value):
+    return .failure(
+      PageScriptError(
+        description: "the script answered \(String(describing: value)), not a string"))
+  case .failure(let error):
+    return .failure(PageScriptError(description: "the script failed in the page: \(error)"))
+  case nil:
+    return .failure(
+      PageScriptError(
+        description: "the script did not settle within \(PreviewViewFixture.pageTimeout) s"))
+  }
+}
+
+/// `runInPage(_:in:)`'s string, or `nil`, with the calling test failed with a `premise:`
+/// message, when the script answered none.
+@MainActor
+func evaluateInLoadedPage(_ script: String, in web: WKWebView, file: StaticString, line: UInt)
+  -> String?
+{
+  switch runInPage(script, in: web) {
+  case .success(let value):
+    return value
+  case .failure(let error):
+    XCTFail("premise: \(error)", file: file, line: line)
+    return nil
   }
 }

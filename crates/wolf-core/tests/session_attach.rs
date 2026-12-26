@@ -31,10 +31,10 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use common::{
-    busy_terminal, config, config_in, enter_server_base, ex_command, insert_text, internal_server,
-    join_within, open_session, pin_default_shell, poll_until, probe_values, serve, server_cwd,
-    server_state_dir, settle_for, sh_script, wake_channel, wolf_bin, FlushWaiter, Served,
-    ServerChild, DEFAULT_COLS, DEFAULT_ROWS, FLUSH_TIMEOUT,
+    busy_terminal, config, config_in, enter_server_base, ex_command, first_written_tab,
+    insert_text, internal_server, join_within, open_session, pin_default_shell, poll_until,
+    probe_values, serve, server_cwd, server_state_dir, settle_for, sh_script, wake_channel,
+    wolf_bin, FlushWaiter, Served, ServerChild, DEFAULT_COLS, DEFAULT_ROWS, FLUSH_TIMEOUT,
 };
 use wolf_core::app_state::{Frame, Tab, TabEntry, WindowEntry};
 use wolf_core::{
@@ -44,9 +44,6 @@ use wolf_core::{
 
 /// How long a case watches for something that must not arrive, after what it waits for arrived.
 const ABSENCE_SETTLE: Duration = Duration::from_millis(1000);
-
-/// How long a case waits for its stores' writers.
-const STORE_FLUSH: Duration = Duration::from_secs(10);
 
 /// The frame of the window each store in [`a_client_posts_its_tab_under_its_own_id`] is given.
 const FRAME: Frame = Frame {
@@ -355,18 +352,6 @@ fn commands_reach_the_driver_alone() {
     drop(b);
     drop(b_waiter);
     served.end();
-}
-
-/// The tab `store` wrote for its one window, after a flush; `None` when no window was written.
-fn first_written_tab(store: &AppStateStore) -> Option<Tab> {
-    assert!(
-        store.flush(STORE_FLUSH),
-        "flush must return true within {STORE_FLUSH:?}: the writer never attempted the write"
-    );
-    store
-        .window_state()
-        .and_then(|state| state.windows.into_iter().next())
-        .and_then(|window| window.tabs.into_iter().next())
 }
 
 /// Whether `tab` holds a pane on `file`.

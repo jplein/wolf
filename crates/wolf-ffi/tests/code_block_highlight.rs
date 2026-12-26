@@ -13,7 +13,7 @@
 //! siblings in a temp dir T, with pre-launch parser and query sanity asserts) with the
 //! preview DRIVING pattern of `tests/preview.rs` (`open_preview` → wait for the preview
 //! window → `previews()` → `source_bufnr()` → a row's `body_version()` above 0 →
-//! `preview_body`).
+//! `pushed_body`).
 //!
 //! ## Skipping without the vendored trees
 //!
@@ -256,6 +256,24 @@ fn pre_regions(body: &str) -> Vec<&str> {
     regions
 }
 
+/// `region` with every ` data-wolf-unit="…"` attribute removed: a block's unit tag names its
+/// lines, so two blocks of the same text on different lines differ there and nowhere else.
+fn without_unit_tags(region: &str) -> String {
+    const OPEN: &str = " data-wolf-unit=\"";
+    let mut kept = String::with_capacity(region.len());
+    let mut rest = region;
+    while let Some(at) = rest.find(OPEN) {
+        let after = &rest[at + OPEN.len()..];
+        let Some(len) = after.find('"') else {
+            break;
+        };
+        kept.push_str(&rest[..at]);
+        rest = &after[len + 1..];
+    }
+    kept.push_str(rest);
+    kept
+}
+
 #[test]
 fn front_matter_highlights_as_its_yaml_fence() {
     let Some(bundle) = stage_bundle("front_matter_highlights_as_its_yaml_fence") else {
@@ -328,10 +346,12 @@ fn front_matter_highlights_as_its_yaml_fence() {
          plain, so the comparison below proves nothing. Fence: {fenced}"
     );
     assert_eq!(
-        front, fenced,
-        "the front matter's block must equal the `yaml` fence of its lines byte for byte. A \
-         front matter without `{STYLED_SPAN_SIGNATURE}` went unhighlighted; one with other \
-         spans was highlighted as other text or another language"
+        without_unit_tags(front),
+        without_unit_tags(fenced),
+        "the front matter's block must equal the `yaml` fence of its lines byte for byte, each \
+         with its unit tags removed, since the two blocks stand on different lines. A front \
+         matter without `{STYLED_SPAN_SIGNATURE}` went unhighlighted; one with other spans was \
+         highlighted as other text or another language"
     );
 
     handle.shutdown();

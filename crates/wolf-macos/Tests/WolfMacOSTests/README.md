@@ -1,6 +1,6 @@
 # wolf-macos/Tests/WolfMacOSTests
 
-XCTest coverage of what [`WolfMacOS`](../../Sources/WolfMacOS/README.md) views draw and do, in windows that are never shown. Most tests build a production view or window, over a real core and the staged Neovim when it needs one, then render it offscreen and sample its pixels, or drive it and read the state it leaves.
+XCTest coverage of what [`WolfMacOS`](../../Sources/WolfMacOS/README.md) views draw and do, in windows that are never shown.
 
 ```sh
 bazel test //crates/wolf-macos:WolfMacOSTests
@@ -10,16 +10,19 @@ bazel test //crates/wolf-macos:WolfMacOSTests
 
 Each file's header comment and its tests' doc comments say what it covers. Together they cover:
 
-- **Rendering:** the offscreen renderer itself; an editor pane's rows, cursor and repaint marking; a terminal pane's cells, cursor and colours; the statusbar strip's and the titlebar's colours under the vendored Lighthouse, and the titlebar's appearance; the symbols font cascade; the characters drawn in place of the font; and the strikethrough's place and thickness.
-- **Panes:** Split, Zoom Pane and Close Pane; a divider drag and a click reaching core's layout, and the pane area the view reports to core; a pane drag and the presses that arm none; Preview and Edit in Another Pane; the terminal drawer's toggle, resize and last editor pane; Show Terminal and New Terminal into the active pane or the drawer; focus moves in and out of a terminal pane, and its terminals' restore after a restart; and the panes beside a terminal view.
-- **Scrollbars:** a thumb drag in an editor and a terminal pane and a track press in an editor pane, which reach Neovim and the session as no mouse event, the pointer over a strip showing an overlay bar, and a wake that changes only a window's rows repainting its pane.
-- **Previews:** a preview's margins and column cap, its background and the curtain over it before its first load, its [trust](../../../../specs/preview-trust.md) rules, its image scheme handler and its place below the overlays, the menus' key equivalents while it is first responder, the [stylesheet's rules](../../../../specs/markdown-stylesheet.md#tests) in its loaded page, and an edit's patch of that page.
+- **Rendering:** the offscreen renderer; panes' cells, cursor and colours; the statusbar and the titlebar; the symbols font cascade, the characters drawn in place of the font and the strikethrough.
+- **Panes:** the layout commands, Toggle Edit in Place, a divider drag and a click reaching core's layout, a pane drag and the presses that arm none, the pane area, the terminal drawer and terminal panes.
+- **Scrollbars:** a thumb drag and a track press, which reach Neovim and the session as no mouse event, an overlay bar under the pointer, and a wake that changes only a window's rows repainting its pane.
+- **Previews:** a preview web view's layout, background, [trust](../../../../specs/preview-trust.md) rules, image scheme handler and place below the overlays, the menus' key equivalents over it, and an edit's patch of its page.
+- **The preview's page:** the [stylesheet's rules](../../../../specs/markdown-stylesheet.md#tests), what they cost a body's [swap](../../../../specs/markdown-stylesheet.md#selector-cost), the [parts](../../../../specs/markdown-stylesheet.md#parts) a body stands in, and the [active range](../../../../specs/edit-in-place-page.md#active-range)'s page logic in its loaded page, what its calls cost and its cell's probe.
 - **Preview themes:** a preview's reload by a theme command; its theme label, which a long file name gives way to, and the label's menu; and Manuscript on the editor's cells.
-- **Tabs and windows:** tab cores starting, closing and restarting, a tab on a session server inside the app closing once its session ends, tab IDs and the window IDs of tab groups, Close Tab's gate, the Close Tab and Close Window dispatch, new-window placement, and the application and File menus' items and the View menu's terminal items, the overlay of a tab whose reconnect met a session of another version, and that session's restart prompt, its buttons and its window.
-- **State and opening:** the launch restore of a tab and its extras, and the saved views it seeds, the orphans a launch carries and drops, Open Folder's read, the viewport capture, and requests from the real `wolf` routed into a live tab.
-- **The sidebar:** its toolbar control, the file tree's rows and a search's decoded rows.
-- **Overlays:** the overlay list's keys, selection and activation; the file picker's icons; and the terminal picker's rows, that it opens nothing on a tab with no terminal, and Kill Terminal's hang-up.
-- **Input and toasts:** text inserted with no keystroke, the refusal toast, the toast's `NormalFloat` background, the toast hiding when the drawer opens, and an empty tab's empty state below its toast, with its symbol, text and buttons, their layout and their actions.
+- **The edit-in-place page:** its text, colours, width, coming and going, grid, scrolling, command gates and clicks; and its frames: the slot, a retarget, edits and reloads, a selection, completion, the search matches, a search or `:` line shown whole, a substitute previewed in the active range's rows, and its view against Vim's scroll commands.
+- **Tabs and windows:** tab cores' lives, a tab on a session server or of another version, tab and window IDs, closing, new-window placement and the menus' items.
+- **State and opening:** the launch restore, Open Folder's read, the viewport capture, and requests from the real `wolf`.
+- **The sidebar and overlays:** the toolbar control, file tree and search rows; the overlay list; and the pickers.
+- **Input and toasts:** text inserted with no keystroke, the toasts, and the empty state.
+
+What the code does that no test here observes is in [What is still unproven](../../../../notes/crates/wolf-macos/Tests/WolfMacOSTests/what-is-still-unproven.md). Add to it when a test leaves a gap.
 
 ## What renders under `bazel test`
 
@@ -31,37 +34,37 @@ Offscreen differs from a shown window where the tests have met it:
 - **No key window.** AppKit makes no window key, so a window reports key only through `OffscreenWindow.reportsKey`, and a table never emphasizes its selection by itself.
 - **A capture draws the whole view, whatever was invalidated, and a layer-backed view's own `needsDisplay` stays true** in a window never ordered front, so a test reads invalidation through its layer's `needsDisplay()`.
 - **A change reaches a capture only after `displayIfNeeded()`**, which `OffscreenRenderer` runs before every capture.
-- **A page loads, but no window shows it.** Under the worker's `seatbelt-webkit` Seatbelt profile, a preview's `WKWebView` loads its page and answers a script a test runs in it, as [`PreviewStylesheetDomTests`](PreviewStylesheetDomTests.swift) does. Its window is never shown, and no input reaches the page through the window server. A test puts the pointer over an element by sending the web view a `leftMouseDragged` at it through `mouseDragged(with:)`, since a synthetic `mouseMoved` never reaches the page.
+- **A page loads, but no window shows it.** Under the worker's `seatbelt-webkit` Seatbelt profile, a page's `WKWebView` loads it and answers a test's script, and no input reaches the page through the window server. `window.scrollTo` moves its `scrollY` but fires no `scroll` event and runs no animation frame, so a test that scrolls a page dispatches one itself. A test puts the pointer over an element by sending the web view a `leftMouseDragged` at it through `mouseDragged(with:)`, since a synthetic `mouseMoved` never reaches the page.
 - **No write in the per-user temporary directory.** `FileManager.default.temporaryDirectory` resolves to `/var/folders/…/T` on the worker, and its Seatbelt profile denies the test a write there.
-
-An `OffscreenRenderer`'s own window is pinned to Aqua, while a capture of a view in a production `MainWindow` follows the appearance that window inherits. Captures are taken at the host's backing scale, and the accent resolves through the window's appearance. Only the worker's path, at backing scale 1 with a blue accent, gates; a desktop Mac with Retina, dark mode or another accent is untested.
 
 ## Fixtures
 
-A helper file holds no `XCTestCase` subclass and asserts nothing, though one fails the calling test when it cannot stage what the test needs. Each helper's doc comments carry its API.
+A helper file holds no `XCTestCase` subclass and asserts nothing, though one fails the calling test when it cannot stage what the test needs.
 
-- `OffscreenRenderer` hosts a view in an `OffscreenWindow`, renders it and samples what it drew in sRGB, and its `capture(_:)` renders a view in any window.
-- `LiveCore` starts a real core over the staged Neovim, in a session server inside the test process.
-- `TerminalViewFixture` hosts a `PaneContainerView` over a `LiveCore` with its first pane bound, `PreviewViewFixture` makes a preview its active pane, and `MainWindowFixture` puts a container and a real sidebar in a production `MainWindow`.
-- `TerminalPaneFixture`, in `TerminalPaneRenderTests.swift`, hosts a container whose current window shows one terminal session, running the command a test passes, and other test files reuse it.
-- `SavedTabLeaves.swift` reads the leaves of the tab a live core last saved, and `LighthouseColours.swift` the vendored Lighthouse's expected colours.
+- `OffscreenRenderer` renders a view in its Aqua `OffscreenWindow`, or through `capture(_:)` in any window, and samples what it drew in sRGB.
+- `LiveCore` starts a real core over the staged Neovim, in a session server inside the test process, and prepares the process's environment once.
+- `TerminalViewFixture` hosts and drives a `PaneContainerView` over a `LiveCore`, `PreviewViewFixture` makes a preview its active pane and runs scripts in its page, and `MainWindowFixture` puts a container and a real sidebar in a production `MainWindow`.
+- `EditInPlaceViewFixture` does what `PreviewViewFixture` does for an edit pane that edits in place, and puts back the setting it found. A wait for a frame or a slot can return before the present it brings, so a test that acts on the page first runs render wakes through its `settle()`.
+- `TerminalPaneFixture`, in `TerminalPaneRenderTests.swift`, hosts a container showing one terminal session.
+- `LighthouseColours` reads the vendored Lighthouse's expected colours from its pinned `colors/lighthouse.lua`, and `stageLighthouse()` stages it beside a copy of `init.lua`.
 
 ## Adding a test file
 
 A new file goes directly in this directory, by [the suites' rule](../README.md#adding-a-test-file). A file-scope function belongs in a helper file, and no test file defines a helper file's function again; [`shared-helpers`](../../../../tools/lint/README.md#shared_helpers) fails either. Beyond that:
 
-- A test's own files go in a `LiveCore.scratchDirectory()`, under `TEST_TMPDIR`, never in `FileManager.default.temporaryDirectory`; [`macos-test-tmpdir`](../../../../tools/lint/README.md#macos_test_tmpdir) enforces it. Bazel's exec root, above `TEST_TMPDIR`, links the checkout's `.git`, so every scratch directory is inside a repository; a test that needs a known repository root makes a `.git` in its own directory, as M2 in `PreviewAssetHandlerTests.swift` does.
+- A test's own files go in a `LiveCore.scratchDirectory()`, under `TEST_TMPDIR`, never in `FileManager.default.temporaryDirectory`; [`macos-test-tmpdir`](../../../../tools/lint/README.md#macos_test_tmpdir) enforces it. Bazel's exec root, above `TEST_TMPDIR`, links the checkout's `.git`, so every scratch directory is inside a repository; a test that needs a known repository root makes a `.git` in its own directory.
 - A test that starts a core shuts it down at its end, as `defer { fixture.shutdown() }`.
 - A staged tree or tool is `data` on the target, with the `WOLF_TEST_*` variable naming it in its `env`. A test reads it through `LiveCore.runfile(_:)`, and fails, naming the variable, when it does not resolve; it never skips.
 - A failure message that starts `premise:` says something the test rests on did not hold, such as a setup step, the environment, or the comparison's power to tell the outcomes apart, never that the behaviour under test is wrong.
-- A test that reads a preview's page waits for it through `PreviewViewFixture.waitForPage()`, and no other test depends on a page. A test compares colours in sRGB, through `colorDistance(_:_:)`, and the accent as `controlAccentColor` resolved at run time, never a literal.
+- A test that reads a page waits for it through its fixture's `waitForPage()`, unless the load is what it asserts, and no other test depends on a page. A test reads an edit-in-place page's rendered text through `EditInPlaceViewFixture.renderedText`, never the whole body's. A test compares colours in sRGB, through `colorDistance(_:_:)`, and the accent as `controlAccentColor` resolved at run time, never a literal.
 - A state that must hold, such as a restored focus or zoom, or a move that must change nothing, is sampled at every wake of a settle, not once ([why](ExtrasRestoreTests.swift)).
-- A test that sets process-wide state, such as an environment variable or `NSApp.appearance`, puts it back before it ends. It sets an environment variable after `LiveCore` has prepared the environment, and while no core runs ([why](LiveCore.swift)).
+- A test class whose doc comment links a spec section links there every section whose rule its tests assert, and a test method's doc comment links none.
+- A test that sets process-wide state, such as an environment variable, `NSApp.appearance` or the edit-in-place setting, which every core of the process reads from one `wolf.sqlite`, puts it back before it ends. It sets an environment variable after `LiveCore` has prepared the environment, and while no core runs ([why](LiveCore.swift)).
 - `WolfWindowController` cannot be built offscreen, since its `build()` needs a started `TabCore` and orders its window front. A test enters at the `MainWindow`, `PaneContainerView` or `TabCore` member it forwards to, or stands a recording `TabCoreView` in for it.
 
 ## What only a person checks
 
-What needs a delivered event, a key window or a screen reaches no test here, and a loaded page reaches only the stylesheet's, the background's, the patch's and the theme's tests, so these are a person's checks ([why](../../../../notes/crates-wolf-macos-Tests-decisions.md#testing-posture)):
+What needs a delivered event, a key window or a screen reaches no test here, and a loaded page reaches only the stylesheet's, the background's, the patch's, the theme's and the edit-in-place page's tests, so these are a person's checks ([why](../../../../notes/crates-wolf-macos-Tests-decisions.md#testing-posture)):
 
 - **Delivered events:** `WolfWindowController`'s forwards, the palette's rows, and `CommandDispatcher`'s arms but `.closeTab`'s and `.closeWindow`'s, which the tests call past, though [the app-launch smoke](../README.md#what-the-tests-cover) drives some; the emoji picker and dictation; the tab-switch and window-close captures and the sidebar's change writes; and AppKit's hit-testing and cursor rects over the drawer's edge.
 - **A key window:** the titlebar's active and inactive title colours; and the terminal pickers' focus: their search field taking typing, opened from a menu or the palette, and Esc or a choice leaving the active pane focused, with keys reaching the shell a choice showed; and Rename Terminal's name sheet, its field holding the current name and taking typing, from a terminal pane and from the Rename picker.
@@ -74,6 +77,18 @@ What needs a delivered event, a key window or a screen reaches no test here, and
 
   A tab of another machine over a real `ssh`: Open Remote Folder and its refusals, its title, Window menu and Open Recent rows, in the menu and the palette, its typed Open File, a local file never landing in it, its reconnect and give-up with the link down, its relaunch, and End Session; and a launch whose only tabs are on a machine that is down, which shows the empty state and names the machine.
 
-- **A session of another version:** the checks [PC10](../../../../notes/crates-wolf-core-src-session-decisions-spikes.md#pc10-a-session-of-another-version-on-macos) lists.
-- **Two clients of one session:** the checks [PC8](../../../../notes/crates-wolf-core-src-session-decisions-spikes.md#pc8-two-clients-of-one-session-on-macos) lists.
+- **A session of another version:** its restart at launch, from each route and by the reconnect, and its prompt on a display, clicked or with its window closed under it, which [PC10](../../../../notes/crates-wolf-core-src-session-decisions-spikes.md#pc10-a-session-of-another-version-on-macos) lists.
+- **Two clients of one session:** what one paints while the other drives, the claim on focus and on input, a divider drag and its echo, and what stays each one's own, which [PC8](../../../../notes/crates-wolf-core-src-session-decisions-spikes.md#pc8-two-clients-of-one-session-on-macos) lists.
+- **The edit-in-place page**, in the order a person walks it:
+  - toggling: the page shown on a Markdown file and the grid on toggling back or on another file, the pane keeping the focus; Toggle Edit in Place's checkmark in the real View menu as it opens, following the key tab's active edit pane and the setting; and its toast, an empty tab's above its empty state;
+  - typing: in insert and normal mode, changing the page at core's cadence and feeling immediate, with nothing flashing at the slot; the command line and a toast above the page; the completion popup following a trackpad scroll of the page; and a real window's key change reaching `windowKeyChanged()`;
+  - a long document of their own: typing in a paragraph, splitting one, joining two and deleting one each showing at once, the page not jumping when a body arrives, and a selection made in rendered text outside the edited block surviving a pause in typing;
+  - moving through blocks: holding `j` and `k` through them feeling immediate;
+  - scrolling a tall block: a wheel and a trackpad, momentum included, scrolling the page and a tall code block smoothly, never changing the active range, with empty rows at most briefly at an edge;
+  - the scroll commands: holding `Ctrl-E` scrolling smoothly, and `Ctrl-U` moving about half a page;
+  - a Visual selection: extending one by holding `j`, and holding `k` after `ggVG` on a long document, feeling immediate;
+  - searching: a match on the rendered text reading as the same highlight as one in the raw rows, in light and dark, and the matches of `/word` and `<CR>` with `'hlsearch'` set highlighted on the rendered text, and still after a typed edit brings a new body;
+  - a search line: on a long document, typing `/` and a pattern feeling immediate, the turn to the window shown whole and back to the page not reading as a jump, and the cursor's line standing where [A search command line](../../../../specs/edit-in-place.md#a-search-command-line) puts it as the line opens;
+  - a `:` line: `:s` on the cursor's line previewing where the line stands, `:%s` turning to the window shown whole and back without reading as a jump, and the slot growing or shrinking by a row as a preview wraps a line, as [A preview's rows](../../../../specs/edit-in-place.md#a-previews-rows) says;
+  - clicking: a click focusing the pane, with keys after it editing the buffer; a click on rendered text, even a shaky one, putting the cursor at or beside the character, the text staying put; in the rows, a double click selecting a word, a drag selecting in Neovim and no page text, even past the slot, and the text pointer; a drag on rendered text selecting for Copy; an `https` link and an anchor followed; and Option-click editing a link, not following it.
 - **The rest:** the file picker's Finder icons, which the tests resolve through a stand-in; search seeding and the search field's focus, which touch private `SearchView` state; Open Folder's focus, fill and new window; `AppDelegate`'s queue and the controller's raise for an open from outside Wolf; and, after a restart, `TabCore.respawnNeovim`'s hand-off to a real container.

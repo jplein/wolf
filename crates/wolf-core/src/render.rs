@@ -149,6 +149,25 @@ pub struct HighlightTable {
     /// reader that keeps it beside a grid frame.
     #[serde(with = "crate::session::wire::arc")]
     attrs: Arc<HashMap<u64, HlAttr>>,
+    /// The highlight Neovim's `hl_group_set` last named for `Search`.
+    #[serde(default)]
+    search: SearchGroups,
+}
+
+/// A highlight group whose highlight `hl_group_set` names and core keeps
+/// (specs/markdown-stylesheet.md#colours).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SearchGroup {
+    /// `Search`, the search matches.
+    Search,
+}
+
+/// The highlight id `hl_group_set` last named for [`SearchGroup::Search`], `0`, the default
+/// highlight, before it names one.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct SearchGroups {
+    /// `Search`'s highlight id.
+    pub search: u64,
 }
 
 impl HighlightTable {
@@ -166,6 +185,19 @@ impl HighlightTable {
     /// Sets the default colors (from `default_colors_set`).
     pub fn set_defaults(&mut self, defaults: DefaultColors) {
         self.defaults = defaults;
+    }
+
+    /// Records that `group` draws in highlight `hl_id`, as `hl_group_set` names it.
+    pub fn set_search_group(&mut self, group: SearchGroup, hl_id: u64) {
+        match group {
+            SearchGroup::Search => self.search.search = hl_id,
+        }
+    }
+
+    /// The highlight id `Search` draws in.
+    #[must_use]
+    pub fn search_groups(&self) -> SearchGroups {
+        self.search
     }
 
     /// Resolves `hl_id` into a paint-ready [`ResolvedStyle`], applying defaults
@@ -630,6 +662,10 @@ pub struct PreviewColours {
     pub rule: Rgb,
     /// A table header's background.
     pub header_background: Rgb,
+    /// A search match's text.
+    pub search_text: Rgb,
+    /// A search match's background.
+    pub search_background: Rgb,
     /// Whether Neovim's `&background` is `dark`, which gives the page's `color-scheme`.
     pub dark: bool,
 }
@@ -682,6 +718,158 @@ pub struct PreviewInfo {
     pub source_full_width: bool,
 }
 
+/// The page of a window of an edit pane that edits in place, while the window shows a named
+/// Markdown buffer (`specs/preview.md#edit-in-place-pages`).
+///
+/// Keyed in [`Snapshot::in_place`] by the WINDOW handle. The `source_*` fields are read from the
+/// buffer the window itself shows, as a [`PreviewInfo`]'s are from a preview's source, and
+/// `cursor` is that window's own. Core renders the buffer's body into
+/// [`Snapshot::preview_bodies`], shared with any preview of it.
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct InPlaceInfo {
+    /// The Neovim buffer number of the Markdown buffer the window shows. Keys into
+    /// [`Snapshot::preview_bodies`] and [`Snapshot::markdown_ticks`].
+    pub source_bufnr: i64,
+    /// Absolute, canonical path of the buffer's file.
+    pub source_path: PathBuf,
+    /// Whether the buffer is in full-width mode (it carries a truthy `b:wolf_full_width`), which
+    /// decides whether the page renders capped or full-width.
+    pub source_full_width: bool,
+    /// The window's own cursor, with [`MarkdownCursor`]'s semantics, current after every cursor
+    /// move in the window and from the window's first `wolf_windows` report.
+    pub cursor: MarkdownCursor,
+}
+
+/// What `init.lua`'s refit last reported of the active range of a window of
+/// [`Snapshot::in_place`]: which units are raw, how many rows they take and where the window's
+/// view starts (`specs/edit-in-place.md#the-refit`).
+///
+/// Keyed in [`Snapshot::in_place_frames`] by the WINDOW handle. Every line is 1-based.
+#[derive(Clone, Copy, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct InPlaceFrame {
+    /// The buffer the window shows, its [`InPlaceInfo::source_bufnr`].
+    pub source_bufnr: i64,
+    /// The `changedtick` of the unit table the range's marks came from, a [`PreviewBody::tick`].
+    pub tick: u64,
+    /// The range's first line in that table, as the body's unit tags name it.
+    pub table_first: u32,
+    /// The range's last line in that table.
+    pub table_last: u32,
+    /// The range's first line as the buffer stands.
+    pub first_line: u32,
+    /// The range's last line as the buffer stands.
+    pub last_line: u32,
+    /// The screen rows the range takes in the window.
+    pub rows: u32,
+    /// How many of those rows lie above the window's first row: `0` while the view is pinned to
+    /// the range's first line.
+    pub anchor: u32,
+    /// The view's first line, `winsaveview().topline`.
+    pub top_line: u32,
+    /// The screen columns of `top_line` the view skips, `winsaveview().skipcol`.
+    pub skipcol: u32,
+    /// Whether the window's last row shows a line below `top_line` that the window's end cuts,
+    /// which Neovim ends with `@@@`.
+    pub cut: bool,
+    /// How many times the window's refit has found the user acting in it, as the refit counts
+    /// (`specs/edit-in-place.md#the-refit`).
+    pub act: u64,
+    /// The [`PreviewBody::version`] of the body whose unit table `table_first` and `table_last`
+    /// are lines of: the newest body of the buffer at `tick` core holds. A published frame's
+    /// names a body [`Snapshot::in_place_body`] answers; it is `0` in the redraw fold's own state,
+    /// which holds no body.
+    pub body_version: u64,
+    /// The window's running counts of Vim's scroll commands, which the page runs
+    /// (`specs/edit-in-place.md#vims-scroll-commands`).
+    pub scroll: PageScroll,
+    /// The window's count of clicks on its page's rendered text, which the page scrolls for once
+    /// (`specs/edit-in-place.md#clicks`).
+    pub click: PageClick,
+    /// Whether the window is shown whole, from the refit that shows it whole for a search command
+    /// line entered from it to the first refit after the line ran, so the page draws every row of
+    /// its grid (`specs/edit-in-place.md#a-search-command-line`).
+    pub whole: bool,
+    /// The window's count of search lines shown whole that ended, with where the last one
+    /// landed, which the page scrolls for once (`specs/edit-in-place.md#a-search-command-line`).
+    pub land: PageLand,
+}
+
+/// Where an alignment of the z family puts the cursor's row in the page's viewport.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum RowAt {
+    /// At the viewport's top: `zt`, `z<CR>`.
+    Top,
+    /// At the viewport's middle: `zz`, `z.`.
+    Middle,
+    /// At the viewport's bottom: `zb`, `z-`.
+    Bottom,
+}
+
+/// A window's running counts of the remapped scroll commands typed in it, which every refit
+/// reports, so the page runs each command once though it skips a presentation
+/// (`specs/edit-in-place.md#vims-scroll-commands`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct PageScroll {
+    /// How many remapped scroll commands have been typed in the window.
+    pub seq: u64,
+    /// The cells the scroll commands typed since the last alignment scroll the page by, down
+    /// positive.
+    pub cells: i64,
+    /// The `seq` of the last alignment, `0` before any.
+    pub align: u64,
+    /// Where that alignment puts the cursor's row, `None` before any.
+    pub to: Option<RowAt>,
+}
+
+/// A window's running count of clicks on its page's rendered text that moved the cursor, which
+/// every refit reports, so the page makes each click's retarget once
+/// (`specs/edit-in-place.md#clicks`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct PageClick {
+    /// How many clicks on the page's rendered text have moved the window's cursor.
+    pub seq: u64,
+    /// The top of the unit the last one landed on, in the viewport's CSS pixels, as the page
+    /// answered it.
+    pub top: f64,
+}
+
+/// A window's running count of search command lines shown whole that ended, which every refit
+/// reports, so the page scrolls once for each (`specs/edit-in-place.md#a-search-command-line`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct PageLand {
+    /// How many search lines shown whole in the window have ended.
+    pub seq: u64,
+    /// The window row the cursor stood on in Neovim's own view after the last one ran, `0` for
+    /// the first, or `None` when the cursor stood where it stood as that line opened.
+    pub row: Option<u32>,
+}
+
+/// The bodies core holds for one buffer an [`in_place`](Snapshot::in_place) window shows,
+/// beside its newest in [`Snapshot::preview_bodies`], so that a frame's body stays readable
+/// after newer bodies, whose unit tables Neovim dropped, replace it there.
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct InPlaceBodies {
+    /// The [`PreviewBody::version`] of the body whose unit table Neovim took for the buffer, its
+    /// marks' table, or `0` while core knows of none.
+    pub marks: u64,
+    /// Each body an [`InPlaceFrame`] of the buffer names and the `marks` body, each version once,
+    /// in ascending version order.
+    pub bodies: Vec<PreviewBody>,
+}
+
+/// One buffer's search matches as `init.lua` last sent them
+/// (specs/edit-in-place.md#search-matches).
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct SearchMatches {
+    /// The buffer's `changedtick` when the matches were found.
+    pub tick: u64,
+    /// The matches, each within one line, in buffer order. Behind an `Arc`, so a clone copies no
+    /// match.
+    #[serde(with = "crate::session::wire::arc")]
+    pub ranges: Arc<Vec<crate::markdown::projection::SourceRange>>,
+}
+
 /// A previewed source's body as core last rendered it: the inner HTML of the preview page's
 /// `<body>`, which [`crate::markdown::preview_page`] composes into a whole page.
 ///
@@ -692,8 +880,9 @@ pub struct PreviewInfo {
 pub struct PreviewBody {
     /// Rises with every body this core publishes, for any source; `0` is never published.
     pub version: u64,
-    /// The source buffer's `changedtick` the body renders, as [`Snapshot::markdown_ticks`]
-    /// reported it when the render began, or `0` when none was reported.
+    /// The `changedtick` of the text the body renders, read in the one request that read the
+    /// source buffer's lines, so it is the text's own and can be ahead of
+    /// [`Snapshot::markdown_ticks`].
     pub tick: u64,
     /// The body's HTML.
     #[serde(with = "crate::session::wire::arc_str")]
@@ -701,6 +890,20 @@ pub struct PreviewBody {
     /// The code-highlight cache's epoch the body was rendered at, which a colour change
     /// advances.
     pub(crate) epoch: u64,
+    /// The unit table of the text the body renders, whose units the body's unit tags name
+    /// (specs/markdown-stylesheet.md#unit-tags). Behind an `Arc`, so a clone copies no unit.
+    #[serde(with = "crate::session::wire::arc")]
+    pub units: Arc<Vec<crate::markdown::Unit>>,
+    /// The map from ranges of the text the body renders to the rendered text of its units
+    /// (specs/edit-in-place-page.md#the-projection). Behind an `Arc`, as `units` is; a field map
+    /// without it reads as the default projection, which maps every range to nothing.
+    #[serde(default, with = "crate::session::wire::arc")]
+    pub projection: Arc<crate::markdown::projection::Projection>,
+    /// Where each part of `body` starts, from which [`crate::markdown::patch::patch`] answers the
+    /// patch between two bodies (specs/edit-in-place-page.md#the-patch). Behind an `Arc`, as
+    /// `units` is; a field map without it reads as no table, and a body with none gets no patch.
+    #[serde(default, with = "crate::session::wire::arc")]
+    pub parts: Arc<Option<crate::markdown::parts::PartTable>>,
 }
 
 /// The cursor position in a SOURCE Markdown buffer, as reported by the
@@ -1048,30 +1251,66 @@ pub struct Snapshot {
     /// each emit, so closed preview windows vanish. Because it is not a redraw
     /// frame, updating it does NOT bump `seq`. Defaults to empty.
     pub previews: HashMap<i64, PreviewInfo>,
+    /// Per-edit-in-place-window page info, keyed by the WINDOW handle (an `i64`), for each
+    /// window of an edit pane that edits in place while it shows a named Markdown buffer. Such a
+    /// window stays in [`Snapshot::win_buffers`] and [`Snapshot::buffers`] and never enters
+    /// [`Snapshot::previews`]. Updated out-of-band from the redraw stream via the `wolf_windows`
+    /// notification (see [`crate::redraw`]): the whole map is WHOLESALE-REPLACED on each emit,
+    /// so a closed window or one that no longer qualifies vanishes, and an entry's cursor moves
+    /// on a `wolf_markdown_cursor` read from its window. Because it is not a redraw frame,
+    /// updating it does NOT bump `seq`. Defaults to empty.
+    ///
+    /// It is not the list of windows core gives `wolf_set_in_place`, `PaneModel::in_place_wins`:
+    /// the window of each bound pane whose mode is [`EditMode::InPlace`](crate::EditMode::InPlace),
+    /// whatever buffer it shows, so a window in place on a file that is not Markdown is in that
+    /// list and not here.
+    pub in_place: HashMap<i64, InPlaceInfo>,
+    /// Per-edit-in-place-window frame, keyed by the WINDOW handle: what the `wolf_refit`
+    /// notification last reported of the window's active range. Folded from that notification
+    /// but published with the redraw state, at the `flush` that carries the rows it describes.
+    /// The fold takes a frame only for a window whose [`in_place`](Self::in_place) entry shows the
+    /// buffer it names, so a window has none until its first refit, and loses it when its entry
+    /// goes or shows another buffer. A flush publishes a frame only beside the body it names, and
+    /// a window whose refit has no body at its tick keeps the frame it had. Defaults to empty.
+    pub in_place_frames: HashMap<i64, InPlaceFrame>,
+    /// Per buffer an [`in_place`](Self::in_place) entry shows, the bodies the buffer's frames
+    /// name and the body whose unit table Neovim took, keyed by the SOURCE buffer number. A
+    /// flush, a body publish, a table Neovim took and a `wolf_windows` report each write it, so
+    /// that every frame's body stays readable through [`in_place_body`](Self::in_place_body). A
+    /// buffer no `in_place` entry shows has no entry. Defaults to empty.
+    pub in_place_bodies: HashMap<i64, InPlaceBodies>,
     /// Per-source-buffer `changedtick`, keyed by the SOURCE Markdown buffer number
     /// (an `i64`). Updated out-of-band from the redraw stream via the
     /// `wolf_markdown_dirty` notification (see [`crate::redraw`]): each emit upserts
     /// one `[bufnr, tick]` entry. Core's preview renderer compares a preview's source
     /// tick with its [`PreviewBody::tick`] to decide when to render it again. `init.lua` sends the
-    /// notification only for a previewed buffer, so a buffer no preview shows keeps a
-    /// stale entry or none. Because it is not a redraw frame, updating it does NOT bump
-    /// `seq`. Defaults to empty.
+    /// notification only for a buffer a preview or an edit-in-place window shows, so any other
+    /// buffer keeps a stale entry or none. Because it is not a redraw frame, updating it does
+    /// NOT bump `seq`. Defaults to empty.
     pub markdown_ticks: HashMap<i64, u64>,
     /// Per-source-buffer editing CURSOR position, keyed by the SOURCE Markdown
     /// buffer number (an `i64`) — the SAME key space as [`Snapshot::markdown_ticks`]
     /// and [`PreviewInfo::source_bufnr`]. Updated out-of-band from the redraw stream
     /// via the `wolf_markdown_cursor` notification (see [`crate::redraw`]): each
-    /// emit UPSERTS one `[bufnr, line, char_col]` triple. A front-end reads a preview's
-    /// cursor through [`Snapshot::followed_cursor`], never this map, to scroll the matching
-    /// `wl-{line}-{col}` marker into view. `init.lua` sends the notification only for
-    /// a previewed buffer, so a buffer no preview shows keeps a stale entry or none.
+    /// emit UPSERTS the cursor of one `[bufnr, line, char_col, win]` notification. A front-end
+    /// reads a preview's cursor through [`Snapshot::followed_cursor`], never this map, to scroll
+    /// the matching `wl-{line}-{col}` marker into view, and an edit-in-place window's through
+    /// [`InPlaceInfo::cursor`]. `init.lua` sends the notification only for a buffer a preview
+    /// or an edit-in-place window shows, so any other buffer keeps a stale entry or none.
     /// Because it is not a redraw frame, updating it does NOT bump `seq`. Defaults to
     /// empty.
     pub markdown_cursors: HashMap<i64, MarkdownCursor>,
+    /// Per-source-buffer search matches, keyed by the SOURCE buffer number, for each buffer an
+    /// [`in_place`](Self::in_place) entry shows. Updated out-of-band from the redraw stream via
+    /// the `wolf_search_matches` notification (see [`crate::redraw`]): each emit upserts one
+    /// buffer's entry, and the entry goes with the buffer's last `in_place` entry. Because it is
+    /// not a redraw frame, updating it does NOT bump `seq`. Defaults to empty.
+    pub search_matches: HashMap<i64, SearchMatches>,
     /// Per-source-buffer rendered preview body, keyed by the SOURCE Markdown buffer number
     /// (the key space of [`Snapshot::markdown_ticks`]). Written by core's preview renderer, not
-    /// by a notification: each publish advances `generation` and fires the wake, and drops the
-    /// bodies of sources no preview shows. Not a redraw frame, so it does NOT bump `seq`.
+    /// by a notification: each publish advances `generation` and fires the wake. Each publish, and
+    /// the publish of a `wolf_windows` report, drops the bodies of buffers that neither a preview
+    /// nor an edit-in-place window shows. Not a redraw frame, so it does NOT bump `seq`.
     /// Defaults to empty.
     pub preview_bodies: HashMap<i64, PreviewBody>,
     /// The tab's working directory, absolute and canonicalized (`getcwd(-1, 0)`: the
@@ -1171,9 +1410,11 @@ impl Snapshot {
     /// Returns `true` when the current cursor mode is Neovim visual mode.
     ///
     /// Resolves `mode_infos[cursor.mode_idx]` and matches `name == "visual"`.
-    /// Neovim reports a single `"visual"` cursor-mode-info for all of `v` / `V`
-    /// / `<C-v>` (charwise/linewise/blockwise); this deliberately excludes
-    /// `"visual_select"` (select mode).
+    /// While `'selection'` is `inclusive`, as Wolf's runtime leaves it, Neovim
+    /// reports that one cursor-mode-info for all of `v` / `V` / `<C-v>`
+    /// (charwise/linewise/blockwise) and for Select mode. While it is
+    /// `exclusive`, each of them reports `"visual_select"`, which this does not
+    /// match.
     #[must_use]
     pub fn is_visual_mode(&self) -> bool {
         self.mode_infos
@@ -1229,12 +1470,196 @@ impl Snapshot {
         self.full_width.get(&win).copied().unwrap_or(false)
     }
 
+    /// The source buffers a page shows, each once, in ascending order: every
+    /// [`previews`](Self::previews) source and every [`in_place`](Self::in_place) buffer.
+    pub(crate) fn page_sources(&self) -> Vec<i64> {
+        let mut sources: Vec<i64> = self
+            .previews
+            .values()
+            .map(|p| p.source_bufnr)
+            .chain(self.in_place.values().map(|p| p.source_bufnr))
+            .collect();
+        sources.sort_unstable();
+        sources.dedup();
+        sources
+    }
+
+    /// Drops each [`in_place_frames`](Self::in_place_frames) entry whose window's
+    /// [`in_place`](Self::in_place) entry is gone or shows another buffer, and the held bodies
+    /// and search matches of each buffer no `in_place` entry shows.
+    pub(crate) fn drop_stale_frames(&mut self) {
+        let in_place = &self.in_place;
+        self.in_place_frames.retain(|win, frame| {
+            in_place
+                .get(win)
+                .is_some_and(|entry| entry.source_bufnr == frame.source_bufnr)
+        });
+        self.search_matches
+            .retain(|bufnr, _| in_place.values().any(|entry| entry.source_bufnr == *bufnr));
+        self.hold_in_place_bodies();
+    }
+
+    /// Returns source buffer `source_bufnr`'s body of `version`: one
+    /// [`in_place_bodies`](Self::in_place_bodies) holds, or the newest in
+    /// [`preview_bodies`](Self::preview_bodies). It answers for every version an
+    /// [`InPlaceFrame::body_version`] of the snapshot names.
+    #[must_use]
+    pub fn in_place_body(&self, source_bufnr: i64, version: u64) -> Option<&PreviewBody> {
+        self.in_place_bodies
+            .get(&source_bufnr)
+            .and_then(|held| held.bodies.iter().find(|body| body.version == version))
+            .or_else(|| {
+                self.preview_bodies
+                    .get(&source_bufnr)
+                    .filter(|body| body.version == version)
+            })
+    }
+
+    /// Returns window `win`'s [`in_place_frames`](Self::in_place_frames) entry and the body it
+    /// names, read together, or `None` while the window has no frame.
+    #[must_use]
+    pub fn in_place_frame(&self, win: i64) -> Option<(&InPlaceFrame, &PreviewBody)> {
+        let frame = self.in_place_frames.get(&win)?;
+        let body = self.in_place_body(frame.source_bufnr, frame.body_version)?;
+        Some((frame, body))
+    }
+
+    /// The highest-version body of `source_bufnr` at `tick` among its newest and the bodies held
+    /// for it.
+    fn body_at(&self, source_bufnr: i64, tick: u64) -> Option<&PreviewBody> {
+        let held = self
+            .in_place_bodies
+            .get(&source_bufnr)
+            .map(|held| held.bodies.as_slice())
+            .unwrap_or_default();
+        held.iter()
+            .chain(self.preview_bodies.get(&source_bufnr))
+            .filter(|body| body.tick == tick)
+            .max_by_key(|body| body.version)
+    }
+
+    /// Rebuilds [`in_place_bodies`](Self::in_place_bodies): for each buffer an
+    /// [`in_place`](Self::in_place) entry shows, the `marks` body and each body its frames name,
+    /// taken from the bodies held before or the newest. A `marks` whose body is gone becomes `0`,
+    /// and a buffer left with no body has no entry.
+    fn hold_in_place_bodies(&mut self) {
+        let mut shown: Vec<i64> = self.in_place.values().map(|e| e.source_bufnr).collect();
+        shown.sort_unstable();
+        shown.dedup();
+        let mut held = HashMap::new();
+        for bufnr in shown {
+            let old = self.in_place_bodies.get(&bufnr);
+            let find = |version: u64| {
+                old.and_then(|old| old.bodies.iter().find(|body| body.version == version))
+                    .or_else(|| {
+                        self.preview_bodies
+                            .get(&bufnr)
+                            .filter(|body| body.version == version)
+                    })
+            };
+            let mut versions: Vec<u64> = self
+                .in_place_frames
+                .values()
+                .filter(|frame| frame.source_bufnr == bufnr)
+                .map(|frame| frame.body_version)
+                .collect();
+            let mut marks = old.map_or(0, |old| old.marks);
+            if find(marks).is_some() {
+                versions.push(marks);
+            } else {
+                marks = 0;
+            }
+            versions.sort_unstable();
+            versions.dedup();
+            let bodies: Vec<PreviewBody> = versions
+                .into_iter()
+                .filter_map(|version| find(version).cloned())
+                .collect();
+            if !bodies.is_empty() {
+                held.insert(bufnr, InPlaceBodies { marks, bodies });
+            }
+        }
+        self.in_place_bodies = held;
+    }
+
+    /// Publishes the redraw fold's `frames`, each naming the newest body of its buffer at its
+    /// tick. A frame with no body at its tick is not published: its window keeps the frame
+    /// published before when that one shows the same buffer, and otherwise has none.
+    pub(crate) fn publish_frames(&mut self, frames: HashMap<i64, InPlaceFrame>) {
+        let mut published = HashMap::with_capacity(frames.len());
+        for (win, mut frame) in frames {
+            if let Some(body) = self.body_at(frame.source_bufnr, frame.tick) {
+                frame.body_version = body.version;
+                published.insert(win, frame);
+            } else if let Some(before) = self
+                .in_place_frames
+                .get(&win)
+                .filter(|before| before.source_bufnr == frame.source_bufnr)
+            {
+                published.insert(win, *before);
+            }
+        }
+        self.in_place_frames = published;
+        self.hold_in_place_bodies();
+    }
+
+    /// Publishes `body` as `source_bufnr`'s newest, keeping only the newest bodies of `kept`.
+    /// Every frame of the buffer at the body's tick comes to name it, as does `marks` when its
+    /// body is at that tick, since a body rendered again at one tick has the same unit table.
+    pub(crate) fn push_body(&mut self, source_bufnr: i64, body: PreviewBody, kept: &[i64]) {
+        let (version, tick) = (body.version, body.tick);
+        self.preview_bodies.insert(source_bufnr, body);
+        self.preview_bodies.retain(|bufnr, _| kept.contains(bufnr));
+        for frame in self.in_place_frames.values_mut() {
+            if frame.source_bufnr == source_bufnr && frame.tick == tick {
+                frame.body_version = version;
+            }
+        }
+        let marks_tick = self.in_place_bodies.get(&source_bufnr).and_then(|held| {
+            held.bodies
+                .iter()
+                .find(|body| body.version == held.marks)
+                .map(|body| body.tick)
+        });
+        if marks_tick == Some(tick) {
+            if let Some(held) = self.in_place_bodies.get_mut(&source_bufnr) {
+                held.marks = version;
+            }
+        }
+        self.hold_in_place_bodies();
+    }
+
+    /// Records that Neovim took the unit table of `source_bufnr`'s body `version`, when an
+    /// [`in_place`](Self::in_place) entry shows the buffer and the body is still readable;
+    /// otherwise changes nothing.
+    pub(crate) fn take_unit_table(&mut self, source_bufnr: i64, version: u64) {
+        if !self.takes_unit_table(source_bufnr, version) {
+            return;
+        }
+        let held = self.in_place_bodies.entry(source_bufnr).or_default();
+        held.marks = version;
+        self.hold_in_place_bodies();
+    }
+
+    /// Whether [`take_unit_table`](Self::take_unit_table) of `source_bufnr`'s body `version`
+    /// would change the snapshot.
+    pub(crate) fn takes_unit_table(&self, source_bufnr: i64, version: u64) -> bool {
+        self.in_place
+            .values()
+            .any(|entry| entry.source_bufnr == source_bufnr)
+            && self.in_place_body(source_bufnr, version).is_some()
+            && self
+                .in_place_bodies
+                .get(&source_bufnr)
+                .is_none_or(|held| held.marks != version)
+    }
+
     /// Returns the editor cursor a preview of source buffer `source_bufnr` follows: its
     /// [`markdown_cursors`](Self::markdown_cursors) entry while a window of
     /// [`win_buffers`](Self::win_buffers) shows the source, which makes that window an editor
     /// pane, since a preview window is in neither buffer map. Otherwise the default, whose `line`
     /// of `0` is the cursor-unknown sentinel, so a preview whose source no editor pane shows keeps
-    /// its own scroll (`specs/architecture.md#output-preview-core--front-end`).
+    /// its own scroll (`specs/preview.md#cursor-position`).
     #[must_use]
     pub fn followed_cursor(&self, source_bufnr: i64) -> MarkdownCursor {
         let shown = self.win_buffers.values().any(|w| w.bufnr == source_bufnr);
@@ -1334,6 +1759,10 @@ impl Snapshot {
     /// links' face, as `specs/markdown-stylesheet.md#colours` gives them: `None` until Neovim has
     /// reported `Normal`'s foreground and background and a `wolf_theme`. A `reverse` label swaps
     /// its colours over `Normal`'s, as the grid paints it.
+    ///
+    /// The search colours are the highlight the grid draws `Search` in, resolved as
+    /// [`HighlightTable::resolve`] resolves a cell's: `Normal`'s fill what the group leaves unset,
+    /// and a `reverse` group's two are swapped.
     #[must_use]
     pub fn preview_colours(&self) -> Option<PreviewColours> {
         let text = self.highlights.defaults.fg?;
@@ -1349,6 +1778,8 @@ impl Snapshot {
         let link = link_fg.unwrap_or(text);
         let code_block = groups.code_block.bg.or(groups.raw_block.bg);
         let block_background = code_block.unwrap_or(background);
+        let ids = self.highlights.search_groups();
+        let search = self.highlights.resolve(ids.search);
         Some(PreviewColours {
             text,
             background,
@@ -1368,6 +1799,8 @@ impl Snapshot {
             quote: groups.quote.fg.unwrap_or(text),
             rule: groups.separator.fg.unwrap_or(text),
             header_background: groups.status_line.bg.unwrap_or(background),
+            search_text: search.fg.unwrap_or(text),
+            search_background: search.bg.unwrap_or(background),
             dark,
         })
     }

@@ -57,8 +57,8 @@ pub(super) struct PaneSample {
 /// What a pane paints below its strip, as its sample holds it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum PaneBody {
-    /// A preview, whose web view covers the grid.
-    Preview,
+    /// A page, a preview's or an edit-in-place pane's, whose web view covers the grid.
+    Page,
     /// A session's frame by its version, and whether its cursor takes the frame's style.
     Terminal { version: u64, focused: bool },
     /// A grid frame by its id and stamp, its window's scrollbar rows, and the cursor when it is
@@ -112,7 +112,7 @@ impl PaneInner {
     /// scripted Neovim terminal's grid paints as an editor grid does.
     pub(super) fn read_pane(&self, core: &dyn CoreApi, pane_id: PaneId) -> PanePaint {
         // One borrow, one statement: paint rect, click rect, strip and grid agree within a frame.
-        let (win, grid_id, status, full_width, is_preview, session) = {
+        let (win, grid_id, status, full_width, hosts_page, session) = {
             let panes = self.panes.borrow();
             panes.get(&pane_id).map_or_else(
                 || {
@@ -131,14 +131,14 @@ impl PaneInner {
                         p.grid.get(),
                         p.status.borrow().clone(),
                         p.full_width.get(),
-                        p.preview.borrow().is_some(),
+                        p.page.borrow().is_some(),
                         p.terminal.get(),
                     )
                 },
             )
         };
         let active = self.active_pane() == Some(pane_id);
-        let theme = if is_preview {
+        let theme = if hosts_page {
             self.published.borrow().pane(pane_id).and_then(|b| b.theme)
         } else {
             None
@@ -158,8 +158,8 @@ impl PaneInner {
                 version: frame.version,
                 focused,
             }
-        } else if is_preview {
-            PaneBody::Preview
+        } else if hosts_page {
+            PaneBody::Page
         } else {
             // An unbound pane, or one whose grid is gone, paints the active grid.
             let id = grid_id
@@ -369,15 +369,15 @@ impl PaneInner {
             return;
         }
 
-        // A preview skips exactly the grid and the thumb; background and strip paint as for an editor.
-        // The web view scrolls itself. See notes/wolf-gnome/window-structure.md
+        // A page skips exactly the grid, its cursor and the thumb; background and strip paint as for an
+        // editor. The web view scrolls itself. See notes/wolf-gnome/window-structure.md
         let (PaneBody::Grid { grid, cursor, .. }, Some(grid_paint)) = (body, &paint.grid) else {
             return;
         };
         cr.save().expect("cairo save failed before the grid");
         cr.rectangle(rect.x, rect.y, rect.w, rect.h);
         cr.clip();
-        // The canvas's repaint and blit alone, never recorded for a preview or a terminal pane.
+        // The canvas's repaint and blit alone, never recorded for a page or a terminal pane.
         let grid_start = frame_metrics::begin();
         if let Some(p) = self.panes.borrow().get(&pane_id) {
             let mut canvas = p.grid_canvas.borrow_mut();

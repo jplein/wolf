@@ -154,6 +154,10 @@ pub enum UiAction {
     /// End the selected tab's session (`specs/application-state.md#ending-a-session`), or close
     /// the tab when its Neovim ends with it.
     EndSession,
+    /// Toggle Edit in Place on the selected tab: core flips its active edit pane's mode, or the
+    /// edit-in-place setting with a toast of what it became when no edit pane is active
+    /// (`specs/pane-model.md#toggle-edit-in-place`).
+    ToggleEditInPlace,
     /// Write the focused buffer to its own path; a buffer with no file name at all
     /// falls through to the save dialog instead, per [`crate::save_ui::save_press`].
     SaveBuffer,
@@ -223,6 +227,7 @@ pub fn ui_action_for(command: Command) -> UiAction {
         Command::PreviewThemeTraditional => UiAction::SetPreviewTheme(PreviewTheme::Traditional),
         Command::PreviewThemeModern => UiAction::SetPreviewTheme(PreviewTheme::Modern),
         Command::PreviewThemeManuscript => UiAction::SetPreviewTheme(PreviewTheme::Manuscript),
+        Command::ToggleEditInPlace => UiAction::ToggleEditInPlace,
     }
 }
 
@@ -301,6 +306,7 @@ mod tests {
         "split_horizontal",
         "split_vertical",
         "terminal",
+        "toggle_edit_in_place",
         "toggle_sidebar",
         "zoom_pane",
     ];
@@ -546,6 +552,12 @@ mod tests {
             desc: "40 PreviewThemeManuscript: sets the active preview pane's theme to Manuscript",
             command: Command::PreviewThemeManuscript,
             want: Want::Exact(UiAction::SetPreviewTheme(PreviewTheme::Manuscript)),
+        },
+        Case {
+            desc: "41 ToggleEditInPlace: flips the active edit pane's mode, or the setting with a \
+                   toast",
+            command: Command::ToggleEditInPlace,
+            want: Want::Exact(UiAction::ToggleEditInPlace),
         },
     ];
 

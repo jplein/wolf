@@ -12,9 +12,9 @@ The model is pure, taking one owned view of core per step and returning effects,
 
 ## The model advances on the caller's thread
 
-`sync_panes` runs on the thread that calls it, from each wake, where the front-ends run their own passes. The restore's rebuild and the whole-tab split block there, as they do in the front-ends, so the model needs no lock and no thread of its own, and `WolfCore` holds it in a `RefCell`. A server calls it from its own wake.
+`sync_panes` runs on the thread that calls it, from each wake, where the front-ends run their own passes. The restore's rebuild, the whole-tab split and a placed file's preview block there, as such calls do in the front-ends, so the model needs no lock and no thread of its own, and `WolfCore` holds it in a `RefCell`. A server calls it from its own wake.
 
-A blocking effect's answer goes back into the model, so no model borrow is held while an effect runs. A `sync_panes` entered while one runs returns at once rather than borrow the model while it is borrowed.
+A blocking effect's answer can go back into the model, as the rebuild's and the whole-tab split's do, so no model borrow is held while an effect runs. A `sync_panes` entered while one runs returns at once rather than borrow the model while it is borrowed.
 
 The model drains the queue `drain_intents` drains, so a caller uses one or the other. Both front-ends sync, and no front-end keeps a tree of its own.
 
@@ -61,3 +61,29 @@ A theme kept by pane, not by source, survives a link, a source switch and a retu
 ## A restart starts the model over
 
 A Neovim restart resets the model to no pane, and the panes bound after it take fresh ids. A fresh Neovim numbers its windows and grids from the same start as the dead one, so a pane kept across the restart would bind to an unrelated window that reuses its handle. The terminal sessions outlive Neovim, so each one still running that a tree pane showed goes back into a new split, and the drawer reopens.
+
+## An edit pane's mode is settled from the reports
+
+After each sync, and before Toggle Edit in Place flips anything, `PaneModel::settle_modes` gives each tree pane the mode its window's contents call for, by the view: a preview, a terminal, any other buffer, or nothing yet, which changes nothing. That is the moment a pane becomes an edit pane, because a split intent can bind a pane before any report names its window, and a preview turns into an edit pane only through the reports.
+
+A split hands the new pane the mode of the pane it split as a pending mode, which it takes only if the first report shows it an edit pane, and drops if that report shows a preview or a terminal. The split commands, `<C-w>s`, `<C-w>v`, `:split`, `:vsplit` and `:new`, all reach the model's split through `do_split` in `runtime/nvim/init.lua`, so each inherits.
+
+Edit in Another Pane needs no marker on its split, although the split must not inherit. `_G.wolf_edit_in_other` runs only with a preview current, and on its split the new window keeps the preview and the window it ran from becomes the editor, which `crates/wolf-ffi/tests/other_pane.rs` measures in its `edit_in_other(0)` case. So it splits a preview pane, the new pane inherits nothing, and the pane that becomes an edit pane takes the setting as any preview pane that becomes one does.
+
+The model stays pure: the setting reaches `settle_modes` as a closure `WolfCore` builds over its `SettingsStore`, called at most once per settle and only when a pane takes the setting, so `wolf.sqlite` is read only then and `PaneModel::sync` takes no setting.
+
+Toggle Edit in Place is a `WolfCore` method rather than a `PaneOp`, because it answers what it did and writes the setting, and `pane_op` does neither. It queues its own toast, so both front-ends show one text, and a session's toggle shows it in the server's Neovim, whose toast every client mirrors. It settles the modes over a fresh view first, so a pane Neovim has just made an edit pane counts as one. It does not cancel what a restore waits for on its reopened drawer.
+
+It saves the tab, which holds each edit pane's mode, because the flip itself wakes no sync that would save it: Neovim's report of the new in-place list changes the snapshot only for a pane on a named Markdown buffer.
+
+## A restore gives each edit leaf its saved mode
+
+A restore reads each pane's saved mode from the tab as saved, before `app_state::restored_tab` rewrites it. The rewrite turns a preview whose source is missing into an empty edit pane, which takes the setting as a new pane does, and leaves nothing to tell it from a plain one. So every caller of `restore_panes` hands it the tab as saved: a session server its row, GNOME's `pane_view::restore_saved_tab`, and macOS the `tab` of `WindowStateCodec.Rebuild`.
+
+A rebuilt leaf holds its saved mode as a split holds the mode it inherits, and takes it when a report first shows it an edit pane, so a capture made before then writes no `in_place` for it. A lone edit pane with no file rebuilds nothing, and the pane its extras apply to may already have taken the setting, so the restore replaces that pane's mode at once.
+
+## Neovim learns the in-place windows
+
+`init.lua` gates the Markdown notifications and the `in_place` cursor of its `wolf_windows` report on the windows that edit in place, which only the model knows, so core tells it ([`wolf_set_in_place`](../../specs/edit-in-place.md#which-windows-edit-in-place)). Core compares the list with the one it last sent, so a sync costs Neovim nothing when no mode or window changed.
+
+The restart generation is in the comparison because a fresh Neovim starts with an empty list and reuses the dead one's window handles ([A restart starts the model over](#a-restart-starts-the-model-over)). A pane that binds after a restart on a window with the old handle gives the same list, which must still reach the new process.

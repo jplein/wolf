@@ -123,12 +123,41 @@ final class PaneContainerView: NSView {
   /// The pane Zoom Pane shows alone over the whole pane area, or `nil`.
   var zoomedPane: PaneId? { published.zoomed }
 
-  // -- Markdown-preview hosting. Maps are keyed by window handle, which survives grid-id churn.
+  // -- Page hosting. Maps are keyed by window handle, which survives grid-id churn.
   // See notes/crates/wolf-macos/Sources/WolfMacOS/PaneContainerView.swift.md#preview-scratch-grid
-  /// The hosted `WKWebView`s, one per preview window.
+  /// The hosted `WKWebView`s, one per window that hosts a page, a preview's or an edit-in-place
+  /// pane's.
   var previewWebViews: [Int64: WKWebView] = [:]
+  /// The kind of page each window hosts, rebuilt every wake by `syncPreviewWebViews` with
+  /// `previewNamesByGrid`. Read by `drawScrollbars` and the paint key to hide the synthetic
+  /// scrollbar beside a page, and by the wheel, press, click-focus and link paths.
+  var pageKinds: [Int64: PageHostSeam.Kind] = [:]
+  /// The version of the body each window's page was last handed, by a swap or a full load.
+  var pageBodyVersions: [Int64: UInt64] = [:]
+  /// The body each edit-in-place page holds, as the last swap of a frame's body with its version,
+  /// or the last patch it took, gave it, from which the next frame's body is patched.
+  var pageBodies: [Int64: FfiPushedBody] = [:]
+  /// The presentation each edit-in-place page was last given, which a kind change and a full load
+  /// drop.
+  var presentedFrames: [Int64: String] = [:]
+  /// The match string each edit-in-place page was last handed for its `paint()`, which a kind
+  /// change and a full load drop.
+  var pagePaints: [Int64: String] = [:]
+  /// The grid each edit-in-place page's pane was last sent, in the page's cells.
+  var pageGridSizes: [Int64: PagePresentationSeam.GridSize] = [:]
+  /// The shape each edit-in-place page was last asked its grid at, which its load's finish drops.
+  var pageShapesAsked: [Int64: PagePresentationSeam.PageShape] = [:]
+  /// The asks of each edit-in-place page's view and the answer last forwarded to core, which a
+  /// kind change and a full load drop.
+  var pageViews: [Int64: PagePresentationSeam.ViewAsks] = [:]
+  /// The asks of each edit-in-place page's `hit()` and the presses, drags and releases that wait
+  /// for them, which the web view's teardown drops.
+  var pageHits: [Int64: PagePresentationSeam.HitAsks] = [:]
+  /// The completion popup's anchor to a cell of an edit-in-place page's grid and the page's
+  /// answers for it, anchored nowhere while the popup is hidden or placed above the command line.
+  var cellAnchor = PagePresentationSeam.CellAnchor()
   /// The `(sourceBufnr, bodyVersion, theme)` each preview window's web view was last loaded
-  /// at, so a reload (a pushed body patched in, or core's page loaded) fires when the
+  /// at, so a reload (a pushed body swapped in, or core's page loaded) fires when the
   /// window's bound source BUFFER changed (a reused preview pane switching sources), its
   /// pane's theme changed, OR core pushed a new body (or on first bind) — the live-on-change
   /// gate.
@@ -149,15 +178,14 @@ final class PaneContainerView: NSView {
   var previewFocusHandlers: [Int64: PreviewClickFocusHandler] = [:]
   /// The scroll-state script-message handler for each preview web view — retained
   /// for the same reason as `previewFocusHandlers` (the `WKUserContentController`
-  /// holds it STRONGLY; the proxy holds this container WEAKLY). All three preview
-  /// handlers are registered on the SAME content controller under DIFFERENT names,
-  /// and every one must be removed in `removePreviewWebView` or the controller leaks
-  /// the proxy.
+  /// holds it STRONGLY; the proxy holds this container WEAKLY). Every page handler is
+  /// registered on the SAME content controller under a DIFFERENT name, and every one
+  /// must be removed in `removePreviewWebView` or the controller leaks the proxy.
   var previewScrollHandlers: [Int64: PreviewScrollStateHandler] = [:]
   /// The SELECTION script-message handler for each preview web view — retained for
   /// the same reason as `previewScrollHandlers` (the `WKUserContentController` holds
-  /// it STRONGLY; the proxy holds this container WEAKLY). It is the THIRD handler on
-  /// that one content controller, so its name must differ from the other two and it
+  /// it STRONGLY; the proxy holds this container WEAKLY). It shares that one content
+  /// controller with the other handlers, so its name must differ from theirs and it
   /// must be removed in `removePreviewWebView` or the controller leaks the proxy.
   var previewSelectionHandlers: [Int64: PreviewSelectionHandler] = [:]
   /// The last cursor a `PreviewScrollSeam.followJS` was evaluated for, per preview
@@ -183,9 +211,12 @@ final class PaneContainerView: NSView {
   /// validation cannot await an `evaluateJavaScript` round trip. The text itself
   /// rides in the entry so the enable decision and the copied bytes come from ONE
   /// snapshot; after ⌘A that is the whole document's text, which is bounded and
-  /// dropped on document replacement (`reloadDirtyPreviews`) and on pane close
-  /// (`removePreviewWebView`).
+  /// dropped where a page's body is replaced, by `reloadDirtyPreviews` or by the swap that
+  /// presents a frame (`presentPageFrames(_:)`), and on pane close (`removePreviewWebView`).
   var previewSelections: [Int64: PreviewCopySeam.Selection] = [:]
+  /// How many bodies `reloadDirtyPreviews` has read across the bridge, which a test counts to
+  /// tell a pass that swaps no body into a page from one that copies the body for nothing.
+  var pushedBodyReads = 0
   /// The scroll restore awaiting the next `didFinish` for each preview window,
   /// captured synchronously immediately BEFORE `loadHTMLString` replaces the
   /// document. Consumed (and cleared) in `previewDidFinishLoad` — this is what keeps
@@ -267,26 +298,25 @@ final class PaneContainerView: NSView {
   /// Set on the first `didFinish` for a window and deliberately NOT cleared on a
   /// subsequent reload: WebKit keeps displaying the PREVIOUS document while the
   /// next one loads, so the pane stays opaquely covered throughout. Clearing it
-  /// per reload would resume painting the scratch grid under an
+  /// per reload would resume painting the pane's grid under an
   /// already-opaque web view on every keystroke — pure paint/unpaint flicker.
   /// It IS cleared in `removePreviewWebView`, which is what makes a closed
   /// preview restore painting immediately.
   var previewLoadedWins: Set<Int64> = []
   /// The source basename of each preview pane, keyed by the pane's bound GRID,
   /// rebuilt every wake by `syncPreviewWebViews`. Consulted by `paintStatusbar`
-  /// (to show `Preview: <name>`) and `scrollbar(of:at:)` (to give a web-view pane no
-  /// scrollbar).
+  /// to show `Preview: <name>`. An edit-in-place pane has no entry.
   var previewNamesByGrid: [UInt64: String] = [:]
   /// The cwd/home-relative source display path of each preview pane, keyed by the
   /// pane's bound GRID, rebuilt every wake by `syncPreviewWebViews` from
   /// `FfiPreview.source_display_path()`. Consulted by `paintStatusbar` to show the
   /// path on the preview pane's secondary statusbar line (mirroring editor panes).
   var previewDisplayPathsByGrid: [UInt64: String] = [:]
-  /// The SOURCE buffer's full-width flag of each preview pane, keyed by the pane's
+  /// The page's full-width flag of each pane that hosts a page, keyed by the pane's
   /// bound GRID, rebuilt every wake by `syncPreviewWebViews` from
-  /// `FfiPreview.source_full_width()`. Consulted by `fullWidth(forGrid:)` so the
-  /// preview's occlusion test and statusbar span resolve the same capped-vs-full
-  /// geometry as its page's root style.
+  /// `FfiPreview.source_full_width()` or `FfiInPlace.source_full_width()`. Consulted by
+  /// `fullWidth(forGrid:)` so the page's occlusion test and statusbar span resolve the same
+  /// capped-vs-full geometry as its root style.
   var previewFullWidthByGrid: [UInt64: Bool] = [:]
   /// The display name of each preview pane's theme, keyed by the pane's bound GRID, rebuilt
   /// every wake by `syncPreviewWebViews` from the published layout. Consulted by
@@ -305,7 +335,7 @@ final class PaneContainerView: NSView {
   /// The curtain over each preview window's web view, shown in `Normal`'s background by
   /// `syncPreviewWebViews` until the page first finishes loading, and hidden from then on.
   var previewCurtains: [Int64: PreviewCurtainView] = [:]
-  /// Debounces the preview reload (a pushed body read across the bridge and patched in,
+  /// Debounces the preview reload (a pushed body read across the bridge and swapped in,
   /// or core's page loaded) to one trailing pass per ~30fps window rather than one per
   /// wake. There is no RPC: core renders on its own cadence and pushes the body. The
   /// per-window load gate (`lastPreviewLoads`, keyed by win → last-loaded
@@ -397,7 +427,8 @@ final class PaneContainerView: NSView {
   // No reserved band, so the editor grid keeps its full cols×rows when nothing is showing.
   /// The native command line (`ext_cmdline`).
   private let cmdlineView: CmdlineView
-  /// The completion popup (`ext_popupmenu`), rendered above the command line.
+  /// The completion popup (`ext_popupmenu`), rendered above the command line, or under its cell
+  /// in a pane that shows its edit-in-place page.
   private let completionPopupView: CompletionPopupView
   /// The message toast (`ext_messages`), pinned bottom-left.
   let toastView: ToastView
@@ -543,11 +574,12 @@ final class PaneContainerView: NSView {
     handle.full_width_for_win(win)
   }
 
-  /// Whether the pane bound to `grid` is in FULL-WIDTH mode. A PREVIEW pane follows
-  /// its SOURCE buffer's flag (cached per wake in `previewFullWidthByGrid` from
-  /// `FfiPreview.source_full_width()`), so its page's root style, occlusion test, and
-  /// statusbar span all agree; an EDITOR pane follows the per-window `full_width` map
-  /// via its bound window handle. `false` when the grid has no bound pane.
+  /// Whether the pane bound to `grid` is in FULL-WIDTH mode. A pane that hosts a page follows
+  /// its page's flag (cached per wake in `previewFullWidthByGrid` from
+  /// `FfiPreview.source_full_width()` or `FfiInPlace.source_full_width()`), so its page's root
+  /// style, occlusion test, and statusbar span all agree; any other pane follows the
+  /// per-window `full_width` map via its bound window handle. `false` when the grid has no
+  /// bound pane.
   func fullWidth(forGrid grid: UInt64) -> Bool {
     if let cached = previewFullWidthByGrid[grid] { return cached }
     for binding in panes.values where binding.boundGrid == grid {
@@ -692,6 +724,9 @@ final class PaneContainerView: NSView {
   /// A pane hidden by zoom is not in `paneRects()` and keeps its last size: Neovim
   /// re-divides only the grids the front-end has not sized, so the grid holds with no
   /// request, and an unzoom needs no reflow.
+  ///
+  /// A pane that shows an edit-in-place page is left to its page, which sizes its grid in the
+  /// page's cells (`askPageGrid(win:)`).
   func syncGridSizes() {
     guard bounds.width > 0, bounds.height > 0 else { return }
 
@@ -711,6 +746,8 @@ final class PaneContainerView: NSView {
 
     for (id, rect) in paneRects() {
       guard let grid = panes[id]?.boundGrid else { continue }
+      // An edit-in-place page sizes its pane's grid in its own cells, through `askPageGrid(win:)`.
+      if let win = panes[id]?.win, pageKinds[win] == .editInPlace { continue }
       // Size from the grid rect, the pane minus its statusbar, so nvim sees the rows actually
       // painted. Full-width panes lift the `maxGridCols` cap.
       let geo = geometry(for: gridRect(ofPane: rect), fullWidth: fullWidth(forGrid: grid))
@@ -788,6 +825,15 @@ final class PaneContainerView: NSView {
     refreshOverlays()
   }
 
+  /// The window's key state changed, which brings no wake: the active terminal pane's focus
+  /// report goes out, and each edit-in-place page is presented its frame with its pane's focus,
+  /// both from the window's `isKeyWindow`. `WolfWindowController`'s `windowDidBecomeKey` and
+  /// `windowDidResignKey` call it.
+  func windowKeyChanged() {
+    syncTerminalFocus()
+    presentPageFrames(hostedPages())
+  }
+
   /// Reads the layout core published and, when its version moved, stores it and acts on what
   /// changed: a new active pane reports the terminal focus, and a launch restore's saved
   /// scrolls are seeded. Answers whether the version moved.
@@ -821,7 +867,10 @@ final class PaneContainerView: NSView {
   /// the editor area: the command line spans the bottom row, the completion popup
   /// sits directly above it anchored at the cmdline byte column, and the toast is
   /// pinned bottom-left (above the command line when it is active).
-  private func refreshOverlays() {
+  ///
+  /// A completion popup anchored to a cell of a pane that shows its edit-in-place page opens
+  /// under the box the page answers for that cell (`placePagePopup(win:width:height:)`).
+  func refreshOverlays() {
     let defaultFg = WolfColor.cgColor(handle.default_fg(), fallback: WolfColor.fallbackFg)
     let defaultBg = WolfColor.cgColor(handle.default_bg(), fallback: WolfColor.fallbackBg)
 
@@ -841,17 +890,27 @@ final class PaneContainerView: NSView {
     }
     let cmdlineTop = cmdlineActive ? bounds.height - cmdlineHeight : bounds.height
 
-    // Completion popup: directly ABOVE the command line, anchored at the byte
-    // column when it is cmdline-anchored (`anchor_grid == -1`).
+    // Completion popup: under its cell in an edit-in-place page, else directly ABOVE the command
+    // line, anchored at the byte column when it is cmdline-anchored (`anchor_grid == -1`).
     if pumVisible {
       let popupHeight = completionPopupView.preferredHeight
       let popupWidth = min(completionPopupView.preferredWidth, bounds.width)
-      // Shift the box left by its own text inset so the item text column lands
-      // on the completed word's glyph in the command line, not the box border.
-      let anchorX = pumAnchorX(pum: pum, cmdline: cmdline) - completionPopupView.leadingTextInset
-      let x = max(0, min(anchorX, max(0, bounds.width - popupWidth)))
-      completionPopupView.frame = CGRect(
-        x: x, y: max(0, cmdlineTop - popupHeight), width: popupWidth, height: popupHeight)
+      if let win = pageCellWin(pum: pum) {
+        let token = cellAnchor.place(win: win, row: pum.anchor_row(), col: pum.anchor_col())
+        if let token { askMenuCell(win: win, token: token) }
+        placePagePopup(win: win, width: popupWidth, height: popupHeight)
+      } else {
+        cellAnchor.clear()
+        // Shift the box left by its own text inset so the item text column lands
+        // on the completed word's glyph in the command line, not the box border.
+        let anchorX =
+          pumAnchorX(pum: pum, cmdline: cmdline) - completionPopupView.leadingTextInset
+        let x = max(0, min(anchorX, max(0, bounds.width - popupWidth)))
+        completionPopupView.frame = CGRect(
+          x: x, y: max(0, cmdlineTop - popupHeight), width: popupWidth, height: popupHeight)
+      }
+    } else {
+      cellAnchor.clear()
     }
 
     // Toast: bottom-left, above the command line when it is active.
@@ -863,11 +922,39 @@ final class PaneContainerView: NSView {
     }
   }
 
-  /// The x origin (points) for the completion popup: for a cmdline-anchored popup
-  /// (`anchor_grid == -1`) it is the per-pane padding plus the rendered width of
-  /// the `firstc` + the cmdline text up to the popup's byte column; otherwise it
-  /// falls back to the padding (a window-grid-anchored popup is placed above the
-  /// command line at the left edge in v1).
+  /// The window of the pane whose bound grid the popup `pum` is anchored to, when that pane shows
+  /// its edit-in-place page in a web view; `nil` for any other popup.
+  private func pageCellWin(pum: FfiPum) -> Int64? {
+    guard pum.anchor_grid() >= 0 else { return nil }
+    let grid = UInt64(pum.anchor_grid())
+    guard let binding = panes.values.first(where: { $0.boundGrid == grid }),
+      pageKinds[binding.win] == .editInPlace, previewWebViews[binding.win] != nil
+    else { return nil }
+    return binding.win
+  }
+
+  /// Places the completion popup, `width` by `height`, under the box window `win`'s page last
+  /// answered for its cell, by `PagePresentationSeam.menuOrigin` in the web view's frame, or hides
+  /// it while no answer for the cell gives a box.
+  private func placePagePopup(win: Int64, width: CGFloat, height: CGFloat) {
+    guard let web = previewWebViews[win], let cell = cellAnchor.held else {
+      completionPopupView.isHidden = true
+      return
+    }
+    let origin = PagePresentationSeam.menuOrigin(cell: cell, viewHeight: Double(web.frame.height))
+    // As above the command line, the item text column lands on the cell, not the box border.
+    let anchorX = web.frame.minX + CGFloat(origin.x) - completionPopupView.leadingTextInset
+    let x = max(0, min(anchorX, max(0, bounds.width - width)))
+    completionPopupView.frame = CGRect(
+      x: x, y: web.frame.minY + CGFloat(origin.y), width: width, height: height)
+  }
+
+  /// The x origin (points) for the completion popup placed above the command line: for a
+  /// cmdline-anchored popup (`anchor_grid == -1`) it is the per-pane padding plus the rendered
+  /// width of the `firstc` + the cmdline text up to the popup's byte column; otherwise it falls
+  /// back to the padding, so a popup anchored to a cell of a plain grid sits above the command
+  /// line at the left edge. One anchored to a cell of an edit-in-place page is placed by
+  /// `placePagePopup(win:width:height:)` instead.
   ///
   /// The BARE `EditorInset.padding` is correct here and must NOT acquire a
   /// `PaneGeometry.paintOffsetX` term by analogy with `paintStatusbar`: the popup is

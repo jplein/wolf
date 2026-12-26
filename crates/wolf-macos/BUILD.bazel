@@ -2,7 +2,7 @@
 load("@aspect_bazel_lib//lib:copy_to_directory.bzl", "copy_to_directory")
 load("@bazel_skylib//rules:copy_file.bzl", "copy_file")
 load("@build_bazel_rules_apple//apple:macos.bzl", "macos_application")
-load("@build_bazel_rules_swift//swift:swift.bzl", "swift_library", "swift_test")
+load("@build_bazel_rules_swift//swift:swift.bzl", "swift_binary", "swift_library", "swift_test")
 load("@rules_xcodeproj//xcodeproj:defs.bzl", "xcodeproj", "top_level_target")
 load("//crates/wolf-macos:release.bzl", "opt_bundle")
 load("//tools/lint:defs.bzl", "comment_srcs")
@@ -14,6 +14,7 @@ filegroup(
     srcs = glob([
         "Sources/WolfKeyMap/**/*.swift",
         "Sources/WolfMacOS/**/*.swift",
+        "Sources/WebViewProbe/*.swift",
         "Sources/WolfMain/*.swift",
         "Tests/WolfKeyMapTests/*.swift",
         "Tests/WolfMacOSTests/*.swift",
@@ -60,6 +61,8 @@ swift_library(
         "Sources/WolfKeyMap/KeyComposition.swift",
         "Sources/WolfKeyMap/KeyMap.swift",
         "Sources/WolfKeyMap/LivenessSeam.swift",
+        "Sources/WolfKeyMap/PageHostSeam.swift",
+        "Sources/WolfKeyMap/PagePresentationSeam.swift",
         "Sources/WolfKeyMap/PaletteSeam.swift",
         "Sources/WolfKeyMap/PaneDragSeam.swift",
         "Sources/WolfKeyMap/PaneGeometry.swift",
@@ -141,6 +144,14 @@ swift_library(
     srcs = ["Sources/WolfMain/main.swift"],
     module_name = "WolfMain",
     deps = [":wolf_macos_lib"],
+)
+
+# The macOS program of tools/webview-probe.sh, which builds it and runs it with its arguments.
+# See tools/README.md#the-web-view-probe
+swift_binary(
+    name = "webview_probe",
+    srcs = ["Sources/WebViewProbe/main.swift"],
+    deps = [":wolf_key_map"],
 )
 
 # `Wolf.icon/` is assembled in the output tree, all three files in one dir: actool needs every
@@ -262,6 +273,8 @@ swift_test(
     # Spawning a real nvim child does not work under the macOS build sandbox, so
     # run unsandboxed. `no-sandbox` (vs `local`) keeps Bazel test-result caching.
     tags = ["no-sandbox"],
+    # Under the gate's load the whole suite runs past the timeout of Bazel's default medium size.
+    timeout = "long",
     data = [
         "//bazel/ia-writer-mono:ia_writer_mono_tree",
         "//bazel/jetbrains-mono:jetbrains_mono_tree",

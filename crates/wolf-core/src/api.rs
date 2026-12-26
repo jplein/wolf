@@ -40,7 +40,7 @@ use crate::mru::{FileEntry, MruStore};
 use crate::nav_history::{HistoryStep, MenuRow, MAX_MENU_ROWS};
 use crate::nvim::{self, DurableDirs, NvimConfig, NvimError, NvimProcess};
 use crate::open_channel::{OpenWait, WaitRegistry};
-use crate::pane_model::{OtherSide, PaneId, PaneLayout, PaneModel, PaneOp};
+use crate::pane_model::{EditInPlaceToggle, OtherSide, PaneId, PaneLayout, PaneModel, PaneOp};
 use crate::pane_status::PaneStatus;
 use crate::preview::asset::{
     asset_mime, asset_path_for, asset_root, resolve_asset, PreviewAsset, PREVIEW_ASSET_MAX_BYTES,
@@ -55,6 +55,7 @@ use crate::render::{OwnedSnapshotReadGuard, PreviewBody, SharedSnapshot, Snapsho
 use crate::restart_budget::RestartBudget;
 use crate::search::{self, SearchOptions, SearchSession, SearchState};
 use crate::session::SessionError;
+use crate::settings::SettingsStore;
 use crate::shared::{
     CommandQueue, EndRequest, IntentLog, IntentQueue, NavHistoryCell, SharedFocusLedger,
     TrackedCwd, WakeFn,
@@ -281,6 +282,10 @@ pub struct WolfCore {
     /// first previews and written when a preview pane's theme is set. Read anew each time, since
     /// a session server of another process may have set it.
     preview_theme: PreviewThemeStore,
+    /// The durable settings (`settings` in `<state_dir>/wolf.sqlite`), on the recency stores'
+    /// connection, or [`SettingsStore::disabled`] when [`state_dir`] cannot be resolved. Read
+    /// each time the pane model needs the edit-in-place setting, never cached.
+    settings: SettingsStore,
     /// The configured working directory: the file picker's FALLBACK search root
     /// and the FALLBACK `directory` scope for MRU records/reads. The live search
     /// root (and MRU directory scope) is the tracked
@@ -349,6 +354,9 @@ pub struct WolfCore {
     pane_layout: RefCell<Arc<PaneLayout>>,
     /// Whether a `sync_panes` runs, so a nested one returns at once.
     pane_busy: Cell<bool>,
+    /// The model's restart generation and in-place windows last sent to Neovim as an
+    /// [`InputEvent::SetInPlace`]; `(0, [])` is what a fresh Neovim holds.
+    in_place_told: RefCell<(u64, Vec<i64>)>,
     /// The tab this core captures and posts. A borrow is never held across an RPC.
     saved: RefCell<saved_tab::SavedTabState>,
 }
@@ -445,16 +453,23 @@ fn raise_descriptor_limit() {
     });
 }
 
-/// `MruStore`, `RecentDirs`, `CommandMru` and `PreviewThemeStore` on one `wolf.sqlite`
-/// connection, or disabled stores when [`state_dir`] cannot be resolved.
-/// See notes/wolf-core/layout-and-state.md#one-connection-for-the-recency-stores
-pub(crate) fn open_stores() -> (MruStore, RecentDirs, CommandMru, PreviewThemeStore) {
+/// `MruStore`, `RecentDirs`, `CommandMru`, `PreviewThemeStore` and `SettingsStore` on one
+/// `wolf.sqlite` connection, or disabled stores when [`state_dir`] cannot be resolved.
+/// See notes/wolf-core/layout-and-state.md#one-connection-for-a-cores-stores
+pub(crate) fn open_stores() -> (
+    MruStore,
+    RecentDirs,
+    CommandMru,
+    PreviewThemeStore,
+    SettingsStore,
+) {
     let Some(dir) = state_dir() else {
         return (
             MruStore::disabled(),
             RecentDirs::disabled(),
             CommandMru::disabled(),
             PreviewThemeStore::disabled(),
+            SettingsStore::disabled(),
         );
     };
     let table = Table::open_all(
@@ -464,13 +479,15 @@ pub(crate) fn open_stores() -> (MruStore, RecentDirs, CommandMru, PreviewThemeSt
             &crate::recent_dirs::TABLE,
             &crate::command_mru::TABLE,
             &crate::preview_theme::TABLE,
+            &crate::settings::TABLE,
         ],
     );
     (
         MruStore::with_table(table.clone()),
         RecentDirs::with_table(table.clone()),
         CommandMru::with_table(table.clone()),
-        PreviewThemeStore::with_table(table),
+        PreviewThemeStore::with_table(table.clone()),
+        SettingsStore::with_table(table),
     )
 }
 
@@ -524,7 +541,7 @@ impl WolfCore {
         crate::state::keep_state_private();
         // The pump hands opens to `recency` and the redraw handler cwd changes; only palette
         // activation records into `command_mru`, on its caller's thread.
-        let (mru, recent_dirs, command_mru, preview_theme) = open_stores();
+        let (mru, recent_dirs, command_mru, preview_theme, settings) = open_stores();
         let recency = RecencyWriter::spawn(runtime.handle(), mru.clone(), recent_dirs.clone());
 
         // Routed `wolf_fs_changed` by the redraw handler; owns `wolf-fs-watch` and `wolf-repo-poll`.
@@ -635,6 +652,7 @@ impl WolfCore {
             rpc_timeout,
             focus_ledger: focus_ledger.clone(),
             nav_history: nav_history.clone(),
+            page_gesture: Default::default(),
         };
         runtime.spawn(pump.run());
 
@@ -652,6 +670,7 @@ impl WolfCore {
             nav_history,
             command_mru,
             preview_theme,
+            settings,
             cwd,
             rpc_timeout,
             liveness,
@@ -668,6 +687,7 @@ impl WolfCore {
             pane_model: RefCell::new(PaneModel::new(0)),
             pane_layout: RefCell::new(Arc::default()),
             pane_busy: Cell::new(false),
+            in_place_told: RefCell::new((0, Vec::new())),
             saved: RefCell::new(saved_tab::SavedTabState::default()),
         })
     }
@@ -721,11 +741,11 @@ impl WolfCore {
     ///
     /// The event is stamped with the current restart generation. Typing
     /// ([`Key`](InputEvent::Key), [`Paste`](InputEvent::Paste),
-    /// [`Mouse`](InputEvent::Mouse) or [`Scroll`](InputEvent::Scroll)) still
-    /// queued when a [`restart_nvim`](Self::restart_nvim) swaps in the fresh nvim
-    /// is dropped, never delivered to it, and a [`SaveBufferAs`](InputEvent::SaveBufferAs)
-    /// is refused as [`send_input_pinned`](Self::send_input_pinned) says; other state
-    /// input still applies.
+    /// [`Mouse`](InputEvent::Mouse), [`Scroll`](InputEvent::Scroll) or
+    /// [`PageMouse`](InputEvent::PageMouse)) still queued when a
+    /// [`restart_nvim`](Self::restart_nvim) swaps in the fresh nvim is dropped, never delivered
+    /// to it, and a [`SaveBufferAs`](InputEvent::SaveBufferAs) is refused as
+    /// [`send_input_pinned`](Self::send_input_pinned) says; other state input still applies.
     pub fn send_input(&self, event: InputEvent) {
         self.enqueue(Queued::Input(event));
     }
@@ -888,10 +908,11 @@ impl WolfCore {
     }
 
     /// The body core last pushed for the Markdown SOURCE buffer `source_bufnr`, or `None`
-    /// before it pushed one or once no preview shows the source.
+    /// before it pushed one or once neither a preview nor an edit-in-place window shows the
+    /// source.
     ///
-    /// Reads the snapshot and reaches no Neovim. Core renders a previewed source's body on its
-    /// own runtime when the source changes, and fires the wake after each publish.
+    /// Reads the snapshot and reaches no Neovim. Core renders such a source's body on its own
+    /// runtime when the source changes, and fires the wake after each publish.
     #[must_use]
     pub fn preview_body(&self, source_bufnr: i64) -> Option<PreviewBody> {
         self.snapshot
@@ -916,10 +937,10 @@ impl WolfCore {
     /// The image `uri`, a [`PREVIEW_SCHEME`](crate::preview::PREVIEW_SCHEME) URI a preview page
     /// in window `win` asked for, or `None` when the guard refuses it.
     ///
-    /// Served only for a window showing a preview, from the root [`asset_root`] names for its
-    /// source, under [`resolve_asset`]'s guard, an image type of at most
-    /// [`PREVIEW_ASSET_MAX_BYTES`] (`specs/preview-trust.md#5-the-image-url-scheme`). Reads the
-    /// file on the caller's thread and reaches no Neovim.
+    /// Served only for a window showing a preview or an edit-in-place page, from the root
+    /// [`asset_root`] names for its source, under [`resolve_asset`]'s guard, an image type of at
+    /// most [`PREVIEW_ASSET_MAX_BYTES`] (`specs/preview-trust.md#5-the-image-url-scheme`). Reads
+    /// the file on the caller's thread and reaches no Neovim.
     #[must_use]
     pub fn preview_asset(&self, win: i64, uri: &str) -> Option<PreviewAsset> {
         let source = preview_source(&self.snapshot.read(), win)?;
@@ -1105,7 +1126,7 @@ impl WolfCore {
 
     /// Splits the whole tab vertically, `path` in a new editor window on the left and
     /// everything the tab held on the right, and returns the new window's handle, which is
-    /// current; `0` on error. This is rule 4 of
+    /// current; `0` on error. This is the whole-tab split of
     /// `specs/cli-and-file-open.md#52-choosing-the-pane`. A missing `path` opens as a new
     /// buffer for it.
     ///
@@ -2519,9 +2540,13 @@ pub(crate) fn start_search_in(
     SearchSession::from_parts(handles)
 }
 
-/// The source path of the preview window `win` shows in `snap`.
+/// The source path of the page window `win` shows in `snap`: a preview window's source, or an
+/// edit-in-place window's own buffer.
 pub(crate) fn preview_source(snap: &Snapshot, win: i64) -> Option<PathBuf> {
-    snap.previews.get(&win).map(|p| p.source_path.clone())
+    snap.previews
+        .get(&win)
+        .map(|p| p.source_path.clone())
+        .or_else(|| snap.in_place.get(&win).map(|p| p.source_path.clone()))
 }
 
 /// [`WolfCore::preview_page`] around `body`, or the empty string for none.
@@ -2727,6 +2752,8 @@ impl CoreApi for WolfCore {
         fn restore_panes(&self, content: &TabContent);
         fn place_file(&self, path: PathBuf, at: Option<(u64, u64)>, wait: Option<OpenWait>);
         fn other_pane_window(&self, side: OtherSide) -> Option<i64>;
+        fn toggle_edit_in_place(&self) -> EditInPlaceToggle;
+        fn is_edit_in_place_active(&self) -> bool;
         fn save_tab_to(&self, store: AppStateStore, id: TabId);
         fn seed_tab(&self, tab: Tab);
         fn set_has_folder(&self, has_folder: bool);

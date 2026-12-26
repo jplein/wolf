@@ -36,6 +36,11 @@
 //!    onto and off a scrollbar's strip ([`PaneInner::hover_scrollbar`]), its `leave`
 //!    ending the hover.
 //!
+//! Over a pane whose page forwards no pointer, an edit-in-place pane's, none of the three sends
+//! Neovim anything ([`crate::page_host::PageKind::forwards_pointer`]): a primary press on the
+//! strip focuses the pane and goes no further, so it places no cursor, and no wheel scrolls the
+//! grid. A click on the page reaches Neovim through core alone (`specs/edit-in-place.md#clicks`).
+//!
 //! Over a terminal pane all three send to its session instead: the press, drag and
 //! release of the primary, middle and secondary buttons, at the session's cell pixels
 //! ([`crate::terminal::geometry::pointer_pixels`]); one `terminal_scroll` per wheel
@@ -101,6 +106,17 @@ struct GridTarget {
 }
 
 impl PaneInner {
+    /// Whether a press, drag or wheel on pane `pane_id`'s area reaches Neovim: unless the pane
+    /// hosts a page whose [`crate::page_host::PageKind::forwards_pointer`] says no.
+    fn forwards_pointer(&self, pane_id: PaneId) -> bool {
+        self.panes.borrow().get(&pane_id).is_none_or(|p| {
+            p.page
+                .borrow()
+                .as_ref()
+                .is_none_or(|page| page.kind.forwards_pointer())
+        })
+    }
+
     /// The pane's bound grid plus that grid's LIVE dimensions from the snapshot.
     ///
     /// `None` when the pane is unbound, or its grid is not (yet) in the snapshot —
@@ -202,6 +218,9 @@ impl PaneInner {
         }
         // Reusing the existing handler verbatim is what preserves focus-on-click.
         self.on_pane_clicked(pane_id);
+        if !self.forwards_pointer(pane_id) {
+            return;
+        }
         let Some(target) = self.grid_and_dims(pane_id) else {
             return;
         };
@@ -499,7 +518,10 @@ impl PaneInner {
             self.on_terminal_scroll(pane_id, session, dy, unit, state);
             return;
         }
-        let Some(target) = self.grid_and_dims(pane_id) else {
+        let Some(target) = self
+            .grid_and_dims(pane_id)
+            .filter(|_| self.forwards_pointer(pane_id))
+        else {
             return;
         };
         let threshold = mouse::scroll_threshold(unit, self.metrics.cell_h);

@@ -1,8 +1,9 @@
-//! Pure, GUI-free, IO-free Markdown → themed-HTML rendering for the preview pane.
+//! Pure, GUI-free, IO-free Markdown → themed-HTML rendering for the preview pane, and the
+//! [`unit_table`] of an edit-in-place pane, whose units the rendered page tags.
 //!
 //! `wolf-core` owns the render: the front-end web view loads the page
 //! [`preview_page`] composes and swaps in each later [`render_body`]. Like [`crate::rank`] this module touches
-//! NO GUI toolkit and NO filesystem — it is a pure `&str` → `String` transform,
+//! NO GUI toolkit and NO filesystem — it is pure,
 //! headlessly unit-testable. The Markdown engine is [`pulldown_cmark`], chosen for
 //! its [`pulldown_cmark::Parser::into_offset_iter`], which yields each event paired
 //! with its SOURCE byte range — the basis of the forward-compatible marker scheme.
@@ -177,9 +178,10 @@
 //! The cursor-follow scroll is live. The chain, end to end:
 //!
 //! 1. `runtime/nvim/init.lua` emits the `wolf_markdown_cursor` notification
-//!    (`[source_bufnr, line, char_col]`) from markdown-guarded `CursorMoved` /
+//!    (`[source_bufnr, line, char_col, win]`) from markdown-guarded `CursorMoved` /
 //!    `CursorMovedI` / `BufEnter` / `BufWinEnter` autocmds, which send only for a
-//!    previewed buffer, and once when a preview of it opens. `line` is a 1-based
+//!    buffer a preview or an edit-in-place window shows, and once when such a page of it
+//!    opens. `win` is the window the cursor was read from. `line` is a 1-based
 //!    `line('.')`; `char_col` is `charcol('.') - 1`, which is ALREADY a 0-based
 //!    CHARACTER column — `charcol()` is `col()`'s character-index twin, so
 //!    there is **no** byte→character conversion anywhere in the chain, and none is
@@ -199,14 +201,13 @@
 //!    viewport-edge threshold. On the paths that still navigate (first bind, a
 //!    source switch, a pending cross-file `#fragment`, a load already in flight) it
 //!    captures the anchor's viewport offset before the reload and restores it
-//!    afterward. On the TYPING path it does not navigate at all: it patches the body
-//!    core pushed ([`render_body`]) into the live page (`__wolfUpdate`) by the rule of
-//!    [`PREVIEW_PATCH_JS`], so a block the edit left alone keeps its node, with its
-//!    images, its math and the selection, and it re-anchors in the SAME JavaScript task,
-//!    so typing neither jumps the preview to the top nor flickers. GNOME's typing path
-//!    wraps the same rule in `wolf_gnome::pane_view::preview_patch_script`, which
-//!    re-anchors the cursor's line in the same task as `__wolfUpdate` does, and follows
-//!    no cursor.
+//!    afterward. On the TYPING path it does not navigate at all: it swaps the body
+//!    core pushed ([`render_body`]) into the live page (`__wolfUpdate`, through the page
+//!    logic's `swap()` in [`active_range::ACTIVE_RANGE_SCRIPT`]), re-anchoring in the SAME
+//!    JavaScript task, so typing neither jumps the preview to the top nor flickers. GNOME's
+//!    typing path is `wolf_gnome::pane_view::preview_update_script`, which swaps through the
+//!    same `swap()`, re-anchors the cursor's line as `__wolfUpdate` does, and follows no
+//!    cursor.
 //!
 //!    That body-only update is sound because every page of a theme carries the one
 //!    head [`preview_head`] builds once: the [`PREVIEW_CSP`] policy, the CSS, the
@@ -264,9 +265,65 @@
 //! [`paragraph_kind`] reads. [`paragraph_neighbours`] decides them from a parse of its own,
 //! because no selector can skip the unbounded marker run before a block or read a paragraph's
 //! text, and [`ParagraphClasser`] writes them after [`MarkerInjector`].
+//!
+//! The same parse decides which footnote labels float, those of the definitions whose first
+//! block is a paragraph, and [`FootnoteWriter`] opens each with `wolf-beside-p`: a selector that
+//! finds that paragraph past the markers makes every change to the body's children cost time in
+//! proportion to their count (specs/markdown-stylesheet.md#selector-cost).
+//!
+//! ## Unit tags
+//!
+//! The page tags every unit of [`unit_table`] so that a script finds a unit's rendered nodes
+//! from its first and last line; the scheme is `specs/markdown-stylesheet.md#unit-tags`. What a
+//! later change must keep:
+//!
+//! - One step function, [`LeafWalk::step`], classifies events into leaves for both the table and
+//!   the tags, so the page and the table cannot disagree by a line.
+//! - [`UnitBounds`], which writes a run's spans and a raw-markup block's comments, runs before
+//!   [`MarkerInjector`], whose markers would otherwise read as a run's inline content.
+//!   [`ParagraphClasser`] and [`UnitAttributes`], which write the attributes, run after it,
+//!   because they turn block `Start`s into raw HTML the injector would no longer flush at.
+//! - Each raw start tag and footnote reference is pulldown-cmark's markup byte for byte but for
+//!   the attribute, a footnote label's class and the newline before it, which
+//!   `stripping_the_tags_reproduces_a_vanilla_render` in `tests/markdown_units.rs` pins.
+//! - A unit span is an `Event::Html`, for the reason [`MarkerInjector::emit_marker`] gives,
+//!   with the class `wolf-src` and never an `id`, `data-line` or `data-col`, so no lookup of a
+//!   `wl-` marker can return it.
+//! - Every tag names its unit with [`unit_key`], which the body's first node declares, so that
+//!   no markup a document carries passes for a tag.
+//!
+//! The [`projection::Projection`] a body carries counts each unit's rendered text as the page
+//! does (specs/edit-in-place-page.md#the-projection), so its offsets stay true only while:
+//!
+//! - [`Projector`] sits after [`MathRenderer`] and before [`CodeHighlighter`], so it sees math as
+//!   the markup the page shows and a code block's text before it is hidden in markup;
+//! - an adapter after it that adds, drops or rewrites text, or writes text in raw HTML, records
+//!   that text in the projection too;
+//! - core's own spans, the marker, unit and key spans, and the parts' tags hold no text;
+//! - the page logic leaves out of a unit's rendered text exactly what core does not record: text
+//!   under `math` or the slot, and the line ends between a table's rows.
+//!
+//! ## Parts
+//!
+//! Every top-level block of a body stands in a part, with the markers flushed before it, as
+//! `specs/markdown-stylesheet.md#parts` specifies, so that a block that changes lays out its own
+//! part and not every block below it. What a later change must keep:
+//!
+//! - [`parts::cuts`] ends a part only where it reads nothing of the document's raw markup open,
+//!   and the last part takes its end tag only then, so that no part's end tag closes an element
+//!   a document left open and no part starts inside one.
+//! - [`parts::PartWriter`] runs after [`UnitBounds`] and before [`MarkerInjector`], so that the
+//!   markers the injector flushes at a block's `Start` stand in the block's part; the adapters
+//!   after it pass the parts' tags through.
+//! - The renderer classes the first and the last part that holds an element, which the edge
+//!   rules select, so that they reach the first and the last block past a part of comments
+//!   alone, and no rule of `base.css` finds a part by its place among the body's children
+//!   (specs/markdown-stylesheet.md#selector-cost).
 
+use std::collections::hash_map::RandomState;
 use std::collections::HashMap;
 use std::collections::VecDeque;
+use std::hash::BuildHasher;
 use std::ops::Range;
 use std::sync::OnceLock;
 
@@ -279,7 +336,20 @@ use pulldown_latex::{
 
 use crate::render::{PreviewColours, Rgb, UnderlineStyle};
 
+pub mod active_range;
+pub mod active_range_metrics;
+pub mod call_metrics;
 pub mod dom_metrics;
+pub mod hit;
+pub mod long_document;
+pub mod part_metrics;
+pub mod parts;
+pub mod patch;
+pub mod patch_metrics;
+pub mod presentation;
+pub mod projection;
+pub mod slice;
+pub mod swap_metrics;
 
 /// The extensions of a Markdown file, compared case-insensitively: what content
 /// search's Markdown-only mode searches. They are the extensions the pinned
@@ -292,52 +362,6 @@ pub const MARKDOWN_EXTENSIONS: &[&str] = &["md", "markdown", "mdown", "mkd", "mk
 /// (`100`, `200`, …). A named const so the "every 100 columns" rule is explicit
 /// (no magic number).
 pub const MARKER_COLUMN_STRIDE: usize = 100;
-
-/// The preview's patch rule: the JavaScript that declares `same` and `patch`, and runs nothing,
-/// for an in-place update of a loaded page to wrap. `__wolfUpdate` in WolfKeyMap's
-/// `PreviewScrollSeam` reads it through `wolf_ffi_preview_patch_js`, and
-/// `wolf_gnome::pane_view::preview_patch_script` embeds it.
-///
-/// `patch(live, next)` makes `live`, the page's body, equal `next`, the parsed body core pushed.
-/// The runs of top-level nodes at each end of `live` that equal `next`'s stay, the same nodes
-/// with their images, math and selection, and only the nodes between them are removed and
-/// `next`'s moved into their place, which adopts them into the page. Through `same(x, y)`, a node
-/// that differs from its partner only in the numbers of the `.wolf-src` markers it is or holds,
-/// as one below an added or removed line does, takes the new numbers and stays, so a node it
-/// mutates is either equal to its partner or removed.
-///
-/// The loops index the live `childNodes` and never call `Function.prototype.apply` or
-/// `Array.from`: a long README has thousands of top-level children, and `apply` with a very large
-/// argument list can throw `RangeError` on exactly the documents where the patch matters most.
-/// Nothing here reads or moves the viewport, which each wrapper measures before `patch` and
-/// re-anchors after it. The measurements behind the rule are in `notes/preview-typing-path.md`.
-pub const PREVIEW_PATCH_JS: &str = "var same = function (x, y) {
-  if (x.isEqualNode(y)) { return true; }
-  if (x.nodeType !== 1 || x.nodeName !== y.nodeName) { return false; }
-  var xs = x.classList.contains('wolf-src') ? [x] : x.getElementsByClassName('wolf-src');
-  var ys = y.classList.contains('wolf-src') ? [y] : y.getElementsByClassName('wolf-src');
-  if (xs.length === 0 || xs.length !== ys.length) { return false; }
-  for (var k = 0; k < xs.length; k++) {
-    xs[k].setAttribute('id', ys[k].id);
-    xs[k].setAttribute('data-line', ys[k].getAttribute('data-line'));
-    xs[k].setAttribute('data-col', ys[k].getAttribute('data-col'));
-  }
-  return x.isEqualNode(y);
-};
-var patch = function (live, next) {
-  var a = live.childNodes;
-  var b = next.childNodes;
-  var n = a.length;
-  var m = b.length;
-  var i = 0;
-  var j = 0;
-  while (i < n && i < m && same(a[i], b[i])) { i++; }
-  while (j < n - i && j < m - i && same(a[n - 1 - j], b[m - 1 - j])) { j++; }
-  for (var k = n - i - j; k > 0; k--) { live.removeChild(a[i]); }
-  var frag = document.createDocumentFragment();
-  for (k = m - i - j; k > 0; k--) { frag.appendChild(b[i]); }
-  live.insertBefore(frag, a[i] || null);
-};";
 
 /// How far (in BYTES, each way) an interior marker's inline split point may move
 /// to land on a word boundary instead of mid-word.
@@ -649,9 +673,10 @@ pub struct BlockHighlight {
 
 /// The [`Options`] set used by every parse in this module (the Markdown feature
 /// flags): tables, footnotes, strikethrough, task lists, explicit heading
-/// attributes, and `$…$` math. Factored so [`render_body`], the
-/// [`heading_slugs`] pre-pass, and [`code_blocks`] all parse with identical flags.
-fn markdown_options() -> Options {
+/// attributes, and `$…$` math. Public so that a test that reads pulldown-cmark's
+/// events parses as this module does.
+#[must_use]
+pub fn markdown_options() -> Options {
     let mut options = Options::empty();
     options.insert(Options::ENABLE_TABLES);
     options.insert(Options::ENABLE_FOOTNOTES);
@@ -779,6 +804,404 @@ pub fn code_blocks(source: &str) -> Vec<CodeBlockInfo> {
     blocks
 }
 
+/// One unit of a Markdown source: the smallest piece of the document that an edit-in-place pane
+/// turns raw as a whole. [`unit_table`] lists them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Unit {
+    /// The unit's first source line, 1-based.
+    pub first_line: u32,
+    /// The unit's last source line, 1-based and inclusive.
+    pub last_line: u32,
+}
+
+/// The unit table of `source`: each [`Unit`]'s first and last source line, in document order.
+///
+/// A unit is a leaf block: a paragraph, a heading, a code block, a raw-markup block
+/// (pulldown-cmark's `HtmlBlock`), a thematic break, a table, a list item's own text without its
+/// nested lists, or an empty list item. Lists, list items, block quotes and footnote definitions
+/// are containers and never units: the walk descends through them to the leaf. It never descends
+/// into a table, which is one unit wherever it sits.
+///
+/// A list item is an empty item only when it has no child block at all; an item that holds
+/// nothing but a container, as the outer item of `- - a` does, is no unit, and its line belongs
+/// to the leaf inside. pulldown-cmark emits a tight item's text with no paragraph around it, and
+/// each run of that text between the item's child blocks is a leaf.
+///
+/// The table is a partition: it covers every line of the source once, in order, with no gap, and
+/// each unit is a range of whole lines. A unit owns the lines after its leaf up to the next unit,
+/// both blank lines and lines that belong to no leaf, such as a link reference definition, and
+/// the first unit also owns the lines before its leaf. A source with no leaf, such as an empty
+/// one or one of blank lines only, is one unit that covers every line. A leaf that starts on a
+/// line of the leaf before it joins that leaf's unit: a bare carriage return, which
+/// pulldown-cmark reads as a line ending and Neovim does not, can put two leaves on one line.
+///
+/// Lines are counted as Neovim counts a file's: a final newline ends the last line and starts
+/// no new one, and an empty source has one line. A caller that joins a buffer's lines with
+/// newlines therefore ends the last line with one too, or a buffer whose last line is empty
+/// counts one line short.
+///
+/// It parses `source` once with [`markdown_options`], as every parse in this module does, and
+/// never panics.
+#[must_use]
+pub fn unit_table(source: &str) -> Vec<Unit> {
+    unit_walk(source).units
+}
+
+impl Unit {
+    /// The unit as its tags name it, `F-L K`, with `K` the process's [`unit_key`]
+    /// (specs/markdown-stylesheet.md#unit-tags).
+    fn tag_name(&self) -> String {
+        format!("{}-{} {}", self.first_line, self.last_line, unit_key())
+    }
+}
+
+/// The key every unit tag of a body this process renders carries, which the body's first node
+/// declares: 16 lowercase hexadecimal digits drawn at random once per process, so that a
+/// document's author cannot know it (specs/markdown-stylesheet.md#the-key).
+#[must_use]
+pub fn unit_key() -> &'static str {
+    static KEY: OnceLock<String> = OnceLock::new();
+    KEY.get_or_init(|| format!("{:016x}", RandomState::new().hash_one(0_u8)))
+}
+
+/// The span that opens every body and declares [`unit_key`]. The `wbr` in it sets the HTML
+/// parser's frameset-ok flag to "not ok", so a `<frameset>` in the document's markup cannot take
+/// the body's place when the body is parsed with no `<body>` tag before it
+/// (specs/markdown-stylesheet.md#the-key).
+fn key_span() -> String {
+    format!(
+        "<span class=\"wolf-src\" data-wolf-key=\"{}\"><wbr /></span>",
+        unit_key()
+    )
+}
+
+/// A source's unit table with the unit of each of its leaves: [`unit_walk`]'s one parse, from
+/// which [`unit_table`] returns the table and [`render_body`] tags the page.
+struct UnitWalk {
+    /// The unit table, as [`unit_table`] gives it.
+    units: Vec<Unit>,
+    /// Each leaf's kind and the index of its unit in `units`, in document order. Leaves that
+    /// share a line share a unit.
+    leaves: Vec<(LeafKind, usize)>,
+    /// For each list item, in document order, whether it is an empty-item leaf.
+    empty_items: Vec<bool>,
+}
+
+impl UnitWalk {
+    /// The `F-L` name of the unit of each leaf of `kind`, in document order.
+    fn names(&self, kind: LeafKind) -> VecDeque<String> {
+        self.leaves
+            .iter()
+            .filter(|(leaf, _)| *leaf == kind)
+            .filter_map(|(_, unit)| self.units.get(*unit).map(Unit::tag_name))
+            .collect()
+    }
+}
+
+/// Walks `source` once with [`LeafWalk`] and folds its leaves into the unit table.
+fn unit_walk(source: &str) -> UnitWalk {
+    let lines = SourceLines::new(source);
+    let mut walk = LeafWalk::default();
+    let mut starts = UnitStarts::default();
+    let mut leaves = Vec::new();
+    let mut empty_items = Vec::new();
+
+    for (event, range) in document_events(source, markdown_options()) {
+        if matches!(event, Event::Start(Tag::Item)) {
+            empty_items.push(false);
+        }
+        match walk.step(&event, &range) {
+            WalkStep::Leaf(kind, leaf) => {
+                starts.record(lines.of(&leaf));
+                leaves.push((kind, starts.lines.len().saturating_sub(1)));
+                if kind == LeafKind::EmptyItem {
+                    if let Some(empty) = empty_items.last_mut() {
+                        *empty = true;
+                    }
+                }
+            }
+            WalkStep::Extend(inline) => starts.extend(lines.of(&inline).1),
+            WalkStep::Other => {}
+        }
+    }
+
+    let Some((_, later)) = starts.lines.split_first() else {
+        return UnitWalk {
+            units: vec![Unit {
+                first_line: 1,
+                last_line: lines.count,
+            }],
+            leaves,
+            empty_items,
+        };
+    };
+    let mut units = Vec::with_capacity(starts.lines.len());
+    let mut first_line = 1;
+    for &next in later {
+        units.push(Unit {
+            first_line,
+            last_line: next - 1,
+        });
+        first_line = next;
+    }
+    units.push(Unit {
+        first_line,
+        last_line: lines.count,
+    });
+    UnitWalk {
+        units,
+        leaves,
+        empty_items,
+    }
+}
+
+/// What a leaf is, which decides how [`render_body`] tags it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum LeafKind {
+    Paragraph,
+    Heading,
+    CodeBlock,
+    /// A raw-markup block, pulldown-cmark's `HtmlBlock`.
+    HtmlBlock,
+    Table,
+    /// A thematic break.
+    Rule,
+    /// A run of a list item's own inline content between its child blocks.
+    Run,
+    /// A list item with no child block.
+    EmptyItem,
+    /// A leaf only an option [`markdown_options`] leaves off yields, which nothing tags.
+    Untagged,
+}
+
+/// What one event is to [`LeafWalk`].
+enum WalkStep {
+    /// A leaf of this kind starts at the event and covers this range.
+    Leaf(LeafKind, Range<usize>),
+    /// The event is inline content that extends the open run to this range.
+    Extend(Range<usize>),
+    /// Anything else: a container's tag, or an event inside a leaf.
+    Other,
+}
+
+/// The one classification of a source's events into leaves, which [`unit_walk`] folds into the
+/// table and [`UnitBounds`] steps through again as it tags, so the two cannot disagree.
+#[derive(Default)]
+struct LeafWalk {
+    /// The depth of tags inside the leaf block being passed over, 0 outside one.
+    skip: usize,
+    /// Whether the last event was inline content of a list item's own text.
+    in_run: bool,
+    /// The range of the item whose `Start` was the last event, until the next event shows whether
+    /// the item is empty.
+    pending_item: Option<Range<usize>>,
+}
+
+impl LeafWalk {
+    /// Classifies `event`, which covers `range`, the next event of the stream.
+    fn step(&mut self, event: &Event<'_>, range: &Range<usize>) -> WalkStep {
+        if self.skip > 0 {
+            match event {
+                Event::Start(_) => self.skip += 1,
+                Event::End(_) => self.skip -= 1,
+                _ => {}
+            }
+            return WalkStep::Other;
+        }
+        if let Some(item) = self.pending_item.take() {
+            if matches!(event, Event::End(TagEnd::Item)) {
+                return WalkStep::Leaf(LeafKind::EmptyItem, item);
+            }
+        }
+        let kind = match event {
+            Event::Start(tag) => tag_kind(tag),
+            Event::End(tag) => tag_end_kind(*tag),
+            Event::Rule => BlockKind::Leaf,
+            Event::Text(_)
+            | Event::Code(_)
+            | Event::InlineMath(_)
+            | Event::DisplayMath(_)
+            | Event::Html(_)
+            | Event::InlineHtml(_)
+            | Event::FootnoteReference(_)
+            | Event::SoftBreak
+            | Event::HardBreak
+            | Event::TaskListMarker(_) => BlockKind::Inline,
+        };
+        match kind {
+            BlockKind::Leaf => {
+                self.in_run = false;
+                if matches!(event, Event::Start(_)) {
+                    self.skip = 1;
+                }
+                WalkStep::Leaf(leaf_kind(event), range.clone())
+            }
+            BlockKind::Container => {
+                self.in_run = false;
+                if matches!(event, Event::Start(Tag::Item)) {
+                    self.pending_item = Some(range.clone());
+                }
+                WalkStep::Other
+            }
+            BlockKind::Inline if self.in_run => WalkStep::Extend(range.clone()),
+            BlockKind::Inline => {
+                self.in_run = true;
+                WalkStep::Leaf(LeafKind::Run, range.clone())
+            }
+        }
+    }
+}
+
+/// The [`LeafKind`] of an event [`LeafWalk`] reads as a leaf block.
+fn leaf_kind(event: &Event<'_>) -> LeafKind {
+    match event {
+        Event::Start(Tag::Paragraph) => LeafKind::Paragraph,
+        Event::Start(Tag::Heading { .. }) => LeafKind::Heading,
+        Event::Start(Tag::CodeBlock(_)) => LeafKind::CodeBlock,
+        Event::Start(Tag::HtmlBlock) => LeafKind::HtmlBlock,
+        Event::Start(Tag::Table(_)) => LeafKind::Table,
+        Event::Rule => LeafKind::Rule,
+        _ => LeafKind::Untagged,
+    }
+}
+
+/// How [`LeafWalk`] treats a tag: as a leaf block, a container it descends through, or inline
+/// content.
+#[derive(Clone, Copy)]
+enum BlockKind {
+    Leaf,
+    Container,
+    Inline,
+}
+
+/// The [`BlockKind`] of a `Start` event's tag. `TableHead`, `TableRow` and `TableCell` are reached
+/// only inside a table, and `MetadataBlock` and the definition-list tags are not enabled.
+fn tag_kind(tag: &Tag<'_>) -> BlockKind {
+    // No wildcard arm: a tag that a pulldown-cmark upgrade adds is classified here or fails to build.
+    match tag {
+        Tag::Paragraph
+        | Tag::Heading { .. }
+        | Tag::CodeBlock(_)
+        | Tag::HtmlBlock
+        | Tag::Table(_)
+        | Tag::TableHead
+        | Tag::TableRow
+        | Tag::TableCell
+        | Tag::MetadataBlock(_)
+        | Tag::DefinitionListTitle
+        | Tag::DefinitionListDefinition => BlockKind::Leaf,
+        Tag::BlockQuote(_)
+        | Tag::List(_)
+        | Tag::Item
+        | Tag::FootnoteDefinition(_)
+        | Tag::DefinitionList => BlockKind::Container,
+        Tag::Emphasis | Tag::Strong | Tag::Strikethrough | Tag::Link { .. } | Tag::Image { .. } => {
+            BlockKind::Inline
+        }
+    }
+}
+
+/// The [`BlockKind`] of an `End` event's tag, as [`tag_kind`] gives it for the `Start`.
+fn tag_end_kind(tag: TagEnd) -> BlockKind {
+    // No wildcard arm: a tag that a pulldown-cmark upgrade adds is classified here or fails to build.
+    match tag {
+        TagEnd::Paragraph
+        | TagEnd::Heading(_)
+        | TagEnd::CodeBlock
+        | TagEnd::HtmlBlock
+        | TagEnd::Table
+        | TagEnd::TableHead
+        | TagEnd::TableRow
+        | TagEnd::TableCell
+        | TagEnd::MetadataBlock(_)
+        | TagEnd::DefinitionListTitle
+        | TagEnd::DefinitionListDefinition => BlockKind::Leaf,
+        TagEnd::BlockQuote(_)
+        | TagEnd::List(_)
+        | TagEnd::Item
+        | TagEnd::FootnoteDefinition
+        | TagEnd::DefinitionList => BlockKind::Container,
+        TagEnd::Emphasis
+        | TagEnd::Strong
+        | TagEnd::Strikethrough
+        | TagEnd::Link
+        | TagEnd::Image => BlockKind::Inline,
+    }
+}
+
+/// The fold of [`unit_table`]'s leaves into the first lines of its units.
+#[derive(Default)]
+struct UnitStarts {
+    /// The first line of each unit, strictly increasing.
+    lines: Vec<u32>,
+    /// The furthest last line of any leaf so far, 0 before the first.
+    covered: u32,
+}
+
+impl UnitStarts {
+    /// Records a leaf over lines `first..=last`, which starts a unit unless it starts on a line
+    /// an earlier leaf covers.
+    fn record(&mut self, (first, last): (u32, u32)) {
+        if first > self.covered {
+            self.lines.push(first);
+        }
+        self.covered = self.covered.max(last).max(first);
+    }
+
+    /// Extends the leaf being recorded to `last`.
+    fn extend(&mut self, last: u32) {
+        self.covered = self.covered.max(last);
+    }
+}
+
+/// A source's line arithmetic for [`unit_table`], counting lines as Neovim does.
+struct SourceLines<'a> {
+    bytes: &'a [u8],
+    /// The byte offset of each `'\n'`, in order.
+    newlines: Vec<usize>,
+    /// The number of lines: those a `'\n'` ends, and one more when the source does not end in one.
+    count: u32,
+}
+
+impl<'a> SourceLines<'a> {
+    fn new(source: &'a str) -> Self {
+        let bytes = source.as_bytes();
+        let newlines: Vec<usize> = bytes
+            .iter()
+            .enumerate()
+            .filter_map(|(offset, &byte)| (byte == b'\n').then_some(offset))
+            .collect();
+        let count = newlines.len() + usize::from(bytes.last() != Some(&b'\n'));
+        Self {
+            bytes,
+            newlines,
+            count: u32::try_from(count).unwrap_or(u32::MAX),
+        }
+    }
+
+    /// The 1-based line of byte `offset`, clamped to the source's lines.
+    fn line(&self, offset: usize) -> u32 {
+        let before = self.newlines.partition_point(|&newline| newline < offset);
+        u32::try_from(before + 1)
+            .unwrap_or(u32::MAX)
+            .min(self.count)
+    }
+
+    /// The first and last lines of `range`.
+    fn of(&self, range: &Range<usize>) -> (u32, u32) {
+        let end = range.end.min(self.bytes.len());
+        let start = range.start.min(end);
+        let text = self.bytes.get(start..end).unwrap_or_default();
+        // A leaf's lines are those of its first and last bytes that are not whitespace: pulldown-cmark
+        // starts a tab-indented item's range at the newline before it.
+        let solid = |byte: &u8| !byte.is_ascii_whitespace();
+        match (text.iter().position(solid), text.iter().rposition(solid)) {
+            (Some(first), Some(last)) => (self.line(start + first), self.line(start + last)),
+            _ => (self.line(start), self.line(start)),
+        }
+    }
+}
+
 /// Renders `source` Markdown to a complete, themed HTML page with the per-line /
 /// per-100-column position markers embedded: [`preview_page`] of [`render_body`] with
 /// no root style.
@@ -799,8 +1222,9 @@ pub fn render_html_with_highlights(
 }
 
 /// Renders `source` Markdown to the inner HTML of a preview page's `<body>`, with the
-/// position markers embedded and none of the page around it: no doctype, head or body
-/// tag. See the module docs for the marker scheme and its DOM placement.
+/// position markers and the unit tags embedded and none of the page around it: no doctype,
+/// head or body tag. See the module docs for the marker scheme and its DOM placement, and
+/// for the unit tags, which name the units of [`unit_table`]`(source)`.
 ///
 /// `code_highlights[i]` (indexed by DOCUMENT ORDER, aligned with [`code_blocks`])
 /// carries the spans for the i-th code block: `Some(block)` rewrites that block's
@@ -808,19 +1232,60 @@ pub fn render_html_with_highlights(
 /// `None` — or an index past the end of the slice — leaves it PLAIN (`<pre><code>`).
 /// Passing `&[]` makes every block plain.
 ///
-/// The render pipeline is
-/// `document_events → HeadingIdAssigner → MathRenderer → CodeHighlighter → MarkerInjector → ParagraphClasser → html::push_html`:
+/// The render pipeline is `document_events → HeadingIdAssigner → MathRenderer → Projector →
+/// CodeHighlighter → UnitBounds → PartWriter → MarkerInjector → ParagraphClasser →
+/// UnitAttributes → FootnoteWriter → html::write_html_fmt` into a [`parts::PartSink`]:
 /// `CodeHighlighter` runs BEFORE `MarkerInjector` so the injector still sees the
 /// real block-level `Start(CodeBlock)` (its flush trigger). The highlighter passes
 /// `Start`/`End` through untouched and swaps only interior `Text` for an
 /// `Event::InlineHtml` of the highlighted markup, so the `<pre><code
 /// class="language-xxx">` wrapper is unaffected and no marker ever lands inside
-/// `<pre>`. `ParagraphClasser` comes last because it turns a paragraph's `Start`
-/// into raw HTML, and `MarkerInjector` must still see that `Start` to flush and
-/// defer markers at it.
+/// `<pre>`. `UnitBounds` adds the unit spans and comments before the injector, whose markers
+/// would otherwise read as a run's inline content. [`parts::PartWriter`] writes the parts' tags
+/// after `UnitBounds`, whose leaf walk would read them as a run, and before `MarkerInjector`, so
+/// the markers it flushes at a block's `Start` follow the tag of the block's part.
+/// `ParagraphClasser`, `UnitAttributes` and `FootnoteWriter` come last because they turn block
+/// `Start`s into raw HTML, and `MarkerInjector` must still see each `Start` to flush and defer
+/// markers at it. `Projector` records the projection after `MathRenderer`, so it sees math as
+/// the markup the page shows, and before `CodeHighlighter`, which would hide a block's text in
+/// markup.
+///
+/// A caller renders text whose final newline ends its last line, as [`unit_table`] counts
+/// lines, so that the tags name the lines of the buffer the text holds.
+///
+/// The body opens with a `.wolf-src` span that declares [`unit_key`], which every unit tag in
+/// it carries (specs/markdown-stylesheet.md#the-key), and everything after it stands in the
+/// body's parts ([`parts`]).
 #[must_use]
 pub fn render_body(source: &str, code_highlights: &[Option<BlockHighlight>]) -> String {
+    render_body_with_projection(source, code_highlights).body
+}
+
+/// A body [`render_body_with_projection`] renders, with the unit table its tags name, its
+/// projection and its parts table.
+#[derive(Clone, Debug)]
+pub struct RenderedBody {
+    /// The body, as [`render_body`] renders it.
+    pub body: String,
+    /// [`unit_table`] of the source.
+    pub units: Vec<Unit>,
+    /// The map from ranges of the source to the rendered text of the body's units.
+    pub projection: projection::Projection,
+    /// Where each of the body's parts starts.
+    pub parts: parts::PartTable,
+}
+
+/// [`render_body`]'s body of `source` with [`unit_table`]`(source)`, the units its tags name,
+/// its [`projection::Projection`] and its [`parts::PartTable`], from one walk of the source and
+/// the render's own events.
+#[must_use]
+pub fn render_body_with_projection(
+    source: &str,
+    code_highlights: &[Option<BlockHighlight>],
+) -> RenderedBody {
+    let walk = unit_walk(source);
     let markers = desired_markers(source);
+    let mut builder = projection::Builder::new(source, walk.units.len());
 
     let options = markdown_options();
 
@@ -830,16 +1295,36 @@ pub fn render_body(source: &str, code_highlights: &[Option<BlockHighlight>]) -> 
     // Before MarkerInjector: math becomes `InlineHtml`, which `is_block_start` never matches, so
     // no marker is injected inside a math element.
     let with_math = MathRenderer::new(with_ids);
+    // After MathRenderer and before CodeHighlighter: see `render_body`'s pipeline.
+    let projected = Projector::new(with_math, source, &walk, &mut builder);
     // Before MarkerInjector, which still sees the real `Start(CodeBlock)` it flushes on: the
     // highlighter swaps only interior `Text`.
-    let with_code = CodeHighlighter::new(with_math, code_highlights);
-    let injector = MarkerInjector::new(with_code, markers, source);
+    let with_code = CodeHighlighter::new(projected, code_highlights);
+    // Before MarkerInjector, whose markers would otherwise read as a run's inline content.
+    let bounded = UnitBounds::new(with_code, &walk);
+    let cuts = parts::cuts(source, options, &walk);
+    // Before MarkerInjector, which flushes a block's markers at its `Start`, after the part's tag.
+    let parted = parts::PartWriter::new(bounded, &cuts);
+    let injector = MarkerInjector::new(parted, markers, source);
+    let (neighbours, notes) = paragraph_neighbours(source, options);
     // After MarkerInjector, which flushes and defers markers at the real `Start(Paragraph)`.
-    let classed = ParagraphClasser::new(injector, paragraph_neighbours(source, options));
+    let classed = ParagraphClasser::new(injector, neighbours, walk.names(LeafKind::Paragraph));
+    let tagged = UnitAttributes::new(classed, &walk);
+    // After MarkerInjector too, which flushes and defers markers at `Start(FootnoteDefinition)`.
+    let noted = FootnoteWriter::new(tagged, notes);
 
-    let mut body = String::new();
-    html::push_html(&mut body, classed);
-    body
+    let mut body = key_span();
+    let mut sink = parts::PartSink::new(&mut body);
+    // A `String` takes every write, so the render cannot fail.
+    let _ = html::write_html_fmt(&mut sink, noted);
+    let parts = sink.table();
+    body.push_str(cuts.closing());
+    RenderedBody {
+        body,
+        units: walk.units,
+        projection: builder.finish(),
+        parts,
+    }
 }
 
 /// The `<head>…</head>` element of every preview page of `theme`, built once per theme per
@@ -957,6 +1442,8 @@ pub fn preview_colour_properties(colours: &PreviewColours) -> String {
         format!("--wolf-quote:{}", hex(colours.quote)),
         format!("--wolf-rule:{}", hex(colours.rule)),
         format!("--wolf-th-bg:{}", hex(colours.header_background)),
+        format!("--wolf-search-fg:{}", hex(colours.search_text)),
+        format!("--wolf-search-bg:{}", hex(colours.search_background)),
         format!("--wolf-color-scheme:{scheme}"),
     ]);
     properties.join(";")
@@ -1002,8 +1489,9 @@ fn marker_span(line: u32, col: u32) -> String {
 /// `(L, k*MARKER_COLUMN_STRIDE)` for each `k*MARKER_COLUMN_STRIDE` strictly less
 /// than the line's character length.
 ///
-/// Hard lines are `source.split('\n')` (so a trailing newline yields a final empty
-/// line), matching nvim's buffer-line count.
+/// Hard lines are `source.split('\n')`, so a source whose final newline ends its last line,
+/// as core's render of a buffer is, gets a marker for an empty line after it, which no cursor
+/// reaches.
 fn desired_markers(source: &str) -> Vec<(usize, u32, u32)> {
     let mut markers = Vec::new();
     let mut line_start = 0usize;
@@ -1308,20 +1796,27 @@ struct ParagraphNeighbours {
     kind: ParagraphKind,
 }
 
-/// Computes, in document order, the [`ParagraphNeighbours`] of every paragraph in `source`.
+/// Computes, in document order, the [`ParagraphNeighbours`] of every paragraph in `source`, and
+/// for each footnote definition whether its label takes `wolf-beside-p`: whether its first block
+/// is a paragraph (specs/markdown-stylesheet.md#footnote-labels).
 ///
 /// A fresh parse, as [`heading_slugs`] runs one. Siblings are the children of one element, so
 /// a paragraph in a list item or a block quote has neighbours only inside it, and a thematic
 /// break is a sibling block, but an HTML block that [`is_comment_only`] accepts is not: the
-/// blocks either side of it are each other's neighbours. The position markers are added later,
-/// by [`MarkerInjector`], so however many sit between two blocks, none of them is a sibling
-/// here, and none inside a paragraph reaches [`paragraph_kind`].
-fn paragraph_neighbours(source: &str, options: Options) -> Vec<ParagraphNeighbours> {
+/// blocks either side of it are each other's neighbours, and a definition's first block is the
+/// one after it. The position markers are added later, by [`MarkerInjector`], so however many
+/// sit between two blocks, none of them is a sibling here, and none inside a paragraph reaches
+/// [`paragraph_kind`].
+fn paragraph_neighbours(source: &str, options: Options) -> (Vec<ParagraphNeighbours>, Vec<bool>) {
     let mut paragraphs: Vec<ParagraphNeighbours> = Vec::new();
     // Per paragraph, the index of the paragraph that is the sibling block before it.
     let mut previous: Vec<Option<usize>> = Vec::new();
     // Per open element, its last child so far, as an index into `paragraphs` when a paragraph.
     let mut last: Vec<Option<usize>> = vec![None];
+    // Per footnote definition, whether its label takes `wolf-beside-p`.
+    let mut notes: Vec<bool> = Vec::new();
+    // Per open element, the index into `notes` of the definition it is until a block decides it.
+    let mut undecided: Vec<Option<usize>> = vec![None];
     // The inline events of the open paragraph, which holds no block.
     let mut inline: Option<Vec<Event<'_>>> = None;
     // The text of the open HTML block, which holds no block either, so the next `End` is its own.
@@ -1349,12 +1844,21 @@ fn paragraph_neighbours(source: &str, options: Options) -> Vec<ParagraphNeighbou
                 if matches!(tag, Tag::HtmlBlock) {
                     html = Some(String::new());
                 }
+                let note = matches!(tag, Tag::FootnoteDefinition(_)).then_some(notes.len());
+                if note.is_some() {
+                    notes.push(false);
+                }
+                undecided.push(note);
                 last.push(None);
             }
             Event::End(tag) => {
                 last.pop();
+                undecided.pop();
                 if html.take().is_some_and(|text| is_comment_only(&text)) {
                     continue;
+                }
+                if let Some(note) = undecided.last_mut().and_then(Option::take) {
+                    notes[note] = matches!(tag, TagEnd::Paragraph);
                 }
                 let closed = match tag {
                     TagEnd::Paragraph => paragraphs.len().checked_sub(1),
@@ -1370,6 +1874,9 @@ fn paragraph_neighbours(source: &str, options: Options) -> Vec<ParagraphNeighbou
             _ => {
                 if let Some(slot) = last.last_mut() {
                     *slot = None;
+                }
+                if let Some(note) = undecided.last_mut() {
+                    *note = None;
                 }
             }
         }
@@ -1388,19 +1895,22 @@ fn paragraph_neighbours(source: &str, options: Options) -> Vec<ParagraphNeighbou
         paragraphs[before].precedes = no_marker || end_before_marker;
     }
 
-    paragraphs
+    (paragraphs, notes)
 }
 
-/// An iterator adapter over [`MarkerInjector`]'s events that opens each paragraph with the
-/// classes its [`ParagraphNeighbours`] give, as a raw `p` start tag, and passes every other
-/// event through.
+/// An iterator adapter over [`MarkerInjector`]'s events that writes every paragraph's start
+/// tag itself, as a raw `p` start tag with the classes its [`ParagraphNeighbours`] give and
+/// the tag of its unit, and passes every other event through.
 ///
 /// `next_paragraph` advances on every paragraph `Start`, so it stays aligned with
-/// [`paragraph_neighbours`], whose parse yields the same paragraphs in the same order.
+/// [`paragraph_neighbours`] and [`unit_walk`], whose parses yield the same paragraphs in the
+/// same order.
 struct ParagraphClasser<I> {
     inner: I,
     /// Per-paragraph neighbours, in document order; see [`paragraph_neighbours`].
     neighbours: Vec<ParagraphNeighbours>,
+    /// The `F-L` name of each paragraph's unit, in document order.
+    units: VecDeque<String>,
     /// Index of the next paragraph `Start` to be seen.
     next_paragraph: usize,
 }
@@ -1409,10 +1919,11 @@ impl<'a, I> ParagraphClasser<I>
 where
     I: Iterator<Item = Event<'a>>,
 {
-    fn new(inner: I, neighbours: Vec<ParagraphNeighbours>) -> Self {
+    fn new(inner: I, neighbours: Vec<ParagraphNeighbours>, units: VecDeque<String>) -> Self {
         Self {
             inner,
             neighbours,
+            units,
             next_paragraph: 0,
         }
     }
@@ -1447,12 +1958,489 @@ where
         .into_iter()
         .filter_map(|(on, class)| on.then_some(class))
         .collect();
-        if classes.is_empty() {
-            return Some(event);
+        let mut tag = String::from("<p");
+        if !classes.is_empty() {
+            tag.push_str(&format!(" class=\"{}\"", classes.join(" ")));
         }
-        Some(Event::Html(
-            format!("<p class=\"{}\">", classes.join(" ")).into(),
-        ))
+        if let Some(unit) = self.units.pop_front() {
+            tag.push_str(&unit_attribute(&unit));
+        }
+        tag.push('>');
+        Some(Event::Html(tag.into()))
+    }
+}
+
+/// The attribute that tags an element with the unit named `unit`, with its leading space.
+fn unit_attribute(unit: &str) -> String {
+    format!(" data-wolf-unit=\"{unit}\"")
+}
+
+/// An iterator adapter over [`CodeHighlighter`]'s events that bounds the unit of each run of a
+/// list item's own text with a pair of `.wolf-src` spans, and each raw-markup block with a pair
+/// of comments (specs/markdown-stylesheet.md#unit-tags).
+///
+/// It steps a [`LeafWalk`] through the events, as [`unit_walk`] stepped one through the parse
+/// that gave `leaves`, so its leaves are those of `leaves` in order. Each event it adds is an
+/// `Event::Html` with an empty range at the event beside it.
+struct UnitBounds<'a, I> {
+    inner: I,
+    walk: LeafWalk,
+    /// Each leaf's kind and its unit's `F-L` name, in document order, from [`unit_walk`].
+    leaves: VecDeque<(LeafKind, String)>,
+    /// The name of the unit whose run is open.
+    open_run: Option<String>,
+    /// The name of the unit whose raw-markup block is open.
+    open_block: Option<String>,
+    /// The name of a source's one unit when it has no leaf, until its comments are emitted.
+    leafless: Option<String>,
+    /// Buffered events to yield before pulling the next inner event.
+    pending: VecDeque<(Event<'a>, Range<usize>)>,
+}
+
+impl<'a, I> UnitBounds<'a, I>
+where
+    I: Iterator<Item = (Event<'a>, Range<usize>)>,
+{
+    fn new(inner: I, walk: &UnitWalk) -> Self {
+        let leaves: VecDeque<(LeafKind, String)> = walk
+            .leaves
+            .iter()
+            .filter_map(|&(kind, unit)| Some((kind, walk.units.get(unit)?.tag_name())))
+            .collect();
+        let leafless = match (walk.leaves.is_empty(), walk.units.as_slice()) {
+            (true, [only]) => Some(only.tag_name()),
+            _ => None,
+        };
+        Self {
+            inner,
+            walk: LeafWalk::default(),
+            leaves,
+            open_run: None,
+            open_block: None,
+            leafless,
+            pending: VecDeque::new(),
+        }
+    }
+
+    /// Buffers the two comments of the unit `unit` of a source with no leaf, at `at`.
+    fn push_leafless(&mut self, unit: &str, at: usize) {
+        for comment in [
+            format!("<!--wolf-unit {unit}-->"),
+            format!("<!--/wolf-unit {unit}-->"),
+        ] {
+            self.pending
+                .push_back((Event::Html(comment.into()), at..at));
+        }
+    }
+}
+
+impl<'a, I> Iterator for UnitBounds<'a, I>
+where
+    I: Iterator<Item = (Event<'a>, Range<usize>)>,
+{
+    type Item = (Event<'a>, Range<usize>);
+
+    fn next(&mut self) -> Option<Self::Item> {
+        if let Some(buffered) = self.pending.pop_front() {
+            return Some(buffered);
+        }
+        let Some((event, range)) = self.inner.next() else {
+            let unit = self.leafless.take()?;
+            self.push_leafless(&unit, 0);
+            return self.pending.pop_front();
+        };
+        let at = range.start..range.start;
+        if let Some(unit) = self.leafless.take() {
+            self.push_leafless(&unit, range.start);
+        }
+        let step = self.walk.step(&event, &range);
+        if !matches!(step, WalkStep::Extend(_)) {
+            if let Some(unit) = self.open_run.take() {
+                let span =
+                    format!("<span class=\"wolf-src\" data-wolf-unit-end=\"{unit}\"></span>");
+                self.pending
+                    .push_back((Event::Html(span.into()), at.clone()));
+            }
+        }
+        let mut after = None;
+        if let WalkStep::Leaf(kind, _) = step {
+            let unit = self.leaves.pop_front().map(|(_, unit)| unit);
+            match (kind, unit) {
+                (LeafKind::Run, Some(unit)) => {
+                    let span = format!("<span class=\"wolf-src\"{}></span>", unit_attribute(&unit));
+                    self.pending
+                        .push_back((Event::Html(span.into()), at.clone()));
+                    self.open_run = Some(unit);
+                }
+                (LeafKind::HtmlBlock, Some(unit)) => {
+                    after = Some((format!("<!--wolf-unit {unit}-->"), at.clone()));
+                    self.open_block = Some(unit);
+                }
+                _ => {}
+            }
+        }
+        if matches!(event, Event::End(TagEnd::HtmlBlock)) {
+            if let Some(unit) = self.open_block.take() {
+                after = Some((format!("<!--/wolf-unit {unit}-->"), range.end..range.end));
+            }
+        }
+        self.pending.push_back((event, range));
+        if let Some((comment, at)) = after {
+            self.pending.push_back((Event::Html(comment.into()), at));
+        }
+        self.pending.pop_front()
+    }
+}
+
+/// An iterator adapter that passes [`MathRenderer`]'s events through unchanged and records in a
+/// [`projection::Builder`] the rendered text each yields and the source bytes it comes from, as
+/// specs/edit-in-place-page.md#mapping says.
+///
+/// It steps a [`LeafWalk`] through the events, as [`UnitBounds`] does, so each stretch's unit is
+/// that of the leaf whose tags carry it. It records nothing inside an image, whose text becomes an
+/// attribute, or inside a raw-markup block, and numbers footnotes with [`FootnoteNumbers`], as
+/// [`FootnoteWriter`] writes them.
+struct Projector<'p, 's, I> {
+    inner: I,
+    source: &'s str,
+    walk: LeafWalk,
+    /// Each leaf's kind and its unit's index, in document order, from [`unit_walk`].
+    leaves: VecDeque<(LeafKind, usize)>,
+    /// The unit of the leaf being walked, `None` before the first or in an untagged leaf.
+    unit: Option<usize>,
+    /// The depth of images the walk is inside.
+    images: usize,
+    /// Whether the walk is inside a raw-markup block.
+    html_block: bool,
+    footnotes: FootnoteNumbers,
+    builder: &'p mut projection::Builder,
+}
+
+impl<'p, 's, 'a, I> Projector<'p, 's, I>
+where
+    I: Iterator<Item = (Event<'a>, Range<usize>)>,
+{
+    fn new(
+        inner: I,
+        source: &'s str,
+        walk: &UnitWalk,
+        builder: &'p mut projection::Builder,
+    ) -> Self {
+        Self {
+            inner,
+            source,
+            walk: LeafWalk::default(),
+            leaves: walk.leaves.iter().copied().collect(),
+            unit: None,
+            images: 0,
+            html_block: false,
+            footnotes: FootnoteNumbers::default(),
+            builder,
+        }
+    }
+
+    /// Records the rendered text of `event`, which covers `range`, in `unit`.
+    fn record(&mut self, unit: usize, event: &Event<'_>, range: &Range<usize>) {
+        let slice = self.source.get(range.clone());
+        match event {
+            Event::Text(text) => {
+                if !range.is_empty() && slice == Some(&**text) {
+                    self.builder.exact(unit, range.clone());
+                } else {
+                    self.builder.whole(unit, range.clone(), text.len());
+                }
+            }
+            Event::Code(code) => {
+                // The content is its source's bytes after the opening backticks, or not at all.
+                let content = slice.and_then(|span| {
+                    let ticks = span.len() - span.trim_start_matches('`').len();
+                    span[ticks..].find(&**code).map(|at| ticks + at)
+                });
+                match content {
+                    Some(at) if !code.is_empty() => {
+                        let start = range.start + at;
+                        self.builder.exact(unit, start..start + code.len());
+                    }
+                    _ => self.builder.whole(unit, range.clone(), code.len()),
+                }
+            }
+            Event::SoftBreak if slice == Some("\n") => self.builder.exact(unit, range.clone()),
+            Event::SoftBreak | Event::HardBreak => self.builder.whole(unit, range.clone(), 1),
+            // The writer puts a line feed after the checkbox, which no byte renders.
+            Event::TaskListMarker(_) => self.builder.whole(unit, range.end..range.end, 1),
+            _ => {}
+        }
+    }
+}
+
+impl<'a, I> Iterator for Projector<'_, '_, I>
+where
+    I: Iterator<Item = (Event<'a>, Range<usize>)>,
+{
+    type Item = (Event<'a>, Range<usize>);
+
+    fn next(&mut self) -> Option<Self::Item> {
+        let (event, range) = self.inner.next()?;
+        if let WalkStep::Leaf(..) = self.walk.step(&event, &range) {
+            self.unit = self
+                .leaves
+                .pop_front()
+                .and_then(|(kind, unit)| (kind != LeafKind::Untagged).then_some(unit));
+        }
+        let shown = self.images == 0 && !self.html_block;
+        match &event {
+            Event::Start(Tag::Image { .. }) => self.images += 1,
+            Event::End(TagEnd::Image) => self.images = self.images.saturating_sub(1),
+            Event::Start(Tag::HtmlBlock) => self.html_block = true,
+            Event::End(TagEnd::HtmlBlock) => self.html_block = false,
+            Event::Start(Tag::FootnoteDefinition(label)) => {
+                self.footnotes.number(label);
+            }
+            Event::FootnoteReference(label) => {
+                let number = self.footnotes.number(label);
+                if let (true, Some(unit)) = (shown, self.unit) {
+                    let len = number.to_string().len();
+                    self.builder.whole(unit, range.clone(), len);
+                }
+            }
+            _ => {
+                if let (true, Some(unit)) = (shown, self.unit) {
+                    self.record(unit, &event, &range);
+                }
+            }
+        }
+        Some((event, range))
+    }
+}
+
+/// An iterator adapter over [`ParagraphClasser`]'s events that tags the element of each leaf
+/// that has one but a paragraph: a heading through its attributes, and a code block, a table, a
+/// thematic break and an empty list item by writing its start tag as raw HTML. A table's cells
+/// are written too, since pulldown-cmark takes their alignment from the table's `Start`.
+///
+/// Each raw start tag is pulldown-cmark 0.12.2's markup, byte for byte, but for the attribute
+/// and the newline pulldown-cmark writes before some tags, so the markup holds what it held.
+struct UnitAttributes<I> {
+    inner: I,
+    headings: VecDeque<String>,
+    code_blocks: VecDeque<String>,
+    tables: VecDeque<String>,
+    rules: VecDeque<String>,
+    /// The unit of each empty item, in document order.
+    empty_item_units: VecDeque<String>,
+    /// For each list item, in document order, whether it is an empty-item leaf.
+    empty_items: VecDeque<bool>,
+    /// The alignments of the open table's columns.
+    alignments: Vec<pulldown_cmark::Alignment>,
+    /// Whether the open table's cells are header cells.
+    in_head: bool,
+    /// The index of the next cell of the open row.
+    cell: usize,
+}
+
+impl<'a, I> UnitAttributes<I>
+where
+    I: Iterator<Item = Event<'a>>,
+{
+    fn new(inner: I, walk: &UnitWalk) -> Self {
+        Self {
+            inner,
+            headings: walk.names(LeafKind::Heading),
+            code_blocks: walk.names(LeafKind::CodeBlock),
+            tables: walk.names(LeafKind::Table),
+            rules: walk.names(LeafKind::Rule),
+            empty_item_units: walk.names(LeafKind::EmptyItem),
+            empty_items: walk.empty_items.iter().copied().collect(),
+            alignments: Vec::new(),
+            in_head: false,
+            cell: 0,
+        }
+    }
+
+    /// The raw start tag of a code block of `kind` tagged with `unit`.
+    fn code_block_tag(kind: &CodeBlockKind<'_>, unit: &str) -> String {
+        let mut tag = format!("<pre{}><code", unit_attribute(unit));
+        let lang = match kind {
+            CodeBlockKind::Fenced(info) => info.split(' ').next().unwrap_or_default(),
+            CodeBlockKind::Indented => "",
+        };
+        if !lang.is_empty() {
+            tag.push_str(" class=\"language-");
+            escape_attribute_into(&mut tag, lang);
+            tag.push('"');
+        }
+        tag.push('>');
+        tag
+    }
+
+    /// The raw start tag of the open table's next cell.
+    fn cell_tag(&mut self) -> String {
+        let name = if self.in_head { "th" } else { "td" };
+        let style = match self.alignments.get(self.cell) {
+            Some(pulldown_cmark::Alignment::Left) => " style=\"text-align: left\"",
+            Some(pulldown_cmark::Alignment::Center) => " style=\"text-align: center\"",
+            Some(pulldown_cmark::Alignment::Right) => " style=\"text-align: right\"",
+            Some(pulldown_cmark::Alignment::None) | None => "",
+        };
+        self.cell += 1;
+        format!("<{name}{style}>")
+    }
+}
+
+impl<'a, I> Iterator for UnitAttributes<I>
+where
+    I: Iterator<Item = Event<'a>>,
+{
+    type Item = Event<'a>;
+
+    fn next(&mut self) -> Option<Event<'a>> {
+        let event = self.inner.next()?;
+        let raw = match event {
+            Event::Start(Tag::Heading {
+                level,
+                id,
+                classes,
+                mut attrs,
+            }) => {
+                if let Some(unit) = self.headings.pop_front() {
+                    // First, so that an author's own `data-wolf-unit` comes after it and loses.
+                    attrs.insert(0, ("data-wolf-unit".into(), Some(unit.into())));
+                }
+                return Some(Event::Start(Tag::Heading {
+                    level,
+                    id,
+                    classes,
+                    attrs,
+                }));
+            }
+            Event::Start(Tag::CodeBlock(kind)) => match self.code_blocks.pop_front() {
+                Some(unit) => Self::code_block_tag(&kind, &unit),
+                None => return Some(Event::Start(Tag::CodeBlock(kind))),
+            },
+            Event::Start(Tag::Table(alignments)) => {
+                self.alignments = alignments;
+                self.in_head = false;
+                let unit = self.tables.pop_front();
+                format!(
+                    "<table{}>",
+                    unit.as_deref().map(unit_attribute).unwrap_or_default()
+                )
+            }
+            Event::Start(Tag::TableHead) => {
+                self.in_head = true;
+                self.cell = 0;
+                return Some(event);
+            }
+            Event::End(TagEnd::TableHead) => {
+                self.in_head = false;
+                return Some(event);
+            }
+            Event::Start(Tag::TableRow) => {
+                self.cell = 0;
+                return Some(event);
+            }
+            Event::Start(Tag::TableCell) => self.cell_tag(),
+            Event::Rule => match self.rules.pop_front() {
+                Some(unit) => format!("<hr{} />\n", unit_attribute(&unit)),
+                None => return Some(event),
+            },
+            Event::Start(Tag::Item) => {
+                if !self.empty_items.pop_front().unwrap_or_default() {
+                    return Some(event);
+                }
+                match self.empty_item_units.pop_front() {
+                    Some(unit) => format!("<li{}>", unit_attribute(&unit)),
+                    None => return Some(event),
+                }
+            }
+            other => return Some(other),
+        };
+        Some(Event::Html(raw.into()))
+    }
+}
+
+/// Each footnote label's number, as pulldown-cmark 0.12.2's `HtmlWriter` numbers them: in order
+/// of first appearance among references and definitions, those in an image's alt text included.
+#[derive(Default)]
+struct FootnoteNumbers(HashMap<String, usize>);
+
+impl FootnoteNumbers {
+    /// The number of the footnote `label`, which its first appearance gives it.
+    fn number(&mut self, label: &str) -> usize {
+        let next = self.0.len() + 1;
+        *self.0.entry(label.to_string()).or_insert(next)
+    }
+}
+
+/// An iterator adapter over [`UnitAttributes`]' events that writes each footnote definition's
+/// start tag and each footnote reference itself, and opens with the class `wolf-beside-p` the
+/// label of each definition whose first block is a paragraph
+/// (specs/markdown-stylesheet.md#footnote-labels).
+///
+/// Its markup is pulldown-cmark 0.12.2's byte for byte, but for the class and the newline the
+/// writer puts before some definitions, and a reference in an image's alt text is the `[n]` the
+/// writer writes there. The writer is left no footnote to number, so this numbers each with
+/// [`FootnoteNumbers`], as [`Projector`] numbers the references it records; a label's number lies
+/// in no unit's rendered text.
+struct FootnoteWriter<I> {
+    inner: I,
+    /// For each footnote definition, in document order, whether its label takes `wolf-beside-p`,
+    /// from [`paragraph_neighbours`], whose parse yields the same definitions in the same order.
+    beside: VecDeque<bool>,
+    numbers: FootnoteNumbers,
+    /// The depth of images the events are inside.
+    images: usize,
+}
+
+impl<'a, I> FootnoteWriter<I>
+where
+    I: Iterator<Item = Event<'a>>,
+{
+    fn new(inner: I, beside: Vec<bool>) -> Self {
+        Self {
+            inner,
+            beside: beside.into(),
+            numbers: FootnoteNumbers::default(),
+            images: 0,
+        }
+    }
+}
+
+impl<'a, I> Iterator for FootnoteWriter<I>
+where
+    I: Iterator<Item = Event<'a>>,
+{
+    type Item = Event<'a>;
+
+    fn next(&mut self) -> Option<Event<'a>> {
+        let event = self.inner.next()?;
+        match &event {
+            Event::Start(Tag::Image { .. }) => self.images += 1,
+            Event::End(TagEnd::Image) => self.images = self.images.saturating_sub(1),
+            Event::Start(Tag::FootnoteDefinition(label)) => {
+                let beside = self.beside.pop_front().unwrap_or_default();
+                let class = if beside { " wolf-beside-p" } else { "" };
+                let mut tag = String::from("<div class=\"footnote-definition\" id=\"");
+                escape_attribute_into(&mut tag, label);
+                tag.push_str(&format!(
+                    "\"><sup class=\"footnote-definition-label{class}\">{}</sup>",
+                    self.numbers.number(label)
+                ));
+                return Some(Event::Html(tag.into()));
+            }
+            Event::FootnoteReference(label) => {
+                let number = self.numbers.number(label);
+                if self.images > 0 {
+                    return Some(Event::Text(format!("[{number}]").into()));
+                }
+                let mut reference = String::from("<sup class=\"footnote-reference\"><a href=\"#");
+                escape_attribute_into(&mut reference, label);
+                reference.push_str(&format!("\">{number}</a></sup>"));
+                return Some(Event::InlineHtml(reference.into()));
+            }
+            _ => {}
+        }
+        Some(event)
     }
 }
 
@@ -1700,6 +2688,21 @@ fn escape_html_into(out: &mut String, s: &str) {
             '&' => out.push_str("&amp;"),
             '<' => out.push_str("&lt;"),
             '>' => out.push_str("&gt;"),
+            other => out.push(other),
+        }
+    }
+}
+
+/// Appends `s` to `out` escaped for an attribute value as pulldown-cmark-escape 0.11.0's
+/// `escape_html` escapes it: `&`, `<`, `>`, `"` and `'`.
+fn escape_attribute_into(out: &mut String, s: &str) {
+    for c in s.chars() {
+        match c {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&#39;"),
             other => out.push(other),
         }
     }
@@ -2208,6 +3211,25 @@ mod tests {
     use std::collections::HashMap;
 
     use super::*;
+
+    /// [`super::render_html`] with the parts taken out, as every test here reads a page: none is
+    /// of the parts, which `tests/markdown_parts.rs` covers.
+    fn render_html(source: &str, theme: PreviewTheme) -> String {
+        parts::without_parts(&super::render_html(source, theme))
+    }
+
+    /// [`super::render_html_with_highlights`] with the parts taken out, as [`render_html`].
+    fn render_html_with_highlights(
+        source: &str,
+        theme: PreviewTheme,
+        code_highlights: &[Option<BlockHighlight>],
+    ) -> String {
+        parts::without_parts(&super::render_html_with_highlights(
+            source,
+            theme,
+            code_highlights,
+        ))
+    }
 
     /// `desired_markers` emits one column-zero marker per hard line, in ascending
     /// byte order, for a simple three-line source.
@@ -2857,6 +3879,31 @@ mod tests {
         out
     }
 
+    /// `s` without its unit comments and `data-wolf-unit` attributes; [`strip_marker_spans`]
+    /// strips the unit spans and the key's span with the position markers.
+    fn strip_unit_tags(s: &str) -> String {
+        let mut out = s.to_owned();
+        for (open, close) in [
+            ("<!--wolf-unit ", "-->"),
+            ("<!--/wolf-unit ", "-->"),
+            (" data-wolf-unit=\"", "\""),
+        ] {
+            let mut kept = String::with_capacity(out.len());
+            let mut rest = out.as_str();
+            while let Some(at) = rest.find(open) {
+                kept.push_str(&rest[..at]);
+                let after = &rest[at + open.len()..];
+                let len = after
+                    .find(close)
+                    .unwrap_or_else(|| panic!("a unit tag must be closed by `{close}`: {after}"));
+                rest = &after[len + close.len()..];
+            }
+            kept.push_str(rest);
+            out = kept;
+        }
+        out
+    }
+
     /// A single-line paragraph longer than two strides puts its `wl-1-100` and
     /// `wl-1-200` anchors INSIDE the `<p>` (in source order), while `wl-1-0` keeps
     /// its block-top placement before the `<p>`. This is what an interior anchor is
@@ -2870,8 +3917,8 @@ mod tests {
         let body = body_of(&html);
 
         let p_open = body
-            .find("<p>")
-            .unwrap_or_else(|| panic!("the long line must render one <p>: {body}"));
+            .find(&format!("<p data-wolf-unit=\"1-1 {}\">", unit_key()))
+            .unwrap_or_else(|| panic!("the long line must render one <p> tagged 1-1: {body}"));
         let p_close = body
             .find("</p>")
             .unwrap_or_else(|| panic!("the <p> must be closed: {body}"));
@@ -2956,13 +4003,7 @@ mod tests {
     /// 100-character runs separated by the two interior anchors — asserted as an
     /// exact body, so nothing else may be inserted, duplicated or dropped.
     ///
-    /// The `\n` before `<p>` and the one after `</p>` are pulldown-cmark's, and the
-    /// leading one is an artifact of flushing a raw span before a block tag — it is
-    /// NOT produced by inline anchoring, and the column-zero anchor gets the same
-    /// `\n`. The chain: `html.rs:65` seeds
-    /// `end_newline = true`; `html.rs:86-88`'s `write` clears it when the anchor
-    /// span (which does not end in a newline) is written; `html.rs:163-167` then
-    /// emits `"\n<p>"` rather than `"<p>"`. `TagEnd::Paragraph` (`html.rs:394-396`)
+    /// The `\n` after `</p>` is pulldown-cmark's: `TagEnd::Paragraph` (`html.rs:394-396`)
     /// always writes `"</p>\n"`, anchors or not.
     #[test]
     fn unbroken_token_splits_at_the_exact_offset() {
@@ -2974,8 +4015,10 @@ mod tests {
         let body = body_of(&html);
 
         let expected = format!(
-            "{zero}\n<p>{chunk}{hundred}{chunk}{two_hundred}{chunk}</p>\n",
+            "{key}{zero}<p data-wolf-unit=\"1-1 {k}\">{chunk}{hundred}{chunk}{two_hundred}{chunk}</p>\n",
+            key = key_span(),
             zero = marker_span(1, 0),
+            k = unit_key(),
             hundred = marker_span(1, 100),
             two_hundred = marker_span(1, 200),
         );
@@ -2984,7 +4027,8 @@ mod tests {
             "a 300-character unbroken token has no word boundary within the snap \
              window, so each interior anchor must split the text at its EXACT \
              column offset (100 and 200), leaving three untouched 100-character \
-             runs and the column-zero anchor still ahead of the <p>"
+             runs and the column-zero anchor still ahead of the <p>, after the key's \
+             span that opens every body"
         );
     }
 
@@ -3002,8 +4046,8 @@ mod tests {
         let body = body_of(&html);
 
         let p_open = body
-            .find("<p>")
-            .unwrap_or_else(|| panic!("the long line must render one <p>: {body}"));
+            .find(&format!("<p data-wolf-unit=\"1-1 {}\">", unit_key()))
+            .unwrap_or_else(|| panic!("the long line must render one <p> tagged 1-1: {body}"));
         let p_close = body
             .find("</p>")
             .unwrap_or_else(|| panic!("the <p> must be closed: {body}"));
@@ -3038,8 +4082,8 @@ mod tests {
         let body = body_of(&html);
 
         let p_open = body
-            .find("<p>")
-            .unwrap_or_else(|| panic!("the three lines must render one <p>: {body}"));
+            .find(&format!("<p data-wolf-unit=\"1-3 {}\">", unit_key()))
+            .unwrap_or_else(|| panic!("the three lines must render one <p> tagged 1-3: {body}"));
         for line in 1..=3u32 {
             let id = format!(r#"id="wl-{line}-0""#);
             let idx = body
@@ -3387,7 +4431,7 @@ mod tests {
         source
     }
 
-    /// The strongest guard. Stripping every anchor span out of the rendered
+    /// The strongest guard. Stripping every anchor span and unit tag out of the rendered
     /// body must reproduce a VANILLA `html::push_html` render byte for byte — i.e.
     /// inline anchoring changes DOM placement and nothing else: no text is
     /// duplicated, dropped, re-escaped, or moved.
@@ -3399,9 +4443,9 @@ mod tests {
         let mut vanilla = String::new();
         html::push_html(&mut vanilla, Parser::new_ext(&source, markdown_options()));
 
-        // Required: after a raw anchor span pulldown-cmark writes a block tag as `\n<p>`, which is
-        // inter-tag whitespace; both sides are normalized, so any real difference still fails.
-        let stripped = strip_marker_spans(body_of(&rendered)).replace('\n', "");
+        // Required: pulldown-cmark writes some block tags after a raw span as `\n<ul>`, and the
+        // renderer writes tagged ones with no `\n`; both sides are normalized.
+        let stripped = strip_unit_tags(&strip_marker_spans(body_of(&rendered))).replace('\n', "");
         let expected = vanilla.replace('\n', "");
         assert_eq!(
             stripped, expected,

@@ -743,6 +743,7 @@ fn a_restored_preview_pane_takes_its_saved_theme_and_saves_it_case<C: CoreApi>(
                 path: c.to_str().expect("a UTF-8 temp path").to_owned(),
                 cursor: None,
                 top_line: None,
+                in_place: false,
             }),
         ],
     });

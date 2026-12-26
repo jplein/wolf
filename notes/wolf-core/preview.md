@@ -58,19 +58,100 @@ The rest of the document is parsed on its own, from the line after the closing d
 
 ## The pushed body
 
-Core renders a previewed source's body itself and publishes it in `Snapshot.preview_bodies`, rather than answering a front-end's request for a whole document ([Output: preview](../../specs/architecture.md#output-preview-core--front-end)).
+Core renders the body of each buffer a page shows, a previewed source or an edit-in-place window's own buffer, itself and publishes it in `Snapshot.preview_bodies`, rather than answering a front-end's request for a whole document ([Previews and their bodies](../../specs/preview.md#previews-and-their-bodies)).
 
-A theme's head, which inlines up to about 2.2 MB of fonts, Traditional's, is built once per theme, so it never crosses the bridge on a change, and neither front-end scans the document's bytes for `<body` or edits its `<html>` tag. A full load asks for `preview_page`, which puts the front-end's root style on that tag. `render_html` is that page with no style, so the goldens over `render_html` cover it.
+A theme's head, which inlines up to about 2.2 MB of fonts, Traditional's, is built once per theme, so it never crosses the bridge on a change, and neither front-end scans the document's bytes for `<body` or edits its `<html>` tag. A full load loads the page `markdown::preview_page` composes around the body, which puts the front-end's root style on that tag. `render_html` is that page with no style, so the goldens over `render_html` cover it.
+
+A body carries `units`, the unit table of the text it renders, from the same walk that tags its page ([Unit tags](../../specs/markdown-stylesheet.md#unit-tags)), so a reader of one body always holds the table its tags name. It carries its `projection` too, from the same render ([The projection](../../specs/edit-in-place-page.md#the-projection)). The newest body is one per buffer, and a preview and an edit-in-place pane can share it, so every body carries both, a preview's included.
+
+`render_source_body` ends every line of the buffer with `\n`, the last included, because `unit_table` counts lines as Neovim counts a file's, and a buffer whose last line is empty would otherwise count one line short. The page then holds a position marker for an empty line after the last, at the body's end, which no cursor reaches, since every front-end lookup asks for a line that exists.
 
 A body's `version` rises with every publish, for any source, and a front-end keys its reload on `(source bufnr, version)` and its pane's theme, never the tick: a colour change renders again at the same `changedtick`. The body also records the highlight cache's epoch, read just before its render, so an invalidation that lands while the render runs leaves the source due.
+
+A body's `tick` is its text's own: `render_source_body` reads the `changedtick` and the lines in one `nvim_exec_lua` request, so the tick can run ahead of `Snapshot.markdown_ticks`. Measured on the pinned Neovim with `tools/nvim-probe.sh`, an edit to a buffer that is not current fires no `TextChanged` until the buffer is current again, so no `wolf_markdown_dirty` reports it, and a render that a colour change starts reads text newer than the report. A body labelled with the report's tick would label a unit table older than its text, and Neovim would drop it.
+
+A source is therefore due when the report is later than its body's tick, not when the two differ. A body ahead of a report that never comes would otherwise render again on every pass. A tick only rises and a restart resets the snapshot's bodies and ticks, so the rule leaves no stale body, and `:write` raises the tick before `BufWritePost` reads it, so a write leaves the report equal to the text's tick.
 
 A render runs on core's runtime, its RPCs bounded by `tokio::time::timeout` at the RPC timeout and its pure part under `spawn_blocking`, and never through `block_on_rpc`. So a slow render never marks the tab not responding, and nothing on a front-end's thread waits for it. It reads Neovim outside the input pump, so a render can miss input still queued; that input moves the tick, which makes the source due again.
 
 A failed or timed-out render publishes nothing, so the pane keeps the body it shows rather than blanking. The source stays due and is tried again, at most `PREVIEW_RENDER_ATTEMPTS` times for one restart generation, tick and epoch, so a source that always fails stops until one of them moves.
 
-A pass holds an async mutex, so passes never overlap, and a publish writes nothing when the restart generation read at the pass's start no longer holds or no preview shows the source, so a pass that straddles a restart or a closed preview leaves no body behind. A publish also drops the bodies of sources no preview shows.
+A pass holds an async mutex, so passes never overlap, and a publish writes nothing when the restart generation read at the pass's start has passed or no page shows the buffer, so a pass that straddles a restart or a closed page leaves no body behind. A publish also drops the bodies of buffers no page shows, and so does the publish of a `wolf_windows` report that changes the windows, so a body goes with its last page rather than at the next render.
 
 A pass requests again after its closing `rendered()`, because a request that arrives during a pass arms a fire that `rendered()` disarms, so an edit typed during a render would otherwise wait for the next edit. With nothing due the request returns at once. `attach_rpc` requests once too, so a source a notification made due before the Neovim handle existed still renders.
+
+## The unit table offer
+
+A pass ends by offering `init.lua` the unit table of each body of a buffer an edit-in-place window shows, through [`wolf_set_unit_table`](../../specs/edit-in-place.md#the-unit-marks), once per buffer and only when the body's version is not the one last offered. A request starts a pass when an offer is due and no source is, so a pane flipped in place, a buffer switched into one and the rebind after a restart each get the current body's table with no render. A dropped table is not offered again, since the edit that moved the tick brings a new body.
+
+Nor is a body rendered again at the tick of the table Neovim holds, which has that table ([why](#a-frame-names-its-body)).
+
+The renderer records, per buffer, the version it last offered and the version whose table the marks hold. A version is the record rather than a tick, because versions rise across restarts, so a record from a dead Neovim never matches a new body and needs no generation.
+
+A body is left out as having the table Neovim holds only while the renderer records a take for its buffer and the snapshot's `in_place_bodies` names the body as the buffer's marks. Both are needed: the renderer's record goes with the forget under the offer lock, so a take written to the snapshot after that forget never suppresses an offer, and a restart empties the snapshot's.
+
+`Effects::perform` calls `PreviewRenderer::windows_reported` after it publishes each windows report, which forgets the offers of buffers no in-place window shows. `init.lua` clears a buffer's marks at exactly the window scan that report carried ([why](../runtime-nvim-decisions-edit-in-place.md#unit-tables)), so a buffer that leaves and comes back is offered again even when two reports land between two passes, which a pass reading only the latest snapshot would miss.
+
+The offer lock is taken before a snapshot read and never while a snapshot guard is held, so a pass reads the windows and records its offers with no forget between them.
+
+Taking a table sets one extmark per unit in Neovim's main loop. On an Apple M4 Pro, one `wolf_set_unit_table` call on a buffer of 20,000 lines in 5,000 units, with one listed window showing it, took 3.4 to 5.4 ms in each of 21 calls over three runs, timed inside Neovim and so without decoding the call's arguments. The probe, run from the repository root:
+
+```sh
+p=$(mktemp -d "${TMPDIR:-/tmp}/x.XXXXXX")
+cat > "$p/setup.lua" <<EOF
+dofile("$PWD/runtime/nvim/init.lua")
+local sink = vim.fn.jobstart({ "sh", "-c", "cat > /dev/null" }, { rpc = true })
+_G.wolf_setup_window_tracking(sink)
+_G.wolf_setup_preview(sink)
+local lines = {}
+for u = 1, 5000 do
+  vim.list_extend(lines, { "Paragraph " .. u .. " opens here.", "Its second line.", "Its third line.", "" })
+end
+vim.api.nvim_buf_set_lines(0, 0, -1, false, lines)
+vim.api.nvim_buf_set_name(0, "$p/doc.md")
+vim.bo.filetype = "markdown"
+_G.wolf_set_in_place({ vim.api.nvim_get_current_win() })
+EOF
+cat > "$p/time.lua" <<'EOF'
+local buf, units, ms = vim.api.nvim_get_current_buf(), {}, {}
+for u = 1, 5000 do
+  units[u] = { 4 * u - 3, 4 * u }
+end
+for i = 1, 7 do
+  local t0 = vim.uv.hrtime()
+  assert(_G.wolf_set_unit_table(buf, vim.api.nvim_buf_get_changedtick(buf), units))
+  ms[i] = (vim.uv.hrtime() - t0) / 1e6
+end
+return ms
+EOF
+nix develop --command tools/nvim-probe.sh --lua "$p/setup.lua" --lua "$p/time.lua"
+```
+
+## The in-place entry comes from the windows report
+
+The fold makes `Snapshot.in_place` from the `wolf_windows` report alone, which carries the window's listing as in place, its buffer's filetype and its cursor, never from the pane layout. A session client's replica folds the same records, so it holds the entries with no message of its own, where the pane layout reaches a client only in the session state, which the fold never reads.
+
+The cursor rides the report too, so a pane that becomes in place, or a window that first shows the buffer, has its cursor with no cursor move. A `wolf_markdown_cursor` moves only the entry of the window it names, since two panes on one buffer each keep their own cursor.
+
+## A frame is published at a flush
+
+A frame describes its window's grid rows, so it is published with them: the fold keeps each `wolf_refit` in its working copy, and `flush` publishes it with the redraw state, where a facet would publish it at once beside the rows of the moment before. `init.lua`'s refit runs before Neovim draws the change that fired it, or makes Neovim flush, so its notification precedes the flush that carries its rows ([why](../runtime-nvim-decisions-edit-in-place.md#the-refit)).
+
+The fold takes a frame only for a window whose `in_place` entry shows the frame's buffer, so a snapshot never holds a frame for a window `in_place` lacks. `init.lua` refits every listed window after each `wolf_windows` report, so a frame dropped for arriving before the report that lists its window is replaced. A report that drops an entry, or shows another buffer in its window, drops the frame from the fold and the published snapshot at once, as it drops a body, and a restart starts both over with none until the next table's refit.
+
+A buffer switch in a listed window that leaves its `wolf_windows` report to `vim.schedule` is drawn and flushed before the report is sent ([why](../runtime-nvim-decisions.md#buffer-emits)): an `:edit` typed there, core's `wolf_switch_buffer`, whose `BufEnter` schedules the report, and the history moves `wolf_history_set_buf` and `wolf_history_open`, which switch through it and schedule the report too. So the publish that first shows the new buffer's rows still holds the entry and frame of the buffer the window showed, and the report's own publish replaces the entry and drops the frame.
+
+## A frame names its body
+
+A frame's lines are lines of the table Neovim's marks came from. Neovim drops a table whose tick is not the buffer's ([unit tables](../runtime-nvim-decisions-edit-in-place.md#unit-tables)), so while the user types the newest body's table is often another, which can number the units differently. A page that made the frame's lines active in the newest body would hide the wrong blocks, so each frame names, by `body_version`, the body whose table numbers its lines: the newest core holds at the frame's tick.
+
+Core holds that body in `Snapshot.in_place_bodies` while a frame names it, so a reader gets a frame and its body from one snapshot. It also holds the body whose table Neovim took, the marks: the take's refits reach core as notifications the redraw handler folds, while the answer reaches the renderer, which can publish a newer body before the refit's flush, and that flush must still find the taken table's body.
+
+A frame with no body at its tick is not published, and its window keeps the frame it had, since a frame is presented with its body. A body goes once no frame names it and it is not the marks, and a buffer's held bodies go with its last `in_place` entry.
+
+A body rendered again at the marks' tick, as a colour change renders one, has the same table. So its publish re-points the frames at that tick and the marks to it, and it is not offered: an offer would clear and set every mark and refit every window for nothing, and with no refit a page restyles its text all the same.
+
+A take changes the published snapshot outside the fold, so the renderer records it under the write guard and taps it as `published` there ([why](../crates-wolf-core-src-session-decisions.md#taps-under-their-guards)), and a client's replica holds the same bodies. A take that lands after a restart is not recorded.
 
 ## The render's budget
 

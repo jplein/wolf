@@ -37,12 +37,12 @@ public enum SavedPaneNode: Hashable {
   /// `preview` is `true` the pane is a Markdown preview and `path` is the SOURCE
   /// Markdown file's ABS path (restored via `wolf_preview_file`, not `:edit`). When
   /// `terminal` is `true` the pane is a terminal pane and `path` is the directory its
-  /// session starts in (`""` for the tab's cwd). When `zoomed` is `true` the pane is its
-  /// tab's zoomed pane, which the restore re-zooms. `view` is the pane's last captured
-  /// cursor, top line or scroll.
+  /// session starts in (`""` for the tab's cwd). When `inPlace` is `true` the pane is an edit
+  /// pane that edits in place. When `zoomed` is `true` the pane is its tab's zoomed pane,
+  /// which the restore re-zooms. `view` is the pane's last captured cursor, top line or scroll.
   case leaf(
-    path: String, preview: Bool, terminal: Bool = false, zoomed: Bool = false,
-    view: SavedPaneView = SavedPaneView())
+    path: String, preview: Bool, terminal: Bool = false, inPlace: Bool = false,
+    zoomed: Bool = false, view: SavedPaneView = SavedPaneView())
   /// An n-ary split of `children` along `orientation`, with parallel per-child
   /// `weights`.
   case split(orientation: Orientation, weights: [Double], children: [SavedPaneNode])
@@ -63,7 +63,7 @@ public enum SavedPaneNode: Hashable {
     var index = 0
     func find(_ node: SavedPaneNode) -> Int? {
       switch node {
-      case .leaf(_, _, _, let zoomed, _):
+      case .leaf(_, _, _, _, let zoomed, _):
         defer { index += 1 }
         return zoomed ? index : nil
       case .split(_, _, let children):
@@ -79,7 +79,7 @@ public enum SavedPaneNode: Hashable {
   /// Each leaf's `view`, in depth-first order.
   public var leafViews: [SavedPaneView] {
     switch self {
-    case .leaf(_, _, _, _, let view):
+    case .leaf(_, _, _, _, _, let view):
       return [view]
     case .split(_, _, let children):
       return children.flatMap { $0.leafViews }
@@ -87,14 +87,14 @@ public enum SavedPaneNode: Hashable {
   }
 
   /// The "suppress from persistence" predicate for a LONE pane: `true` iff this
-  /// node is `.leaf(path: "", preview: false, terminal: false)`, whatever its `zoomed` and
-  /// `view` —
+  /// node is `.leaf(path: "", preview: false, terminal: false)`, whatever its `inPlace`,
+  /// `zoomed` and `view` —
   /// an empty (unnamed), non-preview lone buffer. A preview or terminal leaf, a leaf
   /// with a non-empty path, and any `.split(...)` all return `false`, so multi-pane
   /// layouts and lone panes bound to a file, a preview or a terminal are never suppressed.
   public var isEmptyLeaf: Bool {
     switch self {
-    case .leaf(let path, let preview, let terminal, _, _):
+    case .leaf(let path, let preview, let terminal, _, _, _):
       return path.isEmpty && !preview && !terminal
     case .split:
       return false
@@ -110,11 +110,12 @@ public enum PaneLayoutCodec {
   /// is `1.0`).
   public enum LayoutToken: Equatable {
     /// A leaf bound to `path` (a preview of `path` when `preview` is `true`, a terminal
-    /// pane starting in `path` when `terminal` is `true`, the tab's zoomed pane when
-    /// `zoomed` is `true`) with its captured `view`, weighing `weight` within its parent split.
+    /// pane starting in `path` when `terminal` is `true`, an edit pane that edits in place when
+    /// `inPlace` is `true`, the tab's zoomed pane when `zoomed` is `true`) with its captured
+    /// `view`, weighing `weight` within its parent split.
     case leaf(
-      path: String, preview: Bool, terminal: Bool = false, zoomed: Bool = false,
-      view: SavedPaneView = SavedPaneView(), weight: Double)
+      path: String, preview: Bool, terminal: Bool = false, inPlace: Bool = false,
+      zoomed: Bool = false, view: SavedPaneView = SavedPaneView(), weight: Double)
     /// A split along `orientation` of the top `childCount` stack nodes, weighing
     /// `weight` within its parent split.
     case split(orientation: Orientation, childCount: Int, weight: Double)
@@ -134,10 +135,13 @@ public enum PaneLayoutCodec {
     var stack: [(node: SavedPaneNode, weight: Double)] = []
     for token in tokens {
       switch token {
-      case .leaf(let path, let preview, let terminal, let zoomed, let view, let weight):
+      case .leaf(
+        let path, let preview, let terminal, let inPlace, let zoomed, let view, let weight):
         stack.append(
           (
-            .leaf(path: path, preview: preview, terminal: terminal, zoomed: zoomed, view: view),
+            .leaf(
+              path: path, preview: preview, terminal: terminal, inPlace: inPlace,
+              zoomed: zoomed, view: view),
             weight
           ))
       case .split(let orientation, let childCount, let weight):
@@ -167,11 +171,11 @@ public enum PaneLayoutCodec {
     _ node: SavedPaneNode, weight: Double, into out: inout [LayoutToken]
   ) {
     switch node {
-    case .leaf(let path, let preview, let terminal, let zoomed, let view):
+    case .leaf(let path, let preview, let terminal, let inPlace, let zoomed, let view):
       out.append(
         .leaf(
-          path: path, preview: preview, terminal: terminal, zoomed: zoomed, view: view,
-          weight: weight))
+          path: path, preview: preview, terminal: terminal, inPlace: inPlace, zoomed: zoomed,
+          view: view, weight: weight))
     case .split(let orientation, let weights, let children):
       for (child, childWeight) in zip(children, weights) {
         emit(child, weight: childWeight, into: &out)

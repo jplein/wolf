@@ -96,7 +96,7 @@ use discriminants::{
 // Re-export the bridge's transparent structs so rlib consumers (the Rust tests) can name them;
 // the opaque types and `wolf_ffi_start` are already crate-root `pub` items.
 pub use ffi::{
-    FfiColor, FfiDropTarget, FfiGridCursor, FfiGridSize, FfiKeyEvent, FfiMouseEvent,
+    FfiColor, FfiDropTarget, FfiGridCursor, FfiGridSize, FfiKeyEvent, FfiMouseEvent, FfiPageMouse,
     FfiScrollEvent, FfiScrollRows, FfiViewport,
 };
 
@@ -141,6 +141,18 @@ mod ffi {
         grid: u64,
         row: u32,
         col: u32,
+        ctrl: bool,
+        shift: bool,
+        alt: bool,
+    }
+
+    // A press, drag or release over an edit-in-place page from Swift; `button`/`action` per
+    // `mod mouse_button`/`mod mouse_action`, `clicks` the press's click count.
+    #[swift_bridge(swift_repr = "struct")]
+    struct FfiPageMouse {
+        button: u8,
+        action: u8,
+        clicks: u32,
         ctrl: bool,
         shift: bool,
         alt: bool,
@@ -460,7 +472,7 @@ mod ffi {
         // The window Preview or Edit in Another Pane binds into: 0 to split, none from the drawer,
         // with no pane or for a gone core.
         fn other_pane_window(&self, prefer_right: bool) -> Option<i64>;
-        // Restores saved tab `tab` into core's pane model once its first pane binds.
+        // Restores saved tab `tab`, as saved, into core's pane model once its first pane binds.
         fn restore_panes(&self, tab: &FfiAppTab);
         // Takes `tab`, as saved, as the tab core writes until it captures its own.
         fn seed_tab(&self, tab: &FfiAppTab);
@@ -616,6 +628,12 @@ mod ffi {
         // Whether the active buffer (a preview scratch's source) has a truthy `b:wolf_full_width`.
         // Drives the View > Use full width for content checkmark; false when the core is gone.
         fn is_full_width_active(&self) -> bool;
+        // Toggle Edit in Place through `WolfCore::toggle_edit_in_place`, which shows its own toast;
+        // a no-op when the core is gone.
+        fn toggle_edit_in_place(&self);
+        // Whether Toggle Edit in Place's item is checked: the active edit pane's mode, else the
+        // edit-in-place setting; false when the core is gone.
+        fn is_edit_in_place_active(&self) -> bool;
         // The per-window full-width flag the front-end threads into a pane's geometry (`maxCols: nil`
         // vs `PaneContainerView.maxGridCols`). False when the core is gone or `win` is not in the map.
         fn full_width_for_win(&self, win: i64) -> bool;
@@ -646,12 +664,9 @@ mod ffi {
         // Replaces the active pane's Markdown buffer with its preview in place and returns the
         // scratch bufnr. Blocks briefly; 0 off Markdown, on error, or when the core is gone.
         fn open_preview(&self) -> i64;
-        // The body core last pushed for Markdown buffer `source_bufnr`, swapped into a loaded page.
-        // A snapshot read; empty before a push or when the core is gone.
-        fn preview_body(&self, source_bufnr: i64) -> String;
-        // The page around that body for a full load, in theme `theme`, a `pane_themes` name (any
-        // other reads as Traditional), with `root_style` on its `<html>`. A snapshot read.
-        fn preview_page(&self, source_bufnr: i64, theme: String, root_style: String) -> String;
+        // The body core last pushed for Markdown buffer `source_bufnr` whole, its HTML and page
+        // from one snapshot read; empty before a push or when the core is gone.
+        fn pushed_body(&self, source_bufnr: i64) -> FfiPushedBody;
         // The colour custom properties of a preview page's root style, from core's resolved
         // preview colours; `""` until Neovim reports them.
         fn preview_colour_properties(&self) -> String;
@@ -678,6 +693,18 @@ mod ffi {
         // One `FfiPreview` per window showing a preview scratch, joined to its source's live
         // changedtick and pushed body. Empty when the core is gone.
         fn previews(&self) -> Vec<FfiPreview>;
+        // One `FfiInPlace` per window of an edit pane that edits in place while it shows a named
+        // Markdown buffer, joined to its pushed body. Empty when the core is gone.
+        fn in_place(&self) -> Vec<FfiInPlace>;
+        // Window `win`'s frame, the body it names and its presentation with `focused` its pane's
+        // focus, from one snapshot read; empty while it has no frame or when the core is gone.
+        fn in_place_frame(&self, win: i64, focused: bool) -> FfiInPlaceFrame;
+        // Hands core `view`, what window `win`'s edit-in-place page answered to `view()`, unread;
+        // a no-op when the core is gone.
+        fn page_view(&self, win: i64, view: String);
+        // Hands core `hit`, what window `win`'s edit-in-place page answered to `hit()` at the
+        // pointer, unread with `ev`; a no-op on an unknown discriminant or a gone core.
+        fn page_mouse(&self, win: i64, hit: String, ev: FfiPageMouse);
         // Whether pane `win` can go Back in its navigation history; a snapshot read with no RPC.
         // False for an unknown window, a never-navigated pane, the terminal drawer, or a gone core.
         fn history_can_back(&self, win: i64) -> bool;
@@ -837,7 +864,7 @@ mod ffi {
 
         // The preview WINDOW handle (the pane showing the web view).
         fn win(&self) -> i64;
-        // The SOURCE Markdown buffer's number (passed to `preview_body` and `preview_page`).
+        // The SOURCE Markdown buffer's number (passed to `pushed_body`).
         fn source_bufnr(&self) -> i64;
         // The source file's BASENAME (e.g. "alpha.md"), for the pane statusbar.
         fn source_name(&self) -> String;
@@ -867,6 +894,56 @@ mod ffi {
         fn has_history_scroll(&self) -> bool;
         // That scroll, the fraction of the page above the viewport; 0 when there is none.
         fn history_scroll(&self) -> f64;
+    }
+
+    extern "Rust" {
+        type FfiInPlace;
+
+        // The WINDOW handle of the edit pane whose page this is.
+        fn win(&self) -> i64;
+        // The Markdown buffer's number (passed to `pushed_body`).
+        fn source_bufnr(&self) -> i64;
+        // The buffer's file's absolute path.
+        fn source_path(&self) -> String;
+        // The version of the body core last pushed for the buffer; 0 until a body is pushed.
+        fn body_version(&self) -> u64;
+        // The base URI the page loads against, `wolf-preview://` and the path; "" for none.
+        fn base_uri(&self) -> String;
+        // Whether the buffer has `b:wolf_full_width`, as `FfiPreview.source_full_width`.
+        fn source_full_width(&self) -> bool;
+        // The window's own cursor line, 1-based to match the `wl-{L}-{C}` markers; 0 until reported.
+        fn cursor_line(&self) -> u32;
+        // The window's own cursor COLUMN, a 0-based CHARACTER column; 0 whenever the line is.
+        fn cursor_col(&self) -> u32;
+    }
+
+    extern "Rust" {
+        type FfiPushedBody;
+
+        // The body's HTML; "" for none.
+        fn html(&self) -> String;
+        // The whole page around the body in theme `theme`, a `pane_themes` name (any other reads
+        // as Traditional), with `root_style` on its `<html>` tag; "" for none.
+        fn page(&self, theme: String, root_style: String) -> String;
+        // The patch from `older`'s body to this one, the JSON a page applies; "" for none.
+        fn patch(&self, older: &FfiPushedBody) -> String;
+    }
+
+    extern "Rust" {
+        type FfiInPlaceFrame;
+
+        // The version of the body the frame names; 0 for no frame.
+        fn body_version(&self) -> u64;
+        // The frame's presentation, the JSON `present()` takes; "" while there is no frame or grid.
+        fn presentation(&self) -> String;
+        // The string `paint()` takes for the frame's page; "" while core has none.
+        fn paint(&self) -> String;
+        // The HTML of the body the frame names; "" for none.
+        fn html(&self) -> String;
+        // The body the frame names, which a front-end keeps for the page it swaps it into.
+        fn body(&self) -> FfiPushedBody;
+        // The patch from `older`'s body to the one the frame names; "" for none.
+        fn patch(&self, older: &FfiPushedBody) -> String;
     }
 
     extern "Rust" {
@@ -1116,6 +1193,8 @@ mod ffi {
         fn cursor_col(&self) -> u32;
         fn has_top_line(&self) -> bool;
         fn top_line(&self) -> u32;
+        // Whether the edit pane edits in place.
+        fn in_place(&self) -> bool;
         fn has_scroll(&self) -> bool;
         fn scroll(&self) -> f64;
         // An `orientation` discriminant (0 = horizontal, 1 = vertical).
@@ -1201,6 +1280,8 @@ mod ffi {
         fn wolf_ffi_app_state_pane_cursor(line: u32, col: u32, top_line: u32);
         // Sets the scroll of the pane just pushed, when it is a preview pane.
         fn wolf_ffi_app_state_pane_scroll(scroll: f64);
+        // Marks the pane just pushed as editing in place, when it is an edit pane.
+        fn wolf_ffi_app_state_pane_in_place();
         // Pops `child_count` nodes into a layout (`orientation`) weighing `weight`.
         fn wolf_ffi_app_state_push_layout(orientation: u8, child_count: u32, weight: f64);
         // Moves the one remaining node to the last window's last tab's root.
@@ -1435,9 +1516,6 @@ mod ffi {
         fn wolf_ffi_marker_column_stride() -> u32;
         // A free fn needing no live core: the URL scheme a preview's base and images use.
         fn wolf_ffi_preview_scheme() -> String;
-        // A free fn needing no live core: the JavaScript of the preview's patch rule that an
-        // in-place update wraps, `wolf_core::markdown::PREVIEW_PATCH_JS`.
-        fn wolf_ffi_preview_patch_js() -> String;
         // A free fn needing no live core: core's classification of a link clicked in a preview,
         // `uri` as the web view resolved it, `source_path` the file the pane previews.
         fn wolf_ffi_classify_preview_link(uri: String, source_path: String) -> FfiPreviewLink;
@@ -1463,6 +1541,42 @@ mod ffi {
         // A free fn needing no live core, which the app does not call: a line per violation of
         // fixture `fixture` that `check` finds in `metrics`, or one saying why it judged nothing.
         fn wolf_ffi_dom_check(fixture: String, metrics: String) -> Vec<String>;
+        // A free fn needing no live core, which the app does not call: the script a stylesheet
+        // test runs in a loaded preview page to time its swaps, `script` of wolf-core's `swap_metrics`.
+        fn wolf_ffi_swap_script() -> String;
+        // A free fn needing no live core, which the app does not call: no line when `check` of
+        // wolf-core's `swap_metrics` passes `reading`, else the line it fails it with.
+        fn wolf_ffi_swap_check(reading: String) -> Vec<String>;
+        // A free fn needing no live core: the active range's page logic, `ACTIVE_RANGE_SCRIPT`
+        // of wolf-core's `active_range`.
+        fn wolf_ffi_active_range_script() -> String;
+        // A free fn needing no live core, which the app does not call: the file stem of each
+        // active-range fixture `wolf_ffi_active_range_fixture` serves.
+        fn wolf_ffi_active_range_fixture_names() -> Vec<String>;
+        // A free fn needing no live core, which the app does not call: the text of active-range
+        // fixture `name`, a file stem of wolf-core's `tests/testdata/active-range/`, or "".
+        fn wolf_ffi_active_range_fixture(name: String) -> String;
+        // A free fn needing no live core, which the app does not call: the scenario script of
+        // active-range fixture `name`, or "" for none or for a fixture that does not parse.
+        fn wolf_ffi_active_range_scenario(name: String) -> String;
+        // A free fn needing no live core, which the app does not call: a line per violation of
+        // fixture `fixture` that `check` finds in `readings`, or one saying why it judged nothing.
+        fn wolf_ffi_active_range_check(fixture: String, readings: String) -> Vec<String>;
+        // A free fn needing no live core, which the app does not call: the script of wolf-core's
+        // parts check `check`, `tree`, `layout` or `cost`, or "" for another name.
+        fn wolf_ffi_parts_script(check: String) -> String;
+        // A free fn needing no live core, which the app does not call: no line when wolf-core's
+        // parts check `check` passes `reading`, else the line it fails it with.
+        fn wolf_ffi_parts_check(check: String, reading: String) -> Vec<String>;
+        // A free fn needing no live core, which the app does not call: the script of wolf-core's
+        // call check `check`, `cost`, `swap` or `patch-` and a patch check's group, else "".
+        fn wolf_ffi_calls_script(check: String) -> String;
+        // A free fn needing no live core, which the app does not call: no line when wolf-core's
+        // call check `check` passes `reading`, else the line it fails it with.
+        fn wolf_ffi_calls_check(check: String, reading: String) -> Vec<String>;
+        // A free fn needing no live core, which the app does not call: the page core composes for
+        // Markdown `source` under `root_style`, which tools/webview-probe.sh loads on macOS.
+        fn wolf_ffi_markdown_page(source: String, root_style: String) -> String;
         // A free fn needing no live core: the lowest code point `wolf_ffi_cell_shapes` draws,
         // `wolf_core::FIRST_SHAPED_CHAR`.
         fn wolf_ffi_cell_shapes_first() -> u32;
@@ -2194,6 +2308,7 @@ fn empty_edit_pane() -> app::Pane {
         path: String::new(),
         cursor: None,
         top_line: None,
+        in_place: false,
     }
 }
 
@@ -2386,6 +2501,7 @@ pub fn wolf_ffi_app_state_push_pane(kind: u8, path: String, weight: f64) {
                 path,
                 cursor: None,
                 top_line: None,
+                in_place: false,
             },
             pane_kind::PREVIEW => app::Pane::Preview {
                 path,
@@ -2429,6 +2545,17 @@ pub fn wolf_ffi_app_state_pane_scroll(scroll: f64) {
             app_scratch().stack.last_mut()
         {
             *s = Some(scroll);
+        }
+    })
+}
+
+/// Marks the node on top of the stack as editing in place, when it is an edit pane.
+pub fn wolf_ffi_app_state_pane_in_place() {
+    guarded(None, (), || {
+        if let Some((app::Node::Pane(app::Pane::Edit { in_place, .. }), _)) =
+            app_scratch().stack.last_mut()
+        {
+            *in_place = true;
         }
     })
 }
@@ -3634,17 +3761,6 @@ pub fn wolf_ffi_preview_scheme() -> String {
     })
 }
 
-/// Returns [`wolf_core::markdown::PREVIEW_PATCH_JS`], the JavaScript of the preview's patch rule,
-/// which the front-end's in-place update wraps, so the front-end keeps no copy of the rule.
-///
-/// A free FFI fn (no live core required).
-#[must_use]
-pub fn wolf_ffi_preview_patch_js() -> String {
-    guarded(None, String::new(), || {
-        wolf_core::markdown::PREVIEW_PATCH_JS.to_owned()
-    })
-}
-
 /// Classifies `uri`, a link clicked in a preview of `source_path`, through
 /// [`wolf_core::preview::link::classify`]. macOS reports no user gesture, so no
 /// [`wolf_core::preview::link::require_gesture`] applies.
@@ -3673,7 +3789,19 @@ pub fn wolf_ffi_editor_cell_properties(theme: String, font_size: f64, cell_heigh
 
 /// The stylesheet fixtures of wolf-core's `tests/testdata/stylesheet/`, each by its file stem,
 /// which [`wolf_ffi_dom_fixture`] and [`wolf_ffi_dom_check`] serve.
-const DOM_FIXTURES: [(&str, &str); 12] = [
+const DOM_FIXTURES: [(&str, &str); 17] = [
+    (
+        "authored-attribute",
+        include_str!("../../wolf-core/tests/testdata/stylesheet/authored-attribute.markdown"),
+    ),
+    (
+        "authored-comments",
+        include_str!("../../wolf-core/tests/testdata/stylesheet/authored-comments.markdown"),
+    ),
+    (
+        "authored-span",
+        include_str!("../../wolf-core/tests/testdata/stylesheet/authored-span.markdown"),
+    ),
     (
         "headings",
         include_str!("../../wolf-core/tests/testdata/stylesheet/headings.markdown"),
@@ -3721,6 +3849,14 @@ const DOM_FIXTURES: [(&str, &str); 12] = [
     (
         "links-manuscript",
         include_str!("../../wolf-core/tests/testdata/stylesheet/links-manuscript.markdown"),
+    ),
+    (
+        "superscripts",
+        include_str!("../../wolf-core/tests/testdata/stylesheet/superscripts.markdown"),
+    ),
+    (
+        "footnotes",
+        include_str!("../../wolf-core/tests/testdata/stylesheet/footnotes.markdown"),
     ),
 ];
 
@@ -3816,12 +3952,446 @@ pub fn wolf_ffi_dom_check(fixture: String, metrics: String) -> Vec<String> {
     })
 }
 
+/// What [`wolf_ffi_swap_check`] answers when the check panics: a line, so that a panic never
+/// reads as the empty answer that passes.
+const SWAP_CHECK_PANICKED: &str = "the swap check panicked, so it judged nothing";
+
+/// Returns [`wolf_core::markdown::swap_metrics::script`], which a stylesheet test runs in a loaded
+/// preview page as the body of an async function.
+///
+/// A free FFI fn (no live core required), which the macOS stylesheet tests read; the app does
+/// not call it.
+#[must_use]
+pub fn wolf_ffi_swap_script() -> String {
+    guarded(None, String::new(), || {
+        wolf_core::markdown::swap_metrics::script()
+    })
+}
+
+/// Judges `reading`, the JSON that [`wolf_ffi_swap_script`]'s script returned in a loaded preview
+/// page, through [`wolf_core::markdown::swap_metrics::check`]: no line when the check passes it,
+/// and the one line the check fails it with when it does not, so only the empty answer is a pass.
+///
+/// A free FFI fn (no live core required), which the macOS stylesheet tests call; the app does
+/// not call it.
+#[must_use]
+pub fn wolf_ffi_swap_check(reading: String) -> Vec<String> {
+    guarded(None, vec![SWAP_CHECK_PANICKED.to_owned()], || {
+        wolf_core::markdown::swap_metrics::check(&reading)
+            .err()
+            .into_iter()
+            .collect()
+    })
+}
+
 /// The text of the stylesheet fixture `name` in [`DOM_FIXTURES`], if any.
 fn dom_fixture(name: &str) -> Option<&'static str> {
     DOM_FIXTURES
         .iter()
         .find(|&&(fixture, _)| fixture == name)
         .map(|&(_, text)| text)
+}
+
+/// The active-range fixtures of wolf-core's `tests/testdata/active-range/`, each by its file
+/// stem, which [`wolf_ffi_active_range_fixture`], [`wolf_ffi_active_range_scenario`] and
+/// [`wolf_ffi_active_range_check`] serve.
+const ACTIVE_RANGE_FIXTURES: [(&str, &str); 21] = [
+    (
+        "authored-attribute",
+        include_str!("../../wolf-core/tests/testdata/active-range/authored-attribute.markdown"),
+    ),
+    (
+        "authored-comments",
+        include_str!("../../wolf-core/tests/testdata/active-range/authored-comments.markdown"),
+    ),
+    (
+        "authored-frameset",
+        include_str!("../../wolf-core/tests/testdata/active-range/authored-frameset.markdown"),
+    ),
+    (
+        "authored-marker",
+        include_str!("../../wolf-core/tests/testdata/active-range/authored-marker.markdown"),
+    ),
+    (
+        "authored-part",
+        include_str!("../../wolf-core/tests/testdata/active-range/authored-part.markdown"),
+    ),
+    (
+        "authored-span",
+        include_str!("../../wolf-core/tests/testdata/active-range/authored-span.markdown"),
+    ),
+    (
+        "cell",
+        include_str!("../../wolf-core/tests/testdata/active-range/cell.markdown"),
+    ),
+    (
+        "click",
+        include_str!("../../wolf-core/tests/testdata/active-range/click.markdown"),
+    ),
+    (
+        "commands",
+        include_str!("../../wolf-core/tests/testdata/active-range/commands.markdown"),
+    ),
+    (
+        "containers",
+        include_str!("../../wolf-core/tests/testdata/active-range/containers.markdown"),
+    ),
+    (
+        "footnotes",
+        include_str!("../../wolf-core/tests/testdata/active-range/footnotes.markdown"),
+    ),
+    (
+        "kinds",
+        include_str!("../../wolf-core/tests/testdata/active-range/kinds.markdown"),
+    ),
+    (
+        "long-part",
+        include_str!("../../wolf-core/tests/testdata/active-range/long-part.markdown"),
+    ),
+    (
+        "paint",
+        include_str!("../../wolf-core/tests/testdata/active-range/paint.markdown"),
+    ),
+    (
+        "rows",
+        include_str!("../../wolf-core/tests/testdata/active-range/rows.markdown"),
+    ),
+    (
+        "scrolling",
+        include_str!("../../wolf-core/tests/testdata/active-range/scrolling.markdown"),
+    ),
+    (
+        "slice",
+        include_str!("../../wolf-core/tests/testdata/active-range/slice.markdown"),
+    ),
+    (
+        "swap",
+        include_str!("../../wolf-core/tests/testdata/active-range/swap.markdown"),
+    ),
+    (
+        "tall",
+        include_str!("../../wolf-core/tests/testdata/active-range/tall.markdown"),
+    ),
+    (
+        "unbalanced",
+        include_str!("../../wolf-core/tests/testdata/active-range/unbalanced.markdown"),
+    ),
+    (
+        "whole",
+        include_str!("../../wolf-core/tests/testdata/active-range/whole.markdown"),
+    ),
+];
+
+/// What [`wolf_ffi_active_range_check`] answers when the check panics: a line, so that a panic
+/// never reads as the empty answer that passes.
+const ACTIVE_RANGE_CHECK_PANICKED: &str = "the active-range check panicked, so it judged nothing";
+
+/// Returns [`wolf_core::markdown::active_range::ACTIVE_RANGE_SCRIPT`], the active range's page
+/// logic, which a front-end evaluates in a preview page.
+///
+/// A free FFI fn (no live core required), which the macOS DOM tests read.
+#[must_use]
+pub fn wolf_ffi_active_range_script() -> String {
+    guarded(None, String::new(), || {
+        wolf_core::markdown::active_range::ACTIVE_RANGE_SCRIPT.to_owned()
+    })
+}
+
+/// Returns the file stem of each active-range fixture [`wolf_ffi_active_range_fixture`] serves,
+/// in the order the bridge holds them, so that a test runs every fixture without a list of its
+/// own.
+///
+/// A free FFI fn (no live core required), which the macOS active-range tests read; the app does
+/// not call it.
+#[must_use]
+pub fn wolf_ffi_active_range_fixture_names() -> Vec<String> {
+    guarded(None, Vec::new(), || {
+        ACTIVE_RANGE_FIXTURES
+            .iter()
+            .map(|&(stem, _)| stem.to_owned())
+            .collect()
+    })
+}
+
+/// Returns the text of the active-range fixture `name`, a file stem of wolf-core's
+/// `tests/testdata/active-range/`, or the empty string when no fixture has that name.
+///
+/// A free FFI fn (no live core required), which the macOS active-range tests read; the app does
+/// not call it.
+#[must_use]
+pub fn wolf_ffi_active_range_fixture(name: String) -> String {
+    guarded(None, String::new(), || {
+        active_range_fixture(&name).unwrap_or_default().to_owned()
+    })
+}
+
+/// Returns the scenario script of the active-range fixture `name`, as
+/// [`wolf_core::markdown::active_range_metrics::Fixture::scenario_script`] composes it, or the
+/// empty string when no fixture has that name or the fixture does not parse.
+///
+/// A free FFI fn (no live core required), which the macOS active-range tests read; the app does
+/// not call it.
+#[must_use]
+pub fn wolf_ffi_active_range_scenario(name: String) -> String {
+    guarded(None, String::new(), || {
+        active_range_fixture(&name)
+            .and_then(|text| wolf_core::markdown::active_range_metrics::Fixture::parse(text).ok())
+            .map(|fixture| fixture.scenario_script())
+            .unwrap_or_default()
+    })
+}
+
+/// Judges `readings`, the JSON that the scenario of the active-range fixture `fixture` returned
+/// in a loaded preview page, through [`wolf_core::markdown::active_range_metrics::check`]. It
+/// answers one line per violation, the violation's `Display`.
+///
+/// An unknown fixture, a fixture that does not parse, readings `check` cannot judge and a panic
+/// each answer one line saying so, so only the empty answer is a pass.
+///
+/// A free FFI fn (no live core required), which the macOS active-range tests call; the app does
+/// not call it.
+#[must_use]
+pub fn wolf_ffi_active_range_check(fixture: String, readings: String) -> Vec<String> {
+    guarded(None, vec![ACTIVE_RANGE_CHECK_PANICKED.to_owned()], || {
+        let Some(text) = active_range_fixture(&fixture) else {
+            return vec![format!("no active-range fixture is named {fixture:?}")];
+        };
+        let parsed = match wolf_core::markdown::active_range_metrics::Fixture::parse(text) {
+            Ok(parsed) => parsed,
+            Err(e) => return vec![format!("fixture {fixture:?} does not parse: {e}")],
+        };
+        match wolf_core::markdown::active_range_metrics::check(&parsed, &readings) {
+            Ok(violations) => violations.iter().map(ToString::to_string).collect(),
+            Err(e) => vec![format!("the check could not judge the readings: {e}")],
+        }
+    })
+}
+
+/// The text of the active-range fixture `name` in [`ACTIVE_RANGE_FIXTURES`], if any.
+fn active_range_fixture(name: &str) -> Option<&'static str> {
+    ACTIVE_RANGE_FIXTURES
+        .iter()
+        .find(|&&(fixture, _)| fixture == name)
+        .map(|&(_, text)| text)
+}
+
+/// The parts fixtures of wolf-core's `tests/testdata/parts/`, each by its file stem, which the
+/// tree check of [`wolf_ffi_parts_script`] reads with the stylesheet and active-range fixtures.
+const PART_FIXTURES: [(&str, &str); 17] = [
+    (
+        "b-left-open-inline",
+        include_str!("../../wolf-core/tests/testdata/parts/b-left-open-inline.markdown"),
+    ),
+    (
+        "br-inline",
+        include_str!("../../wolf-core/tests/testdata/parts/br-inline.markdown"),
+    ),
+    (
+        "comment-only",
+        include_str!("../../wolf-core/tests/testdata/parts/comment-only.markdown"),
+    ),
+    (
+        "details-over-blocks",
+        include_str!("../../wolf-core/tests/testdata/parts/details-over-blocks.markdown"),
+    ),
+    (
+        "div-end-alone",
+        include_str!("../../wolf-core/tests/testdata/parts/div-end-alone.markdown"),
+    ),
+    (
+        "div-in-one-block",
+        include_str!("../../wolf-core/tests/testdata/parts/div-in-one-block.markdown"),
+    ),
+    (
+        "div-inline",
+        include_str!("../../wolf-core/tests/testdata/parts/div-inline.markdown"),
+    ),
+    (
+        "div-left-open",
+        include_str!("../../wolf-core/tests/testdata/parts/div-left-open.markdown"),
+    ),
+    (
+        "div-left-open-inline",
+        include_str!("../../wolf-core/tests/testdata/parts/div-left-open-inline.markdown"),
+    ),
+    (
+        "no-raw-markup",
+        include_str!("../../wolf-core/tests/testdata/parts/no-raw-markup.markdown"),
+    ),
+    (
+        "part-end-tag",
+        include_str!("../../wolf-core/tests/testdata/parts/part-end-tag.markdown"),
+    ),
+    (
+        "part-start-tag",
+        include_str!("../../wolf-core/tests/testdata/parts/part-start-tag.markdown"),
+    ),
+    (
+        "span-inline",
+        include_str!("../../wolf-core/tests/testdata/parts/span-inline.markdown"),
+    ),
+    (
+        "span-left-open",
+        include_str!("../../wolf-core/tests/testdata/parts/span-left-open.markdown"),
+    ),
+    (
+        "style-left-open",
+        include_str!("../../wolf-core/tests/testdata/parts/style-left-open.markdown"),
+    ),
+    (
+        "sup-inline",
+        include_str!("../../wolf-core/tests/testdata/parts/sup-inline.markdown"),
+    ),
+    (
+        "table-cell-left-open",
+        include_str!("../../wolf-core/tests/testdata/parts/table-cell-left-open.markdown"),
+    ),
+];
+
+/// What [`wolf_ffi_parts_check`] answers when the check panics: a line, so that a panic never
+/// reads as the empty answer that passes.
+const PARTS_CHECK_PANICKED: &str = "the parts check panicked, so it judged nothing";
+
+/// Every fixture the tree check reads, as `dir/stem` beside its text, sorted by that name: the
+/// stylesheet, active-range and parts fixtures of wolf-core's `tests/testdata/`.
+fn tree_sources() -> Vec<(String, &'static str)> {
+    let mut sources: Vec<(String, &'static str)> = [
+        ("stylesheet", &DOM_FIXTURES[..]),
+        ("active-range", &ACTIVE_RANGE_FIXTURES[..]),
+        ("parts", &PART_FIXTURES[..]),
+    ]
+    .into_iter()
+    .flat_map(|(dir, fixtures)| {
+        fixtures
+            .iter()
+            .map(move |&(stem, text)| (format!("{dir}/{stem}"), text))
+    })
+    .collect();
+    sources.sort();
+    sources
+}
+
+/// Returns the script of the parts check `check` of
+/// [`wolf_core::markdown::part_metrics`], which a stylesheet test runs in a loaded preview page
+/// as the body of an async function: [`wolf_core::markdown::part_metrics::tree_script`] over
+/// every fixture [`tree_sources`] gives for `tree`, and
+/// [`wolf_core::markdown::part_metrics::layout_script`] or
+/// [`wolf_core::markdown::part_metrics::cost_script`] for `layout` or `cost`. It returns the
+/// empty string for another name.
+///
+/// A free FFI fn (no live core required), which the macOS stylesheet tests read; the app does
+/// not call it.
+#[must_use]
+pub fn wolf_ffi_parts_script(check: String) -> String {
+    guarded(None, String::new(), || {
+        use wolf_core::markdown::part_metrics;
+        match check.as_str() {
+            "tree" => {
+                let sources = tree_sources();
+                let named: Vec<(&str, &str)> = sources
+                    .iter()
+                    .map(|(name, text)| (name.as_str(), *text))
+                    .collect();
+                part_metrics::tree_script(&named)
+            }
+            "layout" => part_metrics::layout_script(),
+            "cost" => part_metrics::cost_script(),
+            _ => String::new(),
+        }
+    })
+}
+
+/// Judges `reading`, the JSON that the script of [`wolf_ffi_parts_script`] for `check` returned
+/// in a loaded preview page, through that check of [`wolf_core::markdown::part_metrics`]: no line
+/// when it passes the reading, the one line it fails it with when it does not, and a line for a
+/// name that is no check's, so only the empty answer is a pass.
+///
+/// A free FFI fn (no live core required), which the macOS stylesheet tests call; the app does
+/// not call it.
+#[must_use]
+pub fn wolf_ffi_parts_check(check: String, reading: String) -> Vec<String> {
+    guarded(None, vec![PARTS_CHECK_PANICKED.to_owned()], || {
+        use wolf_core::markdown::part_metrics;
+        let judged = match check.as_str() {
+            "tree" => part_metrics::tree_check(&reading),
+            "layout" => part_metrics::layout_check(&reading),
+            "cost" => part_metrics::cost_check(&reading),
+            _ => Err(format!("no parts check is named {check:?}")),
+        };
+        judged.err().into_iter().collect()
+    })
+}
+
+/// What [`wolf_ffi_calls_check`] answers when the check panics: a line, so that a panic never
+/// reads as the empty answer that passes.
+const CALLS_CHECK_PANICKED: &str = "the call check panicked, so it judged nothing";
+
+/// Returns the script of the call check `check` of [`wolf_core::markdown::call_metrics`], which a
+/// stylesheet test runs in a loaded preview page as the body of an async function:
+/// [`wolf_core::markdown::call_metrics::cost_script`] for `cost` and
+/// [`wolf_core::markdown::call_metrics::swap_script`] for `swap`, or of a check of
+/// [`wolf_core::markdown::patch_metrics`]: [`wolf_core::markdown::patch_metrics::cost_script`]
+/// for `patch-cost` and [`wolf_core::markdown::patch_metrics::script`] of `group` for
+/// `patch-<group>`. It returns the empty string for another name.
+///
+/// A free FFI fn (no live core required), which the macOS stylesheet tests read; the app does
+/// not call it.
+#[must_use]
+pub fn wolf_ffi_calls_script(check: String) -> String {
+    guarded(None, String::new(), || {
+        use wolf_core::markdown::{call_metrics, patch_metrics};
+        match check.as_str() {
+            "cost" => call_metrics::cost_script(),
+            "swap" => call_metrics::swap_script(),
+            "patch-cost" => patch_metrics::cost_script().unwrap_or_default(),
+            other => other
+                .strip_prefix("patch-")
+                .and_then(patch_metrics::script)
+                .unwrap_or_default(),
+        }
+    })
+}
+
+/// Judges `reading`, the JSON that the script of [`wolf_ffi_calls_script`] for `check` returned
+/// in a loaded preview page, through that check of [`wolf_core::markdown::call_metrics`] or
+/// [`wolf_core::markdown::patch_metrics`]: no line when it passes the reading, the one line it
+/// fails it with when it does not, and a line for a name that is no check's, so only the empty
+/// answer is a pass.
+///
+/// A free FFI fn (no live core required), which the macOS stylesheet tests call; the app does
+/// not call it.
+#[must_use]
+pub fn wolf_ffi_calls_check(check: String, reading: String) -> Vec<String> {
+    guarded(None, vec![CALLS_CHECK_PANICKED.to_owned()], || {
+        use wolf_core::markdown::{call_metrics, patch_metrics};
+        let judged = match check.as_str() {
+            "cost" => call_metrics::cost_check(&reading),
+            "swap" => call_metrics::swap_check(&reading),
+            "patch-cost" => patch_metrics::cost_check(&reading),
+            other => match other.strip_prefix("patch-") {
+                Some(group) => patch_metrics::check(group, &reading),
+                None => Err(format!("no call check is named {check:?}")),
+            },
+        };
+        judged.err().into_iter().collect()
+    })
+}
+
+/// Returns the page core composes for the Markdown `source` under the root style `root_style`:
+/// [`wolf_core::markdown::preview_page`] around [`wolf_core::markdown::render_body`] of `source`,
+/// with every code block plain.
+///
+/// A free FFI fn (no live core required), which the macOS program of `tools/webview-probe.sh`
+/// loads; the app does not call it.
+#[must_use]
+pub fn wolf_ffi_markdown_page(source: String, root_style: String) -> String {
+    guarded(None, String::new(), || {
+        wolf_core::markdown::preview_page(
+            wolf_core::markdown::PreviewTheme::Traditional,
+            &wolf_core::markdown::render_body(&source, &[]),
+            &root_style,
+        )
+    })
 }
 
 /// Returns [`wolf_core::FIRST_SHAPED_CHAR`], below which [`wolf_ffi_cell_shapes`] draws nothing,
@@ -4083,6 +4653,52 @@ pub struct FfiPreview {
     source_cursor_line: u32,
     source_cursor_col: u32,
     history_scroll: Option<f64>,
+}
+
+// --- FfiInPlace: one edit-in-place window's page (opaque to Swift) ---
+
+/// The page of one window of an edit pane that edits in place (opaque to Swift, so a
+/// `Vec<FfiInPlace>` is supported).
+///
+/// A projection of one [`wolf_core::render::Snapshot::in_place`] entry joined to its buffer's
+/// pushed body: the WINDOW handle, the Markdown buffer's number and absolute path, the base URI
+/// its page loads against, the body version the front-end reloads on, the buffer's full-width
+/// flag and the window's own cursor.
+#[derive(Debug)]
+pub struct FfiInPlace {
+    win: i64,
+    source_bufnr: i64,
+    source_path: String,
+    body_version: u64,
+    base_uri: String,
+    source_full_width: bool,
+    cursor_line: u32,
+    cursor_col: u32,
+}
+
+// --- FfiPushedBody: one body core pushed, read whole (opaque to Swift) ---
+
+/// One body core pushed for a Markdown buffer, as
+/// [`WolfCoreHandle::pushed_body`](WolfCoreHandle::pushed_body) read it in one snapshot read, so
+/// that its HTML and its page both come from that one body, or as [`FfiInPlaceFrame::body`]
+/// answers the body a frame names. `None` before a push, and once the core is shut down.
+#[derive(Default)]
+pub struct FfiPushedBody {
+    body: Option<wolf_core::PreviewBody>,
+}
+
+// --- FfiInPlaceFrame: one edit-in-place window's frame, read whole (opaque to Swift) ---
+
+/// One edit-in-place window's frame, as
+/// [`WolfCoreHandle::in_place_frame`](WolfCoreHandle::in_place_frame) read it in one snapshot
+/// read: the body the frame names, the frame's presentation and the window's match string, so the
+/// presentation's rows are those the frame describes and the body is the one whose unit tags its
+/// range names. Empty while the window has no frame, and once the core is shut down.
+#[derive(Default)]
+pub struct FfiInPlaceFrame {
+    body: Option<wolf_core::PreviewBody>,
+    presentation: String,
+    paint: String,
 }
 
 // --- FfiPreviewAsset: one image served to a preview (opaque to Swift) ---

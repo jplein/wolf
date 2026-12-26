@@ -1,0 +1,48 @@
+# Retrospective: a part for each top-level block of a rendered body
+
+Last verified at commit `4962dd976fcc43993790208cb833eb984ee7cd74`.
+
+The task wrapped each top-level block of a body in a `wolf-part`, with core proving the document's markup closed where a part ends, edge classes for the first and the last part, and cost checks on both engines. It ran in one attempt: `architect-1`, `test-writer-1`, `coder-1` (rejected), `architect-2`, `test-writer-2`, `coder-2`, the implementation gate, `technical-writer-1`, the documentation gate, `reviewer-1` (approved with one minor note) and `technical-writer-2` in the notes pass. It cost $78.88 over about 4.5 hours, by the `result` records.
+
+| Invocation           | Cost   | Turns | Minutes |
+| -------------------- | ------ | ----- | ------- |
+| `architect-1`        | $35.36 | 201   | 79.8    |
+| `test-writer-1`      | $7.36  | 104   | 30.2    |
+| `coder-1`            | $2.93  | 63    | 38.0    |
+| `architect-2`        | $9.91  | 90    | 26.6    |
+| `test-writer-2`      | $1.43  | 20    | 19.5    |
+| `coder-2`            | $3.42  | 61    | 46.0    |
+| `technical-writer-1` | $3.67  | 55    | 5.2     |
+| `reviewer-1`         | $14.42 | 68    | 15.0    |
+| `technical-writer-2` | $0.38  | 13    | 1.2     |
+
+## What went well
+
+- **The fixtures' DOM check caught the plan's defect on both engines (measured: `coder-1`'s report).** `dom_metrics::check`, run over every fixture under `crates/wolf-core/tests/testdata/stylesheet/`, failed the last block's margin in `testEveryFixtureHoldsInThePreview` and in `stylesheet_fixtures_hold_in_the_dom_under_cage`. Without that check the wrong edge classes would have reached review or the user. Keep it running on every fixture.
+- **`tools/plan-diff.sh extract … | git apply` carried both plans' diffs with no retyping (measured: `coder-2`'s and `test-writer-2`'s reports).** Plan 2's coder block applied and compiled on both workers with no change, so every quoted falsifier line stood. `test-writer-2` took 20 turns and $1.43.
+- **The web-view probe settled plan 2's question in one script (measured: plan 2 §3.2, `test-writer-2`'s report).** The edge probe of plan 2's Appendix A read the classes, the slot and a flat body in one call in `WKWebView`, and `test-writer-2` ran the same script on WebKitGTK through `regina on linux`. Its command now stands in `notes/crates-wolf-core-src-markdown-decisions-parts-probes.md`.
+- **The swap check under the gate's load needed nothing (measured: `coder-2`'s five nextest runs).** DG3 read 4.10 to 4.50 against a bound of 8, so [raw-cmdline-4](raw-cmdline-4.md) recommendation 9 was carried out and `.config/nextest.toml` stayed as it was.
+- **The notes pass was cheap.** Review 1's one note to fix was the technical writer's, and `technical-writer-2` fixed it for $0.38 in 13 turns. No coder or test writer note existed, so `test-writer-notes` and `coder-notes` cost nothing, and `check-implementation-notes` and `check-implementation-notes-last` never ran. `check-documentation-notes` did not skip its gate: the documentation gate ran a second time and passed on both workers.
+
+## What did not go well
+
+- **Round trip 1: plan 1's edge classes landed on parts that hold no element (measured: `coder-1`'s rejection, plan 2 §1).** A raw-markup block of comments alone keeps a part of its own, and every stylesheet fixture ends with its `<!-- expect -->` block, so `wolf-last-part` went on a part with nothing for the edge rule to reach. The round added `architect-2`, `test-writer-2` and a second coder: $14.76 and about 92 minutes.
+- **Why nobody saw it before `coder-1` (measured: plan 1 §5.2 and §6.3, `test-writer-1`'s report).** Plan 1's snapshot run for the test writer named only wolf-core and wolf-ffi text suites and the three new smokes, DG4 to DG6, each by `--exact`. The suites that read the changed body, `preview_dom::stylesheet_*` and `PreviewStylesheetDomTests`, were scheduled for the coder alone, after the diff. `coder-1`'s report says one `preview_dom::` run in `test-writer-1`'s snapshot would have shown it; plan 2 §5.2 added exactly that run, and it passed.
+- **Why the architect did not see it (measured: plan 1 §3, `coder-1`'s report; the cause of the oversight is a guess).** Plan 1's parts probe built wrappers on the generated long document, which holds no comment block, and never ran over a fixture's page. Plan 1's own diff edited the sentence in `notes/crates-wolf-core-src-markdown-decisions.md`, "The data sits in a comment-only HTML block, which the renderer treats as no block", without asking whether a part treats it as one. That sentence is true of the paragraph classes only, and it still stands.
+- **`architect-1` was 45% of the task's cost (measured: its transcript).** Its context grew to 795,000 tokens by its last turn and was 537,000 at its first `tools/plan-diff.sh` call. Its requests from that call on carried 71% of its context tokens. Plan 1 came to 183 KB, and plan 2, a change to the classing alone, to 105 KB, since the standing rules make a later plan restate every falsifier row.
+- **The reviewer's prompt was 91% base64 (measured: `reviewer-1`'s system prompt).** Of its 432,233 bytes, 394,086 were 26 command lines listing `test-writer-1`'s and the coders' `regina on linux` calls, most of them an `echo H4sI…` payload. `reviewer-1` cost $14.42 on a context of 679,000 tokens.
+- **The flake entry rests on a run the plan did not name (measured: review 1 note 4, `coder-2`'s report).** Plan 2 §7.3 made the technical writer add `PreviewActiveRangeDomTests` to the `waitForLoadedPage` entry of `notes/known-flakes.md` if the class passed alone. It passed in a run of three classes, and `technical-writer-1` added it on that run. The entry says so, but the class's failure was never reproduced or cleared alone.
+- **`crates/wolf-core/src/markdown/README.md` is at 14,991 bytes (measured: `wc -c` at this commit).** That is 9 bytes under the 15 KB `CLAUDE.md` gives it, and the next task of this request makes the page logic read through the parts, which that README describes. `crates/wolf-core/tests/README.md` is at 14,556.
+
+## Recommendations
+
+1. **Run every existing suite that reads a changed shared thing in the test writer's snapshot.** In `.claude/skills/regina/agents/architect.md`, beside the rule that a plan lists every case that reads a shared part: when the plan carries a coder diff, its snapshot run for the test writer includes those cases' suites, such as `cargo test --locked -p wolf-gnome --test smoke_headless -- preview_dom::`, and not only the new tests. Plan 2 §5.2 did this and passed; in plan 1 it would have saved round trip 1, $14.76.
+2. **Rewrite the fixture-data sentence.** In `notes/crates-wolf-core-src-markdown-decisions.md`, under the stylesheet fixtures' paragraph, "which the renderer treats as no block" should say that the paragraph classes skip it and that it stands in a part that holds no element. It would have pointed `architect-1` at the trailing comment that every fixture carries.
+3. **Shrink what the architect drafts on.** This is [raw-cmdline-4](raw-cmdline-4.md) recommendation 2, raised again in [raw-cmdline-5](raw-cmdline-5.md), here at 71% of `architect-1`'s context tokens after a context of 537,000. It came up in [raw-cmdline-1](raw-cmdline-1.md) too, so it is the most repeated recommendation of this request.
+4. **Keep base64 payloads out of the reviewer's prompt.** This is [raw-cmdline-4](raw-cmdline-4.md) recommendation 5 again, here at 394 KB of a 432 KB prompt.
+5. **Take `measure()`'s probe off the body's children (review 1 note 1).** The typed `present()` rose from 3.9 to 8.9 ms in `WKWebView` and from 10.3 to 23.0 ms in WebKitGTK, by `notes/edit-in-place-measurements-typing.md`, and the parts note's `append` readings put it on the probe that `measure()` appends to the body. For the person who writes the next task's files: make that its first step.
+6. **Pin the positional-selector rule with a test of the sheets (review 1 note 2).** At `FRACTION` 0.25 the cost check no longer sees a rule that finds the first part by its place, which read 0.155 and 0.177. A test in `crates/wolf-core/tests/markdown_parts.rs` that fails any selector of `base.css` or `math.css` putting `:first-child`, `:first-of-type`, `:nth-child` or `:last-of-type` on `wolf-part` would keep "Selector cost" true where no timing can.
+7. **Decide and pin the slot beside an edge part of comments alone (review 1 note 3).** Plan 2 §2.3 decided that such a slot stands flush against the block beside it, and only the parts note records it. A person should decide whether `specs/edit-in-place-page.md`, "The slot", says so, and a task that opens that spec should add a case for it.
+8. **Confirm or drop the flake entry's new class (review 1 note 4).** Run `PreviewActiveRangeDomTests` alone three times on an unchanged tree, as plan 2 §6.4 gives the command, and keep it in the `waitForLoadedPage` entry of `notes/known-flakes.md` only if it fails there.
+9. **Name which standing reds a later plan re-runs (review 1 note 5).** In `architect.md`: a plan that changes code under reds taken on an earlier plan's code lists each such red and either re-runs it or argues why its edited line and reading still hold, as plan 2 argued for DG6a and PM3.
+10. **Cut `crates/wolf-core/src/markdown/README.md` before the next task adds to it.** It has 9 bytes left. A cleanup round should move rationale from it to `notes/crates-wolf-core-src-markdown-decisions.md` or `notes/crates-wolf-core-src-markdown-decisions-parts.md`, so the next task's plan need not pay for its addition with a cut it measures itself.

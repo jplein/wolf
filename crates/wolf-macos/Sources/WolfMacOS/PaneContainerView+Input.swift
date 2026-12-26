@@ -265,7 +265,8 @@ extension PaneContainerView {
   }
 
   /// A divider or the drawer's edge grabbed, a scrollbar pressed, a preview's theme menu opened,
-  /// a pane drag's press held back, or else a press into the pane under it.
+  /// a pane drag's press held back, or else a press into the pane under it. A pane whose page
+  /// takes its clicks (`PageHostSeam.Kind.forwardsPress` is false) is focused alone.
   override func mouseDown(with event: NSEvent) {
     let point = convert(event.locationInWindow, from: nil)
 
@@ -308,6 +309,7 @@ extension PaneContainerView {
         terminalDrag = (id, MouseButton.left.rawValue)
         return
       }
+      if let kind = pageKinds[binding.win], !kind.forwardsPress { return }
       if let grid = binding.boundGrid {
         let cell = geometry(for: gridRect(ofPane: rect), fullWidth: fullWidth(forGrid: grid))
           .cellAt(x: Double(point.x), y: Double(point.y))
@@ -410,7 +412,9 @@ extension PaneContainerView {
     mouseDragGrid = nil
   }
 
-  /// Forwards trackpad / wheel scrolling to the pane under the pointer.
+  /// Forwards trackpad / wheel scrolling to the pane under the pointer. A pane whose page owns
+  /// scrolling (`PageHostSeam.Kind.forwardsScroll` is false) takes nothing to Neovim, anywhere
+  /// in the pane.
   ///
   /// Hit-tests from the whole PANE rect (so scrolling in a future side margin
   /// still scrolls the pane), accumulates the fractional delta into whole-cell
@@ -439,6 +443,7 @@ extension PaneContainerView {
       break
     }
     guard let (pane, grid, rect) = hit else { return }
+    if let win = panes[pane]?.win, let kind = pageKinds[win], !kind.forwardsScroll { return }
 
     if grid != lastScrollGrid {
       scrollAccumulator.reset()

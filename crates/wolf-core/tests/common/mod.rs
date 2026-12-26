@@ -15,10 +15,13 @@
 //! constructors, [`ex_command`], [`insert_text`], [`self_sigkill`], [`probe_values`] and
 //! [`shipped_en_spell_file`], the notification counter [`count_notifications`] and
 //! [`notification_count`], the terminal extras built on the shared session helpers, the pane-model
-//! steps from [`start_panes`] to [`sync_settle`], [`thread_names`] and [`child_labels`], the
-//! session helpers from [`Served`] to [`join_within`], the tests' own applier of a file-search
-//! change [`apply_raw_change`], the check of a file search's tree index [`index_mismatch`], and
-//! the session server processes from [`enter_server_base`] to [`write_marked_init_lua`].
+//! steps from [`Panes`] to [`sync_settle`], the edit-in-place helpers from [`hold_setting`]
+//! to [`first_pane`], [`feed`], the unit-table hold [`HOLD`] and [`RELEASE`], the saved-state
+//! helpers from [`STORE_FLUSH`] to [`leaf_index`], [`thread_names`] and
+//! [`child_labels`], the session helpers from [`Served`] to [`poll_replica_states_match`], among
+//! them the tests' own applier of a file-search change [`apply_raw_change`] and the check of a
+//! file search's tree index [`index_mismatch`], and the session server processes from
+//! [`enter_server_base`] to [`write_marked_init_lua`].
 //!
 //! A helper that drives a core takes any [`CoreApi`], so one test body runs in process, on a
 //! [`WolfCore`], and through a session server, on a [`SessionClient`]: a `start_served_*` starter
@@ -34,18 +37,20 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
+use wolf_core::app_state::Tab;
 use wolf_core::session::protocol::{
     Attach, ClientMessage, Hello, HelloReply, ServerMessage, PROTOCOL_VERSION,
 };
 use wolf_core::session::{end_session, identify, registry, wire};
 use wolf_core::tree::TreeIndex;
 use wolf_core::{
-    ClientOptions, CoreApi, CoreConfig, FileEntry, InputEvent, Key, KeyEvent, PaneId, PaneLayout,
-    PaneOp, ServerOptions, SessionClient, SessionId, SessionServer, Snapshot, SplitOrientation,
-    TerminalCommand, TerminalFrame, TerminalId, TerminalTarget, WolfCore,
+    AppStateStore, ClientOptions, CoreApi, CoreConfig, EditMode, FileEntry, InputEvent, Key,
+    KeyEvent, PaneId, PaneLayout, PaneOp, ServerOptions, SessionClient, SessionId, SessionServer,
+    SettingsStore, Snapshot, SplitOrientation, TerminalCommand, TerminalFrame, TerminalId,
+    TerminalTarget, WolfCore,
 };
 
 pub use wolf_test_support::{
@@ -540,8 +545,10 @@ const PROBE_POLL_INTERVAL: Duration = Duration::from_millis(50);
 /// a double-quoted `luaeval("…")` may carry single quotes inside). `probe` is
 /// single-quoted, so its path must not contain a single quote (temp paths do
 /// not). A timeout means the command never wrote the file — usually because one
-/// expression raised — and the panic names the exact command, and the active window and
-/// its `win_buffers` entry as the snapshot holds them then.
+/// expression raised, or because Neovim dropped the typed keys, as it does after a `<C-c>`
+/// closes a `/` line until a request such as `nvim_eval` reaches it — and the panic names the
+/// exact command, and the active window and its `win_buffers` entry as the snapshot holds them
+/// then.
 pub fn probe_values<C: CoreApi + ?Sized>(core: &C, exprs: &[&str], probe: &Path) -> Vec<String> {
     // A stale probe from an earlier call at the same path would satisfy the poll
     // with old values; remove it first so only THIS command's write can.
@@ -574,7 +581,8 @@ pub fn probe_values<C: CoreApi + ?Sized>(core: &C, exprs: &[&str], probe: &Path)
             panic!(
                 "timed out after {FLUSH_TIMEOUT:?} waiting for nvim to write the probe file {} \
                  (command `:{cmd}`) — a timeout usually means one of the probed expressions \
-                 raised, so writefile never ran. At the timeout the active window was {active:?}, \
+                 raised, or that Neovim dropped the typed keys, as it does after a <C-c> closes a \
+                 / line, so writefile never ran. At the timeout the active window was {active:?}, \
                  showing {buffer:?}",
                 probe.display()
             );
@@ -867,9 +875,13 @@ pub fn busy_terminal<C: CoreApi + ?Sized>(
 
 // --- Core's pane model --------------------------------------------------------
 
+/// A core, its waiter, its cwd and its first pane's layout, as [`start_panes`] and
+/// [`start_served_panes`] return them.
+pub type Panes<C> = (C, FlushWaiter, PathBuf, Arc<PaneLayout>);
+
 /// Starts a core in a fresh canonical cwd and waits for its first pane, as [`wait_first_pane`].
 /// Returns the core, its waiter, the cwd and that layout.
-pub fn start_panes() -> (WolfCore, FlushWaiter, PathBuf, Arc<PaneLayout>) {
+pub fn start_panes() -> Panes<WolfCore> {
     let cwd = std::fs::canonicalize(fresh_cwd()).expect("failed to canonicalize the cwd");
     let (core, waiter) = start_core_at(cwd.clone());
     let layout = wait_first_pane(&core, &waiter);
@@ -877,7 +889,7 @@ pub fn start_panes() -> (WolfCore, FlushWaiter, PathBuf, Arc<PaneLayout>) {
 }
 
 /// [`start_panes`] through a session server, its core started by [`start_served_at`].
-pub fn start_served_panes() -> (SessionClient, FlushWaiter, PathBuf, Arc<PaneLayout>) {
+pub fn start_served_panes() -> Panes<SessionClient> {
     let cwd = std::fs::canonicalize(fresh_cwd()).expect("failed to canonicalize the cwd");
     let (client, waiter) = start_served_at(cwd.clone());
     let layout = wait_first_pane(&client, &waiter);
@@ -969,8 +981,35 @@ pub fn window_file<C: CoreApi + ?Sized>(core: &C, win: i64) -> Option<String> {
         .map(|name| name.to_string_lossy().into_owned())
 }
 
+/// The number of the buffer window `win` shows, by the snapshot's `win_buffers`.
+pub fn window_bufnr<C: CoreApi + ?Sized>(core: &C, win: i64) -> Option<i64> {
+    core.read_snapshot()
+        .win_buffers
+        .get(&win)
+        .map(|buffer| buffer.bufnr)
+}
+
+/// Edits `name` in Neovim's current window, which must be `win`, and polls until `win` shows a
+/// file of that name.
+///
+/// With the edit-in-place setting on, `win` shows the startup buffer, buffer 1, in place before
+/// the edit, with a unit table of one unit and a frame, so a check over the snapshots published
+/// around the edit filters by buffer.
+pub fn edit_in<C: CoreApi + ?Sized>(core: &C, waiter: &FlushWaiter, win: i64, name: &str) {
+    ex_command(core, &format!("e {name}"));
+    poll_until(
+        waiter,
+        &format!("premise: window {win} to show {name}"),
+        || window_file(core, win),
+        |file| file.as_deref() == Some(name),
+    );
+}
+
 /// Advances the pane model for `dur`, as a front-end's wakes would, so a change that must not
 /// happen has its chance to. Returns the last layout.
+///
+/// A [`SessionClient`]'s `sync_panes` only reads its replica, and its server runs `sync_panes`
+/// on its core's wakes alone, so a case that needs one there after a request makes Neovim report.
 pub fn sync_settle<C: CoreApi + ?Sized>(
     core: &C,
     waiter: &FlushWaiter,
@@ -984,6 +1023,200 @@ pub fn sync_settle<C: CoreApi + ?Sized>(
     }
     core.sync_panes();
     core.pane_layout()
+}
+
+// --- Edit in place -------------------------------------------------------------
+
+/// Held for its whole run by every case that writes the edit-in-place setting, since every core
+/// of the binary reads the setting from one `wolf.sqlite`. Each test binary compiles this module,
+/// so each has a lock of its own.
+static SETTING_LOCK: Mutex<()> = Mutex::new(());
+
+/// Takes [`SETTING_LOCK`], whether or not a case that held it panicked.
+pub fn hold_setting() -> MutexGuard<'static, ()> {
+    SETTING_LOCK.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// A store on the binary's hermetic `wolf.sqlite`, which every core of the binary reads.
+pub fn settings() -> SettingsStore {
+    SettingsStore::open(&hermetic_state_dir())
+}
+
+/// Writes the edit-in-place setting into the binary's hermetic `wolf.sqlite`, which every core of
+/// the binary reads.
+pub fn set_setting(on: bool) {
+    settings().set_edit_in_place(on);
+}
+
+/// The mode the setting `on` calls for: in place when on, else plain.
+pub fn mode_for(on: bool) -> EditMode {
+    if on {
+        EditMode::InPlace
+    } else {
+        EditMode::Plain
+    }
+}
+
+/// The edit mode of `pane` in `layout`; `None` when it has none or is not bound.
+pub fn pane_edit_mode(layout: &PaneLayout, pane: PaneId) -> Option<EditMode> {
+    layout.pane(pane).and_then(|p| p.edit_mode)
+}
+
+/// Polls until `pane` has an edit mode and returns it with that layout, so a wrong mode fails at
+/// once.
+pub fn wait_edit_mode<C: CoreApi + ?Sized>(
+    core: &C,
+    waiter: &FlushWaiter,
+    pane: PaneId,
+    what: &str,
+) -> (EditMode, Arc<PaneLayout>) {
+    let layout = poll_layout(
+        core,
+        waiter,
+        &format!("pane {pane} ({what}) to have a mode"),
+        |l| pane_edit_mode(l, pane).is_some(),
+    );
+    let mode =
+        pane_edit_mode(&layout, pane).expect("poll_layout returned only once the pane had a mode");
+    (mode, layout)
+}
+
+/// Whether the snapshot lists window `win` as showing a preview.
+pub fn in_previews<C: CoreApi + ?Sized>(core: &C, win: i64) -> bool {
+    core.read_snapshot().previews.contains_key(&win)
+}
+
+/// Re-runs `observe` as [`poll_until`] does, calling `sync_panes` before each try.
+pub fn poll_synced<C: CoreApi + ?Sized, T: std::fmt::Debug>(
+    core: &C,
+    waiter: &FlushWaiter,
+    desc: &str,
+    observe: impl Fn(&C) -> T,
+    done: impl Fn(&T) -> bool,
+) -> T {
+    poll_until(
+        waiter,
+        desc,
+        || {
+            core.sync_panes();
+            observe(core)
+        },
+        done,
+    )
+}
+
+/// Toggles Edit in Place, which must flip the active pane's mode.
+pub fn flip<C: CoreApi + ?Sized>(core: &C, what: &str) {
+    let toggle = core.toggle_edit_in_place();
+    assert!(
+        toggle.pane_changed,
+        "premise: Toggle Edit in Place flips the active edit pane {what}; it answered {toggle:?}"
+    );
+}
+
+/// Previews `bufnr`, which window `win` shows in place, in another pane, and waits until a
+/// preview of it shows while `win`'s entry stands. Returns the preview's window.
+pub fn preview_in_another_pane<C: CoreApi + ?Sized>(
+    core: &C,
+    waiter: &FlushWaiter,
+    win: i64,
+    bufnr: i64,
+) -> i64 {
+    let previewed = core.preview_in_other(0);
+    assert!(
+        previewed > 0,
+        "premise: preview_in_other(0) previews the active pane's buffer, but it answered \
+         {previewed}"
+    );
+    poll_synced(
+        core,
+        waiter,
+        &format!("premise: a preview of buffer {bufnr} beside window {win}, whose entry stands"),
+        |c| {
+            let snap = c.read_snapshot();
+            let preview = snap
+                .previews
+                .iter()
+                .find(|(_, p)| p.source_bufnr == bufnr)
+                .map(|(w, _)| *w);
+            (preview, snap.in_place.contains_key(&win))
+        },
+        |(preview, stands)| preview.is_some() && *stands,
+    )
+    .0
+    .expect("poll_until returned only once a preview showed the buffer")
+}
+
+/// The active pane of `layout`, which a starter returned only once it was set.
+pub fn first_pane(layout: &PaneLayout) -> PaneId {
+    layout
+        .active
+        .expect("the starter returned only with an active first pane")
+}
+
+/// Sends `keys` as typed, reading `<CR>` and `<Esc>` in them as Enter and Escape.
+pub fn feed<C: CoreApi + ?Sized>(core: &C, keys: &str) {
+    let mut rest = keys;
+    while let Some(c) = rest.chars().next() {
+        if let Some(after) = rest.strip_prefix("<CR>") {
+            core.send_input(key(Key::Enter));
+            rest = after;
+        } else if let Some(after) = rest.strip_prefix("<Esc>") {
+            core.send_input(key(Key::Esc));
+            rest = after;
+        } else {
+            core.send_input(ch(c));
+            rest = &rest[c.len_utf8()..];
+        }
+    }
+}
+
+/// The `:lua` line that holds every table core offers from here on: it keeps `init.lua`'s helper
+/// as `_G.wolf_test_take`, and a wrapper in its place keeps the last offer's arguments in
+/// `_G.wolf_test_held` and answers that it took it. Core looks the helper up by its global name
+/// at each offer.
+pub const HOLD: &str = "lua _G.wolf_test_take = _G.wolf_test_take or wolf_set_unit_table; \
+     _G.wolf_test_held = nil; \
+     wolf_set_unit_table = function(...) _G.wolf_test_held = { ... }; return true end";
+
+/// The `:lua` line that puts `init.lua`'s helper back after [`HOLD`] and replays the last offer
+/// it held.
+pub const RELEASE: &str = "lua wolf_set_unit_table = _G.wolf_test_take; \
+     if _G.wolf_test_held then \
+     wolf_set_unit_table((table.unpack or unpack)(_G.wolf_test_held)) end";
+
+// --- The saved state -------------------------------------------------------------
+
+/// How long a case waits for a store's writer.
+pub const STORE_FLUSH: Duration = Duration::from_secs(10);
+
+/// The tab `store` wrote for its one window, after a flush; `None` when no window was written.
+pub fn first_written_tab(store: &AppStateStore) -> Option<Tab> {
+    assert!(
+        store.flush(STORE_FLUSH),
+        "flush must return true within {STORE_FLUSH:?}: the writer never attempted the write"
+    );
+    store
+        .window_state()
+        .and_then(|state| state.windows.into_iter().next())
+        .and_then(|window| window.tabs.into_iter().next())
+}
+
+/// The tab `store` wrote for `core`'s one window, after a sync and a flush; `None` when no
+/// window was written.
+pub fn written<C: CoreApi + ?Sized>(core: &C, store: &AppStateStore) -> Option<Tab> {
+    core.sync_panes();
+    first_written_tab(store)
+}
+
+/// The position of `pane` among `layout`'s leaves, depth-first: the index a saved tab names it
+/// by.
+pub fn leaf_index(layout: &PaneLayout, pane: PaneId) -> usize {
+    layout
+        .leaves()
+        .iter()
+        .position(|&p| p == pane)
+        .unwrap_or_else(|| panic!("pane {pane} is no leaf of {layout:?}"))
 }
 
 // --- The process's own threads ---------------------------------------------------
@@ -1438,8 +1671,12 @@ pub fn snapshot_differences(a: &Snapshot, b: &Snapshot) -> Vec<&'static str> {
     );
     check("full_width", a.full_width == b.full_width);
     check("previews", a.previews == b.previews);
+    check("in_place", a.in_place == b.in_place);
+    check("in_place_frames", a.in_place_frames == b.in_place_frames);
+    check("in_place_bodies", a.in_place_bodies == b.in_place_bodies);
     check("markdown_ticks", a.markdown_ticks == b.markdown_ticks);
     check("markdown_cursors", a.markdown_cursors == b.markdown_cursors);
+    check("search_matches", a.search_matches == b.search_matches);
     check("preview_bodies", a.preview_bodies == b.preview_bodies);
     check("tab_cwd", a.tab_cwd == b.tab_cwd);
     check("open_files", a.open_files == b.open_files);
@@ -1453,14 +1690,52 @@ pub fn snapshot_differences(a: &Snapshot, b: &Snapshot) -> Vec<&'static str> {
     differ
 }
 
+/// Polls until `client`'s replica, its fold state and published snapshot, equals
+/// `server.states()` as [`poll_replica_states_match`] does, and returns the replica's states.
+/// Panics too as soon as `client` counts a divergence ([`SessionClient::divergences`]): a resync
+/// heals a replica that folded a record another way than the server, which would then match.
+pub fn poll_states_match(
+    waiter: &FlushWaiter,
+    server: &SessionServer,
+    client: &SessionClient,
+    desc: &str,
+    done: impl Fn(&Snapshot) -> bool,
+) -> (Snapshot, Snapshot) {
+    let replica = || {
+        let divergences = client.divergences();
+        assert_eq!(
+            divergences, 0,
+            "while waiting for {desc}, the client counted {divergences} divergence(s): a digest \
+             disagreed with its replica, which a resync then healed, so it folded or published \
+             another stream than the server's. A case that makes its client diverge waits with \
+             poll_resynced_states_match"
+        );
+        client.replica_states()
+    };
+    poll_replica_states_match(waiter, server, desc, replica, done)
+}
+
+/// [`poll_states_match`] for a client the case makes diverge ([`SessionClient::diverge`]), whose
+/// divergences it does not judge.
+pub fn poll_resynced_states_match(
+    waiter: &FlushWaiter,
+    server: &SessionServer,
+    client: &SessionClient,
+    desc: &str,
+    done: impl Fn(&Snapshot) -> bool,
+) -> (Snapshot, Snapshot) {
+    poll_replica_states_match(waiter, server, desc, || client.replica_states(), done)
+}
+
 /// Polls until `replica()`, a fold state and a published snapshot, equals `server.states()`, both
 /// [`comparable`], and `done` accepts the replica's published snapshot; returns the replica's
 /// states. Panics after [`FLUSH_TIMEOUT`] with `desc`, the fields that still differ, and whether
-/// `done` accepted.
+/// `done` accepted. A case calls it with a `Replica` it folds itself from a [`RawConnection`],
+/// which counts no divergence; a client's replica goes through [`poll_states_match`].
 ///
 /// Both sides are read anew on each try, since the server's state moves on while the replica
 /// catches up.
-pub fn poll_states_match(
+pub fn poll_replica_states_match(
     waiter: &FlushWaiter,
     server: &SessionServer,
     desc: &str,

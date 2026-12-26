@@ -39,7 +39,8 @@ if [[ -z "${swift}" ]]; then
   exit 2
 fi
 
-# rust_names COMMON: each column-0 pub fn name, and each lowercase name a pub use re-exports.
+# rust_names COMMON: each column-0 pub fn and pub type name, and each lowercase name a pub use
+# re-exports.
 rust_names() {
   awk '
     function trim(s) {
@@ -82,6 +83,11 @@ rust_names() {
       sub(/.*fn[[:space:]]+/, "", s)
       print s
     }
+    match($0, /^pub(\([a-z]+\))?[[:space:]]+type[[:space:]]+[A-Za-z_][A-Za-z0-9_]*/) {
+      s = substr($0, RSTART, RLENGTH)
+      sub(/.*type[[:space:]]+/, "", s)
+      print s
+    }
   ' "$1"
 }
 
@@ -97,6 +103,12 @@ rust_scan() {
       sub(/[[:space:]]*[<(]$/, "", s)
       sub(/.*fn[[:space:]]+/, "", s)
       if (s in want) printf "FAIL: %s:%d: fn %s redefines a helper of %s\n", path, FNR, s, common
+    }
+    match($0, /^[[:space:]]*(pub(\([a-z]+\))?[[:space:]]+)?type[[:space:]]+[A-Za-z_][A-Za-z0-9_]*[[:space:]]*[<=]/) {
+      s = substr($0, RSTART, RLENGTH)
+      sub(/[[:space:]]*[<=]$/, "", s)
+      sub(/.*type[[:space:]]+/, "", s)
+      if (s in want) printf "FAIL: %s:%d: type %s redefines a helper of %s\n", path, FNR, s, common
     }
   ' "${root}/$3"
 }
@@ -182,7 +194,7 @@ while IFS= read -r common; do
     exit 2
   fi
   if [[ -z "${names}" ]]; then
-    echo "ERROR: ${common} yields no pub fn or pub use name; is the pattern broken?" >&2
+    echo "ERROR: ${common} yields no pub fn, pub type or pub use name; is the pattern broken?" >&2
     exit 2
   fi
   nnames=$((nnames + $(grep -c '' <<<"${names}")))

@@ -7,15 +7,18 @@
 
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use rmpv::Value;
 
 use crate::command::Command;
 use crate::layout::{LayoutIntent, SplitOrientation};
+use crate::markdown::projection::SourceRange;
 use crate::render::{
-    Cmdline, CmdlineChunk, CursorShape, DefaultColors, HlAttr, MarkdownCursor, ModeInfo,
-    PreviewGroups, PreviewInfo, Pum, PumItem, Rgb, ScrollRows, TabFiles, ThemeColors, ThemeFace,
-    ThemeGroup, UnderlineStyle, Viewport, WinBuffer,
+    Cmdline, CmdlineChunk, CursorShape, DefaultColors, HlAttr, InPlaceFrame, MarkdownCursor,
+    ModeInfo, PageClick, PageLand, PageScroll, PreviewGroups, PreviewInfo, Pum, PumItem, Rgb,
+    RowAt, ScrollRows, SearchGroup, SearchMatches, TabFiles, ThemeColors, ThemeFace, ThemeGroup,
+    UnderlineStyle, Viewport, WinBuffer,
 };
 use crate::terminal::TerminalId;
 
@@ -30,10 +33,12 @@ const CURRENT_FILE_EVENT: &str = "wolf_current_file";
 /// Name of the out-of-band notification carrying what every window shows, emitted by the
 /// `WolfWindows` autocmds in `runtime/nvim/init.lua` (and once at setup), scheduled past the
 /// change that fired them. The payload is a single msgpack array of
-/// `[win, buf_name, bufnr, is_drawer, terminal_id, full_width, preview]` tuples for ALL windows of
-/// EVERY tabpage (`nvim_list_wins()`), decoded into one [`WindowReport`] each. `preview` is
-/// `false`, or `[source_bufnr, source_abs_path, source_full_width]` for a window showing a
-/// preview scratch.
+/// `[win, buf_name, bufnr, is_drawer, terminal_id, full_width, preview, filetype, in_place]`
+/// tuples for ALL windows of EVERY tabpage (`nvim_list_wins()`), decoded into one
+/// [`WindowReport`] each. `preview` is `false`, or `[source_bufnr, source_abs_path,
+/// source_full_width]` for a window showing a preview scratch. `filetype` is the buffer's
+/// `'filetype'`, and `in_place` is `false`, or `[line, char_col]`, the window's cursor, for a
+/// window `wolf_set_in_place` last listed.
 const WINDOWS_EVENT: &str = "wolf_windows";
 
 /// Name of the out-of-band notification carrying the active window handle,
@@ -102,19 +107,22 @@ const THEME_LABEL_FLAGS: [&str; 9] = [
 const THEME_BACKGROUND_AT: usize = THEME_LABEL_AT + 1 + THEME_LABEL_FLAGS.len();
 
 /// Name of the out-of-band notification carrying a `[source_bufnr, changedtick]`
-/// pair for a previewed Markdown source buffer, sent by the
+/// pair for a Markdown buffer a preview or an edit-in-place window shows, sent by the
 /// `TextChanged`/`TextChangedI`/`BufWritePost` autocmds in `runtime/nvim/init.lua` when it
-/// changes, and by the window scan when a preview of it opens. The fold UPSERTS the tick into
+/// changes, and by the window scan when such a page of it opens. The fold UPSERTS the tick into
 /// [`Snapshot::markdown_ticks`](crate::render::Snapshot::markdown_ticks).
 const MARKDOWN_DIRTY_EVENT: &str = "wolf_markdown_dirty";
 
-/// Name of the out-of-band notification carrying a `[source_bufnr, line,
-/// char_col]` triple for a previewed Markdown source buffer whose cursor moved OR which
+/// Name of the out-of-band notification carrying `[source_bufnr, line, char_col, win]` for a
+/// Markdown buffer a preview or an edit-in-place window shows whose cursor moved OR which
 /// was just entered, sent by the `CursorMoved`/`CursorMovedI`/`BufEnter`/
 /// `BufWinEnter` autocmds in `runtime/nvim/init.lua`, and by the window scan when a
-/// preview of it opens. `line` is 1-based (`line('.')`); `char_col` is a 0-based
-/// CHARACTER column (`charcol('.') - 1`), NOT a byte column. The fold UPSERTS the pair into
-/// [`Snapshot::markdown_cursors`](crate::render::Snapshot::markdown_cursors).
+/// page of it opens. `line` is 1-based (`line('.')`); `char_col` is a 0-based
+/// CHARACTER column (`charcol('.') - 1`), NOT a byte column; `win` is the window the cursor
+/// was read from. The fold UPSERTS the pair into
+/// [`Snapshot::markdown_cursors`](crate::render::Snapshot::markdown_cursors), and gives it to
+/// `win`'s [`Snapshot::in_place`](crate::render::Snapshot::in_place) entry when that entry
+/// shows `source_bufnr`.
 ///
 /// The two BUFFER-ENTRY events are load-bearing for freshness: a switch to a previewed
 /// buffer that keeps the window's cursor coordinates fires `BufEnter` and no `CursorMoved`.
@@ -125,6 +133,22 @@ const MARKDOWN_DIRTY_EVENT: &str = "wolf_markdown_dirty";
 /// the `line == 0` "cursor unknown" sentinel the front-end relies on. See
 /// [`crate::nvim::NvimProcess::setup_preview`] for the full guard list.
 const MARKDOWN_CURSOR_EVENT: &str = "wolf_markdown_cursor";
+
+/// Name of the out-of-band notification `init.lua`'s refit sends for a window
+/// `wolf_set_in_place` last listed whose buffer took a unit table, after each change that can
+/// move the window's active range (`specs/edit-in-place.md#the-refit`). The
+/// payload is flat scalars, `[win, buf, tick, table_first, table_last, first_line, last_line,
+/// rows, top_line, skipcol, anchor, act, seq, cells, align, to, click, click_top, cut, whole, land,
+/// land_row]`, `seq` to `to` the window's [`PageScroll`], `click` and `click_top` its
+/// [`PageClick`] and `land` and `land_row` its [`PageLand`], which the fold keeps as the window's
+/// [`InPlaceFrame`](crate::render::InPlaceFrame).
+const REFIT_EVENT: &str = "wolf_refit";
+
+/// Name of the out-of-band notification `init.lua` sends with the search matches of a buffer a
+/// window that edits in place shows, as `[buf, tick, matches]`, `matches` flat triples of a line,
+/// a byte offset and a byte length (specs/edit-in-place.md#search-matches). The fold upserts them
+/// into [`Snapshot::search_matches`](crate::render::Snapshot::search_matches).
+const SEARCH_MATCHES_EVENT: &str = "wolf_search_matches";
 
 /// Name of the out-of-band notification carrying the tab's working directory,
 /// emitted by the `WolfTabs` `DirChanged` autocmd in `runtime/nvim/init.lua` (and
@@ -215,6 +239,10 @@ pub enum LuaNotification {
     MarkdownDirty,
     /// [`MARKDOWN_CURSOR_EVENT`].
     MarkdownCursor,
+    /// [`REFIT_EVENT`].
+    Refit,
+    /// [`SEARCH_MATCHES_EVENT`].
+    SearchMatches,
     /// [`TAB_CWD_EVENT`].
     TabCwd,
     /// [`OPEN_FILES_EVENT`].
@@ -246,6 +274,8 @@ impl LuaNotification {
             THEME_EVENT => Some(Self::Theme),
             MARKDOWN_DIRTY_EVENT => Some(Self::MarkdownDirty),
             MARKDOWN_CURSOR_EVENT => Some(Self::MarkdownCursor),
+            REFIT_EVENT => Some(Self::Refit),
+            SEARCH_MATCHES_EVENT => Some(Self::SearchMatches),
             TAB_CWD_EVENT => Some(Self::TabCwd),
             OPEN_FILES_EVENT => Some(Self::OpenFiles),
             FS_CHANGED_EVENT => Some(Self::FsChanged),
@@ -311,12 +341,28 @@ pub enum Event {
         /// Its `changedtick`.
         tick: u64,
     },
-    /// `wolf_markdown_cursor`: a previewed source's cursor.
+    /// `wolf_markdown_cursor`: the cursor of a source a page shows.
     MarkdownCursor {
         /// The source buffer.
         bufnr: i64,
         /// Its cursor.
         cursor: MarkdownCursor,
+        /// The window the cursor was read from, `None` when it does not decode.
+        win: Option<i64>,
+    },
+    /// `wolf_refit`: the active range of a window that edits in place.
+    Refit {
+        /// The window.
+        win: i64,
+        /// What the refit reported of the window's range.
+        frame: InPlaceFrame,
+    },
+    /// `wolf_search_matches`: the search matches of a buffer a window that edits in place shows.
+    SearchMatches {
+        /// The source buffer.
+        bufnr: i64,
+        /// Its matches, sorted, with the tick they were found at.
+        matches: SearchMatches,
     },
     /// `wolf_layout`, its payload `None` when it parses to no intent.
     Layout(Option<LayoutIntent>),
@@ -386,6 +432,10 @@ pub struct WindowReport {
     pub full_width: bool,
     /// What the window shows.
     pub shows: WindowShows,
+    /// The window's own buffer's `'filetype'`, empty when unknown.
+    pub filetype: String,
+    /// The window's cursor when `wolf_set_in_place` last listed the window, else `None`.
+    pub in_place: Option<MarkdownCursor>,
 }
 
 /// What a reported window shows.
@@ -475,6 +525,13 @@ pub enum RedrawEvent {
         id: u64,
         /// Its RGB attributes.
         attr: HlAttr,
+    },
+    /// `hl_group_set` naming a search group's highlight; no other group's is decoded.
+    HlGroupSet {
+        /// The group.
+        group: SearchGroup,
+        /// The highlight id it draws in.
+        id: u64,
     },
     /// `default_colors_set`.
     DefaultColorsSet(DefaultColors),
@@ -617,8 +674,11 @@ impl Decoder {
                     line: u32::try_from(line).unwrap_or(u32::MAX),
                     col: u32::try_from(col).unwrap_or(u32::MAX),
                 };
-                Some(Event::MarkdownCursor { bufnr, cursor })
+                let win = args.get(3).and_then(ext_handle);
+                Some(Event::MarkdownCursor { bufnr, cursor, win })
             }
+            LuaNotification::Refit => refit(&args),
+            LuaNotification::SearchMatches => search_matches(&args),
             LuaNotification::TabCwd => Some(Event::TabCwd(canonical(
                 args.first().and_then(Value::as_str),
             ))),
@@ -746,13 +806,96 @@ fn scroll_rows(args: &[Value]) -> HashMap<i64, ScrollRows> {
         .collect()
 }
 
+/// Decodes a `wolf_search_matches` notification, or `None` when `buf` is no handle, `tick` no
+/// unsigned integer or `matches` no array. The array is read as triples of a line, a start and
+/// a length, each saturating at `u32::MAX`; a triple holding anything but unsigned integers,
+/// and a trailing partial one, are skipped.
+fn search_matches(args: &[Value]) -> Option<Event> {
+    let count = |v: &Value| v.as_u64().map(|n| u32::try_from(n).unwrap_or(u32::MAX));
+    let mut ranges: Vec<SourceRange> = args
+        .get(2)?
+        .as_array()?
+        .chunks_exact(3)
+        .filter_map(|triple| {
+            let start = count(&triple[1])?;
+            Some(SourceRange {
+                line: count(&triple[0])?,
+                start,
+                end: start.saturating_add(count(&triple[2])?),
+            })
+        })
+        .collect();
+    ranges.sort_unstable_by_key(|r| (r.line, r.start));
+    Some(Event::SearchMatches {
+        bufnr: args.first().and_then(ext_handle)?,
+        matches: SearchMatches {
+            tick: args.get(1).and_then(Value::as_u64)?,
+            ranges: Arc::new(ranges),
+        },
+    })
+}
+
+/// Decodes a `wolf_refit` notification, or `None` when `win` or `buf` is no handle, `cells` or
+/// `land_row` no integer, `to` no string, `click_top` no number, `cut` or `whole` no boolean or
+/// another argument no unsigned integer. Each line and count saturates at `u32::MAX`. `to` maps
+/// `"top"`, `"middle"` and `"bottom"`, and any other string to `None`, and a `land_row` below `0`
+/// or above `u32::MAX` gives no row.
+fn refit(args: &[Value]) -> Option<Event> {
+    let count = |at: usize| {
+        args.get(at)
+            .and_then(Value::as_u64)
+            .map(|n| u32::try_from(n).unwrap_or(u32::MAX))
+    };
+    Some(Event::Refit {
+        win: args.first().and_then(ext_handle)?,
+        frame: InPlaceFrame {
+            source_bufnr: args.get(1).and_then(ext_handle)?,
+            tick: args.get(2).and_then(Value::as_u64)?,
+            table_first: count(3)?,
+            table_last: count(4)?,
+            first_line: count(5)?,
+            last_line: count(6)?,
+            rows: count(7)?,
+            top_line: count(8)?,
+            skipcol: count(9)?,
+            cut: args.get(18).and_then(Value::as_bool)?,
+            anchor: count(10)?,
+            act: args.get(11).and_then(Value::as_u64)?,
+            body_version: 0,
+            scroll: PageScroll {
+                seq: args.get(12).and_then(Value::as_u64)?,
+                cells: args.get(13).and_then(Value::as_i64)?,
+                align: args.get(14).and_then(Value::as_u64)?,
+                to: match args.get(15).and_then(Value::as_str)? {
+                    "top" => Some(RowAt::Top),
+                    "middle" => Some(RowAt::Middle),
+                    "bottom" => Some(RowAt::Bottom),
+                    _ => None,
+                },
+            },
+            click: PageClick {
+                seq: args.get(16).and_then(Value::as_u64)?,
+                top: args.get(17).and_then(Value::as_f64)?,
+            },
+            whole: args.get(19).and_then(Value::as_bool)?,
+            land: PageLand {
+                seq: args.get(20).and_then(Value::as_u64)?,
+                row: u32::try_from(args.get(21).and_then(Value::as_i64)?).ok(),
+            },
+        },
+    })
+}
+
 /// Decodes a `wolf_windows` notification's single list, one [`WindowReport`] per element.
 ///
 /// `win` decodes by [`ext_handle`], and an element without one is skipped. `bufnr` decodes by
 /// [`ext_handle`] defaulting `0`, `is_drawer` and `full_width` default `false`, and the terminal
 /// session is a positive integer, anything else `None`. A buffer's name is canonicalized with a
 /// raw fallback, `None` when empty. A preview's `source_path` is kept as given, and a source
-/// bufnr that does not decode gives an empty one, which names no document.
+/// bufnr that does not decode gives an empty one, which names no document. `filetype` is empty
+/// when missing. An `in_place` array whose first two elements are unsigned integers gives that
+/// cursor, each saturating at `u32::MAX`; any other array gives the default cursor, and anything
+/// else `None`.
 fn windows(args: &[Value]) -> Vec<WindowReport> {
     let Some(entries) = args.first().and_then(Value::as_array) else {
         return Vec::new();
@@ -789,10 +932,28 @@ fn windows(args: &[Value]) -> Vec<WindowReport> {
                     .map(TerminalId),
             })
         };
+        let filetype = entry
+            .get(7)
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned();
+        let in_place = entry.get(8).and_then(Value::as_array).map(|cursor| {
+            let line = cursor.first().and_then(Value::as_u64);
+            let col = cursor.get(1).and_then(Value::as_u64);
+            match (line, col) {
+                (Some(line), Some(col)) => MarkdownCursor {
+                    line: u32::try_from(line).unwrap_or(u32::MAX),
+                    col: u32::try_from(col).unwrap_or(u32::MAX),
+                },
+                _ => MarkdownCursor::default(),
+            }
+        });
         report.push(WindowReport {
             win,
             full_width,
             shows,
+            filetype,
+            in_place,
         });
     }
     report
@@ -990,6 +1151,17 @@ fn redraw_event(name: &str, params: Vec<Value>) -> Option<RedrawEvent> {
             grid: params.first().and_then(Value::as_u64)?,
         }),
         "hl_attr_define" => hl_attr_define(params),
+        "hl_group_set" => {
+            // [name, hl_id]
+            let group = match params.first().and_then(Value::as_str)? {
+                "Search" => SearchGroup::Search,
+                _ => return None,
+            };
+            Some(RedrawEvent::HlGroupSet {
+                group,
+                id: params.get(1).and_then(Value::as_u64)?,
+            })
+        }
         "default_colors_set" => {
             // [rgb_fg, rgb_bg, rgb_sp, cterm_fg, cterm_bg]
             let rgb = |i: usize| {

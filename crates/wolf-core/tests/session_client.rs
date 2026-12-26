@@ -24,13 +24,13 @@ use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Once};
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use common::{
-    busy_terminal, config, config_in, ex_command, fresh_cwd, hermetic_state_dir, insert_text,
-    interactive_sh, join_within, open_session, poll_until, run_line, serve, split_by_op,
-    start_served_panes, wait_for_text, wait_running, wake_channel, RawConnection, Served,
-    DEFAULT_COLS, DEFAULT_ROWS, FLUSH_TIMEOUT, POLL_INTERVAL,
+    busy_terminal, config, config_in, ex_command, first_written_tab, fresh_cwd, hermetic_state_dir,
+    insert_text, interactive_sh, join_within, open_session, poll_until, run_line, serve,
+    split_by_op, start_served_panes, wait_for_text, wait_running, wake_channel, RawConnection,
+    Served, DEFAULT_COLS, DEFAULT_ROWS, FLUSH_TIMEOUT, POLL_INTERVAL,
 };
 use wolf_core::app_state::{Frame, Tab, TabEntry, WindowEntry};
 use wolf_core::session::protocol::{
@@ -48,9 +48,6 @@ const SPLIT_CURRENT: TerminalTarget = TerminalTarget::Split {
     win: 0,
     orientation: SplitOrientation::Vertical,
 };
-
-/// How long a test waits for the store's writer.
-const STORE_FLUSH: Duration = Duration::from_secs(10);
 
 /// The frame of the window C7 submits to its store.
 const FRAME: Frame = Frame {
@@ -401,18 +398,6 @@ fn a_wait_handed_to_the_client_ends_when_its_buffer_closes() {
     served.end();
 }
 
-/// The tab the store wrote for its one window, after a flush; `None` when no window was written.
-fn written(store: &AppStateStore) -> Option<Tab> {
-    assert!(
-        store.flush(STORE_FLUSH),
-        "flush must return true within {STORE_FLUSH:?}: the writer never attempted the write"
-    );
-    store
-        .window_state()
-        .and_then(|state| state.windows.into_iter().next())
-        .and_then(|window| window.tabs.into_iter().next())
-}
-
 /// Whether `tab` holds a pane on `file`.
 fn holds_file(tab: &Tab, file: &Path) -> bool {
     let file = file.to_string_lossy();
@@ -461,7 +446,7 @@ fn the_client_saves_its_tab_to_the_store_it_is_handed() {
     poll_until(
         &served.waiter,
         "the store to hold the client's tab under its ID with the opened file",
-        || written(&store),
+        || first_written_tab(&store),
         |tab| {
             tab.as_ref()
                 .is_some_and(|tab| tab.id == id && holds_file(tab, &file))
@@ -545,6 +530,33 @@ fn the_session_commands_typed_in_neovim_reach_the_client() {
              (an extra command means the server sent one this case did not type)"
         );
     }
+    served.end();
+}
+
+/// TE3. `:WolfToggleEditInPlace` typed in a session's Neovim reaches the client's command queue
+/// as Toggle Edit in Place, the route of the other `:Wolf…` commands.
+#[test]
+fn the_toggle_edit_in_place_ex_command_reaches_the_client() {
+    enter_base();
+    let served = serve(config(DEFAULT_COLS, DEFAULT_ROWS), ServerOptions::default());
+    ex_command(&served.client, "WolfToggleEditInPlace");
+    let mut drained: Vec<Command> = Vec::new();
+    let drained = poll_until(
+        &served.waiter,
+        "the ToggleEditInPlace command :WolfToggleEditInPlace queues to reach the client's \
+         drain_commands",
+        || {
+            drained.extend(served.client.drain_commands());
+            drained.clone()
+        },
+        |drained| drained.contains(&Command::ToggleEditInPlace),
+    );
+    assert_eq!(
+        drained,
+        vec![Command::ToggleEditInPlace],
+        "the client must drain exactly [ToggleEditInPlace] after :WolfToggleEditInPlace; it \
+         drained {drained:?} (an extra command means the server sent one this case did not type)"
+    );
     served.end();
 }
 

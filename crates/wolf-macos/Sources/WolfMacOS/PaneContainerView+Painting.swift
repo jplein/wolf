@@ -67,7 +67,7 @@ extension PaneContainerView {
   /// filename on the active pane, regular-weight + dimmed on an inactive one).
   ///
   /// `paintsGrid == false` means the grid rect is fully occluded by an opaque
-  /// preview web view: the statusbar still paints (it sits OUTSIDE the grid rect
+  /// page's web view: the statusbar still paints (it sits OUTSIDE the grid rect
   /// and is never covered), but the grid is skipped entirely.
   ///
   /// Sub-buckets recorded here: `pane.status` (the statusbar strip, when it needs drawing,
@@ -149,7 +149,7 @@ extension PaneContainerView {
     ctx.restoreGState()
   }
 
-  /// Whether a loaded preview web view fully covers the grid of the pane at `paneRect`, so
+  /// Whether a loaded page's web view fully covers the grid of the pane at `paneRect`, so
   /// `draw` skips the grid with its frame read; see `PaneOcclusion`.
   func isGridOccluded(paneRect: CGRect, grid: UInt64, win: Int64) -> Bool {
     let geo = geometry(for: gridRect(ofPane: paneRect), fullWidth: fullWidth(forGrid: grid))
@@ -176,7 +176,7 @@ extension PaneContainerView {
   ///
   /// - Not the titlebar colour: a set `WolfTitlebar` colours the titlebar and never
   ///   the grid, and the strip must match the grid it sits on.
-  /// - Not the pane's own frame: an occluded preview and a terminal pane never read
+  /// - Not the pane's own frame: an occluded page and a terminal pane never read
   ///   theirs, and their strips must still follow the theme.
   ///
   /// The text span comes from `WolfKeyMap.StatusbarTextSpan`, which aligns the text
@@ -193,7 +193,7 @@ extension PaneContainerView {
   ///   `geometry(…, fullWidth:)` cap and must change together.
   ///
   /// The kind comes from `previewNamesByGrid` (looked up ONCE, and reused for the
-  /// filename/path override below) — the same predicate `drawScrollbars` uses.
+  /// filename/path override below).
   /// Text is truncated with a tail ellipsis; an unnamed buffer shows `[No Name]`
   /// with no path line.
   private func paintStatusbar(

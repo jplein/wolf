@@ -34,9 +34,9 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use common::{
-    ex_command, focus_pane_now, interactive_sh, open_session, pane_window, poll_layout, poll_until,
-    self_sigkill, split_by_op, start_core_at, start_panes, sync_settle, wait_first_pane,
-    win_terminal, window_file, FlushWaiter,
+    ex_command, focus_pane_now, interactive_sh, leaf_index, open_session, pane_window, poll_layout,
+    poll_until, self_sigkill, split_by_op, start_core_at, start_panes, sync_settle,
+    wait_first_pane, win_terminal, window_file, written, FlushWaiter, STORE_FLUSH,
 };
 use wolf_core::app_state::{
     Cursor, Drawer, Layout, Node, Pane, PaneOrientation, PaneRef, Sidebar, SidebarMode, Tab,
@@ -46,9 +46,6 @@ use wolf_core::{
     AppStateStore, LayoutNode, Liveness, PaneEdge, PaneId, PaneLayout, PaneOp, RestorePhase,
     SplitOrientation, TabId, TerminalTarget, WindowCursor, WindowId, WolfCore, DRAWER_SHARE,
 };
-
-/// How long a test waits for the store's writer.
-const STORE_FLUSH: Duration = Duration::from_secs(10);
 
 /// How long a capture that must not happen is given to happen anyway.
 const NEGATIVE_SETTLE: Duration = Duration::from_millis(1500);
@@ -98,7 +95,7 @@ fn write_body(cwd: &Path, name: &str, body: &str) -> String {
 }
 
 /// Edits `path` in Neovim's current window, `win`, and waits until the window shows it.
-fn edit_in(core: &WolfCore, waiter: &FlushWaiter, win: i64, path: &str) {
+fn edit_path_in(core: &WolfCore, waiter: &FlushWaiter, win: i64, path: &str) {
     ex_command(core, &format!("e {path}"));
     let name = Path::new(path)
         .file_name()
@@ -117,6 +114,7 @@ fn edit(path: &str) -> Node {
         path: path.to_owned(),
         cursor: None,
         top_line: None,
+        in_place: false,
     })
 }
 
@@ -154,20 +152,6 @@ fn attach_store(core: &WolfCore) -> (AppStateStore, tempfile::TempDir, TabId) {
     let id = TabId::random();
     let (store, state) = attach_store_as(core, id);
     (store, state, id)
-}
-
-/// The tab the store wrote for its one window, after a sync and a flush; `None` when no window
-/// was written.
-fn written(core: &WolfCore, store: &AppStateStore) -> Option<Tab> {
-    core.sync_panes();
-    assert!(
-        store.flush(STORE_FLUSH),
-        "flush must return true within {STORE_FLUSH:?}: the writer never attempted the write"
-    );
-    store
-        .window_state()
-        .and_then(|state| state.windows.into_iter().next())
-        .and_then(|window| window.tabs.into_iter().next())
 }
 
 /// Polls [`written`] until `done` accepts the tab, and returns it. Panics with `desc` and the
@@ -217,10 +201,6 @@ fn start_saving() -> Saving {
 }
 
 impl Saving {
-    fn written(&self) -> Option<Tab> {
-        written(&self.core, &self.store)
-    }
-
     fn poll_written(&self, desc: &str, done: impl Fn(&Tab) -> bool) -> Tab {
         poll_written(&self.core, &self.waiter, &self.store, desc, done)
     }
@@ -238,16 +218,6 @@ fn written_pane(tab: &Tab, index: usize) -> Option<Pane> {
         .root
         .as_ref()
         .and_then(|root| root.panes().get(index).map(|&p| p.clone()))
-}
-
-/// The position of `pane` among `layout`'s leaves, depth-first: the index a saved tab names it
-/// by.
-fn leaf_index(layout: &PaneLayout, pane: PaneId) -> usize {
-    layout
-        .leaves()
-        .iter()
-        .position(|&p| p == pane)
-        .unwrap_or_else(|| panic!("pane {pane} is no leaf of {layout:?}"))
 }
 
 /// Reads window `win`'s cursor and top line, panicking when Neovim gives none.
@@ -291,7 +261,7 @@ fn a_lone_pane_writes_its_file_and_extras() {
     let (_, win) = s.first();
     let a = write_md(&s.cwd, "a.md");
     s.core.set_sidebar(live_sidebar());
-    edit_in(&s.core, &s.waiter, win, &a);
+    edit_path_in(&s.core, &s.waiter, win, &a);
 
     let cwd = s.cwd.to_str().expect("a UTF-8 cwd").to_owned();
     let expected = Tab {
@@ -324,10 +294,10 @@ fn a_split_and_a_resize_write_the_tree_and_weights() {
     let s = start_saving();
     let (first, first_win) = s.first();
     let (a, b) = (write_md(&s.cwd, "a.md"), write_md(&s.cwd, "b.md"));
-    edit_in(&s.core, &s.waiter, first_win, &a);
+    edit_path_in(&s.core, &s.waiter, first_win, &a);
     let (second, _) = split_by_op(&s.core, &s.waiter, SplitOrientation::Vertical);
     let layout = focus_pane_now(&s.core, &s.waiter, second);
-    edit_in(&s.core, &s.waiter, pane_window(&layout, second), &b);
+    edit_path_in(&s.core, &s.waiter, pane_window(&layout, second), &b);
 
     let leaves = layout.leaves();
     let files: Vec<&str> = leaves
@@ -447,7 +417,7 @@ fn a_preview_and_a_terminal_pane_write_their_kinds() {
     let s = start_saving();
     let (source, source_win) = s.first();
     let a = write_md(&s.cwd, "a.md");
-    edit_in(&s.core, &s.waiter, source_win, &a);
+    edit_path_in(&s.core, &s.waiter, source_win, &a);
 
     assert_ne!(
         s.core.preview_in_other(0),
@@ -549,7 +519,7 @@ fn focus_leaving_a_pane_captures_its_cursor() {
     let s = start_saving();
     let (first, first_win) = s.first();
     let long = write_long_md(&s.cwd, "long.md");
-    edit_in(&s.core, &s.waiter, first_win, &long);
+    edit_path_in(&s.core, &s.waiter, first_win, &long);
     let (second, _) = split_by_op(&s.core, &s.waiter, SplitOrientation::Vertical);
     let layout = focus_pane_now(&s.core, &s.waiter, second);
     let (second_win, second_index) = (pane_window(&layout, second), leaf_index(&layout, second));
@@ -562,7 +532,7 @@ fn focus_leaving_a_pane_captures_its_cursor() {
         |c| *c == Cursor { line: 150, col: 0 },
     );
     sync_settle(&s.core, &s.waiter, NEGATIVE_SETTLE);
-    let unfocused = s.written();
+    let unfocused = written(&s.core, &s.store);
     let pane_before = unfocused
         .as_ref()
         .and_then(|tab| written_pane(tab, second_index));
@@ -591,7 +561,7 @@ fn capture_views_captures_every_edit_pane() {
     let s = start_saving();
     let (first, first_win) = s.first();
     let long = write_long_md(&s.cwd, "long.md");
-    edit_in(&s.core, &s.waiter, first_win, &long);
+    edit_path_in(&s.core, &s.waiter, first_win, &long);
     let (second, _) = split_by_op(&s.core, &s.waiter, SplitOrientation::Vertical);
     let layout = focus_pane_now(&s.core, &s.waiter, second);
     let second_win = pane_window(&layout, second);
@@ -631,7 +601,7 @@ fn a_held_view_is_kept_until_it_is_released() {
     let s = start_saving();
     let (pane, win) = s.first();
     let long = write_long_md(&s.cwd, "long.md");
-    edit_in(&s.core, &s.waiter, win, &long);
+    edit_path_in(&s.core, &s.waiter, win, &long);
 
     let kept = move_cursor(&s.core, &s.waiter, win, 50);
     s.core.capture_views();
@@ -643,7 +613,7 @@ fn a_held_view_is_kept_until_it_is_released() {
     s.core.hold_view(pane, true);
     let moved = move_cursor(&s.core, &s.waiter, win, 150);
     s.core.capture_views();
-    let held = s.written();
+    let held = written(&s.core, &s.store);
     let held_pane = held.as_ref().and_then(|tab| written_pane(tab, 0));
     assert!(
         held.as_ref().is_some_and(|tab| edit_at(tab, 0, kept)),
@@ -700,11 +670,11 @@ fn a_restore_writes_what_was_saved() {
     let s = start_saving();
     let (first, first_win) = s.first();
     let (a, b) = (write_long_md(&s.cwd, "a.md"), write_long_md(&s.cwd, "b.md"));
-    edit_in(&s.core, &s.waiter, first_win, &a);
+    edit_path_in(&s.core, &s.waiter, first_win, &a);
     let (second, _) = split_by_op(&s.core, &s.waiter, SplitOrientation::Vertical);
     let layout = focus_pane_now(&s.core, &s.waiter, second);
     let second_win = pane_window(&layout, second);
-    edit_in(&s.core, &s.waiter, second_win, &b);
+    edit_path_in(&s.core, &s.waiter, second_win, &b);
     let (first_index, second_index) = (leaf_index(&layout, first), leaf_index(&layout, second));
 
     s.core.pane_op(PaneOp::SetArea { cols: 80, rows: 24 });
@@ -805,13 +775,13 @@ fn a_moved_layout_survives_a_save_and_restore() {
         write_md(&s.cwd, "b.md"),
         write_md(&s.cwd, "c.md"),
     );
-    edit_in(&s.core, &s.waiter, first_win, &a);
+    edit_path_in(&s.core, &s.waiter, first_win, &a);
     let (second, _) = split_by_op(&s.core, &s.waiter, SplitOrientation::Vertical);
     let layout = focus_pane_now(&s.core, &s.waiter, second);
-    edit_in(&s.core, &s.waiter, pane_window(&layout, second), &b);
+    edit_path_in(&s.core, &s.waiter, pane_window(&layout, second), &b);
     let (third, _) = split_by_op(&s.core, &s.waiter, SplitOrientation::Horizontal);
     let layout = focus_pane_now(&s.core, &s.waiter, third);
-    edit_in(&s.core, &s.waiter, pane_window(&layout, third), &c);
+    edit_path_in(&s.core, &s.waiter, pane_window(&layout, third), &c);
     let column = |l: &PaneLayout| {
         matches!(&l.root, Some(LayoutNode::Split { orientation: SplitOrientation::Vertical, children, .. })
             if children.len() == 2
@@ -1052,11 +1022,11 @@ fn a_dead_neovim_keeps_the_last_written_tab() {
     let s = start_saving();
     let (_, win) = s.first();
     let a = write_md(&s.cwd, "a.md");
-    edit_in(&s.core, &s.waiter, win, &a);
+    edit_path_in(&s.core, &s.waiter, win, &a);
     s.poll_written("premise: the folder tab to be written with a.md", |tab| {
         tab.content.root == Some(edit(&a))
     });
-    let before = s.written();
+    let before = written(&s.core, &s.store);
 
     self_sigkill(&s.core);
     poll_until(
@@ -1067,7 +1037,7 @@ fn a_dead_neovim_keeps_the_last_written_tab() {
     );
     s.core.set_has_folder(false);
     sync_settle(&s.core, &s.waiter, NEGATIVE_SETTLE);
-    let after = s.written();
+    let after = written(&s.core, &s.store);
     assert_eq!(
         after, before,
         "a tab whose Neovim is dead must keep writing its last captured tab. An empty tab means \

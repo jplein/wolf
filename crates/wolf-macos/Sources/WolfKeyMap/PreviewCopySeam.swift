@@ -60,10 +60,11 @@ public enum PreviewCopySeam {
 
   /// The `WKScriptMessageHandler` name the injected selection script posts to.
   ///
-  /// MUST differ from `PreviewSeam.clickFocusHandlerName` AND
-  /// `PreviewScrollSeam.stateHandlerName` — all three ride the SAME
-  /// `WKUserContentController`, where a duplicate name silently REPLACES the other
-  /// handler and kills that channel with no error.
+  /// MUST differ from `PreviewSeam.clickFocusHandlerName`,
+  /// `PreviewScrollSeam.stateHandlerName`, `PagePresentationSeam.scrollHandlerName` AND
+  /// `PagePresentationSeam.mouseHandlerName`,
+  /// which ride the SAME `WKUserContentController`, where a duplicate name silently
+  /// REPLACES the other handler and kills that channel with no error.
   public static let selectionHandlerName = "wolfPreviewSelection"
 
   /// The document-start user script injected into every preview web view, which
@@ -102,9 +103,8 @@ public enum PreviewCopySeam {
   /// cache to cleared with no Swift involvement.
   ///
   /// The script also installs that push as `window.__wolfSelectionPost`, which
-  /// `PreviewScrollSeam.stateScriptJS`'s `__wolfUpdate` calls after its patch: the
-  /// container clears the cache before every in-place update, and the patch can keep the
-  /// page's selection.
+  /// `PreviewScrollSeam.stateScriptJS`'s `__wolfUpdate` calls after its swap: the
+  /// container clears the cache before every in-place update.
   ///
   /// - Parameter handlerName: The message-handler name to post to; defaults to
   ///   ``selectionHandlerName``.

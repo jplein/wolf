@@ -475,6 +475,7 @@ fn rebuild_layout_edits_each_hostile_name_literally() {
                 path: fx.sent(case).to_string_lossy().into_owned(),
                 cursor: None,
                 top_line: None,
+                in_place: false,
             })),
             ..TabContent::default()
         };

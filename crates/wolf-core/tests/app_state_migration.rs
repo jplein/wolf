@@ -76,6 +76,7 @@ fn folder_tab(id: &str, directory: &str, marker: &str) -> Tab {
                 path: format!("{directory}/{marker}.md"),
                 cursor: None,
                 top_line: None,
+                in_place: false,
             })),
             ..TabContent::default()
         },
@@ -98,6 +99,7 @@ fn old_state() -> WindowState {
                         path: format!("{DIR_A}/one.md"),
                         cursor: Some(Cursor { line: 4, col: 2 }),
                         top_line: Some(1),
+                        in_place: false,
                     }),
                     Node::Pane(Pane::Preview {
                         path: format!("{DIR_A}/one.md"),

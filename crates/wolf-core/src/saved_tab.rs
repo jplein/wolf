@@ -27,7 +27,7 @@ use crate::app_state::{
 };
 use crate::ids::TabId;
 use crate::layout::SplitOrientation;
-use crate::pane_model::{LayoutNode, PaneId, PaneLayout, RestorePhase};
+use crate::pane_model::{EditMode, LayoutNode, PaneId, PaneLayout, RestorePhase};
 
 /// What one tree leaf's window holds, as the snapshot reports it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -105,9 +105,10 @@ pub fn may_capture(
 /// root (`specs/terminal-panes.md`).
 ///
 /// An edit leaf takes a [`PaneView::Edit`] and a preview leaf a [`PaneView::Preview`]; a view
-/// of the other kind applies nothing, since the pane's kind changed after its capture. The
-/// weights are copied verbatim: equal ones would re-centre every dragged divider at the next
-/// launch.
+/// of the other kind applies nothing, since the pane's kind changed after its capture. An edit
+/// leaf writes `in_place` when its binding's `edit_mode` is [`EditMode::InPlace`], so one no
+/// report has yet shown an edit pane writes none. The weights are copied verbatim: equal ones
+/// would re-centre every dragged divider at the next launch.
 #[must_use]
 pub fn captured_tab(
     id: TabId,
@@ -148,7 +149,8 @@ pub fn captured_tab(
     })
 }
 
-/// The saved node of `node`, or `None` when a leaf under it is missing from `contents`.
+/// The saved node of `node`, each edit leaf's mode read from `layout`, or `None` when a leaf
+/// under it is missing from `contents`.
 fn saved_node(
     node: &LayoutNode,
     layout: &PaneLayout,
@@ -181,6 +183,8 @@ fn saved_node(
                         path: path.clone(),
                         cursor,
                         top_line,
+                        in_place: layout.pane(*id).and_then(|p| p.edit_mode)
+                            == Some(EditMode::InPlace),
                     }
                 }
             };

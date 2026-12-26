@@ -4,9 +4,11 @@ Last verified at commit `804ada5fe0004cde5f56e68a35687d0eec563cfc`.
 
 The rationale behind the decisions of [`crates/wolf-macos/Sources/WolfMacOS/README.md`](../crates/wolf-macos/Sources/WolfMacOS/README.md).
 
-Parts hold sections of their own: [the coordinator's decisions](crates-wolf-macos-Sources-WolfMacOS-decisions-coordinator.md), on closing a tab, a window and the app, the window state and the per-tab extras, Open Folder, files from outside Wolf and new windows; [the sessions' decisions](crates-wolf-macos-Sources-WolfMacOS-decisions-sessions.md), on tabs attached to session servers; and [the scrollbar's](crates-wolf-macos-Sources-WolfMacOS-decisions-scrollbar.md), on a pane's scrollbar as a control. The pickers' are [their own](crates-wolf-macos-Sources-WolfMacOS-Pickers-decisions.md).
+Parts hold sections of their own: [the coordinator's decisions](crates-wolf-macos-Sources-WolfMacOS-decisions-coordinator.md), on closing a tab, a window and the app, the window state and the per-tab extras, Open Folder, files from outside Wolf and new windows; [the sessions' decisions](crates-wolf-macos-Sources-WolfMacOS-decisions-sessions.md), on tabs attached to session servers; and [the scrollbar's](crates-wolf-macos-Sources-WolfMacOS-decisions-scrollbar.md), on a pane's scrollbar as a control.
 
-[The theme label's part](crates-wolf-macos-Sources-WolfMacOS-decisions-theme-label.md) holds the sections on a preview's theme label and on its page following the editor's cells, [the terminal panes' part](crates-wolf-macos-Sources-WolfMacOS-decisions-terminal-panes.md) the macOS choices behind terminal panes, and [the limitations' part](crates-wolf-macos-Sources-WolfMacOS-decisions-present-limitations.md) the module's present limitations.
+[The edit-in-place page's part](crates-wolf-macos-Sources-WolfMacOS-decisions-edit-in-place.md) holds the sections on an edit-in-place pane's page. The pickers' are [their own](crates-wolf-macos-Sources-WolfMacOS-Pickers-decisions.md).
+
+[The theme label's part](crates-wolf-macos-Sources-WolfMacOS-decisions-theme-label.md) holds the sections on a preview's theme label and on its page following the editor's cells, [the terminal panes' part](crates-wolf-macos-Sources-WolfMacOS-decisions-terminal-panes.md) the macOS choices behind terminal panes and the drawer, and [the limitations' part](crates-wolf-macos-Sources-WolfMacOS-decisions-present-limitations.md) the module's present limitations.
 
 ## Text input
 
@@ -40,7 +42,7 @@ The weights are core's, by [Sizes](../specs/pane-model.md#sizes), so the view ke
 
 Every pane's body paints identically whether active or inactive. The only active/inactive treatment is statusbar text weight and dimming, because that distinction is awkward to express inside Neovim itself.
 
-The statusbar strip takes the editor's default colours, `Normal`, as wolf-gnome's does, and never the titlebar colour. A colorscheme's `WolfTitlebar` colours the titlebar and never the grid, and the strip must match the grid it sits on. `PaneContainerView.draw` reads them through the handle's `default_fg()` and `default_bg()` once per draw, not from each pane's frame, because an occluded preview and a terminal pane never read their own.
+The statusbar strip takes the editor's default colours, `Normal`, as wolf-gnome's does, and never the titlebar colour. A colorscheme's `WolfTitlebar` colours the titlebar and never the grid, and the strip must match the grid it sits on. `PaneContainerView.draw` reads them through the handle's `default_fg()` and `default_bg()` once per draw, not from each pane's frame, because a pane whose page occludes its grid and a terminal pane never read their own.
 
 ## The view renders core's layout
 
@@ -78,17 +80,21 @@ Each tab is its own `MainWindow`, with its own toolbar and observer, so a tab sw
 
 ## How a preview reaches its web view
 
-These files jointly honor one model, so do not change any of them without reading this section: `WolfKeyMap/PreviewScrollSeam` owns the rules, `PaneContainerView+Preview.swift` the bookkeeping, `PreviewScrollStateHandler` the state channel, `PreviewNavigationDelegate` the navigation callbacks, and `WolfKeyMap/PreviewCopySeam` the selection push the patch makes.
+These files jointly honor one model, so do not change any of them without reading this section: `WolfKeyMap/PageHostSeam` decides which windows host a page, `WolfKeyMap/PreviewScrollSeam` owns the rules, `PaneContainerView+Preview.swift` the bookkeeping, `PreviewScrollStateHandler` the state channel, `PreviewNavigationDelegate` the navigation callbacks, and `WolfKeyMap/PreviewCopySeam` the selection push the patch makes.
 
-A body core pushes reaches the page by an in-place patch or a full load, chosen per window by `PreviewScrollSeam.updateStrategy`. The typing path patches the body in place, so a keystroke never re-ships the head's inlined base64 fonts across the WebKit boundary, and it replaces only the top-level nodes that differ from core's, so an unchanged block keeps its node, images and selection ([why](preview-typing-path.md)). Every other case navigates with `loadHTMLString` of core's `preview_page`. The patch compares no heads: a theme's pages share its head, and a theme change takes the full load.
+The page of an edit pane that edits in place reaches its web view by the same path ([why](crates-wolf-macos-Sources-WolfMacOS-decisions-edit-in-place.md#one-hosting-for-both-kinds-of-page)).
+
+A body core pushes reaches the page by an in-place patch or a full load, chosen per window by `PreviewScrollSeam.updateStrategy`. The typing path patches the body in place, so a keystroke never re-ships the head's inlined base64 fonts across the WebKit boundary, and it replaces only the top-level nodes that differ from core's, so an unchanged block keeps its node, images and selection ([why](preview-typing-path.md)).
+
+Every other case navigates with `loadHTMLString` of core's page around the pushed body, `FfiPushedBody.page`, in the pane's theme. The patch compares no heads: a theme's pages share its head, and a theme change takes the full load.
 
 The in-place body travels as a real `callAsyncJavaScript` argument, never interpolated into JavaScript source, and it must run in `PaneContainerView.previewWorld`, the private world every user script and handler of a preview lives in. A wrong world returns the falsy sentinel on every call, pinning every window on the full-load path silently. `PreviewTrustTests` checks the user scripts' world, and `PreviewPatchTests` take the typing path through this call, so a wrong world fails them.
 
 Scroll state is pushed out of the page, never pulled. A full load destroys `window`, so nothing can be stashed in the page across a reload, and `evaluateJavaScript` is asynchronous, so state cannot be read in the instant before one. A continuously refreshed Swift-side cache makes the pre-reload capture a plain dictionary read with no race.
 
-Three script-message handlers ride on one preview web view's content controller — click-to-focus, scroll state, and selection — under three names that must differ, as `PreviewCopySeam.selectionHandlerName`'s doc comment says. Every one of them must be removed at teardown, or the controller keeps the container alive. They live in the preview world, and `removeScriptMessageHandler(forName:)` clears only the page world, so teardown calls `removeAllScriptMessageHandlers()`.
+The script-message handlers of click-to-focus, scroll state, selection, the page's scroll and its presses ride on one page web view's content controller, under names that must differ, as `PreviewCopySeam.selectionHandlerName`'s doc comment says. Every one of them must be removed at teardown, or the controller keeps the container alive. They live in the preview world, and `removeScriptMessageHandler(forName:)` clears only the page world, so teardown calls `removeAllScriptMessageHandlers()`.
 
-Edit > Copy reads the pushed selection cache for the same reason the pre-reload capture reads the scroll cache ([why synchronous](crates/wolf-macos/Sources/WolfKeyMap/PreviewCopySeam.swift.md#synchronous-copy)). That cache is cleared synchronously before every update, on both paths, rather than trusting the page to report the collapse, and the patch then posts the selection it kept. A push landing before WebKit commits a full load can still re-populate it, which is benign because such a push reads the live selection.
+Edit > Copy reads the pushed selection cache for the same reason the pre-reload capture reads the scroll cache ([why synchronous](crates/wolf-macos/Sources/WolfKeyMap/PreviewCopySeam.swift.md#synchronous-copy)). That cache is cleared synchronously before every update, wherever a page's document or body is replaced, rather than trusting the page to report the collapse, and the patch then posts the selection it kept. A push landing before WebKit commits a full load can still re-populate it, which is benign because such a push reads the live selection.
 
 The rules behind the channel and the copy-source decision are [`PreviewCopySeam`](../crates/wolf-macos/Sources/WolfKeyMap/PreviewCopySeam.swift)'s.
 
@@ -125,6 +131,12 @@ The view never sends `pane_focus` for a pane the zoom hides, which core would an
 A drag's decisions are `PaneDragSeam`'s ([why](crates-wolf-macos-Sources-WolfKeyMap-decisions.md#a-pane-drag-holds-its-press)). While it holds a press or drags a pane, the wheel and a right or middle press do nothing, so no mouse event reaches Neovim or a terminal until the drag ends.
 
 A preview's `WKWebView` takes AppKit's mouse events itself, so `PreviewWebView` asks its container to hold a left press, passes on the motion and release of one it holds, and takes back through `super` a press the container finds to be a click. Measured in a scratch program, `mouseDown(with:)` and `mouseUp(with:)` called on a `WKWebView` deliver `mousedown` and `click` to its page. A Command-click on a link reaches the navigation delegate as `.linkActivated` with the main frame its target, which `PreviewNavigationDelegate` follows as it follows a plain click.
+
+## The Toggle Edit in Place checkmark
+
+AppKit validates every item of a menu at each ⌃ or ⌘ chord, whether or not one of them matches it, and calls no `NSMenuDelegate` method then. A scratch program measured it on macOS 27.0.1, its window not key under the sandbox: in a View menu holding a `` ⌃` `` item and an item with no key equivalent, each of ⌃W, ⌘X and `` ⌃` `` sent through `NSApp.sendEvent` validated both items once, called neither `menuNeedsUpdate(_:)` nor `menuWillOpen(_:)`, and a plain `a` validated neither. Neovim takes ⌃ chords all the time, so a `validateMenuItem` case runs at each one.
+
+`is_edit_in_place_active()` is a request to the tab's session server, where `is_full_width_active()` reads the client's replica of the snapshot ([The client](../specs/sessions.md#the-client)), so a case reading it would wait on that server at every chord, over `ssh` for a tab of another machine. `validateMenuItem` leaves Toggle Edit in Place's checkmark alone, and `AppDelegate.menuNeedsUpdate` sets it through `AppMenu.checkEditInPlace(in:handle:)` as the View menu opens, once per opening.
 
 ## Nerd Font icons
 

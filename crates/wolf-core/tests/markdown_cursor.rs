@@ -4,8 +4,9 @@
 //!
 //! The value is delivered by the cursor and buffer-entry autocmds installed by
 //! `_G.wolf_setup_preview(chan)` in `runtime/nvim/init.lua`, which `rpcnotify` the
-//! `wolf_markdown_cursor` event with THREE FLAT SCALARS —
-//! `(source_bufnr, line('.'), charcol('.') - 1)`. Core UPSERTS them into
+//! `wolf_markdown_cursor` event with FLAT SCALARS —
+//! `(source_bufnr, line('.'), charcol('.') - 1, win)`, the last the window the cursor was read
+//! from. Core UPSERTS the cursor into
 //! `markdown_cursors`, keyed by the SOURCE buffer number (exactly like
 //! `markdown_ticks`), which `Snapshot::followed_cursor` reads to hand each preview
 //! window the cursor it follows, the cursor-unknown sentinel while no editor pane
@@ -20,9 +21,11 @@
 //!    loudly by the multibyte test.
 //!  * The cursor signal is INDEPENDENT of the dirty signal: a pure normal-mode
 //!    motion updates `markdown_cursors` and leaves `markdown_ticks` alone.
-//!  * Both signals are sent only for a PREVIEWED buffer: typing in a Markdown buffer
-//!    no preview shows sends neither. So every case that reads a cursor first opens a
+//!  * Both signals are sent only for a buffer a page shows, a preview's or an edit-in-place
+//!    window's: typing in a Markdown buffer that neither shows sends neither. These cases sync
+//!    no pane, so no window edits in place, and every case that reads a cursor first opens a
 //!    preview of its source beside it, keeping the source's window focused.
+//!    `edit_in_place_page.rs` covers the edit-in-place window.
 //!  * Opening a preview of a buffer sends that buffer's tick and cursor at once, with
 //!    no keystroke after it, so the preview starts current.
 //!  * A switch to a previewed buffer reports its cursor with no motion, even where the
@@ -954,8 +957,9 @@ fn cursor_and_tick_share_the_source_bufnr_key() {
     core.shutdown().expect("shutdown should be Ok");
 }
 
-/// The gate: typing in a Markdown buffer that no preview shows sends neither a cursor nor
-/// a tick, and once a preview shows it, the same typing sends both.
+/// The gate: typing in a Markdown buffer that no preview and no edit-in-place window shows
+/// sends neither a cursor nor a tick, and once a preview shows it, the same typing sends both.
+/// The case syncs no pane, so no window edits in place; `edit_in_place_page.rs` covers one.
 ///
 /// It counts what Neovim sends rather than what the snapshot holds, since a notification
 /// that repeats a published value leaves the snapshot as it was.

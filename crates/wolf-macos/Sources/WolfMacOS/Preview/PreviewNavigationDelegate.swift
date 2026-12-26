@@ -22,7 +22,9 @@ final class PreviewNavigationDelegate: NSObject, WKNavigationDelegate {
   /// WebKit's navigation-policy gate. A USER-CLICKED link (`.linkActivated`) is
   /// classified by core through `PreviewLinkSeam`, `.cancel`led, and either followed out of band
   /// or refused with its reason in the message toast, under
-  /// specs/preview-trust.md#4-following-a-clicked-link. Every other navigation is
+  /// specs/preview-trust.md#4-following-a-clicked-link, unless the page's kind follows none
+  /// clicked with Option held (`PageHostSeam.Kind.followsLink(option:)`), which is only
+  /// `.cancel`led. Every other navigation is
   /// `.cancel`led unless it answers a load the container issued through
   /// `loadPreviewDocument`, as `admitPreviewNavigation` decides, so a meta refresh, a
   /// scripted location change or a form cannot replace the document (specs/preview-trust.md).
@@ -43,6 +45,12 @@ final class PreviewNavigationDelegate: NSObject, WKNavigationDelegate {
       return
     }
 
+    if let kind = container?.pageKinds[win],
+      !kind.followsLink(option: navigationAction.modifierFlags.contains(.option))
+    {
+      decisionHandler(.cancel)
+      return
+    }
     let sourcePath = container?.previewSourcePath(forWin: win) ?? ""
     switch PreviewLinkSeam.classify(url: url, sourcePath: sourcePath) {
     case .openInBrowser(let browserURL):

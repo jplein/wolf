@@ -22,9 +22,10 @@
 //! declared below, and each smoke's own doc states its evidence.
 //!
 //! Every `*_under_cage` test is a cage smoke: it launches the real binary under `cage`,
-//! and it runs in the standard suite. The `preview_dom` and `preview_patch` tests are the
-//! exception: under `cage` they launch one of this binary's `#[ignore]`d payloads instead of the
-//! app. Every other test, those payloads aside, is a compositor-free guard, which
+//! and it runs in the standard suite. The `preview_dom`, `preview_patch`, `preview_active_range`
+//! and `preview_loads` tests are the exception: under `cage` they launch one of this binary's
+//! `#[ignore]`d payloads instead of the app. Every other test, those payloads aside, is a
+//! compositor-free guard, which
 //! mechanically enforces an invariant the cage smokes depend on but cannot check
 //! themselves: none calls `require_smoke_env`, takes a global cage slot or spawns a
 //! subprocess, so they still guard on a machine where the compositor is unavailable.
@@ -180,6 +181,14 @@ mod close_window;
 mod compose;
 mod config;
 mod drawer_divider;
+mod edit_in_place_click;
+mod edit_in_place_frames;
+mod edit_in_place_menu;
+mod edit_in_place_page;
+mod edit_in_place_patch;
+mod edit_in_place_search;
+mod edit_in_place_view;
+mod edit_in_place_whole;
 mod editor;
 mod extras;
 mod file_open;
@@ -197,11 +206,13 @@ mod panes;
 mod pointer;
 mod pointer_harness;
 mod preview;
+mod preview_active_range;
 mod preview_appearance;
 mod preview_click;
 mod preview_dom;
 mod preview_in_flight;
 mod preview_link;
+mod preview_loads;
 mod preview_margins;
 mod preview_new_view;
 mod preview_other_pane;
@@ -761,13 +772,65 @@ exit_bands! {
     /// The exit codes `preview_in_flight::IF_SCROLL_BODY` adds to [`POINTER_PREAMBLE`]'s 11-15
     /// and 40, past `quit_app`'s 241 and 242.
     IF_SCROLL_EXITS = 18..=19;
+    /// The exit codes `edit_in_place_page::EP_B_BODY` adds to [`POINTER_PREAMBLE`]'s 11-15 and 40.
+    EP_B_EXITS = 45..=50;
+    /// The exit codes `edit_in_place_page::EP_A_BODY` adds to [`POINTER_PREAMBLE`]'s 11-15 and 40.
+    EP_A_EXITS = 69..=70;
+    /// The exit codes `edit_in_place_frames::FA_BODY` adds to [`POINTER_PREAMBLE`]'s 11-15 and
+    /// 40.
+    FA_EXITS = 51..=54;
+    /// The exit codes `edit_in_place_frames::FB_BODY` adds to [`POINTER_PREAMBLE`]'s 11-15 and
+    /// 40.
+    FB_EXITS = 55..=56;
+    /// The exit codes `edit_in_place_frames::FC_BODY` adds to [`POINTER_PREAMBLE`]'s 11-15 and
+    /// 40, between [`TPK_KILL_EXITS`] and [`CT_EXITS`].
+    FC_EXITS = 177..=179;
+    /// The exit code `edit_in_place_frames::FD_BODY` adds to [`POINTER_PREAMBLE`]'s 11-15 and 40,
+    /// between [`CTB_EXITS`] and [`HT_EXITS`].
+    FD_EXITS = 169..=169;
+    /// The exit code `edit_in_place_menu::EM_BODY` adds to [`POINTER_PREAMBLE`]'s 11-15 and 40.
+    EM_EXITS = 29..=29;
+    /// The exit codes `edit_in_place_view::SLA_BODY` adds to [`POINTER_PREAMBLE`]'s 11-15 and 40,
+    /// up to its F1 readback; the rest are [`SLA_LATE_EXITS`].
+    SLA_EXITS = 16..=20;
+    /// The exit codes of `edit_in_place_view::SLA_BODY` from its W0 readback on, below
+    /// [`WC_EXITS`], since [`SLA_EXITS`] fills the codes between the preamble's and [`NT_EXITS`].
+    SLA_LATE_EXITS = 30..=31;
+    /// The exit code `edit_in_place_view::SLB_BODY` adds to [`POINTER_PREAMBLE`]'s 11-15 and 40,
+    /// `quit_app`'s 241 and 242 and `page_script`'s 16, which [`SLA_EXITS`] holds.
+    SLB_EXITS = 32..=32;
 }
 
-/// No two scenario exit bands share a code, so an exit code names one scenario's leg.
+/// The pairs of [`EXIT_BANDS`], by name, that share exit codes.
+///
+/// The 8-bit exit status has no free code left for either band of a pair, outside every band
+/// and the codes the preambles and `quit_app` share, so no renumbering can part them. A smoke
+/// reads its scenario's exit only against its own band, so a shared code is
+/// ambiguous only in a failure message that spells both bands out.
+const SHARED_EXIT_BANDS: &[(&str, &str)] = &[
+    ("CTB_SYNC_EXITS", "SLA_LATE_EXITS"),
+    ("CTB_SYNC_EXITS", "SLB_EXITS"),
+    ("TL_EXITS", "EM_EXITS"),
+    ("TL_EXITS", "SLA_LATE_EXITS"),
+    ("PDB_HOLD_EXITS", "EP_A_EXITS"),
+    ("PDA_EXITS", "EP_B_EXITS"),
+    ("PDA_EXITS", "FA_EXITS"),
+    ("PDB_EXITS", "FA_EXITS"),
+    ("PDB_EXITS", "FB_EXITS"),
+    ("TH_EXITS", "FC_EXITS"),
+    ("TH_LATE_EXITS", "FD_EXITS"),
+    ("IF_EXITS", "SLA_EXITS"),
+    ("IF_SCROLL_EXITS", "SLA_EXITS"),
+];
+
+/// No two scenario exit bands share a code but the pairs [`SHARED_EXIT_BANDS`] names, so an
+/// exit code names one scenario's leg among the bands its smoke reads.
 ///
 /// A smoke reads its scenario's exit through its band: a code inside it is a leg that failed,
 /// and a code outside it is the harness's. Two bands sharing a code make that code ambiguous
-/// in every failure message that spells either band out.
+/// in every failure message that spells either band out. Every pair [`SHARED_EXIT_BANDS`]
+/// names must be two bands of [`EXIT_BANDS`] that share a code, so that the list cannot outlive
+/// the overlap it admits.
 #[test]
 fn exit_bands_do_not_overlap() {
     assert!(
@@ -784,13 +847,31 @@ fn exit_bands_do_not_overlap() {
              no overlap check can see it. Write the band as start..=end."
         );
     }
+    let band = |name: &str| EXIT_BANDS.iter().find(|(n, _)| *n == name).map(|(_, b)| b);
+    let overlap = |a: &std::ops::RangeInclusive<i32>, b: &std::ops::RangeInclusive<i32>| {
+        a.start() <= b.end() && b.start() <= a.end()
+    };
+    for &(a_name, b_name) in SHARED_EXIT_BANDS {
+        let (a, b) = (band(a_name), band(b_name));
+        assert!(
+            a.zip(b).is_some_and(|(a, b)| overlap(a, b)),
+            "SHARED_EXIT_BANDS lists {a_name} with {b_name}, which must be two bands of \
+             EXIT_BANDS sharing a code; {a_name} is {a:?} and {b_name} is {b:?}, `None` being a \
+             name EXIT_BANDS lacks. Remove the pair from SHARED_EXIT_BANDS, or rename it to the \
+             bands that share."
+        );
+    }
     for (i, (a_name, a)) in EXIT_BANDS.iter().enumerate() {
         for (b_name, b) in &EXIT_BANDS[i + 1..] {
+            let listed = SHARED_EXIT_BANDS
+                .iter()
+                .any(|&pair| pair == (*a_name, *b_name) || pair == (*b_name, *a_name));
             assert!(
-                a.end() < b.start() || b.end() < a.start(),
-                "{a_name} = {a:?} and {b_name} = {b:?} share exit codes, so a failure message \
-                 cannot say which scenario's leg a shared code came from. Pick a free band for \
-                 one of them in main.rs's `exit_bands!` table and renumber its scenario."
+                listed || !overlap(a, b),
+                "{a_name} = {a:?} and {b_name} = {b:?} share exit codes, and SHARED_EXIT_BANDS \
+                 lists no such pair, so a failure message cannot say which scenario's leg a \
+                 shared code came from. Pick a free band for one of them in main.rs's \
+                 `exit_bands!` table and renumber its scenario."
             );
         }
     }

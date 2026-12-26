@@ -60,7 +60,7 @@ Saved tabs that no view took at launch, because their core failed to start or th
 
 **At quit, the window state is on disk before any Neovim exits**, in the order [§4](../specs/application-state.md#cursor-and-scroll-capture) gives, through `SessionSeam.terminate` once [Quit's check](#closing-a-window-and-quitting-ask-every-tab) passes. `wolf_ffi_app_state_flush` blocks on the writer, because `WolfCoreHandle::shutdown` does not flush the store, so nothing else orders the two.
 
-The passive launch working directory is deliberately not written and not recorded in the recent-directories list, which is what keeps Open Recent clean. Each folder tab rebuilds `FfiAppTab.restored()`, in which a missing file is an empty pane and a zoom on it is dropped, while its core's seed keeps the tab as saved.
+The passive launch working directory is deliberately not written and not recorded in the recent-directories list, which is what keeps Open Recent clean. Each folder tab's views rebuild `FfiAppTab.restored()`, in which a missing file is an empty pane and a zoom on it is dropped, while its core takes the tab as saved, for its seed and for its restore, which rewrites it the same way.
 
 The windows come back frontmost first: assembly orders them back to front, each with its selected tab in front of its group, then minimizes the minimized ones and makes the first other one key. Only then does the launch seed the stacking order from them, because each restored `build()` makes its window key in creation order, and those focus changes would reorder it.
 
@@ -132,7 +132,7 @@ The palette's Open Recent rows are the folders File > Open Recent lists, the inv
 
 **A file waits in core.** `PaneContainerView.openFile` hands the path to `place_file`, or to `place_file_waiting` with a `wolf --wait`, and core's model holds it until the tab is ready ([why](wolf-core/pane-model.md#the-restores-phases)), so the view queues nothing.
 
-**Rule 4's split binds in core.** `open_split_left` answers the new window and emits no `Split` intent ([why](wolf-core/opening-files.md#opening-files-from-outside-wolf)), so core's model binds it as a new pane left of the whole tree. With the drawer open, Neovim's own layout then differs from the published one, which is harmless because Wolf owns the geometry.
+**The whole-tab split binds in core.** `open_split_left` answers the new window and emits no `Split` intent ([why](wolf-core/opening-files.md#opening-files-from-outside-wolf)), so core's model binds it as a new pane left of the whole tree. With the drawer open, Neovim's own layout then differs from the published one, which is harmless because Wolf owns the geometry.
 
 ## Window and tab commands
 

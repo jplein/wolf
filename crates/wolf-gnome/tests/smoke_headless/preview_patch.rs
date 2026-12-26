@@ -1,22 +1,21 @@
 //! The typing path's DOM tests: each loads a page core renders into a preview web view built by
-//! the app's own constructor, updates it in place with `wolf_gnome::pane_view::preview_patch_script`
-//! over core's body for an edit, evaluated as the app evaluates it, and asserts what the page
-//! kept: which top-level elements and images are the same nodes as before, that the body equals
+//! the app's own constructor, updates it in place with
+//! `wolf_gnome::pane_view::preview_update_script` over core's body for an edit, evaluated as the
+//! app evaluates it, which swaps the body into the page in place, and asserts that the body equals
 //! core's new body, where the scroll offset and the cursor's anchor stay, and the offset the page
 //! reports after the update.
 //!
 //! No app runs. Each test runs this binary again inside a cage of its own, on an `#[ignore]`d
 //! payload, which builds the view, loads the case's start page, reads it, applies the update,
 //! reads it again and writes the readings into the cage's runtime directory:
-//! [`patch_page_payload`] marks the page's nodes for one update, and [`anchor_page_payload`]
+//! [`patch_page_payload`] reads the page across one update, and [`anchor_page_payload`]
 //! reads the cursor's anchor across an update that grows a paragraph and one that shrinks it
 //! back. Nothing is captured or OCRed. The images are `data:` URIs, since a view that belongs to
 //! no pane gets no image through the `wolf-preview:` scheme.
 //!
 //! | ID | test | kind |
 //! | --- | --- | --- |
-//! | GP1 | `an_edit_to_one_paragraph_keeps_every_other_element_under_cage` | behaviour |
-//! | GP2 | `an_insertion_keeps_every_element_and_matches_cores_body_under_cage` | behaviour |
+//! | GP2 | `an_insertion_matches_cores_body_under_cage` | behaviour |
 //! | GP3 | `a_deletion_matches_cores_body_under_cage` | behaviour |
 //! | GP4 | `a_join_of_two_paragraphs_matches_cores_body_under_cage` | behaviour |
 //! | GP5 | `an_edit_of_the_first_line_matches_cores_body_under_cage` | behaviour |
@@ -72,13 +71,8 @@ const PATCH_OUT_NAME: &str = "wolf_gnome_patch_readings.json";
 /// it, since the payload renders the case's source itself.
 const PATCH_SOURCE_NAME: &str = "patch_probe.md";
 
-/// A 4×3 PNG, as base64, which WebKitGTK decodes `complete` at its natural width when the page
-/// loads under core's head (measured on the Linux worker), so an image's identity is read on a
-/// decoded image.
+/// A 4×3 PNG, as base64, the short source's images.
 const PATCH_PNG: &str = "iVBORw0KGgoAAAANSUhEUgAAAAQAAAADCAIAAAA7ljmRAAAAEElEQVR42mP4z8AARww4OQD1MQv13XpUDQAAAABJRU5ErkJggg==";
-
-/// [`PATCH_PNG`]'s width in pixels, exact from its header.
-const PATCH_PNG_WIDTH: u64 = 4;
 
 /// The offset GP7, GP8 and GP9 scroll the long page to before the edit: far enough down that
 /// paragraph 3 sits wholly above the viewport, and short of the bottom, so the offset is free to
@@ -133,14 +127,9 @@ if (scroll >= 0) {
 }
 return 'ready';";
 
-/// The script that marks the page before the update: keeps the body's children and images in
-/// globals and returns the children's count, the index and rect of the child whose text starts
-/// with `locator` (`-1` and `null` for none), each image's `[complete, naturalWidth]` and the
-/// offset.
+/// The script that reads the page before the update: the body's children's count, the index and
+/// rect of the child whose text starts with `locator` (`-1` and `null` for none), and the offset.
 const MARK_SCRIPT: &str = "var kids = Array.prototype.slice.call(document.body.children);
-var imgs = Array.prototype.slice.call(document.images);
-window.patchMarkedChildren = kids;
-window.patchMarkedImages = imgs;
 var at = locator === '' ? -1 : kids.findIndex(function (c) {
   return c.textContent.trimStart().startsWith(locator);
 });
@@ -149,30 +138,27 @@ return JSON.stringify({
   children: kids.length,
   located: at,
   rect: rect && { top: rect.top, bottom: rect.bottom, height: rect.height },
-  images: imgs.map(function (im) { return [im.complete, im.naturalWidth]; }),
   scroll_y: window.scrollY
 });";
 
-/// The script that reads the page after the update: the indices of the marked children no
-/// longer in the body, per marked image whether the page's image at its index is the same node
-/// and that image's `complete` and `naturalWidth`, whether the body's html equals `expected`
-/// parsed as a document's, the offset at once and after `settle` milliseconds, and the height
-/// of the child whose text starts with `afterLocator` (`null` for none).
-const READ_SCRIPT: &str = "var kids = window.patchMarkedChildren;
-var imgs = window.patchMarkedImages;
-var live = document.body;
-var changed = [];
-kids.forEach(function (c, k) { if (c.parentNode !== live) { changed.push(k); } });
-var images = imgs.map(function (im, k) {
-  var now = document.images[k];
-  return {
-    same: now === im,
-    complete: now ? now.complete : null,
-    natural_width: now ? now.naturalWidth : null
-  };
-});
+/// The script that reads the page after the update: whether the body's html equals `expected`
+/// parsed as a document's, the offset at once and after `settle` milliseconds, and the height of
+/// the child whose text starts with `afterLocator` (`null` for none).
+///
+/// The comparison reads the body without the cell's probe, which the page logic keeps in the
+/// key's span of every body it swaps in (specs/edit-in-place-page.md#the-cell) and core's body
+/// does not hold: it drops each child of the body's first node that holds a `pre > code`, when
+/// that node declares the key.
+const READ_SCRIPT: &str = "var live = document.body;
+var mine = live.cloneNode(true);
+var head = mine.firstElementChild;
+if (head && head === mine.firstChild && head.hasAttribute('data-wolf-key')) {
+  Array.prototype.slice.call(head.children).forEach(function (c) {
+    if (c.querySelector('pre > code')) { head.removeChild(c); }
+  });
+}
 var parsed = new DOMParser().parseFromString(expected, 'text/html').body;
-var equal = live.innerHTML === parsed.innerHTML;
+var equal = mine.innerHTML === parsed.innerHTML;
 var scrollAfter = window.scrollY;
 var found = afterLocator === '' ? null : Array.prototype.find.call(live.children, function (c) {
   return c.textContent.trimStart().startsWith(afterLocator);
@@ -180,10 +166,7 @@ var found = afterLocator === '' ? null : Array.prototype.find.call(live.children
 var height = found ? found.getBoundingClientRect().height : null;
 await new Promise(function (resolve) { setTimeout(resolve, settle); });
 return JSON.stringify({
-  changed: changed,
   children: live.children.length,
-  images: images,
-  image_count: document.images.length,
   equal: equal,
   scroll_after: scrollAfter,
   scroll_settled: window.scrollY,
@@ -302,11 +285,6 @@ fn patch_case(name: &str) -> PatchCase {
     let mut after_locator = "";
     let mut scrolled = false;
     let start = match name {
-        "edit" => {
-            end[8] = "An edited second paragraph.".to_string();
-            locator = "The second plain paragraph";
-            short
-        }
         "insert" => {
             end.splice(9..9, [String::new(), "An inserted paragraph.".to_string()]);
             short
@@ -475,27 +453,27 @@ impl Payload {
         self.call("the wait for the faces", PREPARE_SCRIPT, &prepare);
     }
 
-    /// Evaluates `script`, a `preview_patch_script`, in the default world as the app's in-place
+    /// Evaluates `script`, a `preview_update_script`, in the default world as the app's in-place
     /// update does, and waits for it; panics naming `step` when it fails.
     fn evaluate(&self, step: &str, script: &str) {
-        let patched: Answer = Rc::default();
+        let updated: Answer = Rc::default();
         {
-            let patched = Rc::clone(&patched);
+            let updated = Rc::clone(&updated);
             self.view.evaluate_javascript(
                 script,
                 None,
                 None,
                 gio::Cancellable::NONE,
                 move |result| {
-                    patched.replace(Some(
+                    updated.replace(Some(
                         result
                             .map(|_| String::new())
-                            .map_err(|e| format!("preview_patch_script's script failed: {e}")),
+                            .map_err(|e| format!("preview_update_script's script failed: {e}")),
                     ));
                 },
             );
         }
-        self.wait(step, &patched);
+        self.wait(step, &updated);
     }
 
     /// Stops the tick.
@@ -552,8 +530,8 @@ fn settle_ms() -> f64 {
 
 /// The payload each patch test runs inside its cage: builds a view with
 /// `wolf_gnome::pane_view::new_preview_view` in a presented window, loads the start page of the
-/// case `WOLF_PATCH_CASE` names under the base URI `WOLF_PATCH_BASE`, marks it, evaluates
-/// `preview_patch_script` over core's body of the case's end source in the default world, as
+/// case `WOLF_PATCH_CASE` names under the base URI `WOLF_PATCH_BASE`, reads it, evaluates
+/// `preview_update_script` over core's body of the case's end source in the default world, as
 /// the app's in-place update does, reads the page again and writes `{"before", "after"}` to
 /// `WOLF_PATCH_OUT`. It panics naming the failed load, the step that failed or the deadline.
 ///
@@ -569,8 +547,10 @@ fn patch_page_payload() {
     let case = patch_case(&name);
     let page = page_of(&case.start);
     let end_body = render_body(&case.end, &[]);
-    let script = wolf_gnome::pane_view::preview_patch_script(&end_body, case.cursor)
-        .unwrap_or_else(|e| panic!("{PAYLOAD}: preview_patch_script did not encode the body: {e}"));
+    let script = wolf_gnome::pane_view::preview_update_script(&end_body, case.cursor)
+        .unwrap_or_else(|e| {
+            panic!("{PAYLOAD}: preview_update_script did not encode the body: {e}")
+        });
 
     let payload = Payload::open(PAYLOAD);
     payload.load(&page, &base);
@@ -599,7 +579,7 @@ fn patch_page_payload() {
 /// The payload each anchor test runs inside its cage: builds a view as [`patch_page_payload`]
 /// does, keeps every scroll report the page posts to the app's handler, loads the long page
 /// under the base URI `WOLF_PATCH_BASE` and scrolls it to [`PATCH_SCROLL_Y`]. It then reads the
-/// page with [`ANCHOR_SCRIPT`], evaluates `preview_patch_script` over core's body of the grown
+/// page with [`ANCHOR_SCRIPT`], evaluates `preview_update_script` over core's body of the grown
 /// source the case `WOLF_PATCH_CASE` names, reads again, evaluates it over the long page's own
 /// body, which shrinks the paragraph back, and reads a third time, each update handed the
 /// case's cursor. It writes `{"before", "grown", "shrunk"}` to `WOLF_PATCH_OUT`, each reading
@@ -620,8 +600,8 @@ fn anchor_page_payload() {
     let grown_body = render_body(&case.grown, &[]);
     let long_body = render_body(&long, &[]);
     let encode = |body: &str| {
-        wolf_gnome::pane_view::preview_patch_script(body, case.cursor).unwrap_or_else(|e| {
-            panic!("{PAYLOAD}: preview_patch_script did not encode the body: {e}")
+        wolf_gnome::pane_view::preview_update_script(body, case.cursor).unwrap_or_else(|e| {
+            panic!("{PAYLOAD}: preview_update_script did not encode the body: {e}")
         })
     };
     let grown_script = encode(&grown_body);
@@ -709,7 +689,7 @@ fn cage_readings(test: &str, scenario: &str, kind: &str, case: &str) -> serde_js
         status.success(),
         "{test}: the cage running the {kind} payload on case {case:?} exited {status}. A 101 is \
          the payload panicking, and its message in the cage log names a failed load, the step \
-         whose script failed, preview_patch_script's own error or the deadline; any other code is \
+         whose script failed, preview_update_script's own error or the deadline; any other code is \
          the cage, its bus or the scenario failing before or around the payload."
     );
     assert!(
@@ -742,86 +722,13 @@ fn assert_body_equals_cores(test: &str, readings: &serde_json::Value) {
     );
 }
 
-/// The marked children the update removed from the body, by index.
-fn changed(test: &str, readings: &serde_json::Value) -> Vec<u64> {
-    readings["after"]["changed"]
-        .as_array()
-        .unwrap_or_else(|| panic!("{test}: the read returned no `changed` array: {readings}"))
-        .iter()
-        .map(|k| {
-            k.as_u64()
-                .unwrap_or_else(|| panic!("{test}: `changed` holds a non-index {k}"))
-        })
-        .collect()
-}
-
-/// GP1. An edit to one paragraph leaves every other top-level element the same node, and both
-/// images the same decoded nodes, while the body comes to equal core's.
+/// GP2. A paragraph inserted mid-document, which moves every line below it, leaves the body
+/// equal to core's.
 #[test]
-fn an_edit_to_one_paragraph_keeps_every_other_element_under_cage() {
-    const TEST: &str = "an_edit_to_one_paragraph_keeps_every_other_element_under_cage";
-    let readings = patch_readings(TEST, "edit");
-    let before = &readings["before"];
-    let located = before["located"].as_i64().unwrap_or(-1);
-    assert!(
-        located >= 0,
-        "{TEST}: premise: no top-level element of the start page starts with \"The second plain \
-         paragraph\" (`located` read {}), so there is no edited element to tell from the others. \
-         The start page has {} top-level element(s).",
-        before["located"],
-        before["children"]
-    );
-    let decoded = serde_json::json!([true, PATCH_PNG_WIDTH]);
-    let images_before = before["images"].as_array().cloned().unwrap_or_default();
-    assert!(
-        images_before.len() == 2 && images_before.iter().all(|im| *im == decoded),
-        "{TEST}: premise: the start page's images read {images_before:?} as [complete, \
-         naturalWidth], against two of {decoded}: an image the page has not decoded, or a page \
-         with another count of images, cannot show whether the update kept them."
-    );
-    assert_body_equals_cores(TEST, &readings);
-    let changed = changed(TEST, &readings);
-    assert_eq!(
-        changed,
-        vec![located as u64],
-        "{TEST}: the update removed the start page's top-level elements {changed:?} of {}, \
-         against only the edited paragraph's index {located}. Extra indices before {located} are \
-         elements above the edit replaced, extra indices after it elements below, and a missing \
-         {located} an edited paragraph kept in place.",
-        before["children"]
-    );
-    let images_after = readings["after"]["images"]
-        .as_array()
-        .cloned()
-        .unwrap_or_default();
-    let kept = serde_json::json!({
-        "same": true,
-        "complete": true,
-        "natural_width": PATCH_PNG_WIDTH,
-    });
-    assert!(
-        images_after.len() == 2 && images_after.iter().all(|im| *im == kept),
-        "{TEST}: after the update the page's images read {images_after:?}, against two of \
-         {kept}: `same` false is an image replaced by a new node, `complete` false or another \
-         `natural_width` an image not decoded after the update."
-    );
-}
-
-/// GP2. A paragraph inserted mid-document, which moves every line below it, keeps every
-/// top-level element the start page had, and the body comes to equal core's.
-#[test]
-fn an_insertion_keeps_every_element_and_matches_cores_body_under_cage() {
-    const TEST: &str = "an_insertion_keeps_every_element_and_matches_cores_body_under_cage";
+fn an_insertion_matches_cores_body_under_cage() {
+    const TEST: &str = "an_insertion_matches_cores_body_under_cage";
     let readings = patch_readings(TEST, "insert");
     assert_body_equals_cores(TEST, &readings);
-    let changed = changed(TEST, &readings);
-    assert!(
-        changed.is_empty(),
-        "{TEST}: the update removed the start page's top-level elements {changed:?} of {}, \
-         against none: an insertion adds elements and replaces nothing, and an element below it \
-         differs from core's new one only in the line numbers it carries.",
-        readings["before"]["children"]
-    );
 }
 
 /// GP3. Deleting a paragraph and the blank line before it leaves the body equal to core's.
@@ -863,8 +770,8 @@ fn an_edit_of_the_last_line_matches_cores_body_under_cage() {
 /// adds.
 ///
 /// Premise, measured on the Linux worker: WebKitGTK's CSS scroll anchoring is on, so a page
-/// that keeps the nodes in view moves the offset by the added height unless the update holds
-/// it, and a page whose body is replaced whole keeps it.
+/// that keeps the nodes in view moves the offset by the added height, and a page whose body is
+/// replaced whole keeps it (notes/preview-typing-path.md#gnome).
 #[test]
 fn an_edit_above_the_viewport_keeps_the_scroll_offset_under_cage() {
     const TEST: &str = "an_edit_above_the_viewport_keeps_the_scroll_offset_under_cage";
@@ -1001,10 +908,10 @@ fn assert_anchor_holds(test: &str, readings: &serde_json::Value, line: u32) {
 /// the cursor's anchor at its viewport offset within a pixel, at once and after
 /// [`PATCH_SETTLE`], and the page reports the offset each update leaves.
 ///
-/// Premise, measured on the Linux worker: WebKitGTK's CSS scroll anchoring is on and, for an
-/// edit wholly above the viewport, keeps the nodes in view where they were by itself, so this
-/// test tells an update that keeps the anchor from one that restores the old offset, and GP9
-/// tells it from one that leaves the page to WebKit.
+/// Premise, measured on the Linux worker: a page whose body is replaced whole keeps its offset
+/// across an edit wholly above the viewport (notes/preview-typing-path.md#gnome), so the
+/// content in view moves down by the height the edit adds, and this test tells an update that
+/// keeps the anchor from a bare swap, which restores no anchor.
 #[test]
 fn an_edit_above_the_viewport_keeps_the_cursors_anchor_under_cage() {
     const TEST: &str = "an_edit_above_the_viewport_keeps_the_cursors_anchor_under_cage";
@@ -1029,9 +936,10 @@ fn an_edit_above_the_viewport_keeps_the_cursors_anchor_under_cage() {
 /// the offset each update leaves.
 ///
 /// Premise, measured on the Linux worker: WebKitGTK's CSS scroll anchoring keeps a node near the
-/// viewport's top in place, so an edit below that node and above the cursor's line moves the
-/// cursor's anchor down unless the update re-anchors it, whether or not the update restores the
-/// old offset.
+/// viewport's top in place, and a page whose body is replaced whole keeps its offset
+/// (notes/preview-typing-path.md#gnome), so an edit below that node and above the cursor's line
+/// moves the cursor's anchor down unless the update re-anchors it, whether or not the update
+/// restores the old offset.
 #[test]
 fn an_edit_above_the_cursor_in_view_keeps_its_anchor_under_cage() {
     const TEST: &str = "an_edit_above_the_cursor_in_view_keeps_its_anchor_under_cage";

@@ -80,7 +80,7 @@ public enum IntentKind: UInt8, BridgeDiscriminant {
   }
 }
 
-/// The button of `FfiMouseEvent` and of `terminal_mouse`, mirroring `mod mouse_button`.
+/// The button of `FfiMouseEvent`, `FfiPageMouse` and `terminal_mouse`, as in `mod mouse_button`.
 public enum MouseButton: UInt8, BridgeDiscriminant {
   case left = 0
   case right = 1
@@ -91,7 +91,7 @@ public enum MouseButton: UInt8, BridgeDiscriminant {
   public static let bridgeTable = "mouse_button"
 }
 
-/// The action of `FfiMouseEvent`, mirroring `mod mouse_action`.
+/// The action of `FfiMouseEvent` and `FfiPageMouse`, mirroring `mod mouse_action`.
 public enum MouseAction: UInt8, BridgeDiscriminant {
   case press = 0
   case release = 1

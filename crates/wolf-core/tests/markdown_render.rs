@@ -49,11 +49,31 @@
 
 use std::collections::{HashMap, HashSet};
 
+use wolf_core::markdown::parts::without_parts;
 use wolf_core::markdown::preview_head;
+use wolf_core::markdown::unit_key;
 use wolf_core::{
-    code_blocks, render_html, render_html_with_highlights, theme_css, BlockHighlight,
-    HighlightSpan, HighlightStyle, PreviewTheme,
+    code_blocks, theme_css, BlockHighlight, HighlightSpan, HighlightStyle, PreviewTheme,
 };
+
+/// [`wolf_core::render_html`] with the parts taken out: no test here is of the parts, which
+/// `markdown_parts.rs` covers.
+fn render_html(source: &str, theme: PreviewTheme) -> String {
+    without_parts(&wolf_core::render_html(source, theme))
+}
+
+/// [`wolf_core::render_html_with_highlights`] with the parts taken out, as [`render_html`].
+fn render_html_with_highlights(
+    source: &str,
+    theme: PreviewTheme,
+    code_highlights: &[Option<BlockHighlight>],
+) -> String {
+    without_parts(&wolf_core::render_html_with_highlights(
+        source,
+        theme,
+        code_highlights,
+    ))
+}
 
 /// The per-line/per-100-column marker id substring for hard line `line` (1-based)
 /// and 0-based character column `col`, in the `id="wl-{L}-{C}"` anchor scheme.
@@ -63,6 +83,12 @@ use wolf_core::{
 // The anchor id format is `wl-{L}-{C}` with double-quoted `id="…"`.
 fn marker_id(line: u32, col: u32) -> String {
     format!("id=\"wl-{line}-{col}\"")
+}
+
+/// The start tag of a paragraph that is the unit `unit`, `F-L`, as its tag names it with the
+/// process's key (specs/markdown-stylesheet.md#unit-tags).
+fn tagged_p(unit: &str) -> String {
+    format!("<p data-wolf-unit=\"{unit} {}\">", unit_key())
 }
 
 /// `html` from its `<body` tag on, or a marker saying it has none: what a failure
@@ -135,7 +161,11 @@ fn render_html_wraps_body_in_a_themed_document() {
         html.contains("<h1"),
         "`# Title` must render an <h1>: {shown}"
     );
-    assert!(html.contains("<p>"), "`Hello` must render a <p>: {shown}");
+    assert!(
+        html.contains(&tagged_p("3-3")),
+        "`Hello` must render a <p> tagged as the unit of line 3, `{}`: {shown}",
+        tagged_p("3-3")
+    );
     assert!(
         html.contains("Title") && html.contains("Hello"),
         "the source text must survive into the body: {shown}"
@@ -353,11 +383,15 @@ fn multi_line_paragraph_collapses_its_markers_before_the_single_p() {
     let shown = shown_body(&html);
 
     assert_eq!(
-        html.matches("<p>").count(),
+        html.matches(&tagged_p("1-3")).count(),
         1,
-        "the three lines must render as exactly one <p>: {shown}"
+        "the three lines must render as exactly one <p>, tagged as the unit of lines 1-3, `{}`: \
+         {shown}",
+        tagged_p("1-3")
     );
-    let p_idx = html.find("<p>").expect("the paragraph must render a <p>");
+    let p_idx = html
+        .find(&tagged_p("1-3"))
+        .expect("the paragraph must render a <p> tagged as the unit of lines 1-3");
 
     for line in 1..=3u32 {
         let marker = marker_id(line, 0);
@@ -479,7 +513,7 @@ const LIGHT_MEDIA: &str = "@media (prefers-color-scheme: light)";
 /// Each palette token the theme names on `body.wolf-markdown`, with its dark and its light value:
 /// the colours a page shows while its root carries none of Neovim's. Re-typed, never read from
 /// `themes/default.css`.
-const PALETTE_TOKENS: [(&str, &str, &str); 10] = [
+const PALETTE_TOKENS: [(&str, &str, &str); 11] = [
     ("--wolf-theme-fg", "#d4d4d4", "#1f1f1f"),
     ("--wolf-theme-bg", "#1b1b1b", "#f4f4f4"),
     ("--wolf-theme-heading", "#ffffff", "#111111"),
@@ -490,7 +524,47 @@ const PALETTE_TOKENS: [(&str, &str, &str); 10] = [
     ("--wolf-theme-quote", "#a8a8a8", "#656565"),
     ("--wolf-theme-rule", "#3a3a3a", "#d0d0d0"),
     ("--wolf-theme-th-bg", "#262626", "#eaeaea"),
+    ("--wolf-theme-search-bg", "#4e3317", "#f9f3c3"),
 ];
+
+/// Each search highlight the theme colours, as `(highlight name, its custom properties' stem)`
+/// (specs/edit-in-place-page.md#painting).
+const SEARCH_HIGHLIGHTS: [(&str, &str); 1] = [("wolf-search", "search")];
+
+/// Each search highlight's `::highlight()` rule declares exactly a `color` and a
+/// `background-color`, the properties both engines apply in such a rule, each from the custom
+/// property Neovim's group gives, else the palette's own: the body text and the highlight's
+/// background token.
+///
+/// That both engines apply the two, and no `font-weight`, in a `::highlight()` rule was measured
+/// on each by the probe that notes/crates-wolf-core-src-markdown-decisions.md#the-projection
+/// quotes whole, with what it printed.
+#[test]
+fn the_search_highlight_rules_take_their_groups_colours() {
+    let theme = theme_css(PreviewTheme::Traditional);
+    for (name, stem) in SEARCH_HIGHLIGHTS {
+        let selector = format!("body.wolf-markdown ::highlight({name})");
+        let found = rule_decls(theme, &selector);
+        let want: HashMap<String, String> = [
+            (
+                "color".to_string(),
+                format!("var(--wolf-{stem}-fg, var(--wolf-theme-fg))"),
+            ),
+            (
+                "background-color".to_string(),
+                format!("var(--wolf-{stem}-bg, var(--wolf-theme-{stem}-bg))"),
+            ),
+        ]
+        .into();
+        assert_eq!(
+            found, want,
+            "the theme's `{selector}` must declare only the right's two properties: another \
+             property is one an engine may not apply in a `::highlight()` rule, an empty left \
+             means the rule is gone, and another variable paints `{name}` in another \
+             highlight's or group's colours"
+        );
+    }
+}
 
 /// The Traditional theme split at [`LIGHT_MEDIA`]: the part before it, and the media block's inside
 /// with its own opening brace dropped, each flat for [`rule_decls`].
@@ -764,6 +838,15 @@ const HEADING_MARGINS: &[(&str, i32, i32)] = &[
 ///   is also where the reason it must be zero rather than 24 is written down.
 ///   `pre code` (`padding: 0`) is asserted directly by
 ///   [`pre_sits_on_the_baseline_grid`] for its `font-size: inherit` instead.
+/// - **`sup` and `sub`** — their `line-height: 0` is trivially on grid, and
+///   their `vertical-align` is a shift inside the line box, which no grid
+///   dimension measures. Each declaration is pinned instead, by
+///   [`superscripts_declare_their_size_zero_leading_and_shift`].
+/// - **A footnote definition's label's float and strut** — the float's
+///   `margin-right` is horizontal, and the strut's `line-height: 24px` is a
+///   line inside the float, whose height the DOM tests measure. Each
+///   declaration is pinned instead, by
+///   [`footnote_labels_declare_their_float_gap_and_strut`].
 /// - **`img`** — `height: auto` is the accepted intrinsic-height drift (the
 ///   accepted residuals in notes/crates-wolf-core-src-markdown-decisions.md#accepted-residuals).
 ///   It is unparseable as px by construction, and there is no CSS-only way to snap
@@ -779,10 +862,13 @@ const HEADING_MARGINS: &[(&str, i32, i32)] = &[
 const GRID_SELECTORS: &[&str] = &[
     "body.wolf-markdown",
     "body.wolf-markdown > *:not(.wolf-src):not(*:not(.wolf-src) ~ *)",
+    "body.wolf-markdown > wolf-part.wolf-first-part > *:not(.wolf-src):not(*:not(.wolf-src) ~ *)",
     "body.wolf-markdown > *:last-child",
+    "body.wolf-markdown > wolf-part.wolf-last-part > *:last-child",
     // The general last-block rule: trivially on-grid, but listed so its deletion fails loudly and
     // its anchor-skipping spelling is not "simplified" back to `:last-child`.
     "body.wolf-markdown > *:not(.wolf-src):not(:has(~ *:not(.wolf-src)))",
+    "body.wolf-markdown > wolf-part.wolf-last-part > *:not(.wolf-src):not(:has(~ *:not(.wolf-src)))",
     "p",
     // The paragraph rule's zero: trivially on-grid, but listed so its deletion fails loudly.
     "p.wolf-precedes-p",
@@ -1500,6 +1586,202 @@ fn inline_code_declares_zero_leading_so_it_cannot_grow_a_line_box() {
     );
 }
 
+/// `(selector, vertical-align)` for the superscript rules of
+/// specs/markdown-stylesheet.md#superscript-leading, re-typed here as [`HEADING_MARGINS`] is,
+/// so a changed shift in `base.css` fails
+/// [`superscripts_declare_their_size_zero_leading_and_shift`] instead of moving the expectation.
+const SCRIPT_SHIFTS: &[(&str, &str)] = &[
+    ("body.wolf-markdown sup", "0.35em"),
+    ("body.wolf-markdown sub", "-0.15em"),
+];
+
+/// The size every superscript rule of [`SCRIPT_SHIFTS`] declares, re-typed from the spec.
+const SCRIPT_FONT_SIZE: &str = "0.75em";
+
+/// Each superscript rule declares zero leading, so a line holding one keeps its block's height,
+/// a size below the text's, and its own shift, which keeps its box inside its line. The DOM
+/// tests measure what these values lay out; this pins each value as declared.
+#[test]
+fn superscripts_declare_their_size_zero_leading_and_shift() {
+    let css = rendered_stylesheet();
+    for &(selector, shift) in SCRIPT_SHIFTS {
+        // The full selector, as for inline code: a declaration moved onto another rule fails.
+        let decls = rule_decls(&css, selector);
+        assert_eq!(
+            decls.get("line-height").and_then(|v| px(v)),
+            Some(0),
+            "`{selector}` must declare `line-height: 0`. `None` with no `line-height` key means \
+             the rule or its declaration is gone; `None` with the key a non-px value such as \
+             `normal`; `Some(n)` for n != 0 leading given back, which grows the line. Found: \
+             {decls:?}"
+        );
+        assert_eq!(
+            decls.get("font-size").map(String::as_str),
+            Some(SCRIPT_FONT_SIZE),
+            "`{selector}` must declare `font-size: {SCRIPT_FONT_SIZE}`, the size the spec gives \
+             a superscript. `None` means the rule or its declaration is gone; another value a \
+             size the DOM tests' readings of its box were not taken at. Found: {decls:?}"
+        );
+        assert_eq!(
+            decls.get("vertical-align").map(String::as_str),
+            Some(shift),
+            "`{selector}` must declare `vertical-align: {shift}`, the shift the spec gives it. \
+             `None` means the rule or its declaration is gone, which leaves the engine's own \
+             shift; another value a shift the DOM tests' readings of its box were not taken at. \
+             Found: {decls:?}"
+        );
+    }
+}
+
+/// `(selector, [(property, value)])` for the rules of specs/markdown-stylesheet.md#footnote-labels,
+/// re-typed from the spec as [`SCRIPT_SHIFTS`] is: the float of a label the renderer classes, and
+/// every label's strut.
+const FOOTNOTE_LABEL_RULES: &[(&str, &[(&str, &str)])] = &[
+    (
+        "body.wolf-markdown .footnote-definition > .footnote-definition-label.wolf-beside-p",
+        &[("float", "left"), ("margin-right", "0.31em")],
+    ),
+    (
+        "body.wolf-markdown .footnote-definition > .footnote-definition-label::before",
+        &[
+            ("content", "\"\""),
+            ("font-size", "16px"),
+            ("line-height", "24px"),
+            ("vertical-align", "-4.2px"),
+        ],
+    ),
+];
+
+/// A footnote definition's label floats beside a first paragraph a space's advance before its
+/// text, and its strut gives the float the body's line, lowered by the sup's shift. The DOM tests
+/// measure what these values lay out; this pins each value as declared.
+#[test]
+fn footnote_labels_declare_their_float_gap_and_strut() {
+    let css = rendered_stylesheet();
+    for &(selector, expected) in FOOTNOTE_LABEL_RULES {
+        // The full selector: a declaration moved onto another rule, or a selector that changed
+        // which labels float, fails.
+        let decls = rule_decls(&css, selector);
+        for &(property, value) in expected {
+            assert_eq!(
+                decls.get(property).map(String::as_str),
+                Some(value),
+                "`{selector}` must declare `{property}: {value}`, as the spec's Footnote labels \
+                 gives it. `None` with the rule's other declarations found means the declaration \
+                 is gone or moved; `None` with none found means no rule has this selector, so it \
+                 was deleted or its selector changed; another value is one the DOM tests' \
+                 readings of the label were not taken at. Found: {decls:?}"
+            );
+        }
+    }
+}
+
+/// The names of the elements in each `<math>` element of `body`, the `math` elements included.
+fn formula_elements(body: &str) -> HashSet<String> {
+    let mut names = HashSet::new();
+    let mut rest = body;
+    while let Some(open) = rest.find("<math") {
+        let close = rest[open..]
+            .find("</math>")
+            .map_or(rest.len(), |at| open + at);
+        let mut formula = &rest[open..close];
+        while let Some(at) = formula.find('<') {
+            formula = &formula[at + 1..];
+            let name: String = formula
+                .chars()
+                .take_while(|c| c.is_ascii_alphanumeric() || *c == '-')
+                .collect();
+            if !name.is_empty() {
+                names.insert(name);
+            }
+        }
+        rest = &rest[close..];
+        if rest.starts_with("</math>") {
+            rest = &rest["</math>".len()..];
+        }
+    }
+    names
+}
+
+/// The type selector each selector entry ends in, over every rule of `css` with an entry that
+/// ends in a `sup` or a `sub`: the elements such a rule selects.
+fn superscript_rule_types(css: &str) -> HashSet<String> {
+    let css = strip_comments(css);
+    let mut types = HashSet::new();
+    let mut rest = css.as_str();
+    while let Some(open) = rest.find('{') {
+        let selectors = &rest[..open];
+        let after = &rest[open + 1..];
+        let Some(close) = after.find('}') else { break };
+        rest = &after[close + 1..];
+
+        let entries: Vec<String> = selectors.split(',').map(normalize_ws).collect();
+        let selects_a_script = entries.iter().any(|entry| {
+            let last = entry.rsplit([' ', '>', '+', '~']).next().unwrap_or("");
+            last == "sup" || last == "sub"
+        });
+        if !selects_a_script {
+            continue;
+        }
+        for entry in &entries {
+            let last = entry.rsplit([' ', '>', '+', '~']).next().unwrap_or("");
+            let name: String = last
+                .chars()
+                .take_while(|c| c.is_ascii_alphanumeric() || *c == '-')
+                .collect();
+            types.insert(if name.is_empty() {
+                last.to_string()
+            } else {
+                name
+            });
+        }
+    }
+    types
+}
+
+/// A formula is MathML, whose scripts are elements of their own, so no element of a rendered
+/// formula is one the superscript rules select.
+#[test]
+fn no_element_of_a_rendered_formula_is_one_the_superscript_rules_select() {
+    let source = r"alfa has $a^2$ and $x_i$ and $x_i^2$ inline.
+
+$$\sum_{i=1}^{n} x_i^2$$
+
+bravo after.
+";
+    let html = render_html(source, PreviewTheme::Traditional);
+    let at = html
+        .find("<body")
+        .unwrap_or_else(|| panic!("the rendered document must have a <body>"));
+    let body = &html[at..];
+    let in_formulas = formula_elements(body);
+    for script in ["msup", "msub", "msubsup", "munderover"] {
+        assert!(
+            in_formulas.contains(script),
+            "premise: the formulas must render a `{script}`, or this test cannot see a rule \
+             that selects one. Read: {in_formulas:?}"
+        );
+    }
+
+    let selected = superscript_rule_types(style_block(&html));
+    for element in ["sup", "sub"] {
+        assert!(
+            selected.contains(element),
+            "premise: the stylesheet must hold a rule with an entry ending in `{element}`, or \
+             this test reads no superscript rule. Read: {selected:?}"
+        );
+    }
+
+    let mut shared: Vec<&String> = in_formulas.intersection(&selected).collect();
+    shared.sort();
+    assert!(
+        shared.is_empty(),
+        "the superscript rules select {shared:?}, which a rendered formula holds, so they \
+         restyle a formula that math.css lays out. The rules select {selected:?}; the formulas \
+         hold {in_formulas:?}"
+    );
+}
+
 #[test]
 fn pre_code_declares_no_leading_of_its_own() {
     let css = rendered_stylesheet();
@@ -1705,6 +1987,22 @@ fn every_vertical_dimension_is_on_the_baseline_grid() {
         "{} vertical dimension(s) are off the {BASELINE}px baseline grid:\n  - {}",
         violations.len(),
         violations.join("\n  - ")
+    );
+}
+
+/// R1. A part's rule declares `display: block` and nothing more, so a part lays out as nothing
+/// and contains and stacks nothing (specs/markdown-stylesheet.md#parts).
+#[test]
+fn the_part_rule_declares_display_alone() {
+    let css = rendered_stylesheet();
+    let decls = rule_decls(&css, "body.wolf-markdown wolf-part");
+    let wanted = HashMap::from([("display".to_string(), "block".to_string())]);
+    assert_eq!(
+        decls, wanted,
+        "the declarations base.css gives `body.wolf-markdown wolf-part`, left, must be \
+         `display: block` alone, right. None means the rule is gone or its selector changed; \
+         another value or another property gives a part a box of its own, a containing block or \
+         a stacking context"
     );
 }
 
@@ -2681,9 +2979,12 @@ fn long_single_line_paragraph_anchors_inside_the_paragraph() {
     let html = render_html(&source, PreviewTheme::Traditional);
     let shown = shown_body(&html);
 
-    let p_open = html
-        .find("<p>")
-        .unwrap_or_else(|| panic!("the long line must render one <p>: {shown}"));
+    let p_open = html.find(&tagged_p("3-3")).unwrap_or_else(|| {
+        panic!(
+            "the long line must render one <p>, tagged as the unit of line 3, `{}`: {shown}",
+            tagged_p("3-3")
+        )
+    });
     let p_close = html
         .find("</p>")
         .unwrap_or_else(|| panic!("the <p> must be closed: {shown}"));
@@ -2880,11 +3181,15 @@ fn column_zero_markers_still_collapse_to_the_block_top() {
     let shown = shown_body(&html);
 
     assert_eq!(
-        html.matches("<p>").count(),
+        html.matches(&tagged_p("1-3")).count(),
         1,
-        "the three hard lines must render as exactly one <p>: {shown}"
+        "the three hard lines must render as exactly one <p>, tagged as the unit of lines 1-3, \
+         `{}`: {shown}",
+        tagged_p("1-3")
     );
-    let p_open = html.find("<p>").expect("the paragraph must render a <p>");
+    let p_open = html
+        .find(&tagged_p("1-3"))
+        .expect("the paragraph must render a <p> tagged as the unit of lines 1-3");
     let p_close = html
         .find("</p>")
         .unwrap_or_else(|| panic!("the <p> must be closed: {shown}"));
@@ -4137,7 +4442,7 @@ fn rendered_head_is_identical_across_documents() {
         panic!(
             "the heads of two different documents differ at byte {at}: {:?} against {:?}. \
              The head must be a constant, because a front-end swaps only the body on an \
-             edit (specs/architecture.md), so a head that varies with the document goes \
+             edit (specs/preview.md#loading-a-page), so a head that varies with the document goes \
              stale in place",
             &hostile_head[from..(at + 40).min(hostile_head.len())],
             &plain_head[from..(at + 40).min(plain_head.len())],

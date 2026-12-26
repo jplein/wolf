@@ -36,10 +36,11 @@ use crate::terminal::{
 ///
 /// A change to what a message carries raises it, such as a new [`Command`] variant, which
 /// `commands` carries by its variant name, or a field added to the snapshot `attach` carries: a
-/// client ends its connection at a message it cannot decode.
-/// `frozen_messages_are_the_contracts_bytes` in `crates/wolf-core/tests/session_protocol.rs`
-/// asserts the value, so a raise changes that check too.
-pub const PROTOCOL_VERSION: u32 = 17;
+/// client ends its connection at a message it cannot decode. So does a change to the unit tags
+/// of a body a snapshot carries, which a client's page logic reads. A raise also edits the
+/// version `frozen_messages_are_the_contracts_bytes` in
+/// `crates/wolf-core/tests/session_protocol.rs` pins.
+pub const PROTOCOL_VERSION: u32 = 29;
 
 /// A client's hello: its first message on a connection. Frozen.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -306,6 +307,8 @@ pub enum Call {
     OtherPaneWindow {
         side: OtherSide,
     },
+    ToggleEditInPlace,
+    IsEditInPlaceActive,
     SaveTabTo {
         id: TabId,
     },
@@ -340,7 +343,7 @@ pub enum Call {
 pub(crate) enum DriverRole {
     /// Input: the client becomes the driver before the call applies.
     Input,
-    /// A size or the appearance: dropped.
+    /// A size, the appearance or a page's view: dropped.
     DriverOnly,
     /// Anything else: applied, claiming nothing.
     Other,
@@ -416,6 +419,8 @@ impl Call {
             | Self::RestorePanes { .. }
             | Self::PlaceFile { .. }
             | Self::OtherPaneWindow { .. }
+            | Self::ToggleEditInPlace
+            | Self::IsEditInPlaceActive
             | Self::SaveTabTo { .. }
             | Self::SeedTab { .. }
             | Self::SetHasFolder { .. }
@@ -430,8 +435,8 @@ impl Call {
     }
 }
 
-/// The [`DriverRole`] of a `send_input` of `event`: typing is input, a resize and the
-/// appearance are the driver's.
+/// The [`DriverRole`] of a `send_input` of `event`: typing is input, a resize, the appearance
+/// and a page's view are the driver's, since a page sends its view with no act of the user's.
 fn input_role(event: &InputEvent) -> DriverRole {
     if event.is_typing() {
         return DriverRole::Input;
@@ -440,6 +445,7 @@ fn input_role(event: &InputEvent) -> DriverRole {
         InputEvent::Resize { .. }
         | InputEvent::ResizeGrid { .. }
         | InputEvent::SetBackground { .. } => DriverRole::DriverOnly,
+        InputEvent::PageView { .. } => DriverRole::DriverOnly,
         _ => DriverRole::Other,
     }
 }
@@ -695,6 +701,13 @@ pub enum Published {
         body: PreviewBody,
         /// The sources whose bodies stay.
         kept: Vec<i64>,
+    },
+    /// Neovim took the unit table of `source_bufnr`'s body `version`.
+    UnitTable {
+        /// The source buffer.
+        source_bufnr: i64,
+        /// The [`PreviewBody::version`] of the body whose table Neovim took.
+        version: u64,
     },
 }
 
@@ -1073,4 +1086,42 @@ fn take(entries: &mut Vec<(Value, Value)>, key: &str) -> Option<Value> {
 /// The error of an unknown message name.
 pub(crate) fn unknown(name: &str) -> SessionError {
     SessionError::Protocol(format!("an unknown message {name:?}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::input::{MouseAction, MouseButton};
+
+    #[test]
+    fn a_page_view_is_the_drivers_and_a_page_mouse_is_input() {
+        let view = Call::SendInput {
+            event: InputEvent::PageView {
+                win: 1000,
+                view: "null".to_owned(),
+            },
+        };
+        assert_eq!(
+            view.driver_role(),
+            DriverRole::DriverOnly,
+            "a page's view must be dropped from a client that does not drive"
+        );
+        let mouse = Call::SendInput {
+            event: InputEvent::PageMouse {
+                win: 1000,
+                hit: "null".to_owned(),
+                button: MouseButton::Left,
+                action: MouseAction::Press,
+                clicks: 1,
+                ctrl: false,
+                shift: false,
+                alt: false,
+            },
+        };
+        assert_eq!(
+            mouse.driver_role(),
+            DriverRole::Input,
+            "a page's mouse event must make its sender the driver"
+        );
+    }
 }

@@ -191,6 +191,27 @@ final class PaneLayoutCodecTests: XCTestCase {
       "a zoomed leaf must round-trip through the tokens with its mark")
   }
 
+  /// K3: an edit leaf's in-place mode survives the post-order tokens the FFI push-builder
+  /// replays.
+  func testTheInPlaceFlagRoundTripsThroughTokens() {
+    let node: SavedPaneNode = .split(
+      orientation: .vertical, weights: [0.5, 0.5],
+      children: [
+        .leaf(path: "/a.md", preview: false, inPlace: true),
+        .leaf(path: "/b.md", preview: false),
+      ])
+    let tokens = PaneLayoutCodec.postOrderTokens(node)
+    XCTAssertEqual(
+      tokens[0],
+      .leaf(path: "/a.md", preview: false, inPlace: true, weight: 0.5),
+      "the in-place leaf's token must carry inPlace: true; false loses the mode on its way to"
+        + " the FFI push-builder")
+    XCTAssertEqual(
+      PaneLayoutCodec.decodeTokens(tokens), node,
+      "an in-place leaf must round-trip through the tokens with its mode, and the plain leaf"
+        + " without one")
+  }
+
   // MARK: - Per-leaf views (S5)
 
   /// S5: each leaf's view survives the post-order tokens the FFI push-builder replays.

@@ -13,13 +13,14 @@ use crate::{
     clamp_u16, guarded, registered_filesearch_wake, registered_search_wake, registered_tree_wake,
     registered_wake, FfiAppTab, FfiBufferPicker, FfiCmdline, FfiColor, FfiCommand,
     FfiCommandPalette, FfiDropTarget, FfiEndReply, FfiFileSearch, FfiFrame, FfiGridFrame,
-    FfiGridSize, FfiHistoryEntry, FfiKeyEvent, FfiLayoutIntent, FfiMouseEvent, FfiOpenItem,
-    FfiPaneLayout, FfiPaneStatus, FfiPreview, FfiPreviewAsset, FfiPum, FfiScrollEvent,
-    FfiScrollRows, FfiSearch, FfiSessionEnder, FfiTerminalFrame, FfiTerminalInfo, FfiToast,
-    FfiViewport, FfiWinBuffer, FfiWinInfo, FfiWindowCursor, HandleCore, WolfCoreHandle,
+    FfiGridSize, FfiHistoryEntry, FfiInPlace, FfiInPlaceFrame, FfiKeyEvent, FfiLayoutIntent,
+    FfiMouseEvent, FfiOpenItem, FfiPageMouse, FfiPaneLayout, FfiPaneStatus, FfiPreview,
+    FfiPreviewAsset, FfiPum, FfiPushedBody, FfiScrollEvent, FfiScrollRows, FfiSearch,
+    FfiSessionEnder, FfiTerminalFrame, FfiTerminalInfo, FfiToast, FfiViewport, FfiWinBuffer,
+    FfiWinInfo, FfiWindowCursor, HandleCore, WolfCoreHandle,
 };
 use wolf_core::app_state as app;
-use wolf_core::markdown::preview_colour_properties;
+use wolf_core::markdown::{presentation, preview_colour_properties, projection};
 #[cfg(doc)]
 use wolf_core::WolfCore;
 use wolf_core::{
@@ -617,8 +618,9 @@ impl WolfCoreHandle {
         }
     }
 
-    /// Restores saved tab `tab` into core's pane model through [`WolfCore::restore_panes`],
-    /// which applies `app_state::restored_tab` itself. A no-op once the core is shut down.
+    /// Restores saved tab `tab`, as saved, never [`FfiAppTab::restored`]'s, into core's pane model
+    /// through [`WolfCore::restore_panes`], which applies `app_state::restored_tab` itself and
+    /// reads each edit pane's saved mode before it. A no-op once the core is shut down.
     pub fn restore_panes(&self, tab: &FfiAppTab) {
         guarded(Some(self), (), || {
             if let Some(core) = self.core.borrow().as_ref() {
@@ -1489,6 +1491,30 @@ impl WolfCoreHandle {
         })
     }
 
+    /// Toggle Edit in Place, through [`WolfCore::toggle_edit_in_place`]: core flips the active
+    /// edit pane's mode, or the edit-in-place setting with a toast of what it became. A no-op
+    /// once the core has been shut down.
+    pub fn toggle_edit_in_place(&self) {
+        guarded(Some(self), (), || {
+            if let Some(core) = self.core.borrow().as_ref() {
+                core.toggle_edit_in_place();
+            }
+        })
+    }
+
+    /// Whether Toggle Edit in Place's menu item is checked, through
+    /// [`WolfCore::is_edit_in_place_active`]: the active edit pane's mode, else the edit-in-place
+    /// setting. False once the core has been shut down.
+    #[must_use]
+    pub fn is_edit_in_place_active(&self) -> bool {
+        guarded(Some(self), false, || {
+            self.core
+                .borrow()
+                .as_ref()
+                .is_some_and(|core| core.is_edit_in_place_active())
+        })
+    }
+
     /// Whether the window `win` is in FULL-WIDTH mode (the per-window `full_width`
     /// map). The front-end threads this into a pane's geometry (`maxCols: nil` for
     /// full width, `PaneContainerView.maxGridCols` otherwise). False once the core has
@@ -1630,37 +1656,19 @@ impl WolfCoreHandle {
         })
     }
 
-    /// The body core last pushed for Markdown buffer `source_bufnr`, which the front-end swaps
-    /// into a loaded page ([`wolf_core::WolfCore::preview_body`]).
+    /// The body core last pushed for Markdown buffer `source_bufnr`, whole
+    /// ([`wolf_core::WolfCore::preview_body`]): its HTML and its page, both from this one read.
     ///
-    /// A snapshot read, with no RPC. Returns the empty string before core pushed a body, once no
-    /// preview shows the source, or once the core has been shut down.
+    /// A snapshot read, with no RPC. Holds no body before core pushed one, once no page shows the
+    /// source, or once the core has been shut down.
     #[must_use]
-    pub fn preview_body(&self, source_bufnr: i64) -> String {
-        guarded(Some(self), String::new(), || {
-            self.core
+    pub fn pushed_body(&self, source_bufnr: i64) -> FfiPushedBody {
+        guarded(Some(self), FfiPushedBody::default(), || FfiPushedBody {
+            body: self
+                .core
                 .borrow()
                 .as_ref()
-                .and_then(|c| c.preview_body(source_bufnr))
-                .map(|b| b.body.to_string())
-                .unwrap_or_default()
-        })
-    }
-
-    /// The whole page around the body core last pushed for `source_bufnr`, in the theme named
-    /// `theme`, with `root_style` on its `<html>` tag, for a full load
-    /// ([`wolf_core::WolfCore::preview_page`]). A name no theme has reads as Traditional
-    /// ([`PreviewTheme::from_name`]).
-    ///
-    /// A snapshot read, with no RPC. Returns the empty string before core pushed a body, or once
-    /// the core has been shut down.
-    #[must_use]
-    pub fn preview_page(&self, source_bufnr: i64, theme: String, root_style: String) -> String {
-        guarded(Some(self), String::new(), || {
-            let theme = PreviewTheme::from_name(&theme);
-            self.core.borrow().as_ref().map_or_else(String::new, |c| {
-                c.preview_page(source_bufnr, theme, &root_style)
-            })
+                .and_then(|c| c.preview_body(source_bufnr)),
         })
     }
 
@@ -1876,6 +1884,80 @@ impl WolfCoreHandle {
                     row
                 })
                 .collect()
+        })
+    }
+
+    /// A snapshot of the pages of edit panes that edit in place: one [`FfiInPlace`] per window
+    /// of `Snapshot::in_place`, each joined to the version of its buffer's pushed body (from
+    /// `Snapshot::preview_bodies`, `0` until core pushes one). A snapshot read with no Neovim
+    /// call; empty once the core has been shut down.
+    #[must_use]
+    pub fn in_place(&self) -> Vec<FfiInPlace> {
+        guarded(Some(self), Vec::new(), || {
+            let borrow = self.core.borrow();
+            let Some(core) = borrow.as_ref() else {
+                return Vec::new();
+            };
+            let snap = core.read_snapshot();
+            snap.in_place
+                .iter()
+                .map(|(&win, info)| {
+                    let body_version = snap
+                        .preview_bodies
+                        .get(&info.source_bufnr)
+                        .map_or(0, |b| b.version);
+                    FfiInPlace::from_in_place(win, info, body_version)
+                })
+                .collect()
+        })
+    }
+
+    /// Window `win`'s frame ([`wolf_core::render::Snapshot::in_place_frame`]): the body it names,
+    /// its presentation, which [`presentation::build`] makes with `focused` the focus of the
+    /// window's pane, and the string [`projection::search_paint`] answers for its page, all from
+    /// one snapshot read, so the presentation's rows are the rows the frame describes and the body
+    /// is the one whose unit tags its range names.
+    ///
+    /// A snapshot read with no Neovim call. Holds no frame while the window has none, and once the
+    /// core has been shut down; the presentation is empty too while the window has no grid.
+    #[must_use]
+    pub fn in_place_frame(&self, win: i64, focused: bool) -> FfiInPlaceFrame {
+        guarded(Some(self), FfiInPlaceFrame::default(), || {
+            let borrow = self.core.borrow();
+            let Some(core) = borrow.as_ref() else {
+                return FfiInPlaceFrame::default();
+            };
+            let snap = core.read_snapshot();
+            FfiInPlaceFrame {
+                body: snap.in_place_frame(win).map(|(_, body)| body.clone()),
+                presentation: presentation::build(&snap, win, focused).unwrap_or_default(),
+                paint: projection::search_paint(&snap, win).unwrap_or_default(),
+            }
+        })
+    }
+
+    /// Hands core `view`, what window `win`'s edit-in-place page answered to `view()`, unread as
+    /// [`InputEvent::PageView`], as specs/edit-in-place.md#the-slice says. A no-op once the core
+    /// is shut down.
+    pub fn page_view(&self, win: i64, view: String) {
+        guarded(Some(self), (), || {
+            if let Some(core) = self.core.borrow().as_ref() {
+                core.send_input(InputEvent::PageView { win, view });
+            }
+        })
+    }
+
+    /// Hands core `hit`, what window `win`'s edit-in-place page answered to `hit(x, y)` at the
+    /// pointer, unread with `ev` as [`InputEvent::PageMouse`], as specs/edit-in-place.md#clicks
+    /// says. A no-op on an unrecognized button or action discriminant, or once the core is shut
+    /// down.
+    pub fn page_mouse(&self, win: i64, hit: String, ev: FfiPageMouse) {
+        guarded(Some(self), (), || {
+            if let Some(event) = page_mouse_from_ffi(win, hit, &ev) {
+                if let Some(core) = self.core.borrow().as_ref() {
+                    core.send_input(event);
+                }
+            }
         })
     }
 
@@ -2377,21 +2459,9 @@ fn terminal_target_from_ffi(win: i64, target: u8) -> Option<TerminalTarget> {
 /// modules. `grid` / `row` / `col` are forwarded verbatim (grid-local under
 /// `ext_multigrid`).
 pub(crate) fn mouse_event_from_ffi(ev: &FfiMouseEvent) -> Option<MouseEvent> {
-    let button = match ev.button {
-        mouse_button::LEFT => MouseButton::Left,
-        mouse_button::RIGHT => MouseButton::Right,
-        mouse_button::MIDDLE => MouseButton::Middle,
-        _ => return None,
-    };
-    let action = match ev.action {
-        mouse_action::PRESS => MouseAction::Press,
-        mouse_action::RELEASE => MouseAction::Release,
-        mouse_action::DRAG => MouseAction::Drag,
-        _ => return None,
-    };
     Some(MouseEvent {
-        button,
-        action,
+        button: mouse_button_from_ffi(ev.button)?,
+        action: mouse_action_from_ffi(ev.action)?,
         grid: ev.grid,
         row: ev.row,
         col: ev.col,
@@ -2399,6 +2469,43 @@ pub(crate) fn mouse_event_from_ffi(ev: &FfiMouseEvent) -> Option<MouseEvent> {
         shift: ev.shift,
         alt: ev.alt,
     })
+}
+
+/// Maps `ev` and `hit`, what window `win`'s edit-in-place page answered under the pointer, into
+/// an [`InputEvent::PageMouse`], or `None` if `ev`'s `button` or `action` carries an
+/// unrecognized discriminant. `hit` is carried unread.
+pub(crate) fn page_mouse_from_ffi(win: i64, hit: String, ev: &FfiPageMouse) -> Option<InputEvent> {
+    Some(InputEvent::PageMouse {
+        win,
+        hit,
+        button: mouse_button_from_ffi(ev.button)?,
+        action: mouse_action_from_ffi(ev.action)?,
+        clicks: ev.clicks,
+        ctrl: ev.ctrl,
+        shift: ev.shift,
+        alt: ev.alt,
+    })
+}
+
+/// The [`MouseButton`] of a [`mouse_button`] discriminant, or `None` for an unrecognized one or
+/// for `NONE`, which only [`WolfCoreHandle::terminal_mouse`] takes.
+pub(crate) fn mouse_button_from_ffi(button: u8) -> Option<MouseButton> {
+    match button {
+        mouse_button::LEFT => Some(MouseButton::Left),
+        mouse_button::RIGHT => Some(MouseButton::Right),
+        mouse_button::MIDDLE => Some(MouseButton::Middle),
+        _ => None,
+    }
+}
+
+/// The [`MouseAction`] of a [`mouse_action`] discriminant, or `None` for an unrecognized one.
+pub(crate) fn mouse_action_from_ffi(action: u8) -> Option<MouseAction> {
+    match action {
+        mouse_action::PRESS => Some(MouseAction::Press),
+        mouse_action::RELEASE => Some(MouseAction::Release),
+        mouse_action::DRAG => Some(MouseAction::Drag),
+        _ => None,
+    }
 }
 
 /// Maps an [`FfiScrollEvent`] into a [`wolf_core::ScrollEvent`], or `None` if the

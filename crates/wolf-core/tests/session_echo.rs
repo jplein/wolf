@@ -93,6 +93,7 @@ fn two_panes(weights: [f64; 2], version: u64) -> PaneLayout {
                 grid: Some(2),
                 terminal: None,
                 theme: None,
+                edit_mode: None,
             },
             PaneBinding {
                 id: 2,
@@ -100,6 +101,7 @@ fn two_panes(weights: [f64; 2], version: u64) -> PaneLayout {
                 grid: Some(3),
                 terminal: None,
                 theme: None,
+                edit_mode: None,
             },
         ],
         active: Some(1),

@@ -39,20 +39,33 @@ body.wolf-markdown {
   -webkit-font-smoothing: antialiased;
 }
 
+/* A part lays out as nothing: its rule sets `display` alone, so it contains and stacks nothing.
+ * See specs/markdown-stylesheet.md#parts */
+body.wolf-markdown wolf-part {
+  display: block;
+}
+
 /* The first real block, skipping leading anchors; its own rule because the `:not()` is Selectors 4.
  * See specs/markdown-stylesheet.md#edge-rules */
+body.wolf-markdown
+  > wolf-part.wolf-first-part
+  > *:not(.wolf-src):not(*:not(.wolf-src) ~ *),
 body.wolf-markdown > *:not(.wolf-src):not(*:not(.wolf-src) ~ *) {
   margin-top: 0;
 }
 
 /* Partial fallback, right only when the source ends without a newline; the rule below is general.
  * See specs/markdown-stylesheet.md#edge-rules */
+body.wolf-markdown > wolf-part.wolf-last-part > *:last-child,
 body.wolf-markdown > *:last-child {
   margin-bottom: 0;
 }
 
 /* Kept in its OWN rule: an engine without :has() must drop only this rule, not
  * invalidate the whole selector list above. */
+body.wolf-markdown
+  > wolf-part.wolf-last-part
+  > *:not(.wolf-src):not(:has(~ *:not(.wolf-src))),
 body.wolf-markdown > *:not(.wolf-src):not(:has(~ *:not(.wolf-src))) {
   margin-bottom: 0;
 }
@@ -135,6 +148,38 @@ body.wolf-markdown p.wolf-precedes-p {
  * See specs/markdown-stylesheet.md#scene-breaks */
 body.wolf-markdown p.wolf-scene-marker {
   text-align: center;
+}
+
+/* Zero leading, as for code, so the line keeps its height, and shifts that keep the box inside it.
+ * See specs/markdown-stylesheet.md#superscript-leading */
+body.wolf-markdown sup {
+  font-size: 0.75em;
+  line-height: 0;
+  vertical-align: 0.35em;
+}
+
+body.wolf-markdown sub {
+  font-size: 0.75em;
+  line-height: 0;
+  vertical-align: -0.15em;
+}
+
+/* The renderer's class, never the selector that finds the p past the markers, which makes each
+ * change to the body's children cost their count. See specs/markdown-stylesheet.md#selector-cost */
+body.wolf-markdown
+  .footnote-definition
+  > .footnote-definition-label.wolf-beside-p {
+  float: left;
+  margin-right: 0.31em;
+}
+
+/* The body's line lowered by the sup's shift: a reference's place in a float, a no-op inline.
+ * See specs/markdown-stylesheet.md#footnote-labels */
+body.wolf-markdown .footnote-definition > .footnote-definition-label::before {
+  content: "";
+  font-size: 16px;
+  line-height: 24px;
+  vertical-align: -4.2px;
 }
 
 body.wolf-markdown code {

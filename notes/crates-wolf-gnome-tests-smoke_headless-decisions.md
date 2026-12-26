@@ -64,7 +64,7 @@ Each guard's tables are built from the assertion constants rather than retyped, 
 
 The preview-link smoke's source and target live in a subdirectory because the captive Neovim resolves a relative path against its working directory. With both at the project root, a missing base URI resolves the raw href to the same file the correct base does, and the smoke stays green with the feature reverted, so moving either fixture back to the root silently disarms it.
 
-A new scenario parks the cursor off the asserted row because the block cursor turns the glyph beneath it into noise, and keeps the sparse-text segmentation because the default mode reads nothing on the light-on-dark grid. A terminal marker gets a row of its own because a pane resize makes readline redraw and clear the prompt row.
+A new scenario parks the cursor off the asserted row because the block cursor turns the glyph beneath it into noise, and keeps the sparse-text segmentation because the default mode reads nothing on the light-on-dark grid. A terminal marker gets a row of its own because a pane resize makes readline redraw and clear the prompt row. An OCR term on an edit-in-place page sits outside the cursor's unit because the slot shows that unit as raw source in the code face.
 
 A `pango-view` render is no measure of an OCR term: it reads the search status's `failed:` intact, where the sidebar's capture reads `faile` on every run.
 
@@ -88,15 +88,21 @@ A process that vanishes because the main loop panicked looks exactly like one th
 
 A tab served inside the app asks its Neovim on close, which refuses while any of its buffers is modified, so a smoke clears the flag before it closes one. A focus chord is an intent core's pane model applies on a later wake's sync, while a click's `focus_win` rides the ordered input channel ahead of the keys that follow it, so only a click puts those keys in the pane.
 
+A smoke runs a script in a page through the page-script action because nothing else reaches the app's page with a number the smoke sets: a wheel scrolls by what WebKit makes of a detent, and the active-range log reads a page only when the pane sends it a script. The action reads the script from a file the smoke names, so no JavaScript is quoted inside a GVariant inside a shell string, and its answer line lets the scenario wait on the script rather than on a settle.
+
 ## The stylesheet's DOM tests
 
 Screenshot smokes that count pixels of a colour per row test the stylesheet's layout only indirectly: a face or theme change moves their counts with no rule broken. A page reports its own layout, so the DOM tests read the boxes, computed styles and faces the rules constrain, and the smokes keep what only the running app shows. Why the rules are checked from the DOM, and once for both front-ends, is in [the decisions of wolf-core's `src/markdown/`](crates-wolf-core-src-markdown-decisions.md#checking-the-stylesheet-from-the-dom).
 
-One test loads every fixture of the directory, so that no fixture goes untested for want of a test written for it. A fixture holds no image, and nothing clicks a link in one, since the view belongs to no pane.
+One test loads every fixture of the directory, so that no fixture goes untested for want of a test written for it. A fixture holds no image but a `data:` one, and nothing clicks a link in one, since the view belongs to no pane: the active-range fixture `paint.markdown` holds a `data:` image and a link to a fragment, and passes under `cage`.
 
 The link tests' payload starts `wolf-pointer-inject` before GTK, as the pointer smokes start it before the app, so the seat has a pointer when GTK binds it. It parks the pointer at the output's last pixel, off the links, for the first reading. It then maps the first link's centre from the page to the output through the view's point in the window and the window's surface transform, since the view sits below the window's titlebar, some tens of pixels tall (measured under `cage` with WebKitGTK 2.54.1).
 
 They live in this binary because a cage is spawned only through `cage_command`, as `cage_is_only_spawned_through_the_isolating_helper` enforces, and the cages' bound, `CAGE_SLOTS` or nextest's group, covers this binary alone. A web view needs the cage's display, which `cage` exports only to its own child process tree, so each fixture's run starts this binary again inside a cage of its own, on an `#[ignore]`d payload, as wolf-core's re-executed payloads do. The payload returns at once when its page variable is unset, so a run of the ignored tests outside a cage passes it.
+
+The payload runs the script its test writes beside the page, so the active range's DOM tests take the same cage path, for the same reasons, and both measure the page a pane loads.
+
+The active range's tests cap the page's root, because an edit-in-place page's root is capped by default, and only a root with a side margin tells a left edge `slot()` answers in the document's coordinates from one read against the root. `cell.markdown` also runs on a full-width root so that `metrics()` is judged on one as well as on a capped one.
 
 No app, Neovim or input runs, so the scenario waits for no readiness: its `exec` line carries arguments, which `is_launch_line` does not take for a launch. The view comes from the app's own `new_preview_view` and the page from `preview_page`, with the app's scheme, settings, script and content security policy, so the tests measure the page a pane loads rather than a copy of it.
 

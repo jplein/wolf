@@ -73,7 +73,7 @@
 //! A pushed preview takes the scroll of its newest earlier entry at or below the cursor that has
 //! one, so Neovim's own `<C-o>` back into a preview, which pushes here, finds its scroll too. A
 //! front-end restores [`NavHistory::preview_scroll`] when its pane arrives at the preview, once
-//! the page has rendered (`specs/architecture.md#output-preview-core--front-end`).
+//! the page has rendered (`specs/preview.md#the-recorded-scroll`).
 //!
 //! ## Known limits (documented, deliberately NOT fixed)
 //!

@@ -43,6 +43,7 @@ fn tab(directory: &str, marker: &str) -> Tab {
                 path: format!("{directory}/{marker}.md"),
                 cursor: None,
                 top_line: None,
+                in_place: false,
             })),
             ..TabContent::default()
         },

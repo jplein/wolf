@@ -1097,6 +1097,7 @@ fn search_tab(project: &str, query: &str) -> Tab {
                 path: String::new(),
                 cursor: None,
                 top_line: None,
+                in_place: false,
             })),
             sidebar: Sidebar {
                 visible: true,
@@ -1389,6 +1390,7 @@ fn a_zoomed_focused_drawer_restores_under_cage() {
                         path: project.join(DZ_FILE).to_string_lossy().into_owned(),
                         cursor: None,
                         top_line: None,
+                        in_place: false,
                     })),
                     focused: Some(PaneRef::Drawer),
                     zoomed: Some(PaneRef::Drawer),
@@ -1645,6 +1647,7 @@ fn a_restored_top_line_survives_its_grid_resize_under_cage() {
             path: project.join(file).to_string_lossy().into_owned(),
             cursor,
             top_line,
+            in_place: false,
         })
     };
     let planted = WindowState {

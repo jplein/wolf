@@ -8,7 +8,9 @@
 //! which re-run a test binary under a scratch `HOME`, and the Lighthouse colour oracle, which
 //! reads a test's expected colours from the pinned `lighthouse.lua`. Every script or binary a
 //! test runs is written through [`write_executable`], and a built binary that a test runs from a
-//! path of its own is linked through [`link_executable`], which shares one copy across processes.
+//! path of its own is linked through [`link_executable`], which shares one copy across processes,
+//! or, on macOS, where the test's subject is the binary's metadata, cloned through
+//! `clone_executable`.
 //!
 //! Each consumer re-exports what its tests use through its own `tests/common/mod.rs`, and keeps
 //! its crate-specific helpers there. It is a dev-dependency only, never a normal dependency of a
@@ -26,6 +28,8 @@ mod wake;
 use std::time::Duration;
 
 pub use core_config::{config, config_in, fresh_cwd, hermetic_state_dir, unique_temp_dir};
+#[cfg(target_os = "macos")]
+pub use executable::clone_executable;
 pub use executable::{link_executable, write_executable};
 pub use lighthouse::{rgb8, Background, Lighthouse, LIGHTHOUSE_DIR_ENV};
 pub use reexec::{

@@ -1,11 +1,18 @@
-//! The methods of [`FfiPreview`], one open preview pane, and of [`FfiPreviewAsset`] and
+//! The methods of [`FfiPreview`], one open preview pane, of [`FfiInPlace`], the page of one
+//! window of an edit pane that edits in place, of [`FfiPushedBody`], one body core pushed, of
+//! [`FfiInPlaceFrame`], one such window's frame, and of [`FfiPreviewAsset`] and
 //! [`FfiPreviewLink`], what core answers a preview's scheme handler and a clicked link.
 
 use crate::discriminants::preview_link_kind;
-use crate::{guarded, FfiPreview, FfiPreviewAsset, FfiPreviewLink};
+use crate::{
+    guarded, FfiInPlace, FfiInPlaceFrame, FfiPreview, FfiPreviewAsset, FfiPreviewLink,
+    FfiPushedBody,
+};
+use wolf_core::markdown::patch::patch;
+use wolf_core::markdown::{preview_page, PreviewTheme};
 use wolf_core::preview::asset::PreviewAsset;
 use wolf_core::preview::link::{base_uri_for, PreviewLink};
-use wolf_core::{MarkdownCursor, PreviewInfo};
+use wolf_core::{InPlaceInfo, MarkdownCursor, PreviewBody, PreviewInfo};
 
 impl FfiPreview {
     /// The preview WINDOW handle (the pane the front-end overlays a web view on).
@@ -15,8 +22,7 @@ impl FfiPreview {
     }
 
     /// The SOURCE Markdown buffer's number (passed back to
-    /// [`WolfCoreHandle::preview_body`](crate::WolfCoreHandle::preview_body) and
-    /// [`WolfCoreHandle::preview_page`](crate::WolfCoreHandle::preview_page)).
+    /// [`WolfCoreHandle::pushed_body`](crate::WolfCoreHandle::pushed_body)).
     #[must_use]
     pub fn source_bufnr(&self) -> i64 {
         guarded(None, 0, || self.source_bufnr)
@@ -146,6 +152,181 @@ impl FfiPreview {
             source_cursor_col: cursor.col,
             history_scroll: None,
         }
+    }
+}
+
+impl FfiInPlace {
+    /// The WINDOW handle of the edit pane whose page this is (the pane the front-end overlays a
+    /// web view on).
+    #[must_use]
+    pub fn win(&self) -> i64 {
+        guarded(None, 0, || self.win)
+    }
+
+    /// The Markdown buffer's number (passed back to
+    /// [`WolfCoreHandle::pushed_body`](crate::WolfCoreHandle::pushed_body)).
+    #[must_use]
+    pub fn source_bufnr(&self) -> i64 {
+        guarded(None, 0, || self.source_bufnr)
+    }
+
+    /// The buffer's file's absolute path.
+    #[must_use]
+    pub fn source_path(&self) -> String {
+        guarded(None, String::new(), || self.source_path.clone())
+    }
+
+    /// The [`version`](wolf_core::PreviewBody::version) of the body core last pushed for the
+    /// buffer, `0` until one is pushed. A front-end reloads the page of a window with no frame
+    /// when it changes; a framed window's page takes the body its frame names
+    /// ([`FfiInPlaceFrame::body_version`]).
+    #[must_use]
+    pub fn body_version(&self) -> u64 {
+        guarded(None, 0, || self.body_version)
+    }
+
+    /// The base URI the page loads against, [`base_uri_for`] of the buffer's path, or `""` when
+    /// it has none.
+    #[must_use]
+    pub fn base_uri(&self) -> String {
+        guarded(None, String::new(), || self.base_uri.clone())
+    }
+
+    /// Whether the buffer is in FULL-WIDTH mode ([`InPlaceInfo::source_full_width`]), which the
+    /// front-end reads as it reads [`FfiPreview::source_full_width`].
+    #[must_use]
+    pub fn source_full_width(&self) -> bool {
+        guarded(None, false, || self.source_full_width)
+    }
+
+    /// The LINE of the window's own cursor ([`InPlaceInfo::cursor`]) — 1-based, matching the
+    /// `wl-{L}-{C}` position markers. `0` until the window reports one, which the front-end reads
+    /// as "cursor unknown" and does NOT scroll for.
+    #[must_use]
+    pub fn cursor_line(&self) -> u32 {
+        guarded(None, 0, || self.cursor_line)
+    }
+
+    /// The COLUMN of the window's own cursor — a 0-based CHARACTER column (NOT a byte column),
+    /// matching the marker scheme's `C`. `0` whenever [`cursor_line`](Self::cursor_line) is.
+    #[must_use]
+    pub fn cursor_col(&self) -> u32 {
+        guarded(None, 0, || self.cursor_col)
+    }
+
+    /// Projects one [`InPlaceInfo`] (keyed by the window `win`) plus its joined `body_version`
+    /// into the bridge-friendly flat row.
+    pub(crate) fn from_in_place(win: i64, info: &InPlaceInfo, body_version: u64) -> Self {
+        let source_path = info.source_path.to_string_lossy().into_owned();
+        let base_uri = base_uri_for(&source_path).unwrap_or_default();
+        Self {
+            win,
+            source_bufnr: info.source_bufnr,
+            source_path,
+            body_version,
+            base_uri,
+            source_full_width: info.source_full_width,
+            cursor_line: info.cursor.line,
+            cursor_col: info.cursor.col,
+        }
+    }
+}
+
+impl FfiPushedBody {
+    /// The body's HTML, which a front-end swaps into a loaded page; `""` for none.
+    #[must_use]
+    pub fn html(&self) -> String {
+        guarded(None, String::new(), || {
+            self.body
+                .as_ref()
+                .map_or_else(String::new, |body| body.body.to_string())
+        })
+    }
+
+    /// The whole page around the body in the theme named `theme`, with `root_style` on its
+    /// `<html>` tag, for a full load, as [`preview_page`] composes it; `""` for none. A name no
+    /// theme has reads as Traditional ([`PreviewTheme::from_name`]).
+    #[must_use]
+    pub fn page(&self, theme: String, root_style: String) -> String {
+        guarded(None, String::new(), || {
+            let theme = PreviewTheme::from_name(&theme);
+            self.body.as_ref().map_or_else(String::new, |body| {
+                preview_page(theme, &body.body, &root_style)
+            })
+        })
+    }
+
+    /// The patch from `older`'s body to this one, as [`patch`] answers it, which a front-end
+    /// that kept `older` for the body its page holds hands the page; `""` for none, as when
+    /// either holds no body.
+    #[must_use]
+    pub fn patch(&self, older: &FfiPushedBody) -> String {
+        guarded(None, String::new(), || {
+            patch_between(older.body.as_ref(), self.body.as_ref())
+        })
+    }
+}
+
+/// [`patch`] from `older` to `newer`, `""` when either is missing or core answers none.
+fn patch_between(older: Option<&PreviewBody>, newer: Option<&PreviewBody>) -> String {
+    match (older, newer) {
+        (Some(older), Some(newer)) => patch(older, newer).unwrap_or_default(),
+        _ => String::new(),
+    }
+}
+
+impl FfiInPlaceFrame {
+    /// The [`PreviewBody::version`](wolf_core::PreviewBody::version) of the body the frame names,
+    /// which a front-end swaps into the page it presents the frame on; `0` for no frame.
+    #[must_use]
+    pub fn body_version(&self) -> u64 {
+        guarded(None, 0, || {
+            self.body.as_ref().map_or(0, |body| body.version)
+        })
+    }
+
+    /// The frame's presentation, the JSON `ACTIVE_RANGE_SCRIPT`'s `present()` takes, as
+    /// [`wolf_core::markdown::presentation::build`] answers it; `""` while the window has no
+    /// frame, no grid or no published grid frame.
+    #[must_use]
+    pub fn presentation(&self) -> String {
+        guarded(None, String::new(), || self.presentation.clone())
+    }
+
+    /// The string the page logic's `paint()` takes for the frame's page, as
+    /// [`wolf_core::markdown::projection::search_paint`] answers it; `""` while core answers none,
+    /// as while the window has no frame or its matches wait for the body at their tick.
+    #[must_use]
+    pub fn paint(&self) -> String {
+        guarded(None, String::new(), || self.paint.clone())
+    }
+
+    /// The HTML of the body the frame names; `""` for none.
+    #[must_use]
+    pub fn html(&self) -> String {
+        guarded(None, String::new(), || {
+            self.body
+                .as_ref()
+                .map_or_else(String::new, |body| body.body.to_string())
+        })
+    }
+
+    /// The body the frame names, which a front-end keeps for the page it swaps it into, to ask
+    /// a later frame's [`patch`](Self::patch) from; empty for no frame.
+    #[must_use]
+    pub fn body(&self) -> FfiPushedBody {
+        guarded(None, FfiPushedBody::default(), || FfiPushedBody {
+            body: self.body.clone(),
+        })
+    }
+
+    /// The patch from `older`'s body to the one the frame names, as [`FfiPushedBody::patch`]
+    /// answers it; `""` for none.
+    #[must_use]
+    pub fn patch(&self, older: &FfiPushedBody) -> String {
+        guarded(None, String::new(), || {
+            patch_between(older.body.as_ref(), self.body.as_ref())
+        })
     }
 }
 

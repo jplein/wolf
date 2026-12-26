@@ -66,8 +66,9 @@ public enum WindowStateCodec {
     }
   }
 
-  /// What a restored tab rebuilds: the layout whose saved views the view seeds, and the bridge
-  /// tab `WolfCoreHandle.restore_panes` restores. Both are the tab after `FfiAppTab.restored()`.
+  /// What a restored tab rebuilds: the layout whose saved views the view seeds, the tab after
+  /// `FfiAppTab.restored()`, and the bridge tab `WolfCoreHandle.restore_panes` restores, the tab
+  /// as saved, since core rewrites it itself and reads each edit pane's saved mode before that.
   public struct Rebuild {
     public let layout: SavedPaneNode
     public let tab: FfiAppTab
@@ -307,13 +308,14 @@ public enum WindowStateCodec {
   }
 
   /// Replays `node` through the builder in post order onto the last tab's root, each pane
-  /// followed by its view's cursor or scroll.
+  /// followed by its mode and its view's cursor or scroll.
   private static func pushRoot(_ node: SavedPaneNode) {
     for token in PaneLayoutCodec.postOrderTokens(node) {
       switch token {
-      case .leaf(let path, let preview, let terminal, _, let view, let weight):
+      case .leaf(let path, let preview, let terminal, let inPlace, _, let view, let weight):
         let kind: PaneKind = terminal ? .terminal : preview ? .preview : .edit
         wolf_ffi_app_state_push_pane(kind.rawValue, path, weight)
+        if kind == .edit, inPlace { wolf_ffi_app_state_pane_in_place() }
         if kind == .edit, let cursor = view.cursor, let topLine = view.topLine {
           wolf_ffi_app_state_pane_cursor(cursor.line, cursor.col, topLine)
         } else if kind == .preview, let scroll = view.scroll {
@@ -341,7 +343,7 @@ public enum WindowStateCodec {
     let restored = tab.restored()
     let rebuild =
       restored.has_root()
-      ? Rebuild(layout: project(restored.root(), zoomed: zoomedIndex(restored)), tab: restored)
+      ? Rebuild(layout: project(restored.root(), zoomed: zoomedIndex(restored)), tab: tab.owned())
       : nil
     return LoadedTab(saved: saved, tab: tab.owned(), rebuild: rebuild)
   }
@@ -405,7 +407,7 @@ public enum WindowStateCodec {
         if node.has_scroll() { view.scroll = node.scroll() }
         return .leaf(
           path: node.path().toString(), preview: kind == .preview, terminal: kind == .terminal,
-          zoomed: next == zoomed, view: view)
+          inPlace: node.in_place(), zoomed: next == zoomed, view: view)
       }
       var weights: [Double] = []
       var children: [SavedPaneNode] = []

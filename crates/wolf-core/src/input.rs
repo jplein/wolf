@@ -17,7 +17,10 @@ use tokio::process::ChildStdin;
 
 use crate::layout::SplitOrientation;
 use crate::lua_helper::LuaHelper;
+use crate::markdown::hit::{self, Target};
+use crate::markdown::slice::{self, SliceRequest};
 use crate::nav_history::NavTarget;
+use crate::render::SharedSnapshot;
 use crate::terminal::{TerminalId, TerminalTarget};
 
 /// The Neovim handle type used throughout core (generic untyped RPC only).
@@ -406,13 +409,64 @@ pub enum InputEvent {
         /// The text to show.
         message: String,
     },
+    /// Show `message` in the message toast as an ordinary message and keep it in `:messages`,
+    /// through `nvim_echo` with no highlight. Sent by
+    /// [`crate::WolfCore::toggle_edit_in_place`].
+    Echo {
+        /// The text to show.
+        message: String,
+    },
+    /// Give Neovim `wins`, the windows of the panes that edit in place, through the init.lua
+    /// `wolf_set_in_place` helper, which replaces the list it held. Core's own: sent by
+    /// [`crate::WolfCore`] each time it brings its pane layout up to date, when the in-place
+    /// windows or the model's restart generation differ from what it last sent.
+    SetInPlace {
+        /// The windows' handles.
+        wins: Vec<i64>,
+    },
+    /// The view the page of edit-in-place window `win` answers, which a front-end forwards
+    /// unread. When the input pump reaches it, core gives Neovim a view that names the window's
+    /// frame, for the remapped scroll commands, and asks it for the slice the view covers; a run
+    /// of them for one window reaches Neovim as its last, as specs/edit-in-place.md#the-slice
+    /// says. [`crate::markdown::slice`] reads it.
+    PageView {
+        /// The window the page edits in place.
+        win: i64,
+        /// The page's view, as `view()` answered it.
+        view: String,
+    },
+    /// A mouse event over the page of edit-in-place window `win`, with what the page's
+    /// `hit(x, y)` answers is under the pointer, which a front-end forwards unread. It is typing,
+    /// so a restart drops it and a session counts it as input. When the input pump reaches it,
+    /// core resolves `hit` against the window's frame: a gesture pressed on a cell goes to Neovim
+    /// as a mouse event on the window's grid, and a click on rendered text moves the window's
+    /// cursor, as specs/edit-in-place.md#clicks says. [`crate::markdown::hit`] reads it.
+    PageMouse {
+        /// The window the page edits in place.
+        win: i64,
+        /// What the page answered is under the pointer, as `hit(x, y)` answered it.
+        hit: String,
+        /// Which button.
+        button: MouseButton,
+        /// Press, drag or release.
+        action: MouseAction,
+        /// The front-end's count of the press's clicks: `2` for a double click.
+        clicks: u32,
+        /// Control modifier.
+        ctrl: bool,
+        /// Shift modifier.
+        shift: bool,
+        /// Alt modifier, Option on macOS.
+        alt: bool,
+    },
 }
 
 impl InputEvent {
     /// Whether this event is Neovim input that DISMISSES a showing message toast
     /// that is not a prompt, dropping a stashed confirm too: a
     /// [`Key`](InputEvent::Key), [`Mouse`](InputEvent::Mouse),
-    /// [`Scroll`](InputEvent::Scroll) or [`ScrollToRow`](InputEvent::ScrollToRow).
+    /// [`PageMouse`](InputEvent::PageMouse), [`Scroll`](InputEvent::Scroll) or
+    /// [`ScrollToRow`](InputEvent::ScrollToRow).
     ///
     /// A scroll IS dismissing here; the scroll-over-toast exemption is realized
     /// entirely in the front-end (it simply never forwards that wheel gesture, so
@@ -423,19 +477,18 @@ impl InputEvent {
     /// apply them.
     #[must_use]
     pub fn is_toast_dismissing(&self) -> bool {
-        matches!(
-            self,
-            InputEvent::Key(_)
-                | InputEvent::Mouse(_)
-                | InputEvent::Scroll(_)
-                | InputEvent::ScrollToRow { .. }
-        )
+        let pointer = matches!(self, InputEvent::Mouse(_) | InputEvent::PageMouse { .. });
+        pointer
+            || matches!(
+                self,
+                InputEvent::Key(_) | InputEvent::Scroll(_) | InputEvent::ScrollToRow { .. }
+            )
     }
 
     /// Whether this event is user typing: a [`Key`](InputEvent::Key),
     /// [`Paste`](InputEvent::Paste), [`Mouse`](InputEvent::Mouse),
-    /// [`Scroll`](InputEvent::Scroll) or [`ScrollToRow`](InputEvent::ScrollToRow). Every other
-    /// variant is state.
+    /// [`Scroll`](InputEvent::Scroll), [`ScrollToRow`](InputEvent::ScrollToRow) or
+    /// [`PageMouse`](InputEvent::PageMouse). Every other variant is state.
     ///
     /// The input pump drops typing enqueued before a restart's handle swap, so a
     /// half-typed Ex command never reaches the fresh nvim as normal-mode keys;
@@ -448,7 +501,8 @@ impl InputEvent {
             | InputEvent::Paste { .. }
             | InputEvent::Mouse(_)
             | InputEvent::Scroll(_)
-            | InputEvent::ScrollToRow { .. } => true,
+            | InputEvent::ScrollToRow { .. }
+            | InputEvent::PageMouse { .. } => true,
             InputEvent::Resize { .. }
             | InputEvent::ResizeGrid { .. }
             | InputEvent::FocusWin { .. }
@@ -470,7 +524,10 @@ impl InputEvent {
             | InputEvent::ToggleFullWidth
             | InputEvent::SetUiFocus { .. }
             | InputEvent::RegisterWait { .. }
-            | InputEvent::EchoError { .. } => false,
+            | InputEvent::EchoError { .. }
+            | InputEvent::Echo { .. }
+            | InputEvent::SetInPlace { .. }
+            | InputEvent::PageView { .. } => false,
         }
     }
 
@@ -480,13 +537,16 @@ impl InputEvent {
     /// a keystroke inside another request, so the input pump may send it past a call that waits.
     ///
     /// [`Paste`](InputEvent::Paste) and [`ScrollToRow`](InputEvent::ScrollToRow) are typing but
-    /// not fast: `nvim_paste` and `nvim_exec_lua` wait their turn. The match is exhaustive for
-    /// the same reason as [`is_typing`](Self::is_typing)'s.
+    /// not fast: `nvim_paste` and `nvim_exec_lua` wait their turn. Nor is a
+    /// [`PageMouse`](InputEvent::PageMouse), which core resolves against the snapshot and may
+    /// answer with a helper call. The match is exhaustive for the same reason as
+    /// [`is_typing`](Self::is_typing)'s.
     pub(crate) fn is_fast_input(&self) -> bool {
         match self {
             InputEvent::Key(_) | InputEvent::Mouse(_) | InputEvent::Scroll(_) => true,
             InputEvent::Paste { .. }
             | InputEvent::ScrollToRow { .. }
+            | InputEvent::PageMouse { .. }
             | InputEvent::Resize { .. }
             | InputEvent::ResizeGrid { .. }
             | InputEvent::FocusWin { .. }
@@ -508,7 +568,10 @@ impl InputEvent {
             | InputEvent::ToggleFullWidth
             | InputEvent::SetUiFocus { .. }
             | InputEvent::RegisterWait { .. }
-            | InputEvent::EchoError { .. } => false,
+            | InputEvent::EchoError { .. }
+            | InputEvent::Echo { .. }
+            | InputEvent::SetInPlace { .. }
+            | InputEvent::PageView { .. } => false,
         }
     }
 }
@@ -579,7 +642,12 @@ pub fn key_to_notation(ev: &KeyEvent) -> String {
 /// answered. Only a transport failure (`SendError`, `InternalReceiveError`, `DecodeError`) is an
 /// `Err`. It also returns whether Neovim took the batch's [`FocusWin`](InputEvent::FocusWin),
 /// when it holds one.
-pub(crate) async fn apply_batch(nvim: &mut impl Rpc, events: &[InputEvent]) -> BatchOutcome {
+pub(crate) async fn apply_batch(
+    nvim: &mut impl Rpc,
+    snapshot: &SharedSnapshot,
+    gesture: &mut PageGesture,
+    events: &[InputEvent],
+) -> BatchOutcome {
     let mut pending_keys = String::new();
     let mut outcome = BatchOutcome {
         answered: true,
@@ -614,7 +682,7 @@ pub(crate) async fn apply_batch(nvim: &mut impl Rpc, events: &[InputEvent]) -> B
             }
             other => {
                 outcome.answered &= flush_keys(nvim, &mut pending_keys).await;
-                if let Err(e) = apply(nvim, other).await {
+                if let Err(e) = apply(nvim, snapshot, gesture, other).await {
                     tracing::warn!("input apply failed: {e}");
                     outcome.answered = false;
                 }
@@ -656,8 +724,15 @@ async fn set_current_win(nvim: &mut impl Rpc, win: i64) -> Result<bool, Box<Call
 /// All calls go through untyped RPC ([`Rpc::request`]) so we are insulated from
 /// nvim-rs's older typed wrappers. Resize is forwarded via `nvim_ui_try_resize`;
 /// the authoritative grid size is whatever the resulting `grid_resize` carries,
-/// so we never resize the local grid here.
-pub(crate) async fn apply(nvim: &mut impl Rpc, event: &InputEvent) -> Result<(), Box<CallError>> {
+/// so we never resize the local grid here. A [`PageView`](InputEvent::PageView) and a
+/// [`PageMouse`](InputEvent::PageMouse) are resolved against `snapshot` as it stands when the
+/// event is applied, and a `PageMouse` against `gesture` too.
+pub(crate) async fn apply(
+    nvim: &mut impl Rpc,
+    snapshot: &SharedSnapshot,
+    gesture: &mut PageGesture,
+    event: &InputEvent,
+) -> Result<(), Box<CallError>> {
     match event {
         // Key translation lives in exactly one place — `nvim_input` — shared with
         // the batched live input path (`apply_batch`/`flush_keys`).
@@ -708,23 +783,204 @@ pub(crate) async fn apply(nvim: &mut impl Rpc, event: &InputEvent) -> Result<(),
         InputEvent::SetUiFocus { gained } => set_ui_focus(nvim, *gained).await,
         InputEvent::RegisterWait { path, id } => register_wait(nvim, path, *id).await,
         InputEvent::EchoError { message } => echo_error(nvim, message).await,
+        InputEvent::Echo { message } => echo(nvim, vec![Value::from(message.as_str())]).await,
+        InputEvent::SetInPlace { wins } => set_in_place(nvim, wins).await,
+        InputEvent::PageView { win, view } => {
+            let (held, request) = {
+                let snapshot = snapshot.read();
+                (
+                    slice::frame_tick(&snapshot, *win, view),
+                    slice::request(&snapshot, *win, view),
+                )
+            };
+            if let Some(tick) = held {
+                set_page_view(nvim, *win, tick, view).await?;
+            }
+            match request {
+                Some(request) => show_slice(nvim, &request).await,
+                None => Ok(()),
+            }
+        }
+        InputEvent::PageMouse { .. } => apply_page_mouse(nvim, snapshot, gesture, event).await,
     }
+}
+
+/// The gesture of the pointer over a page that edits in place, from a press of the left button
+/// to its release, which the input pump holds across batches. There is one pointer, so one
+/// gesture for every window.
+#[derive(Debug, Default)]
+pub(crate) struct PageGesture(Option<Pressed>);
+
+/// What a [`PageGesture`]'s press landed on, which decides what its drags and release do.
+#[derive(Debug)]
+enum Pressed {
+    /// A cell of the window's grid: the drags and release go to Neovim at the last cell sent.
+    Cell {
+        /// The window pressed in.
+        win: i64,
+        /// Its grid.
+        grid: u64,
+        /// The grid row last sent.
+        row: u32,
+        /// The grid column last sent.
+        col: u32,
+    },
+    /// Rendered text: a release with no drag since clicks there.
+    Text {
+        /// The window pressed in.
+        win: i64,
+        /// Where the press mapped to.
+        click: hit::Click,
+        /// Whether a drag followed the press.
+        dragged: bool,
+    },
+}
+
+/// Neovim's modifier for a press counted `clicks` times, its multi-click count `2` to `4` for a
+/// count above `1`, ahead of [`mouse_modifier`]'s letters.
+fn press_modifier(clicks: u32, ctrl: bool, shift: bool, alt: bool) -> String {
+    let count = match clicks {
+        0 | 1 => String::new(),
+        n => n.min(4).to_string(),
+    };
+    count + &mouse_modifier(ctrl, shift, alt)
+}
+
+/// Applies an [`InputEvent::PageMouse`] as specs/edit-in-place.md#clicks says: any button but
+/// the left does nothing, and the press decides what `gesture`'s drags and release do.
+async fn apply_page_mouse(
+    nvim: &mut impl Rpc,
+    snapshot: &SharedSnapshot,
+    gesture: &mut PageGesture,
+    event: &InputEvent,
+) -> Result<(), Box<CallError>> {
+    let InputEvent::PageMouse {
+        win,
+        hit,
+        button,
+        action,
+        clicks,
+        ctrl,
+        shift,
+        alt,
+    } = event
+    else {
+        return Ok(());
+    };
+    if *button != MouseButton::Left {
+        return Ok(());
+    }
+    let target = hit::resolve(&snapshot.read(), *win, hit);
+    match action {
+        MouseAction::Press => {
+            gesture.0 = match target {
+                Some(Target::Cell { grid, row, col }) => {
+                    let modifier = press_modifier(*clicks, *ctrl, *shift, *alt);
+                    nvim_input_mouse(nvim, "left", "press", &modifier, grid, row, col).await?;
+                    Some(Pressed::Cell {
+                        win: *win,
+                        grid,
+                        row,
+                        col,
+                    })
+                }
+                Some(Target::Text { click, link }) if !link || *alt => Some(Pressed::Text {
+                    win: *win,
+                    click,
+                    dragged: false,
+                }),
+                _ => None,
+            };
+            Ok(())
+        }
+        MouseAction::Drag => match &mut gesture.0 {
+            Some(Pressed::Cell {
+                win: pressed,
+                grid,
+                row,
+                col,
+            }) if *pressed == *win => match target {
+                Some(Target::Cell {
+                    grid: on,
+                    row: r,
+                    col: c,
+                }) if on == *grid => {
+                    (*row, *col) = (r, c);
+                    nvim_input_mouse(nvim, "left", "drag", "", on, r, c).await
+                }
+                _ => Ok(()),
+            },
+            Some(Pressed::Text { dragged, .. }) => {
+                *dragged = true;
+                Ok(())
+            }
+            _ => Ok(()),
+        },
+        MouseAction::Release => match gesture.0.take() {
+            Some(Pressed::Cell {
+                win: pressed,
+                grid,
+                row,
+                col,
+            }) if pressed == *win => {
+                let (row, col) = match target {
+                    Some(Target::Cell { grid: on, row, col }) if on == grid => (row, col),
+                    _ => (row, col),
+                };
+                nvim_input_mouse(nvim, "left", "release", "", grid, row, col).await
+            }
+            Some(Pressed::Text {
+                win: pressed,
+                click,
+                dragged: false,
+            }) if pressed == *win => page_click(nvim, pressed, &click).await,
+            _ => Ok(()),
+        },
+    }
+}
+
+/// Moves window `win`'s cursor to where `click` landed on its page's rendered text, through the
+/// init.lua `wolf_page_click` helper.
+async fn page_click(
+    nvim: &mut impl Rpc,
+    win: i64,
+    click: &hit::Click,
+) -> Result<(), Box<CallError>> {
+    send(
+        nvim,
+        "nvim_exec_lua",
+        vec![
+            Value::from(LuaHelper::PageClick.call()),
+            Value::Array(vec![
+                Value::from(win),
+                Value::from(click.tick),
+                Value::from(click.unit_first),
+                Value::from(click.line),
+                Value::from(click.col),
+                Value::from(click.top),
+            ]),
+        ],
+    )
+    .await
 }
 
 /// Echoes `message` as an `ErrorMsg` into the message history, which shows as a toast: the call
 /// `init.lua`'s `echo_error` makes.
+async fn echo_error(nvim: &mut impl Rpc, message: &str) -> Result<(), Box<CallError>> {
+    echo(nvim, vec![Value::from(message), Value::from("ErrorMsg")]).await
+}
+
+/// Echoes the one `chunk`, its text and then any highlight group, into the message history,
+/// which shows as a toast.
 ///
 /// It is not sent through [`send`], so a failed echo reports nothing: reporting it would echo
 /// again.
-async fn echo_error(nvim: &mut impl Rpc, message: &str) -> Result<(), Box<CallError>> {
+async fn echo(nvim: &mut impl Rpc, chunk: Vec<Value>) -> Result<(), Box<CallError>> {
     let _ = nvim
         .request(
             "nvim_echo",
             vec![
-                Value::Array(vec![Value::Array(vec![
-                    Value::from(message),
-                    Value::from("ErrorMsg"),
-                ])]),
+                Value::Array(vec![Value::Array(chunk)]),
                 Value::from(true),
                 Value::Map(vec![]),
             ],
@@ -795,6 +1051,62 @@ async fn register_wait(nvim: &mut impl Rpc, path: &Path, id: u64) -> Result<(), 
             Value::Array(vec![
                 Value::from(path.to_string_lossy().as_ref()),
                 Value::from(id),
+            ]),
+        ],
+    )
+    .await
+}
+
+/// Gives Neovim the windows of the panes that edit in place through the init.lua
+/// `wolf_set_in_place` helper.
+async fn set_in_place(nvim: &mut impl Rpc, wins: &[i64]) -> Result<(), Box<CallError>> {
+    send(
+        nvim,
+        "nvim_exec_lua",
+        vec![
+            Value::from(LuaHelper::SetInPlace.call()),
+            Value::Array(vec![Value::Array(
+                wins.iter().map(|&w| Value::from(w)).collect(),
+            )]),
+        ],
+    )
+    .await
+}
+
+/// Gives Neovim `view`, the page's view of window `win`, which names the window's frame at
+/// `tick`, through the init.lua `wolf_set_page_view` helper.
+async fn set_page_view(
+    nvim: &mut impl Rpc,
+    win: i64,
+    tick: u64,
+    view: &str,
+) -> Result<(), Box<CallError>> {
+    send(
+        nvim,
+        "nvim_exec_lua",
+        vec![
+            Value::from(LuaHelper::SetPageView.call()),
+            Value::Array(vec![Value::from(win), Value::from(tick), Value::from(view)]),
+        ],
+    )
+    .await
+}
+
+/// Asks Neovim for the slice `request` names through the init.lua `wolf_show_slice` helper.
+async fn show_slice(nvim: &mut impl Rpc, request: &SliceRequest) -> Result<(), Box<CallError>> {
+    send(
+        nvim,
+        "nvim_exec_lua",
+        vec![
+            Value::from(LuaHelper::ShowSlice.call()),
+            Value::Array(vec![
+                Value::from(request.win),
+                Value::from(request.tick),
+                Value::from(request.table_first),
+                Value::from(request.table_last),
+                Value::from(request.anchor),
+                Value::from(request.low),
+                Value::from(request.high),
             ]),
         ],
     )
@@ -1332,6 +1644,16 @@ mod tests {
                 col: 0,
             }),
             InputEvent::ScrollToRow { win: 1000, row: 7 },
+            InputEvent::PageMouse {
+                win: 1000,
+                hit: "null".to_string(),
+                button: MouseButton::Left,
+                action: MouseAction::Press,
+                clicks: 1,
+                ctrl: false,
+                shift: false,
+                alt: false,
+            },
         ]
     }
 
@@ -1474,11 +1796,13 @@ mod tests {
     }
 
     #[test]
-    fn keys_mouse_and_scroll_are_fast_input_and_paste_is_not() {
+    fn keys_mouse_and_scroll_are_fast_input_and_paste_and_page_mouse_are_not() {
         for ev in typing_events() {
             let fast = !matches!(
                 ev,
-                InputEvent::Paste { .. } | InputEvent::ScrollToRow { .. }
+                InputEvent::Paste { .. }
+                    | InputEvent::ScrollToRow { .. }
+                    | InputEvent::PageMouse { .. }
             );
             assert_eq!(
                 ev.is_fast_input(),
@@ -1489,5 +1813,21 @@ mod tests {
         for ev in state_events() {
             assert!(!ev.is_fast_input(), "{ev:?} must not be fast input");
         }
+    }
+
+    /// A page's mouse event dismisses the toast, as a grid's does.
+    #[test]
+    fn a_page_mouse_event_dismisses_the_toast() {
+        let ev = InputEvent::PageMouse {
+            win: 1000,
+            hit: "null".to_string(),
+            button: MouseButton::Left,
+            action: MouseAction::Press,
+            clicks: 1,
+            ctrl: false,
+            shift: false,
+            alt: false,
+        };
+        assert!(ev.is_toast_dismissing(), "{ev:?} must dismiss the toast");
     }
 }

@@ -65,3 +65,36 @@ The tests that still fail intermittently, with what is known of each; an entry l
 - Rate under load: in the runs of 2026-12-24 under `restore` above, it passed 20 of 20 on the tree that task started from and 20 of 20 on its change, each in about 5 s, and in each whole-suite run that reached its summary.
 - Cause: unknown. An inference from the recorded run's timing, not measured: its wait for the light readback ran out `wait_file`'s `FILE_TRIES` tries of `WAIT_INTERVAL`, at least 20 s, so its other steps took at most about 4.5 s, against about 4.8 s for a whole passing run alone. Those steps ran at an unloaded pace, which tells against load delaying the readback, and suggests that the readback's keys or its command failed outright.
 - On failure, a readback wait that runs out prints the screen's `tesseract` words to the cage log on one line, `the screen reads: …`, beside the failure line in the log's tail.
+
+## `close_waiting`: `close_checks_wait_at_the_overwrite_prompt_through_server`
+
+- Target: `//crates/wolf-core:close_waiting`, macOS.
+- Signature: `assert_checks_wait`'s assertion at `close_waiting.rs:108` fails, `window_cursor(1000)` answering `Cursor { line: 1, col: 22 }` while `:write`'s overwrite prompt waits, where the cursor read before the wait was column 23.
+- Rate: it failed once in the coder's run of the macOS implementation gate in edit-in-place task 3 on 2026-12-18, a task that touched neither the test nor the cursor reads, `:write` or the session server's snapshot, then passed 10 of 10 runs alone, with `--runs_per_test=10`, and the gate's next run.
+- Cause: unknown. A guess, not measured: through a session client, `window_cursor` reads the client's replica, and `flushed_view` read it before a redraw that moved the cursor a column had folded there.
+
+## `WolfMacOSTests`: an edit-in-place page that does not finish loading
+
+- Target: `//crates/wolf-macos:WolfMacOSTests`, macOS: `EditInPlaceClickTests/testAPressOnThePanesStripSendsNeovimNothing`, `EditInPlaceScrollCommandTests/testZtPutsTheCursorsRowAtTheViewportsTop`, `PreviewActiveRangeDomTests/testEveryActiveRangeFixtureHoldsInThePreview`, `EditInPlaceActiveRangeTests/testMovingTheCursorIntoAnotherUnitRetargets` and `EditInPlaceScrollTests/testAKindChangeRoundTripNamesANewerBodyInThePagesView`.
+- Signature: `waitForLoadedPage` in `PreviewViewFixture.swift` fails with "premise: the page in window 1000 did not finish loading within 30.0 s" before the test acts: through `EditInPlaceClickTests`' `loadedFixture()` at the click tests' `probe.md`, through `Fixture.loaded` at `EditInPlaceScrollCommandTests.swift:182`, and through `PreviewViewFixture.waitForPage` in `PreviewActiveRangeDomTests`' `testEveryActiveRangeFixtureHoldsInThePreview`.
+- Rate: `EditInPlaceClickTests` failed once in the coder's first run of the macOS implementation gate in in-place-rest task 30 on 2026-12-23, then passed alone, 12 of 12 in its class, and in the gate's second run with the tree unchanged. That task reached the page only through `base.css` and `ACTIVE_RANGE_SCRIPT`, and the page holds no footnote.
+- `EditInPlaceScrollCommandTests` failed once in the coder's first run of the macOS implementation gate in raw-cmdline task 2 on 2026-12-24, then passed alone with `--nocache_test_results`, 3 of 3 in its class, and in the gate's second run with the tree unchanged. That task changed `ACTIVE_RANGE_SCRIPT`, which the page runs, so its run is not clear of the change.
+- `PreviewActiveRangeDomTests` failed once in a coder's run of its class with `PreviewStylesheetDomTests` and `EditInPlaceWholeTests` in raw-cmdline task 6 on 2026-12-24, then passed in the next coder's run of the same classes. That task changed `base.css`'s rules and the body every page loads, so its run is not clear of the change.
+- `EditInPlaceActiveRangeTests` and `EditInPlaceScrollTests` failed together in the coder's first run of the macOS implementation gate in raw-cmdline task 9 on 2026-12-25, through `EditInPlaceViewFixture.loaded` at `EditInPlaceActiveRangeTests.swift:44` and its `waitForPage` at `EditInPlaceScrollTests.swift:823`. Each then passed alone with `--nocache_test_results`, and so did the gate's second run with the tree unchanged. That task added `patch()` to `ACTIVE_RANGE_SCRIPT`, which the page runs, so its run is not clear of the change.
+- Cause: unknown. A guess, not measured: under the whole suite's load, the navigation failed or WebKit's content process started late.
+
+## `terminal_show`: `showing_a_terminal_with_the_drawer_active_puts_it_in_the_drawer`
+
+- Target: `//crates/wolf-core:terminal_show`, macOS.
+- Signature: the poll in `crates/wolf-core/tests/common/mod.rs` panics with `timed out after 10s waiting for the split terminal's window to be current; last observed: None`.
+- Rate: it failed once in the coder's first run of the macOS implementation gate in raw-cmdline task 2 on 2026-12-24, a task that touched neither terminals nor the drawer, then passed alone with `--nocache_test_results` and in the gate's second run with the tree unchanged.
+- Cause: unknown. A guess, not measured: the gate's load delayed the split past the wait, as for `commands` above.
+
+## `edit_in_place_incsearch`: a typed command line that changes nothing
+
+- Target: `cargo nextest run` of `wolf-core::edit_in_place_incsearch`, Linux.
+- Signature: a case times out after `FLUSH_TIMEOUT` at its first wait after it types a `/` or `:` line, its last observation what stood before the line. A wait on the frame, `waiting for window 1000's frame of buffer 2 to …`, last observes a frame that does not say whole and holds the range's rows; a wait on `watch_lines`' autocommand, `waiting for the autocommand to write …/line.txt …`, last observes `[]`.
+- Cases waiting on the frame: `a_nested_line_neither_ends_nor_starts_the_whole_state`, `a_preview_that_wraps_a_line_grows_the_frames_rows`, `a_typed_pattern_draws_neovims_incremental_match_with_no_refit`, `a_visual_search_lands_once_on_the_selections_range`, `a_window_shown_whole_takes_no_slice_and_sends_no_refit`, `escape_lands_back_on_the_range_the_line_opened_from`, `return_lands_a_substitute_on_its_last_changed_line_with_its_row` and `return_lands_on_the_matchs_unit_with_the_row_the_window_drew_it_on`.
+- Cases waiting on the autocommand: `every_line_from_the_page_reads_the_users_options`, `with_incsearch_off_a_search_line_changes_nothing` and `with_neither_option_a_colon_line_turns_nothing`.
+- Rate: they failed together in the Linux implementation gate of raw-cmdline task 9 on 2026-12-25, a task whose change reaches none of the code they run, then the binary passed 10 of 10 runs alone under `cargo nextest run`, and the Linux gate's `test` step after it.
+- Cause: unknown. In the failing run the binary's first cases to finish passed, and of those that finished from `a_nested_line_neither_ends_nor_starts_the_whole_state` on, only `a_visual_substitute_turns_only_past_the_active_range` and `a_colon_line_that_previews_nothing_never_turns` passed, each reading a typed `:` line through `line_read`. The tests of other binaries that finished among them passed.

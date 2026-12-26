@@ -42,7 +42,7 @@ public enum FrameStatsBucket: Int, CaseIterable {
   case draw = 2
   /// `PaneContainerView.reloadDirtyPreviews()` — the whole preview refresh pass.
   case previewReload = 3
-  /// One `preview_body` read across the bridge, including the `toString()` bridge copy.
+  /// One `pushed_body` read across the bridge, including the `toString()` bridge copy.
   case previewRender = 4
   /// One synchronous `loadHTMLString` call (NOT the async WebKit work it queues).
   case previewLoadHTML = 5

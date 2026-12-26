@@ -1,6 +1,6 @@
 # wolf-gnome/src/pane_view decisions
 
-Last verified at commit `971c96f342d8761e68ed4094f167c7fc01af65b2`.
+Last verified at commit `673b149116aa9ede8b1ef2fe3ba575f2af837a55`.
 
 The rationale behind the decisions of [`crates/wolf-gnome/src/pane_view/README.md`](../crates/wolf-gnome/src/pane_view/README.md). Those of `src/` itself are in [the decisions of wolf-gnome's `src/`](crates-wolf-gnome-src-decisions.md).
 
@@ -21,3 +21,23 @@ The toast and the popup are therefore children of the tab page's existing `gtk::
 **Nothing on this path blocks.** Every read is `read_snapshot()`, so the blocking calls [Crash and stall recovery](wolf-gnome/crash-and-stall-recovery.md) lists are still the whole inventory.
 
 **Answering a `confirm` dialog needs both fields drawn at once.** Its question is a `confirm`-kind message and its options line is `Cmdline::prompt`; the strip draws the prompt and the toast draws the question, and a front-end showing only one of them leaves the dialog unanswerable. Dismissal belongs to core and must not be reproduced here — an invalid key re-prompts, so a front-end that hid the toast on the keypress would leave the user answering a question it had already erased.
+
+## A press on the page
+
+A press on a page is its web view's, so the view carries a primary-button `gtk::GestureClick` in the capture phase, which runs the pane's focus path and never claims the sequence ([Window structure](wolf-gnome/window-structure.md)). WebKit's own gesture owns the sequence, so no gesture of the pane follows a press over the page with its drag or release, and the gesture sends Neovim nothing.
+
+The page's own capture listeners see all three, so an edit-in-place page's script posts them and the pane hands core what the page's `hit()` answers under each ([A press on an edit-in-place page](crates-wolf-gnome-src-preview-decisions.md#a-press-on-an-edit-in-place-page)). The capture gesture sees the press first, so the pane's focus request is queued before the press reaches core.
+
+## A cell of the page
+
+The page draws an edit-in-place pane's rows in its own cells, `anchor + row` page cells below the slot's top, so the grid's own cell arithmetic puts a cell where the plain grid would draw it, which may be pages away. Only the page knows the box, and its answer is asynchronous, as every script a web view evaluates is.
+
+Until the answer arrives, the popup stays where the last answer for the same cell put it, so typing that keeps the anchor, as filtering the menu does, moves nothing. With no answer yet for a new cell it is hidden rather than placed at a guess, which would jump once the answer came.
+
+A failed ask is taken as an answer of none, which hides the popup, even under the cell the last answer placed it at, until a later ask answers a box. The last box may be a cell of a frame the page has since replaced, and macOS takes a failed ask the same way ([A cell of the page](crates-wolf-macos-Sources-WolfMacOS-decisions-edit-in-place.md#a-cell-of-the-page)), so the two front-ends share one rule.
+
+Each ask raises a token and only the latest ask's answer is taken, because an earlier answer may name a cell of a frame the page has since replaced. A web view runs scripts in the order given, so an ask sent after a present reads the page that present drew. The box of a cell moves only when its anchor changes or the page is presented a frame or scrolled, so those are the asks, and a `null` answer sets off no other.
+
+A box scrolled out of the view places the popup as under a cell on the view's nearest row, so it stays on screen beside the page's edge; only the vertical axis is clamped, since a page does not scroll sideways.
+
+Over a plain grid the popup keeps its place, its top edge on the anchor row's top edge. Neovim's `row` is the completed word's own row, measured with a UI client attached with `ext_popupmenu`, so that popup covers the word, where the page's opens under it.

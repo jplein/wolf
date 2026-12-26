@@ -450,18 +450,1102 @@ function _G.wolf_setup_current_file_tracking(chan)
 	emit()
 end
 
--- The valid source bufnrs that a window on any tabpage previews through a scratch with a source.
+-- The windows of the panes that edit in place, as a set; core replaces it whole.
+-- See specs/edit-in-place.md#which-windows-edit-in-place.
+local in_place_wins = {}
+-- The local 'scrolloff' each listed window had before the list held it at 0, -1 for none.
+local own_scrolloff = {}
+-- Each listed window's latest page view and its running counts of the remapped scroll commands.
+-- See specs/edit-in-place.md#vims-scroll-commands
+local page_views = {}
+local page_scrolls = {}
+-- Each listed window's count of clicks on its page's rendered text, with the last one's top.
+-- See specs/edit-in-place.md#clicks
+local page_clicks = {}
+-- Each listed window's count of search lines shown whole that ended, with the last one's row.
+-- See specs/edit-in-place.md#a-search-command-line
+local page_lands = {}
+-- The search line whose window is shown whole until the first refit after the line ran, or nil.
+local whole_line = nil
+
+function _G.wolf_set_in_place(wins)
+	local set = {}
+	for _, win in ipairs(wins or {}) do
+		set[win] = true
+	end
+	for win in pairs(in_place_wins) do
+		if not set[win] then
+			page_views[win] = nil
+			page_scrolls[win] = nil
+			page_clicks[win] = nil
+			page_lands[win] = nil
+			if whole_line ~= nil and whole_line.win == win then
+				whole_line = nil
+			end
+		end
+	end
+	-- Each write fires the OptionSet handler, which records a window own_scrolloff holds: so a
+	-- window is out of own_scrolloff while its value is written.
+	for win, scrolloff in pairs(own_scrolloff) do
+		if not set[win] then
+			own_scrolloff[win] = nil
+			if vim.api.nvim_win_is_valid(win) then
+				vim.wo[win][0].scrolloff = scrolloff
+			end
+		end
+	end
+	-- A nonzero scrolloff moves the top line off the active range after a jump.
+	for win in pairs(set) do
+		if own_scrolloff[win] == nil and vim.api.nvim_win_is_valid(win) then
+			local own = vim.wo[win][0].scrolloff
+			vim.wo[win][0].scrolloff = 0
+			own_scrolloff[win] = own
+		end
+	end
+	in_place_wins = set
+	if _G.wolf_emit_windows then
+		_G.wolf_emit_windows()
+	end
+end
+
+-- The buffers a page shows, then those an in-place window shows: a valid source a window on any
+-- tabpage previews through a scratch is in the first, a named Markdown buffer in place in both.
 local function sweep()
 	local sources = {}
+	local in_place = {}
 	for _, win in ipairs(vim.api.nvim_list_wins()) do
 		local buf = vim.api.nvim_win_get_buf(win)
 		local src = vim.b[buf].wolf_preview_source
 		local source_bufnr = vim.b[buf].wolf_preview_source_bufnr
 		if src ~= nil and src ~= "" and source_bufnr ~= nil and vim.api.nvim_buf_is_valid(source_bufnr) then
 			sources[source_bufnr] = true
+		elseif
+			in_place_wins[win]
+			and src == nil
+			and vim.api.nvim_buf_get_name(buf) ~= ""
+			and vim.bo[buf].filetype == "markdown"
+		then
+			sources[buf] = true
+			in_place[buf] = true
 		end
 	end
-	return sources
+	return sources, in_place
+end
+
+-- One extmark per unit of the table each buffer last took.
+-- See specs/edit-in-place.md#the-unit-marks
+local units_ns = vim.api.nvim_create_namespace("wolf_units")
+-- Per buffer, the table its marks came from: its tick, and each mark's unit lines by mark id.
+local unit_tables = {}
+-- The buffers the last window scan found in place, the only ones that take a table.
+local in_place_bufs = {}
+
+local function clear_units(buf)
+	if vim.api.nvim_buf_is_valid(buf) then
+		vim.api.nvim_buf_clear_namespace(buf, units_ns, 0, -1)
+	end
+	unit_tables[buf] = nil
+end
+
+-- At most this many of a buffer's search matches are sent, those on the lines nearest the cursor.
+-- See specs/edit-in-place.md#search-matches
+local MATCH_LIMIT = 5000
+-- The lines each round of the scan reads on either side of the lines it has read.
+local MATCH_ROUND = 256
+-- Per buffer, what the last matches it sent were found from, as match_key gives it.
+local matches_sent = {}
+
+-- What `buf`'s matches are found from: the pattern, the options that decide case and the
+-- changedtick while Neovim highlights matches, and nothing while it highlights none.
+local function match_key(buf)
+	local pattern = vim.fn.getreg("/")
+	if not vim.o.hlsearch or vim.v.hlsearch ~= 1 or pattern == "" then
+		return {}
+	end
+	return { pattern, vim.o.ignorecase, vim.o.smartcase, vim.api.nvim_buf_get_changedtick(buf) }
+end
+
+-- Whether `pattern` holds an upper-case letter as 'smartcase' reads it: a port of Neovim's
+-- pat_has_uppercase(), its magicness the last of \v, \m, \M and \V the pattern holds.
+local function has_upper(pattern)
+	local very_magic = false
+	for flag in pattern:gmatch("\\([vmMV])") do
+		very_magic = flag == "v"
+	end
+	local i, last = 1, #pattern
+	while i <= last do
+		local c = pattern:sub(i, i)
+		local width = vim.str_utf_end(pattern, i) + 1
+		if width > 1 then
+			local char = pattern:sub(i, i + width - 1)
+			if vim.fn.tolower(char) ~= char then
+				return true
+			end
+			i = i + width
+		elseif c == "\\" and not very_magic then
+			local after = pattern:sub(i + 1, i + 1)
+			if (after == "_" or after == "%") and i + 2 <= last then
+				i = i + 3
+			elseif after ~= "" then
+				i = i + 2
+			else
+				i = i + 1
+			end
+		elseif (c == "%" or c == "_") and very_magic then
+			i = i + (i < last and 2 or 1)
+		elseif c:match("%u") then
+			return true
+		else
+			i = i + 1
+		end
+	end
+	return false
+end
+
+-- The pattern matchbufline() takes for `pattern`, which applies 'ignorecase' but not 'smartcase'.
+local function match_pattern(pattern)
+	if vim.o.ignorecase and vim.o.smartcase and has_upper(pattern) then
+		return "\\C" .. pattern
+	end
+	return pattern
+end
+
+-- The line `buf`'s matches are found nearest: the cursor's of the current window when it shows
+-- `buf`, else that of the first listed window that does.
+local function match_line(buf)
+	local current = vim.api.nvim_get_current_win()
+	if vim.api.nvim_win_get_buf(current) == buf then
+		return vim.api.nvim_win_get_cursor(current)[1]
+	end
+	for _, win in ipairs(vim.fn.win_findbuf(buf)) do
+		if in_place_wins[win] then
+			return vim.api.nvim_win_get_cursor(win)[1]
+		end
+	end
+	return 1
+end
+
+-- The matches of `pattern` in `buf` nearest line `line`, at most MATCH_LIMIT counted with those
+-- of no text, as flat triples of a line, a byte offset and a length, those of no text left out.
+local function find_matches(buf, pattern, line)
+	local last = vim.api.nvim_buf_line_count(buf)
+	local found = {}
+	local lo, hi = line, line - 1
+	while #found < MATCH_LIMIT and (lo > 1 or hi < last) do
+		local round = {}
+		local below, above = math.min(last, hi + MATCH_ROUND), math.max(1, lo - MATCH_ROUND)
+		if below > hi then
+			vim.list_extend(round, vim.fn.matchbufline(buf, pattern, hi + 1, below))
+		end
+		if above < lo then
+			vim.list_extend(round, vim.fn.matchbufline(buf, pattern, above, lo - 1))
+		end
+		lo, hi = above, below
+		-- Each earlier round's matches lie nearer than this round's, so only this one is cut.
+		local room = MATCH_LIMIT - #found
+		if #round > room then
+			table.sort(round, function(a, b)
+				return math.abs(a.lnum - line) < math.abs(b.lnum - line)
+			end)
+			for i = #round, room + 1, -1 do
+				round[i] = nil
+			end
+		end
+		vim.list_extend(found, round)
+	end
+	local flat = {}
+	for _, match in ipairs(found) do
+		local len = #match.text
+		if len > 0 then
+			flat[#flat + 1] = match.lnum
+			flat[#flat + 1] = match.byteidx
+			flat[#flat + 1] = len
+		end
+	end
+	return flat
+end
+
+-- What `buf`'s own matches are found from, as match_key gives it, and the matches as flat triples.
+local function own_matches(buf)
+	local key = match_key(buf)
+	local flat = {}
+	if key[1] ~= nil then
+		-- A pattern that does not compile raises, and so finds no match.
+		local ok, found = pcall(find_matches, buf, match_pattern(key[1]), match_line(buf))
+		flat = ok and found or {}
+	end
+	return key, flat
+end
+
+-- Sends the matches of each buffer an in-place window shows when what they are found from changed
+-- since its last send. See specs/edit-in-place.md#search-matches
+local function send_matches(chan)
+	for buf in pairs(in_place_bufs) do
+		local key = vim.api.nvim_buf_is_valid(buf) and match_key(buf)
+		if key and not vim.deep_equal(matches_sent[buf], key) then
+			local flat
+			key, flat = own_matches(buf)
+			matches_sent[buf] = key
+			vim.rpcnotify(chan, "wolf_search_matches", buf, vim.api.nvim_buf_get_changedtick(buf), flat)
+		end
+	end
+end
+
+-- The channel the refit notifies core on, which wolf_setup_preview sets.
+-- See specs/edit-in-place.md#the-refit
+local refit_chan = nil
+-- What each window's last refit left of it, as refit_state reads it: a change of size refits
+-- again, and an autocommand's refit is skipped while nothing changed.
+local refit_left = {}
+-- Each window's last refit, as its scalars and its buffer's line count then, and the rows of the
+-- last frame sent of it, a preview's too. See specs/edit-in-place.md#a-previews-rows
+local refit_sent = {}
+local drawn_rows = {}
+-- The places among those scalars of the buffer, the range's lines as it stands and its rows.
+local SENT_BUF, SENT_FIRST, SENT_LAST, SENT_ROWS = 2, 6, 7, 8
+-- Each window's buffer, cursor and changedtick at its last refit, and the acts it counted.
+-- See specs/edit-in-place.md#the-refit
+local refit_seen = {}
+local refit_acts = {}
+-- Each window's held rows of its active range, and those above the line of it last asked about.
+-- See notes/runtime/nvim/init.lua.md#held-range-rows
+local range_rows = {}
+
+-- The first character of each mode with a selection: Visual, Visual Line, Visual Block and Select.
+local SELECTING = { v = true, V = true, ["\22"] = true, s = true, S = true, ["\19"] = true }
+
+-- Whether `win` holds a selection, which only the current window can.
+local function selecting(win)
+	return win == vim.api.nvim_get_current_win() and SELECTING[vim.api.nvim_get_mode().mode:sub(1, 1)] == true
+end
+
+-- What a refit reads of `win` beyond its marks and options: its grid's width and height first,
+-- then its view, buffer, cursor, changedtick, selection's other end or 0, and whether it is whole.
+local function refit_state(win)
+	local buf = vim.api.nvim_win_get_buf(win)
+	local cursor = vim.api.nvim_win_get_cursor(win)
+	local view = vim.api.nvim_win_call(win, vim.fn.winsaveview)
+	return {
+		vim.fn.winwidth(win),
+		vim.fn.winheight(win),
+		view.topline,
+		view.skipcol,
+		buf,
+		cursor[1],
+		cursor[2],
+		vim.api.nvim_buf_get_changedtick(buf),
+		selecting(win) and vim.fn.line("v") or 0,
+		whole_line ~= nil and whole_line.win == win,
+	}
+end
+
+-- The active range of `win`, which shows `buf`, from the units of the cursor's line, or `line`'s,
+-- and in a selection those of its other end's. See specs/edit-in-place.md#the-refit
+local function active_range(win, buf, line)
+	line = line or vim.api.nvim_win_get_cursor(win)[1]
+	local ends = { line }
+	if selecting(win) then
+		ends[2] = vim.fn.line("v")
+	end
+	local range = nil
+	for _, at in ipairs(ends) do
+		local units = _G.wolf_units_at(buf, at)
+		if #units == 0 then
+			return nil
+		end
+		range = range
+			or {
+				first = at,
+				last = at,
+				table_first = units[1].table_first,
+				table_last = units[1].table_last,
+				tick = units[1].tick,
+			}
+		range.first = math.min(range.first, at)
+		range.last = math.max(range.last, at)
+		for _, unit in ipairs(units) do
+			range.first = math.min(range.first, unit.first)
+			range.last = math.max(range.last, unit.last)
+			range.table_first = math.min(range.table_first, unit.table_first)
+			range.table_last = math.max(range.table_last, unit.table_last)
+		end
+	end
+	return range
+end
+
+-- The rows lines `from` to `to` take in `win`, none when `to` is above `from`.
+local function line_rows(win, from, to)
+	if to < from then
+		return 0
+	end
+	return vim.api.nvim_win_text_height(win, { start_row = from - 1, end_row = to - 1 }).all
+end
+
+-- `win`'s held rows of its active range `range`: measured only for the lines the range gained or
+-- lost, or whole when its buffer, text or text width changed or those lines outnumber its own.
+local function held_rows(win, range)
+	local buf = vim.api.nvim_win_get_buf(win)
+	local info = vim.fn.getwininfo(win)[1]
+	local key = { buf, vim.api.nvim_buf_get_changedtick(buf), info.width - info.textoff }
+	local held = range_rows[win]
+	local moved = held and math.abs(range.first - held.first) + math.abs(range.last - held.last)
+	if held == nil or not vim.deep_equal(held.key, key) or moved > range.last - range.first then
+		held = { key = key, first = range.first, last = range.first - 1, rows = 0, top = range.first, above = 0 }
+		range_rows[win] = held
+	end
+	-- `above` counts from the range's first line, so a first line that moves moves it too.
+	local first = line_rows(win, range.first, held.first - 1) - line_rows(win, held.first, range.first - 1)
+	local last = line_rows(win, held.last + 1, range.last) - line_rows(win, range.last + 1, held.last)
+	held.rows, held.above = held.rows + first + last, held.above + first
+	held.first, held.last = range.first, range.last
+	return held
+end
+
+-- The rows of `held`'s range above its line `line`, measuring only the lines from the line asked
+-- about before.
+local function rows_above(win, held, line)
+	if line > held.top then
+		local span = { start_row = held.top - 1, end_row = line - 2 }
+		held.above = held.above + vim.api.nvim_win_text_height(win, span).all
+	elseif line < held.top then
+		local span = { start_row = line - 1, end_row = held.top - 2 }
+		held.above = held.above - vim.api.nvim_win_text_height(win, span).all
+	end
+	held.top = line
+	return held.above
+end
+
+-- The row of `win`'s cursor in the window's view as it stands, 0 for its first.
+local function cursor_row(win)
+	return vim.api.nvim_win_call(win, function()
+		local view = vim.fn.winsaveview()
+		local line = vim.fn.line(".")
+		if line < view.topline then
+			return 0
+		end
+		local span = {
+			start_row = view.topline - 1,
+			start_vcol = view.skipcol,
+			end_row = line - 1,
+			end_vcol = vim.fn.virtcol(".", 1)[1],
+		}
+		return math.max(0, vim.api.nvim_win_text_height(win, span).all - 1)
+	end)
+end
+
+-- Pins a listed window's view to its active range and notifies core of the range, returning
+-- whether it notified. A window whose buffer took no table sends nothing.
+local function refit(win, can_act)
+	if refit_chan == nil or not in_place_wins[win] or not vim.api.nvim_win_is_valid(win) then
+		return false
+	end
+	-- A window shown whole sends the refit that shows it whole and the first after the line ran.
+	-- See specs/edit-in-place.md#a-search-command-line
+	local whole = whole_line ~= nil and whole_line.win == win
+	if whole and whole_line.sent and not whole_line.closed then
+		return false
+	end
+	local buf = vim.api.nvim_win_get_buf(win)
+	-- The refit that shows it whole names the range the line opened from, though an incremental
+	-- search can have moved the cursor, and keeps the view Neovim has.
+	local opening = whole and not whole_line.closed
+	local range = active_range(win, buf, opening and whole_line.cursor[1] or nil)
+	if range == nil then
+		return false
+	end
+	local cursor = vim.api.nvim_win_get_cursor(win)
+	local seen = { buf, cursor[1], cursor[2], vim.api.nvim_buf_get_changedtick(buf) }
+	local was = refit_seen[win]
+	local changed = was == nil or not vim.deep_equal(was, seen)
+	if can_act and changed then
+		refit_acts[win] = (refit_acts[win] or 0) + 1
+	end
+	refit_seen[win] = seen
+	if whole and whole_line.closed then
+		-- The row is read in Neovim's own view after the search, before the pin below.
+		local seq = (page_lands[win] or { seq = 0 }).seq + 1
+		local back = vim.deep_equal(cursor, whole_line.cursor)
+		page_lands[win] = { seq = seq, row = back and -1 or cursor_row(win) }
+		whole_line, whole = nil, false
+	end
+	local held = held_rows(win, range)
+	local rows = held.rows
+	local view = vim.api.nvim_win_call(win, function()
+		local view = vim.fn.winsaveview()
+		-- A range taller than the window keeps Neovim's own view, which keeps the cursor in it.
+		local fits = rows <= vim.fn.winheight(win)
+		local pinned = view.topline == range.first and view.skipcol == 0
+		if not opening and (view.topline < range.first or (fits and not pinned)) then
+			vim.fn.winrestview({ topline = range.first, skipcol = 0 })
+			view = vim.fn.winsaveview()
+		end
+		return view
+	end)
+	local anchor = rows_above(win, held, view.topline)
+	if view.skipcol > 0 then
+		local span = { start_row = view.topline - 1, end_row = view.topline - 1, end_vcol = view.skipcol }
+		anchor = anchor + vim.api.nvim_win_text_height(win, span).all
+	end
+	-- Whether the window's end cuts a line below the view's first, which Neovim ends with `@@@`.
+	-- See specs/edit-in-place.md#the-refit
+	local height = vim.fn.winheight(win)
+	local limit = { start_row = view.topline - 1, start_vcol = view.skipcol, max_height = height }
+	local shown = vim.api.nvim_win_text_height(win, limit)
+	local cut = shown.all > height and shown.end_row >= view.topline
+	if whole then
+		rows, anchor, whole_line.sent = height, 0, true
+	end
+	refit_left[win] = refit_state(win)
+	local scroll = page_scrolls[win] or { seq = 0, cells = 0, align = 0, to = "" }
+	local click = page_clicks[win] or { seq = 0, top = 0 }
+	local land = page_lands[win] or { seq = 0, row = -1 }
+	local frame = {
+		win,
+		buf,
+		range.tick,
+		range.table_first,
+		range.table_last,
+		range.first,
+		range.last,
+		rows,
+		view.topline,
+		view.skipcol,
+		anchor,
+		refit_acts[win] or 0,
+		scroll.seq,
+		scroll.cells,
+		scroll.align,
+		scroll.to,
+		click.seq,
+		click.top,
+		cut,
+		whole,
+		land.seq,
+		land.row,
+	}
+	refit_sent[win] = { frame = frame, lines = vim.api.nvim_buf_line_count(buf) }
+	drawn_rows[win] = rows
+	vim.rpcnotify(refit_chan, "wolf_refit", unpack(frame))
+	return true
+end
+
+-- Refits each of `wins`, then flushes, returning whether one notified: a notification sent with
+-- nothing to redraw, as from an RPC call, is followed by no flush, and core publishes at one.
+local function refit_and_flush(wins)
+	local notified = nil
+	for _, win in ipairs(wins) do
+		if refit(win, false) then
+			notified = win
+		end
+	end
+	if notified ~= nil then
+		vim.api.nvim__redraw({ win = notified, valid = true, flush = true })
+	end
+	return notified ~= nil
+end
+
+-- Refits `win` for an autocommand, unless it stands as its last refit left it: that refit's own
+-- pin fires WinScrolled, and one key can fire several events, each refit repeating the first.
+local function refit_changed(win, can_act)
+	if vim.api.nvim_win_is_valid(win) and not vim.deep_equal(refit_left[win], refit_state(win)) then
+		refit(win, can_act)
+	end
+end
+
+-- Sends a listed window's last frame again, as its redraw starts, with the rows its range takes
+-- in the text a : line's preview drew. See specs/edit-in-place.md#a-previews-rows
+local function follow_preview(win)
+	local sent = refit_sent[win]
+	if sent == nil or not in_place_wins[win] or (whole_line ~= nil and whole_line.win == win) then
+		return
+	end
+	local buf = vim.api.nvim_win_get_buf(win)
+	local typing = vim.fn.getcmdtype() == ":"
+	if sent.frame[SENT_BUF] ~= buf or not (typing or drawn_rows[win] ~= sent.frame[SENT_ROWS]) then
+		return
+	end
+	-- A preview's edits move the unit marks, and the lines it adds or takes lie in the range.
+	local last = sent.frame[SENT_LAST] + vim.api.nvim_buf_line_count(buf) - sent.lines
+	local rows = line_rows(win, sent.frame[SENT_FIRST], last)
+	if rows == drawn_rows[win] then
+		return
+	end
+	local frame = { unpack(sent.frame) }
+	frame[SENT_LAST], frame[SENT_ROWS] = last, rows
+	drawn_rows[win] = rows
+	vim.rpcnotify(refit_chan, "wolf_refit", unpack(frame))
+end
+
+-- Moves a listed window's view to a slice of its active range, the cursor first.
+-- See specs/edit-in-place.md#the-slice
+function _G.wolf_show_slice(win, tick, table_first, table_last, anchor, low, high)
+	if not in_place_wins[win] or not vim.api.nvim_win_is_valid(win) then
+		return
+	end
+	if whole_line and whole_line.win == win then
+		return
+	end
+	local range = active_range(win, vim.api.nvim_win_get_buf(win))
+	local stale = range == nil
+		or range.tick ~= tick
+		or range.table_first ~= table_first
+		or range.table_last ~= table_last
+	if stale then
+		return
+	end
+	-- In a selection the cursor is an end of the range, and moving it would change the selection.
+	local selected = selecting(win)
+	local sliced = vim.api.nvim_win_call(win, function()
+		local held = held_rows(win, range)
+		local line = vim.fn.line(".")
+		local span = { start_row = line - 1, end_row = line - 1, end_vcol = vim.fn.virtcol(".", 1)[1] }
+		local row = rows_above(win, held, line) + vim.api.nvim_win_text_height(win, span).all - 1
+		local target = math.min(math.max(row, low), high)
+		if selected and target ~= row then
+			return false
+		end
+		-- The cursor moves before the view: a gj from outside the view scrolls it. In Command-line
+		-- and Insert mode a :normal! fires ModeChanged, whose refit would count an act.
+		if target > row then
+			vim.cmd("noautocmd normal! " .. (target - row) .. "gj")
+		elseif target < row then
+			vim.cmd("noautocmd normal! " .. (row - target) .. "gk")
+		end
+		local topline = vim.fn.line(".")
+		local above = rows_above(win, held, topline)
+		while topline > range.first and above > anchor do
+			topline = topline - 1
+			above = above - line_rows(win, topline, topline)
+		end
+		while topline < range.last do
+			local height = line_rows(win, topline, topline)
+			if above + height > anchor then
+				break
+			end
+			above = above + height
+			topline = topline + 1
+		end
+		held.top, held.above = topline, above
+		local info = vim.fn.getwininfo(win)[1]
+		local skipcol = (anchor - above) * (info.width - info.textoff)
+		vim.fn.winrestview({ topline = topline, skipcol = skipcol })
+		return true
+	end)
+	if sliced then
+		refit_and_flush({ win })
+	end
+end
+
+-- Holds the page's view of a listed window, which names the window's frame at `tick`.
+-- See specs/edit-in-place.md#vims-scroll-commands
+function _G.wolf_set_page_view(win, tick, view)
+	if not in_place_wins[win] or not vim.api.nvim_win_is_valid(win) then
+		return
+	end
+	local ok, decoded = pcall(vim.json.decode, view)
+	if not ok or type(decoded) ~= "table" or type(decoded.shows) ~= "table" or #decoded.shows == 0 then
+		return
+	end
+	page_views[win] = { buf = vim.api.nvim_win_get_buf(win), tick = tick, view = decoded }
+end
+
+-- Whether `win` shows its page: the only windows whose scroll keys act on the page.
+local function shows_page(win)
+	return in_place_wins[win] == true and unit_tables[vim.api.nvim_win_get_buf(win)] ~= nil
+end
+
+-- The : line held from a window that shows its page, nil for none.
+-- See specs/edit-in-place.md#a-colon-line
+local held_line = nil
+
+-- Holds a : line entered from a window that shows its page, recording where its cursor stood.
+local function hold_line()
+	local win = vim.api.nvim_get_current_win()
+	if not (held_line == nil and vim.v.event.cmdtype == ":" and shows_page(win)) then
+		return
+	end
+	held_line = {
+		level = vim.v.event.cmdlevel,
+		win = win,
+		cursor = vim.api.nvim_win_get_cursor(win),
+	}
+end
+
+-- Gives a held line its cursor back before the line runs, since a slice can move it meanwhile.
+-- See specs/edit-in-place.md#a-colon-line
+local function release_line()
+	local held = held_line
+	if held == nil or vim.v.event.cmdlevel ~= held.level then
+		return
+	end
+	held_line = nil
+	local valid = vim.api.nvim_win_is_valid(held.win)
+	if valid and not vim.deep_equal(vim.api.nvim_win_get_cursor(held.win), held.cursor) then
+		vim.api.nvim_win_set_cursor(held.win, held.cursor)
+	end
+end
+
+-- Shows a window whole for a / or ? line entered from it while 'incsearch' is on, and refits it.
+-- See specs/edit-in-place.md#a-search-command-line
+local function open_whole()
+	local kind = vim.v.event.cmdtype
+	local win = vim.api.nvim_get_current_win()
+	if not ((kind == "/" or kind == "?") and vim.o.incsearch and shows_page(win)) then
+		return
+	end
+	-- A line that opens before the refit that ends an earlier one goes on with its state.
+	if whole_line ~= nil then
+		if whole_line.win == win and whole_line.closed then
+			whole_line.level, whole_line.closed = vim.v.event.cmdlevel, false
+		end
+		return
+	end
+	whole_line = {
+		win = win,
+		level = vim.v.event.cmdlevel,
+		cursor = vim.api.nvim_win_get_cursor(win),
+		closed = false,
+		sent = false,
+	}
+	if not refit_and_flush({ win }) then
+		whole_line = nil
+	end
+end
+
+-- Marks the line shown whole closed, at its own level, so the refit after its search ends it.
+local function close_whole()
+	if whole_line ~= nil and vim.v.event.cmdlevel == whole_line.level then
+		whole_line.closed = true
+	end
+end
+
+-- The : commands whose typing Neovim follows with the view while 'incsearch' is on, each true
+-- when it covers the whole buffer with no range typed, and false when it takes the cursor's line.
+local FOLLOWED = {
+	substitute = false,
+	smagic = false,
+	snomagic = false,
+	global = true,
+	vglobal = true,
+	sort = true,
+	vimgrep = true,
+	vimgrepadd = true,
+	lvimgrep = true,
+	lvimgrepadd = true,
+}
+-- Those Neovim previews while 'inccommand' is set, beside a user command defined with a preview.
+local PREVIEWED = { substitute = true, smagic = true, snomagic = true }
+
+-- Whether the : line `text`, typed from `win`, previews or moves the view on lines outside those
+-- of the active range the window shows. See specs/edit-in-place.md#a-colon-line
+local function previews_beyond(win, text)
+	local ok, cmd = pcall(vim.api.nvim_parse_cmd, text, {})
+	if not ok then
+		return false
+	end
+	local buf = vim.api.nvim_win_get_buf(win)
+	local whole_buffer = FOLLOWED[cmd.cmd]
+	if whole_buffer ~= nil then
+		-- A name with nothing after it can still grow into another command, as :s does into :so.
+		local moves = vim.o.incsearch or (PREVIEWED[cmd.cmd] and vim.o.inccommand ~= "")
+		if not moves or #cmd.args == 0 then
+			return false
+		end
+	elseif vim.o.inccommand == "" or not cmd.cmd:match("^%u") then
+		return false
+	else
+		local user = vim.api.nvim_buf_get_commands(buf, {})[cmd.cmd]
+			or vim.api.nvim_get_commands({})[cmd.cmd]
+		if user == nil or not user.preview then
+			return false
+		end
+		whole_buffer = user.range ~= "."
+	end
+	local first, last
+	if cmd.range ~= nil and #cmd.range > 0 then
+		first = math.min(cmd.range[1], cmd.range[#cmd.range])
+		last = math.max(cmd.range[1], cmd.range[#cmd.range])
+	elseif whole_buffer then
+		first, last = 1, vim.api.nvim_buf_line_count(buf)
+	else
+		first = vim.api.nvim_win_get_cursor(win)[1]
+		last = first
+	end
+	local range = active_range(win, buf)
+	if range == nil then
+		return false
+	end
+	-- A range taller than the window shows a slice, and Neovim moves the view to a line off it.
+	local top = math.max(range.first, vim.fn.line("w0", win))
+	local bottom = math.min(range.last, vim.fn.line("w$", win))
+	return first < top or last > bottom
+end
+
+-- Shows the window of a held : line whole from the change that makes it preview beyond its
+-- range, and keeps it so until the line closes. See specs/edit-in-place.md#a-colon-line
+local function turn_line()
+	local held = held_line
+	if held == nil or whole_line ~= nil or vim.v.event.cmdlevel ~= held.level then
+		return
+	end
+	local text = vim.fn.getcmdline()
+	if not (vim.api.nvim_win_is_valid(held.win) and previews_beyond(held.win, text)) then
+		return
+	end
+	whole_line = {
+		win = held.win,
+		level = held.level,
+		cursor = held.cursor,
+		closed = false,
+		sent = false,
+	}
+	if not refit_and_flush({ held.win }) then
+		whole_line = nil
+	end
+end
+
+-- The page view `win` holds for the buffer it shows, or nil.
+local function held_view(win)
+	local viewed = page_views[win]
+	if viewed == nil or viewed.buf ~= vim.api.nvim_win_get_buf(win) then
+		return nil
+	end
+	return viewed
+end
+
+-- The buffer's units as their lines stand, each by its lines in the table its marks came from,
+-- when that table is the one at `tick`, or nil.
+local function units_at_tick(buf, tick)
+	local held = unit_tables[buf]
+	if held ~= nil and held.tick == tick then
+		local units = {}
+		for _, mark in ipairs(vim.api.nvim_buf_get_extmarks(buf, units_ns, 0, -1, { details = true })) do
+			local bottom = mark[4].end_col == 0 and mark[4].end_row or mark[4].end_row + 1
+			if mark[2] + 1 <= bottom then
+				local lines = held.lines[mark[1]]
+				units[#units + 1] = { first = mark[2] + 1, last = bottom, table_first = lines[1], table_last = lines[2] }
+			end
+		end
+		return units
+	end
+	return nil
+end
+
+-- Moves a listed window's cursor to where a click on its page's rendered text landed.
+-- See specs/edit-in-place.md#clicks
+function _G.wolf_page_click(win, tick, unit_first, line, col, top)
+	if not in_place_wins[win] or not vim.api.nvim_win_is_valid(win) then
+		return
+	end
+	local buf = vim.api.nvim_win_get_buf(win)
+	local target = line
+	for _, unit in ipairs(units_at_tick(buf, tick) or {}) do
+		if unit.table_first == unit_first then
+			target = math.min(unit.first + (line - unit_first), unit.last)
+			break
+		end
+	end
+	target = math.min(math.max(target, 1), vim.api.nvim_buf_line_count(buf))
+	if vim.api.nvim_get_current_win() ~= win and not pcall(vim.api.nvim_set_current_win, win) then
+		return
+	end
+	if selecting(win) then
+		vim.cmd("normal! \27")
+	end
+	vim.api.nvim_win_set_cursor(win, { target, col })
+	page_clicks[win] = { seq = (page_clicks[win] or { seq = 0 }).seq + 1, top = top }
+	refit_and_flush({ win })
+end
+
+-- The buffer line the entry `index` of the held view `viewed` names in `win`.
+-- See specs/edit-in-place.md#vims-scroll-commands
+local function shown_line(win, viewed, index)
+	local buf = vim.api.nvim_win_get_buf(win)
+	local count = vim.api.nvim_buf_line_count(buf)
+	local shows = viewed.view.shows
+	local entry = shows[index]
+	if entry == nil or entry == vim.NIL then
+		local below = false
+		for i = 1, index - 1 do
+			below = below or shows[i] ~= vim.NIL
+		end
+		return below and vim.api.nvim_buf_line_count(buf) or 1
+	end
+	local units = units_at_tick(buf, viewed.tick)
+	if entry.line ~= nil then
+		for _, unit in ipairs(units or {}) do
+			if unit.table_first == entry.line then
+				return unit.first
+			end
+		end
+		return math.min(math.max(entry.line, 1), count)
+	end
+	local frame = viewed.view.frame
+	local first, last = frame.first, frame.last
+	if units ~= nil then
+		local within = {}
+		for _, unit in ipairs(units) do
+			if unit.table_first >= frame.first and unit.table_last <= frame.last then
+				within[#within + 1] = unit
+			end
+		end
+		if #within > 0 then
+			first, last = within[1].first, within[#within].last
+		end
+	end
+	first, last = math.min(math.max(first, 1), count), math.min(math.max(last, 1), count)
+	local row = entry.row or 0
+	local line, above = first, 0
+	while line < last do
+		local height = vim.api.nvim_win_text_height(win, { start_row = line - 1, end_row = line - 1 }).all
+		if above + height > row then
+			break
+		end
+		above = above + height
+		line = line + 1
+	end
+	return line
+end
+
+-- The 1-based byte column of the first non-blank of the current buffer's line `line`.
+local function first_nonblank(line)
+	local text = vim.api.nvim_buf_get_lines(0, line - 1, line, false)[1] or ""
+	return text:find("%S") or math.max(#text, 1)
+end
+
+-- The row H, M or L picks among `rows`, the viewport's rows that are not null.
+local function pick_row(key, rows, count)
+	if key == "H" then
+		return rows[math.min(count, #rows)]
+	elseif key == "M" then
+		return rows[math.floor((#rows - 1) / 2) + 1]
+	end
+	return rows[math.max(#rows - count + 1, 1)]
+end
+
+-- The keys H, M or L types in the current window: a jump to the first non-blank of the line the
+-- held view shows at the row the key picks, or the key itself where the page does not decide.
+local function hml_keys(key)
+	local win = vim.api.nvim_get_current_win()
+	local viewed = shows_page(win) and held_view(win) or nil
+	if viewed == nil then
+		return key
+	end
+	local shows = viewed.view.shows
+	local n = math.floor(#shows / 3)
+	local rows = {}
+	for k = 0, n - 1 do
+		if shows[n + k + 1] ~= vim.NIL then
+			rows[#rows + 1] = n + k + 1
+		end
+	end
+	if #rows == 0 then
+		return key
+	end
+	local line = shown_line(win, viewed, pick_row(key, rows, vim.v.count1))
+	local col = first_nonblank(line)
+	return "<Cmd>call cursor(" .. line .. ", " .. col .. ")<CR>"
+end
+
+-- The line <C-d>, <C-u>, <C-f> or <C-b> moves the cursor to in `win`, and its signed step.
+-- See specs/edit-in-place.md#vims-scroll-commands
+local function step_target(win, viewed, lhs)
+	local buf = vim.api.nvim_win_get_buf(win)
+	local shows = viewed.view.shows
+	local n = math.floor(#shows / 3)
+	local half = math.floor(n / 2)
+	local page = math.max(n - 2, 1)
+	local step = ({ ["<C-d>"] = half, ["<C-u>"] = -half, ["<C-f>"] = page, ["<C-b>"] = -page })[lhs]
+	local line = vim.fn.line(".")
+	local frame = viewed.view.frame
+	local range = active_range(win, buf)
+	local mine = range ~= nil
+		and range.tick == viewed.tick
+		and range.table_first == frame.first
+		and range.table_last == frame.last
+	local named = nil
+	if mine then
+		local row = vim.api.nvim_win_text_height(win, {
+			start_row = range.first - 1,
+			end_row = line - 1,
+			end_vcol = vim.fn.virtcol(".", 1)[1],
+		}).all - 1
+		named = function(entry)
+			return entry.row == row
+		end
+	else
+		local units = _G.wolf_units_at(buf, line)
+		local unit = units[1] and units[1].table_first
+		named = function(entry)
+			return entry.line ~= nil and entry.line == unit
+		end
+	end
+	local at = nil
+	local slot_end = nil
+	for i, entry in ipairs(shows) do
+		if entry ~= vim.NIL then
+			if at == nil and named(entry) then
+				at = i
+			end
+			if entry.row ~= nil then
+				slot_end = i
+			end
+		end
+	end
+	if at == nil then
+		at = line < shown_line(win, viewed, n + 1) and n + 1 or 2 * n
+	end
+	at = math.min(math.max(at, n + 1), 2 * n)
+	local target = at + step
+	-- The retarget renders the range left, so a unit below the slot moves up by what the slot grew.
+	local grown = type(viewed.view.grown) == "number" and math.floor(viewed.view.grown + 0.5) or 0
+	if slot_end ~= nil and target > slot_end then
+		target = math.max(target + grown, slot_end + 1)
+	end
+	target = math.min(math.max(target, 1), #shows)
+	return shown_line(win, viewed, target), step
+end
+
+-- H, M and L against the page's viewport, linewise after an operator.
+for _, key in ipairs({ "H", "M", "L" }) do
+	vim.keymap.set({ "n", "x" }, key, function()
+		return hml_keys(key)
+	end, { expr = true })
+	vim.keymap.set("o", key, function()
+		local keys = hml_keys(key)
+		if keys == key then
+			return key
+		end
+		return "V" .. keys
+	end, { expr = true })
+end
+
+local ALIGNS = { zt = "top", ["z<CR>"] = "top", zz = "middle", ["z."] = "middle", zb = "bottom", ["z-"] = "bottom" }
+local FIRST_NONBLANK = { ["z<CR>"] = true, ["z."] = true, ["z-"] = true }
+local STEPS = { ["<C-d>"] = true, ["<C-u>"] = true, ["<C-f>"] = true, ["<C-b>"] = true }
+
+-- The scroll keys raise the window's counts, which the refit reports, and flush though nothing
+-- on screen changed. Elsewhere, or with no view a key needs, each is Neovim's own.
+for _, lhs in ipairs({ "<C-e>", "<C-y>", "zt", "zz", "zb", "z<CR>", "z.", "z-", "<C-d>", "<C-u>", "<C-f>", "<C-b>" }) do
+	vim.keymap.set({ "n", "x" }, lhs, function()
+		local win = vim.api.nvim_get_current_win()
+		local viewed = STEPS[lhs] and held_view(win) or nil
+		if not shows_page(win) or (STEPS[lhs] and viewed == nil) then
+			vim.cmd("normal! " .. (vim.v.count > 0 and vim.v.count or "") .. vim.keycode(lhs))
+			return
+		end
+		local scroll = page_scrolls[win] or { seq = 0, cells = 0, align = 0, to = "" }
+		page_scrolls[win] = scroll
+		scroll.seq = scroll.seq + 1
+		if lhs == "<C-e>" then
+			scroll.cells = scroll.cells + vim.v.count1
+		elseif lhs == "<C-y>" then
+			scroll.cells = scroll.cells - vim.v.count1
+		elseif ALIGNS[lhs] then
+			if ALIGNS[lhs] and vim.v.count > 0 then
+				vim.fn.cursor(math.min(vim.v.count, vim.api.nvim_buf_line_count(0)), vim.fn.col("."))
+			end
+			if FIRST_NONBLANK[lhs] then
+				local line = vim.fn.line(".")
+				vim.fn.cursor(line, first_nonblank(line))
+			end
+			scroll.cells = 0
+			scroll.align = scroll.seq
+			scroll.to = ALIGNS[lhs]
+		else
+			local line, step = step_target(win, viewed, lhs)
+			local from = vim.fn.line(".")
+			if line > from then
+				vim.cmd("normal! " .. (line - from) .. "j")
+			elseif line < from then
+				vim.cmd("normal! " .. (from - line) .. "k")
+			end
+			scroll.cells = scroll.cells + step
+		end
+		refit(win, true)
+		vim.api.nvim__redraw({ win = win, valid = true, flush = true })
+	end)
+end
+
+-- The windows the list holds, for refit_and_flush.
+local function listed_windows()
+	local wins = {}
+	for win in pairs(in_place_wins) do
+		wins[#wins + 1] = win
+	end
+	return wins
+end
+
+function _G.wolf_set_unit_table(buf, tick, units)
+	if not in_place_bufs[buf] or not vim.api.nvim_buf_is_valid(buf) then
+		return false
+	end
+	-- A table computed from other text would mark the wrong lines, so it is dropped, never adjusted.
+	-- See runtime/nvim/README.md#decisions
+	if vim.api.nvim_buf_get_changedtick(buf) ~= tick then
+		return false
+	end
+	clear_units(buf)
+	local rows = vim.api.nvim_buf_line_count(buf)
+	local lines = {}
+	for i, unit in ipairs(units) do
+		local next_unit = units[i + 1]
+		local id = vim.api.nvim_buf_set_extmark(buf, units_ns, unit[1] - 1, 0, {
+			end_row = next_unit and next_unit[1] - 1 or rows,
+			end_col = 0,
+			end_right_gravity = true,
+		})
+		lines[id] = { unit[1], unit[2] }
+	end
+	unit_tables[buf] = { tick = tick, lines = lines }
+	refit_and_flush(vim.fn.win_findbuf(buf))
+	return true
+end
+
+function _G.wolf_units_at(buf, line)
+	local units = {}
+	local held = unit_tables[buf]
+	if not held or not vim.api.nvim_buf_is_valid(buf) then
+		return units
+	end
+	local above, first
+	for _, mark in ipairs(vim.api.nvim_buf_get_extmarks(buf, units_ns, 0, -1, { details = true })) do
+		local top = mark[2] + 1
+		-- An end at a line's start closes the unit on the line above, and one inside a line, as J
+		-- leaves it, on that line, so a mark whose lines were all deleted ends above its start.
+		local bottom = mark[4].end_col == 0 and mark[4].end_row or mark[4].end_row + 1
+		local unit = {
+			first = top,
+			last = bottom,
+			table_first = held.lines[mark[1]][1],
+			table_last = held.lines[mark[1]][2],
+			tick = held.tick,
+		}
+		if top <= line and line <= bottom then
+			units[#units + 1] = unit
+		end
+		-- A line no mark covers falls back on a unit that has lines left.
+		if top <= bottom then
+			first = first or unit
+			if bottom < line then
+				above = unit
+			end
+		end
+	end
+	if #units == 0 then
+		units[1] = above or first
+	end
+	return units
+end
+
+-- 0-based character column for the wl-{L}-{C} markers. Past end-of-line in insert mode this is
+-- char_len, which the front-end tolerates.
+local function window_cursor(win)
+	local char_col = vim.fn.charcol(".", win) - 1
+	if char_col < 0 then
+		char_col = 0
+	end
+	return vim.fn.line(".", win), char_col
 end
 
 local function emit_dirty(chan, buf)
@@ -470,7 +1554,7 @@ local function emit_dirty(chan, buf)
 	end
 end
 
--- Flat scalars (bufnr, line, char_col), never a table; core upserts them by source bufnr.
+-- Flat scalars (bufnr, line, char_col, win), never a table; core upserts them by source bufnr.
 local function emit_cursor(chan, buf, win)
 	win = win or vim.api.nvim_get_current_win()
 	if not buf or not vim.api.nvim_buf_is_valid(buf) then
@@ -490,14 +1574,8 @@ local function emit_cursor(chan, buf, win)
 	if vim.bo[buf].filetype ~= "markdown" or vim.b[buf].wolf_preview_source ~= nil then
 		return
 	end
-	local line = vim.fn.line(".", win)
-	-- 0-based character column for the wl-{L}-{C} markers. Past end-of-line in insert mode this is
-	-- char_len, which the front-end tolerates.
-	local char_col = vim.fn.charcol(".", win) - 1
-	if char_col < 0 then
-		char_col = 0
-	end
-	vim.rpcnotify(chan, "wolf_markdown_cursor", buf, line, char_col)
+	local line, char_col = window_cursor(win)
+	vim.rpcnotify(chan, "wolf_markdown_cursor", buf, line, char_col, win)
 end
 
 -- The scan can run with a preview scratch's window current, as after wolf_open_preview, so the
@@ -532,7 +1610,7 @@ end
 -- See specs/init-lua-contract.md#wolf_setup_window_trackingchan.
 function _G.wolf_setup_window_tracking(chan)
 	local group = vim.api.nvim_create_augroup("WolfWindows", { clear = true })
-	-- The sources the last scan found previewed.
+	-- The buffers the last scan found on a page.
 	local shown = {}
 	-- Scans every tabpage's windows and notifies core, only at a settled point: from the scheduled
 	-- delivery below, or from wolf_sync_windows once a helper's windows are made.
@@ -552,6 +1630,11 @@ function _G.wolf_setup_window_tracking(chan)
 				end
 				preview = { source_bufnr, src, source_full_width }
 			end
+			local in_place = false
+			if in_place_wins[win] then
+				local line, char_col = window_cursor(win)
+				in_place = { line, char_col }
+			end
 			list[#list + 1] = {
 				win,
 				vim.api.nvim_buf_get_name(buf),
@@ -560,11 +1643,13 @@ function _G.wolf_setup_window_tracking(chan)
 				vim.b[buf].wolf_terminal_id or 0,
 				vim.b[buf].wolf_full_width == true,
 				preview,
+				vim.bo[buf].filetype,
+				in_place,
 			}
 		end
-		-- A newly previewed source sends its tick and cursor before wolf_windows, so the preview
+		-- A buffer newly on a page sends its tick and cursor before wolf_windows, so the page
 		-- starts current rather than from values that went stale while nothing was sent.
-		local sources = sweep()
+		local sources, in_place = sweep()
 		for source in pairs(sources) do
 			if not shown[source] then
 				emit_dirty(chan, source)
@@ -572,7 +1657,17 @@ function _G.wolf_setup_window_tracking(chan)
 			end
 		end
 		shown = sources
+		-- The marks go with the last in-place window, at the scan whose report tells core so.
+		for gone in pairs(in_place_bufs) do
+			if not in_place[gone] then
+				clear_units(gone)
+				matches_sent[gone] = nil
+			end
+		end
+		in_place_bufs = in_place
 		vim.rpcnotify(chan, "wolf_windows", list)
+		-- After the report, so core holds each window's buffer before it reads that window's range.
+		refit_and_flush(listed_windows())
 	end
 
 	-- Coalesced via vim.schedule, but for wolf_sync_windows; see runtime/nvim/README.md#decisions
@@ -605,7 +1700,16 @@ function _G.wolf_setup_window_tracking(chan)
 		pcall(vim.rpcrequest, chan, "wolf_barrier")
 	end
 	vim.api.nvim_create_autocmd(
-		{ "BufEnter", "BufWinEnter", "BufFilePost", "WinEnter", "WinNew", "WinClosed", "BufWinLeave" },
+		{
+			"BufEnter",
+			"BufWinEnter",
+			"BufFilePost",
+			"FileType",
+			"WinEnter",
+			"WinNew",
+			"WinClosed",
+			"BufWinLeave",
+		},
 		{
 			group = group,
 			callback = emit,
@@ -1652,6 +2756,7 @@ function _G.wolf_set_window_cursor(win, line, col, top_line)
 	vim.api.nvim_win_call(win, function()
 		apply_window_view(win, line, col, top_line)
 	end)
+	refit_and_flush({ win })
 end
 
 -- Handles come back in DFS leaf order, matching the caller's depth-first leaves; a leaf Neovim
@@ -2289,7 +3394,8 @@ function _G.wolf_setup_scroll_rows(chan)
 	-- a time without 'smoothscroll', so that its last row is at its bottom or its first on top.
 	local function clamp(win)
 		local height = vim.fn.winheight(win)
-		if height < 1 then
+		-- A window that shows its page keeps the view its refit or Neovim's own search sets.
+		if height < 1 or shows_page(win) then
 			return
 		end
 		vim.api.nvim_win_call(win, function()
@@ -2745,7 +3851,7 @@ function _G.wolf_open_preview()
 	local source_path = vim.api.nvim_buf_get_name(source_buf)
 
 	-- Sent before the bind, while this window still shows the source; a front-end follows it only
-	-- once an editor pane shows the source (specs/architecture.md#output-preview-core--front-end).
+	-- once an editor pane shows the source (specs/preview.md#cursor-position).
 	if _G.wolf_emit_markdown_cursor then
 		_G.wolf_emit_markdown_cursor(source_buf)
 	end
@@ -2996,9 +4102,9 @@ end
 function _G.wolf_setup_preview(chan)
 	local group = vim.api.nvim_create_augroup("WolfPreview", { clear = true })
 
-	-- Only a previewed buffer's tick and cursor are sent, since nothing else reads them.
+	-- Only the tick and cursor of a buffer a preview or an in-place window shows are sent.
 	-- See specs/init-lua-contract.md#when-wolf_markdown_dirty-and-wolf_markdown_cursor-are-sent
-	local function previewed(buf)
+	local function on_page(buf)
 		return sweep()[buf] == true
 	end
 
@@ -3011,7 +4117,7 @@ function _G.wolf_setup_preview(chan)
 	vim.api.nvim_create_autocmd({ "TextChanged", "TextChangedI", "BufWritePost" }, {
 		group = group,
 		callback = function(ev)
-			if previewed(ev.buf) then
+			if on_page(ev.buf) then
 				emit_dirty(chan, ev.buf)
 			end
 		end,
@@ -3036,10 +4142,145 @@ function _G.wolf_setup_preview(chan)
 	vim.api.nvim_create_autocmd({ "CursorMoved", "CursorMovedI", "BufEnter", "BufWinEnter" }, {
 		group = group,
 		callback = function(ev)
-			if not previewed(ev.buf) then
+			if not on_page(ev.buf) then
 				return
 			end
 			emit_cursor(chan, ev.buf)
+		end,
+	})
+
+	-- Each refit runs before the redraw of the change that fired it, so core publishes its frame
+	-- at the flush that carries the rows it describes.
+	refit_chan = chan
+	vim.api.nvim_create_autocmd({ "CursorMoved", "CursorMovedI" }, {
+		group = group,
+		callback = function()
+			refit_changed(vim.api.nvim_get_current_win(), true)
+		end,
+	})
+	-- Entering or leaving a selection moves an end of the range, often with no CursorMoved.
+	vim.api.nvim_create_autocmd("ModeChanged", {
+		group = group,
+		callback = function()
+			local win = vim.api.nvim_get_current_win()
+			-- Leaving a line shown whole runs before its search, with its cursor and view put back.
+			-- See specs/edit-in-place.md#a-search-command-line
+			local whole = whole_line ~= nil and whole_line.win == win
+			if whole and vim.v.event.old_mode:sub(1, 1) == "c" then
+				return
+			end
+			refit_changed(win, true)
+		end,
+	})
+	-- An edit moves the lines of every window on the buffer, the current one or not. One made
+	-- while the completion menu is open fires TextChangedP, and neither of the others.
+	vim.api.nvim_create_autocmd({ "TextChanged", "TextChangedI", "TextChangedP" }, {
+		group = group,
+		callback = function(ev)
+			local current = vim.api.nvim_get_current_win()
+			for _, win in ipairs(vim.fn.win_findbuf(ev.buf)) do
+				refit_changed(win, win == current)
+			end
+		end,
+	})
+	-- A scroll that moves no cursor, as Neovim's own <C-e> does.
+	vim.api.nvim_create_autocmd("WinScrolled", {
+		group = group,
+		callback = function()
+			for key in pairs(vim.v.event) do
+				local win = tonumber(key)
+				if win ~= nil then
+					refit_changed(win, false)
+				end
+			end
+		end,
+	})
+	-- A resize of a window's grid, which fires no WinScrolled.
+	vim.api.nvim_create_autocmd("SafeState", {
+		group = group,
+		callback = function()
+			local resized = {}
+			for win, size in pairs(refit_left) do
+				if not in_place_wins[win] or not vim.api.nvim_win_is_valid(win) then
+					refit_left[win], refit_sent[win], drawn_rows[win] = nil, nil, nil
+				elseif size[1] ~= vim.fn.winwidth(win) or size[2] ~= vim.fn.winheight(win) then
+					resized[#resized + 1] = win
+				end
+			end
+			refit_and_flush(resized)
+		end,
+	})
+	-- The end of a line shown whole whose search moved no cursor, as after <Esc>.
+	vim.api.nvim_create_autocmd("SafeState", {
+		group = group,
+		callback = function()
+			if whole_line ~= nil and whole_line.closed then
+				local win = whole_line.win
+				refit_and_flush({ win })
+				whole_line = nil
+			end
+		end,
+	})
+	-- Follows every command that can change a buffer's matches, several of which fire no other.
+	vim.api.nvim_create_autocmd("SafeState", { group = group, callback = function() send_matches(chan) end })
+	-- See specs/edit-in-place.md#a-search-command-line
+	vim.api.nvim_create_autocmd("CmdlineEnter", {
+		group = group,
+		callback = function()
+			hold_line()
+			open_whole()
+		end,
+	})
+	-- Neovim previews the typed line and moves its view before this, but flushes after it.
+	-- See specs/edit-in-place.md#a-colon-line
+	vim.api.nvim_create_autocmd("CmdlineChanged", {
+		group = group,
+		callback = function()
+			turn_line()
+		end,
+	})
+	vim.api.nvim_create_autocmd("CmdlineLeave", {
+		group = group,
+		callback = function()
+			release_line()
+			close_whole()
+		end,
+	})
+	-- A preview's text stands only while Neovim redraws it, so only the redraw can measure it.
+	-- See specs/edit-in-place.md#a-previews-rows
+	vim.api.nvim_set_decoration_provider(vim.api.nvim_create_namespace("wolf_preview_rows"), {
+		on_win = function(_, win)
+			follow_preview(win)
+		end,
+	})
+	-- An option such as 'wrap' or 'number' changes the rows a line takes with no edit.
+	vim.api.nvim_create_autocmd("OptionSet", {
+		group = group,
+		callback = function()
+			range_rows = {}
+		end,
+	})
+	-- A :set or :setlocal typed in a listed window sets the value the window takes back.
+	vim.api.nvim_create_autocmd("OptionSet", {
+		group = group,
+		pattern = "scrolloff",
+		callback = function()
+			local win = vim.api.nvim_get_current_win()
+			if own_scrolloff[win] ~= nil and vim.v.option_command ~= "setglobal" then
+				own_scrolloff[win] = vim.wo[win][0].scrolloff
+				vim.wo[win][0].scrolloff = 0
+			end
+		end,
+	})
+	-- A split copies its window's local options, so a window split from a listed one takes the
+	-- 'scrolloff' that one had before the list held it at 0.
+	vim.api.nvim_create_autocmd("WinNew", {
+		group = group,
+		callback = function()
+			local from = vim.fn.win_getid(vim.fn.winnr("#"))
+			if own_scrolloff[from] ~= nil then
+				vim.wo[0][0].scrolloff = own_scrolloff[from]
+			end
 		end,
 	})
 end

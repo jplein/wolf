@@ -8,7 +8,7 @@ The rationale for the decisions below is in [the decisions of wolf-gnome's `src/
 
 - [`overlays/`](overlays/README.md): the pickers and the palette, the list they are built on and the look they share.
 - [`pane_view/`](pane_view/README.md): the child modules of `pane_view.rs`.
-- [`preview/`](preview/README.md): the Markdown preview's widget-free rulebooks.
+- [`preview/`](preview/README.md): the widget-free rulebooks of a rendered Markdown page, a preview's or an edit-in-place pane's.
 - [`sidebar/`](sidebar/README.md): the sidebar, its file tree and its search panel.
 - [`terminal/`](terminal/README.md): the submodules of `terminal.rs`, a terminal pane's seams and its painter.
 
@@ -78,6 +78,7 @@ Many seams here port one in [`WolfKeyMap`](../../wolf-macos/Sources/WolfKeyMap/R
 
 ## Test hooks and packaging
 
-- `SMOKE_TAB_MOVE_ENV`, `SMOKE_TERMINAL_ENV` and `READY_FILE_ENV` are test-only hooks, off by default, which [the smokes](../tests/smoke_headless/README.md) set. A smoke keeps its own copy of a line this crate prints, such as `app::XFT_DPI_PINNED_PREFIX`'s, so a rename is retyped there.
+- `READY_FILE_ENV`, `SMOKE_TERMINAL_ENV`, `SMOKE_TAB_MOVE_ENV` and `SMOKE_PAGE_SCRIPT_ENV` are test-only hooks, off by default, which [the smokes](../tests/smoke_headless/README.md) set. The binary writes its pid to the first's file once its launch windows accept input ([why](../../../notes/crates-wolf-gnome-src-decisions.md#the-readiness-file)), runs the second's program in a terminal in each window's first pane ([Terminal panes](../../../notes/wolf-gnome/terminal-panes.md)), and with the third or the fourth installs the `app.` action a smoke moves tabs or runs a page script through.
+- A smoke keeps its own copy of a line this crate prints, such as `app::XFT_DPI_PINNED_PREFIX`'s, so a rename is retyped there.
 - A `WOLF_FRAME_STATS` measurement taken with `WOLF_GEOMETRY_LOG` on is not of the shipped app ([why](../../../notes/crates-wolf-gnome-src-decisions.md#threading-and-the-wake)).
 - `init_lua.rs` joins `INSTALLED_INIT_LUA_RELATIVE` onto the executable's directory, which under the package's wrapper is still `bin/` ([why](app.rs)).

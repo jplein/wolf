@@ -11,7 +11,9 @@ import XCTest
 /// wolf-core's `tests/testdata/stylesheet/` alone in a pane, through the app's own path from the
 /// source buffer to the preview's `WKWebView`, and waits for the page. It then runs wolf-core's
 /// `MEASURE_SCRIPT` in `PaneContainerView.previewWorld`, with page script off as the app sets
-/// it, and asserts that `wolf_ffi_dom_check` answers no line for the reading.
+/// it, and asserts that `wolf_ffi_dom_check` answers no line for the reading. The page is
+/// measured with the active range's page logic, `ACTIVE_RANGE_SCRIPT`, installed and nothing
+/// active, so the rules hold on a page that can edit in place before any unit is active.
 ///
 /// A loaded page also shows that WebKit asked about the container's `loadHTMLString` as `.other`
 /// at its base URL, since `PreviewNavigationDelegate` cancels every other navigation.
@@ -30,6 +32,25 @@ import XCTest
 /// differ only in their expectation comment, which renders no block, with the pointer off the
 /// links and then over the first.
 ///
+/// D14 runs wolf-core's swap check in the page instead, which times the page logic's `swap()` of
+/// two bodies, and asserts that `wolf_ffi_swap_check` answers no line for what it read. D15 to D17
+/// run wolf-core's parts checks there (specs/markdown-stylesheet.md#parts), each the script
+/// `wolf_ffi_parts_script` gives, and assert that `wolf_ffi_parts_check` answers no line.
+///
+/// D18 and D19 run wolf-core's call checks (specs/edit-in-place-page.md#active-range), each the
+/// script `wolf_ffi_calls_script` gives, and assert that `wolf_ffi_calls_check` answers no line:
+/// D18 times each call of the page logic in the long document against a tenth of it, and D19 a
+/// `swap()` after the calls that could leave a live range against one before them. D20 reads the
+/// cell across a `present()` and a root style, and D21 measures every fixture with the cell's
+/// probe in place.
+///
+/// D22 to D28 run wolf-core's patch checks (specs/edit-in-place-page.md#the-patch) through the
+/// same bridge, as `patch-<group>` and `patch-cost`: D22 to D27 each play a group of cases by
+/// `patch()` and by `swap()` of the same newer body and judge that the patch left the page as the
+/// swap did, or that the page refused a patch it cannot apply and changed nothing, and D28 times
+/// a patch against a swap in the long document. No test here reads a painted range's pixels
+/// (notes/crates-wolf-core-src-markdown-decisions-projection.md#the-pages-ranges).
+///
 /// | ID | Test | Fixture |
 /// | --- | --- | --- |
 /// | D1 | `testEveryFixtureHoldsInThePreview` | each `wolf_ffi_dom_fixture_names()` gives |
@@ -39,6 +60,21 @@ import XCTest
 /// | D11 | `testManuscriptTakesTheEditorsCells` | `manuscript` |
 /// | D12 | `testLinksTakeLighthousesFace` | `links`, `links-modern`, `links-manuscript` |
 /// | D13 | `testLinksTakeABoldItalicUndercurlFace` | `links`, `links-modern`, `links-manuscript` |
+/// | D14 | `testASwapCostsInProportionToItsBody` | `paragraphs` |
+/// | D15 | `testABodysPartsNestItsMarkupAsNoneDo` | `paragraphs` |
+/// | D16 | `testTheLongDocumentLaysOutWithPartsAsWithNone` | `paragraphs` |
+/// | D17 | `testAChangeNearTheTopCostsAFractionOfALayout` | `paragraphs` |
+/// | D18 | `testPageCallsCostAlikeInALongDocument` | `paragraphs` |
+/// | D19 | `testASwapAfterTheCallsCostsWhatOneBeforeDoes` | `paragraphs` |
+/// | D20 | `testTheCellHoldsAcrossAPresentAndFollowsTheRootStyle` | `paragraphs` |
+/// | D21 | `testEveryFixtureHoldsWithTheCellsProbe` | each `wolf_ffi_dom_fixture_names()` gives |
+/// | D22 | `testAPatchLeavesThePageAsASwapDoes` | `paragraphs` |
+/// | D23 | `testAPatchKeepsTheNodesOfThePartsItKeeps` | `paragraphs` |
+/// | D24 | `testAPageRefusesAPatchForAnotherBody` | `paragraphs` |
+/// | D25 | `testAPatchAtEitherEndKeepsTheEdgeMargins` | `paragraphs` |
+/// | D26 | `testAPatchedRunParsesAsTheWholeBodyDoes` | `paragraphs` |
+/// | D27 | `testAPatchedPagePaintsAsASwappedOne` | `paragraphs` |
+/// | D28 | `testAPatchCostsAFractionOfASwap` | `paragraphs` |
 @MainActor
 final class PreviewStylesheetDomTests: XCTestCase {
 
@@ -54,6 +90,22 @@ final class PreviewStylesheetDomTests: XCTestCase {
     }
     for name in names {
       assertFixtureHolds(name)
+    }
+  }
+
+  /// D21. Every fixture the bridge names keeps the stylesheet's rules with the cell's probe in
+  /// place in the key's span after `metrics()`, and its body is as tall as before the probe: the
+  /// probe lays out nothing, and its `pre`, the page's first, takes the colours the sheets give
+  /// every `pre` (specs/edit-in-place-page.md#the-cell).
+  func testEveryFixtureHoldsWithTheCellsProbe() {
+    let names = wolf_ffi_dom_fixture_names().map { $0.as_str().toString() }
+    guard !names.isEmpty else {
+      XCTFail(
+        "premise: wolf_ffi_dom_fixture_names() named no fixture, so this test would load none")
+      return
+    }
+    for name in names {
+      assertFixtureHolds(name, prefix: Self.probePrefix)
     }
   }
 
@@ -90,6 +142,10 @@ final class PreviewStylesheetDomTests: XCTestCase {
       ("@markup.quote.markdown", "fg = 0xffde01", ["--wolf-quote:#ffde01"]),
       ("WinSeparator", "fg = 0x7f7f8c", ["--wolf-rule:#7f7f8c"]),
       ("StatusLine", "bg = 0xc2bfa5", ["--wolf-th-bg:#c2bfa5"]),
+      (
+        "Search", "fg = 0x5a5a03, bg = 0x1a1a03",
+        ["--wolf-search-fg:#5a5a03", "--wolf-search-bg:#1a1a03"]
+      ),
     ]
 
   /// With a colour set on `Normal` and on each chain's first group, the container's root style
@@ -252,6 +308,153 @@ final class PreviewStylesheetDomTests: XCTestCase {
     assertLinksHoldOffAndUnderThePointer(fixture)
   }
 
+  /// D14. A swap of a body four times another's size takes at most `RATIO_BOUND` times as long in
+  /// WebKit, every sheet core embeds loaded: no rule of them makes a change to the body's
+  /// children cost time in proportion to their count.
+  func testASwapCostsInProportionToItsBody() {
+    guard let fixture = loadedFixture("paragraphs") else { return }
+    defer { fixture.shutdown() }
+    guard let reading = fixture.evaluateInPage(wolf_ffi_swap_script().toString()) else { return }
+    let lines = wolf_ffi_swap_check(reading).map { $0.as_str().toString() }
+    print("PreviewStylesheetDomTests swap readings: \(reading)")
+    XCTAssertTrue(
+      lines.isEmpty,
+      "WebKit's swaps break the swap check, specs/markdown-stylesheet.md#selector-cost. Each line"
+        + " gives each body's least swap time against the bound, or why no ratio reads:\n"
+        + lines.joined(separator: "\n"))
+  }
+
+  /// D15. The body of every stylesheet, active-range and parts fixture, parsed in WebKit with each
+  /// part replaced by its children, is the tree of the same body with no part, and its parts
+  /// stand among the body's children alone.
+  func testABodysPartsNestItsMarkupAsNoneDo() {
+    assertPartsCheck("tree")
+  }
+
+  /// D16. The long document's page is as tall with its parts as with each part replaced by its
+  /// children, and every element that carries a `data-wolf-unit` keeps its box.
+  func testTheLongDocumentLaysOutWithPartsAsWithNone() {
+    assertPartsCheck("layout")
+  }
+
+  /// D17. A spacer near the long document's top that loses a row, a paragraph there hidden, and
+  /// the body's child that holds it replaced by a parse of itself each cost at most `FRACTION` of
+  /// a layout of the whole body.
+  func testAChangeNearTheTopCostsAFractionOfALayout() {
+    assertPartsCheck("cost")
+  }
+
+  /// D18. Each call `call_metrics::BOUNDS` names takes at most its bound times as long in the
+  /// long document as in the long document of a tenth of its lines: no call but `swap()` does
+  /// work in proportion to the document's length.
+  func testPageCallsCostAlikeInALongDocument() {
+    assertCallCheck("cost")
+  }
+
+  /// D19. A `swap()` of the long document's body after a hundred `view()` calls, after a `hit()`
+  /// and after a paint of thousands of ranges takes at most `SWAP_BOUND` times one before them:
+  /// no call leaves a live range behind it.
+  func testASwapAfterTheCallsCostsWhatOneBeforeDoes() {
+    assertCallCheck("swap")
+  }
+
+  /// D22. Each edit of wolf-core's `equal` group, with the range in a part the patch replaces,
+  /// keeps or moves, or none, and with the window shown whole, leaves the page by `patch()` and
+  /// its present as `swap()` of the newer body and the same present leave it.
+  func testAPatchLeavesThePageAsASwapDoes() {
+    assertCallCheck("patch-equal")
+  }
+
+  /// D23. A node marked in a part a patch keeps, or keeps and moves, is the same node after the
+  /// patch, and another after the swap of the same body.
+  func testAPatchKeepsTheNodesOfThePartsItKeeps() {
+    assertCallCheck("patch-kept")
+  }
+
+  /// D24. The page refuses, and leaves its body as it was, a patch from another version, one
+  /// applied twice, one for another count of parts, one to a body whose markup nests a part, and
+  /// one to a body of which a part carries another key.
+  func testAPageRefusesAPatchForAnotherBody() {
+    assertCallCheck("patch-refused")
+  }
+
+  /// D25. A block added after the last, one added before the first, the last deleted, and an edit
+  /// inside a last part the markup leaves open each leave the page by a patch as a swap does, the
+  /// edge blocks' margins included.
+  func testAPatchAtEitherEndKeepsTheEdgeMargins() {
+    assertCallCheck("patch-edges")
+  }
+
+  /// D26. A run of parts whose raw markup holds a `<frameset>`, a `</body>` or an
+  /// `<html lang="x">` patches the page as a swap of the whole body parses it.
+  func testAPatchedRunParsesAsTheWholeBodyDoes() {
+    assertCallCheck("patch-parser")
+  }
+
+  /// D27. The ranges `paint()` registers after a patch and its present, in a part the patch
+  /// replaced, kept or moved, are those it registers after a swap of the same body, read from
+  /// `CSS.highlights`.
+  func testAPatchedPagePaintsAsASwappedOne() {
+    assertCallCheck("patch-painted")
+  }
+
+  /// D28. The page takes `patch()` of one paragraph near the long document's top with its present
+  /// and a layout, the same with the lines of every later part moved, and the first with a string
+  /// of thousands of ranges painted again, and each takes at most `patch_metrics::FRACTION` of
+  /// `swap()` of the same newer body with the same present, paint and layout.
+  func testAPatchCostsAFractionOfASwap() {
+    assertCallCheck("patch-cost")
+  }
+
+  /// D20. `metrics()` answers the same cell before and after a `present()`, a cell 2 px wider
+  /// under a root `letter-spacing` of 2px, and the first cell again once it is gone, and a
+  /// presentation drawn whole under it draws with the wider cell: the page measures the cell at
+  /// each call and keeps none (specs/edit-in-place-page.md#the-cell).
+  func testTheCellHoldsAcrossAPresentAndFollowsTheRootStyle() {
+    guard let fixture = loadedFixture("paragraphs") else { return }
+    defer { fixture.shutdown() }
+    let script = wolf_ffi_active_range_script().toString() + "\n" + Self.cellScript
+    guard let reading = fixture.evaluateInPage(script) else { return }
+    print("PreviewStylesheetDomTests cell readings: \(reading)")
+    guard
+      let cells = (try? JSONSerialization.jsonObject(with: Data(reading.utf8))) as? [String: Any]
+    else {
+      XCTFail("premise: the script's answer is no JSON object: \(reading)")
+      return
+    }
+    let cell = { (key: String) in cells[key] as? [String: Any] }
+    let width = { (key: String) in (cell(key)?["width"] as? Double) ?? .nan }
+    let w1 = width("m1")
+    guard w1 > 0 else {
+      XCTFail(
+        "premise: metrics() must answer a cell of some width once the faces have loaded: m1"
+          + " reads \(String(describing: cells["m1"]))")
+      return
+    }
+    XCTAssertEqual(
+      cell("m2").map { NSDictionary(dictionary: $0) },
+      cell("m1").map { NSDictionary(dictionary: $0) },
+      "metrics() after a present() must answer the cell it answered before, first m2 after it,"
+        + " second m1 before it: a cell that differs is a measurement the present() changed")
+    let w3 = width("m3")
+    XCTAssertEqual(
+      w3, w1 + 2, accuracy: 0.01,
+      "metrics() under a root letter-spacing of 2px must answer a cell 2 px wider than \(w1), the"
+        + " cell before it: it reads \(w3). \(w1) again is a cell the page kept and did not measure"
+        + " again; NaN is no cell")
+    let drawn = width("whole")
+    XCTAssertEqual(
+      drawn, w3, accuracy: 0.01,
+      "a presentation drawn whole under the root letter-spacing must draw with \(w3), the cell"
+        + " metrics() answers under it: cell(0, 0) reads \(drawn) wide. \(w1) is the cell of the"
+        + " presentation before the turn; NaN is no cell drawn")
+    XCTAssertEqual(
+      cell("m4").map { NSDictionary(dictionary: $0) },
+      cell("m1").map { NSDictionary(dictionary: $0) },
+      "metrics() once the root letter-spacing is gone must answer the first cell again, first m4,"
+        + " second m1")
+  }
+
   // MARK: - Helpers
 
   /// Runs render wakes until the preview's root style carries each of `wanted`, and returns
@@ -401,6 +604,113 @@ final class PreviewStylesheetDomTests: XCTestCase {
     return true
   }
 
+  /// Runs the script of wolf-core's call check `name` on the `paragraphs` fixture's loaded page,
+  /// prints its reading, and asserts that `wolf_ffi_calls_check` answers no line for it.
+  private func assertCallCheck(
+    _ name: String, file: StaticString = #filePath, line: UInt = #line
+  ) {
+    let script = wolf_ffi_calls_script(name).toString()
+    guard !script.isEmpty else {
+      XCTFail(
+        "premise: wolf_ffi_calls_script(\"\(name)\") answered nothing, so no call check is named"
+          + " so", file: file, line: line)
+      return
+    }
+    guard let fixture = loadedFixture("paragraphs", file: file, line: line) else { return }
+    defer { fixture.shutdown() }
+    guard let reading = fixture.evaluateInPage(script, file: file, line: line) else { return }
+    let lines = wolf_ffi_calls_check(name, reading).map { $0.as_str().toString() }
+    print("PreviewStylesheetDomTests calls \(name) readings: \(reading)")
+    XCTAssertTrue(
+      lines.isEmpty,
+      "WebKit's page logic breaks the call check \(name), specs/edit-in-place-page.md#active-range"
+        + " or #the-patch. Each line names a call, a swap or a patch past its bound, a case the"
+        + " patch left otherwise than the swap, or why the check judged nothing:\n"
+        + lines.joined(separator: "\n"), file: file, line: line)
+  }
+
+  /// What D20 runs after `ACTIVE_RANGE_SCRIPT`, as wolf-gnome's DG9 runs it: `metrics()` once the
+  /// faces have loaded, after a `present()` of the first paragraph with no cursor, under a root
+  /// `letter-spacing` of 2px, the cell of a presentation of the same range drawn whole under it,
+  /// and `metrics()` once the property is gone.
+  private static let cellScript = """
+    const W = window.__wolfInPlace;
+    W.metrics();
+    await document.fonts.ready;
+    const m1 = W.metrics();
+    const [first, last] = document.querySelector('p[data-wolf-unit]').getAttribute('data-wolf-unit')
+      .split(' ')[0].split('-').map(Number);
+    const run = (text) => ({ col: 0, cells: text.length, text, fg: null, bg: null, sp: null,
+      bold: false, italic: false, underline: false, undercurl: false, strikethrough: false });
+    const presentation = (rows, whole) => ({
+      frame: { version: 1, first, last, rows, anchor: 0, act: 1,
+        scroll: { seq: 0, cells: 0, align: 0, to: null }, click: { seq: 0, top: 0 }, whole,
+        land: { seq: 0, row: null } },
+      lines: Array.from({ length: rows }, (_, k) => [run('row ' + k)]),
+      cursor: null,
+      focused: true,
+    });
+    W.present(presentation(2, false), window.scrollY);
+    const m2 = W.metrics();
+    document.documentElement.style.setProperty('letter-spacing', '2px');
+    const m3 = W.metrics();
+    W.present(presentation(12, true), window.scrollY);
+    const whole = W.cell(0, 0);
+    document.documentElement.style.removeProperty('letter-spacing');
+    const m4 = W.metrics();
+    return JSON.stringify({ m1, m2, m3, whole, m4 });
+    """
+
+  /// What D21 runs between `ACTIVE_RANGE_SCRIPT` and `MEASURE_SCRIPT`, as wolf-gnome's DG10 runs
+  /// it: `metrics()` once, and in place of the metrics `{"probePremise": why}` when no
+  /// `pre > code` stands in the key's span after it, or when the body's height changed across it.
+  private static let probePrefix = """
+    const probeHeightBefore = document.body.getBoundingClientRect().height;
+    window.__wolfInPlace.metrics();
+    await document.fonts.ready;
+    const probeHeightAfter = document.body.getBoundingClientRect().height;
+    if (document.body.firstChild.querySelector('pre > code') === null) {
+      return JSON.stringify({ probePremise: "no `pre > code` stands in the key's span after " +
+        "metrics(), so the cell's probe is not in place" });
+    }
+    if (probeHeightAfter !== probeHeightBefore) {
+      return JSON.stringify({ probePremise: 'the body is ' + probeHeightAfter + ' px tall with ' +
+        "the cell's probe in place, against " + probeHeightBefore + ' px before metrics()' });
+    }
+
+    """
+
+  /// Runs the script of wolf-core's parts check `name` on the `paragraphs` fixture's loaded page,
+  /// prints its reading, and asserts that `wolf_ffi_parts_check` answers no line for it.
+  private func assertPartsCheck(
+    _ name: String, file: StaticString = #filePath, line: UInt = #line
+  ) {
+    let script = wolf_ffi_parts_script(name).toString()
+    guard !script.isEmpty else {
+      XCTFail(
+        "premise: wolf_ffi_parts_script(\"\(name)\") answered nothing, so no parts check is"
+          + " named so", file: file, line: line)
+      return
+    }
+    guard let fixture = loadedFixture("paragraphs", file: file, line: line) else { return }
+    defer { fixture.shutdown() }
+    guard let reading = fixture.evaluateInPage(script, file: file, line: line) else { return }
+    let lines = wolf_ffi_parts_check(name, reading).map { $0.as_str().toString() }
+    print("PreviewStylesheetDomTests parts \(name) readings: \(reading.prefix(2000))")
+    XCTAssertTrue(
+      lines.isEmpty,
+      "WebKit's page breaks the parts' \(name) check, specs/markdown-stylesheet.md#parts. Each"
+        + " line names a source whose tree differs, a box or a height that moved, or a cost past"
+        + " its fraction, or why the check judged nothing:\n" + lines.joined(separator: "\n"),
+      file: file, line: line)
+  }
+
+  /// The script `measure(_:)` runs on a page: wolf-core's `ACTIVE_RANGE_SCRIPT`, which
+  /// installs the active range's page logic and activates nothing, then `MEASURE_SCRIPT`.
+  private static var measureScript: String {
+    wolf_ffi_active_range_script().toString() + "\n" + wolf_ffi_dom_measure_script().toString()
+  }
+
   /// Previews the stylesheet fixture `name` alone in a pane, over `initLua` when given, and waits
   /// for its page; `nil`, with the test failed, when either does not happen. The caller shuts the
   /// fixture down.
@@ -432,7 +742,7 @@ final class PreviewStylesheetDomTests: XCTestCase {
   ) -> (metrics: String, reading: [String: Any])? {
     guard
       let metrics = fixture.evaluateInPage(
-        wolf_ffi_dom_measure_script().toString(), file: file, line: line)
+        Self.measureScript, file: file, line: line)
     else { return nil }
     guard
       let reading = (try? JSONSerialization.jsonObject(with: Data(metrics.utf8)))
@@ -500,9 +810,11 @@ final class PreviewStylesheetDomTests: XCTestCase {
   }
 
   /// Previews the stylesheet fixture `name` alone in a pane, measures its loaded page and
-  /// asserts that the check answers no line.
+  /// asserts that the check answers no line. `prefix` runs between `ACTIVE_RANGE_SCRIPT` and
+  /// `MEASURE_SCRIPT`; when it answers `{"probePremise": why}` in place of the metrics, that `why`
+  /// fails the fixture.
   private func assertFixtureHolds(
-    _ name: String, file: StaticString = #filePath, line: UInt = #line
+    _ name: String, prefix: String = "", file: StaticString = #filePath, line: UInt = #line
   ) {
     let source = wolf_ffi_dom_fixture(name).toString()
     guard !source.isEmpty else {
@@ -517,11 +829,16 @@ final class PreviewStylesheetDomTests: XCTestCase {
     guard fixture.waitForPage(file: file, line: line),
       putFixtureStyle(name, in: fixture, file: file, line: line),
       let metrics = fixture.evaluateInPage(
-        wolf_ffi_dom_measure_script().toString(), file: file, line: line)
+        wolf_ffi_active_range_script().toString() + "\n" + prefix
+          + wolf_ffi_dom_measure_script().toString(), file: file, line: line)
     else { return }
 
     let reading =
       (try? JSONSerialization.jsonObject(with: Data(metrics.utf8))) as? [String: Any] ?? [:]
+    if let why = reading["probePremise"] as? String {
+      XCTFail("\(name).markdown: premise: \(why)", file: file, line: line)
+      return
+    }
     let blocks = reading["blocks"] as? [[String: Any]] ?? []
 
     let lines = wolf_ffi_dom_check(name, metrics).map { $0.as_str().toString() }
