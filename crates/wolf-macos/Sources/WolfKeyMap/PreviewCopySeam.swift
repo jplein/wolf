@@ -103,8 +103,9 @@ public enum PreviewCopySeam {
   /// cache to cleared with no Swift involvement.
   ///
   /// The script also installs that push as `window.__wolfSelectionPost`, which
-  /// `PreviewScrollSeam.stateScriptJS`'s `__wolfUpdate` calls after its swap: the
-  /// container clears the cache before every in-place update.
+  /// `PreviewScrollSeam.stateScriptJS`'s `__wolfUpdate` calls after its patch or
+  /// swap: the container clears the cache before every in-place update, and a preview's patch
+  /// can keep the page's selection.
   ///
   /// - Parameter handlerName: The message-handler name to post to; defaults to
   ///   ``selectionHandlerName``.

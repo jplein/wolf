@@ -297,9 +297,9 @@ extension PaneContainerView {
   /// (`hostedPages()`) into a win → `PreviewLoad` map, then for each window whose bound
   /// source BUFFER or pane's theme changed or whose `bodyVersion` moved past
   /// `lastPreviewLoads` (via `winsNeedingReload`) and whose hosted web view still exists, reads
-  /// the pushed body (`pushed_body`) and swaps it in, or loads its page in its theme. The
-  /// per-window bufnr, version or theme gate here is the redundant-reload guard; the coalescer
-  /// bounds the rate.
+  /// the pushed body (`pushed_body`) and patches it into a preview's page or swaps it into an
+  /// edit-in-place one, or loads its page in its theme. The per-window bufnr, version or theme
+  /// gate here is the redundant-reload guard; the coalescer bounds the rate.
   ///
   /// Once a window has a frame, no body is swapped into its edit-in-place page here: the page
   /// takes only a body a frame names, in the script that presents that frame

@@ -248,8 +248,9 @@ struct PaneWidgets {
     /// them at launch would move every existing cage smoke's timing budget.
     web: RefCell<Option<webkit6::WebView>>,
     /// The load, its source, body version and theme, of the body this pane's view's document
-    /// holds, read by [`preview_ui::pushed_body_update`]. It is set when a body is swapped in or a
-    /// full load finishes, `None` for a view that holds none, and cleared with the view itself.
+    /// holds, read by [`preview_ui::pushed_body_update`]. It is set when a body is patched or
+    /// swapped in or a full load finishes, `None` for a view that holds none, and cleared with
+    /// the view itself.
     loaded: Cell<Option<PreviewLoad>>,
     /// The full load [`PaneInner::load_preview_document`] handed the view that has not reached
     /// `LoadEvent::Finished` ([`preview_ui::LoadInFlight`]). The view takes no pushed body while

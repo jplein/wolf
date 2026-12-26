@@ -105,11 +105,11 @@
 //!
 //! ## A full load in flight takes no body
 //!
-//! A body swapped into a view while a full load is in flight lands in the outgoing document, and
-//! the load's commit then shows its own older body. [`pushed_body_update`] therefore hands the
-//! view nothing until the load's `LoadEvent::Finished`, which catches the pane up with a swap or
-//! a load of its own, so the pane never hands a view two loads at once ([`LoadInFlight`]). The
-//! measurements are in `notes/preview-typing-path.md#gnome`.
+//! A body patched or swapped into a view while a full load is in flight lands in the outgoing
+//! document, and the load's commit then shows its own older body. [`pushed_body_update`]
+//! therefore hands the view nothing until the load's `LoadEvent::Finished`, which catches the
+//! pane up with a patch, a swap or a load of its own, so the pane never hands a view two loads at
+//! once ([`LoadInFlight`]). The measurements are in `notes/preview-typing-path.md#gnome`.
 //!
 //! ## The saved scroll is pushed by the page, never read
 //!
