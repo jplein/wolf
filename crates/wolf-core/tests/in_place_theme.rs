@@ -381,7 +381,10 @@ fn a_pane_keeps_its_theme_from_its_page_to_a_preview_and_back() {
     );
     let (layout, _) = poll_until(
         &t.waiter,
-        &format!("premise: window {win}, still pane {pane}'s, to preview a.md, the pane themed"),
+        &format!(
+            "window {win}, still pane {pane}'s, to preview a.md with the pane themed; a preview \
+             with the theme None means the pane dropped its theme at the preview"
+        ),
         || {
             t.core.sync_panes();
             let previewing = t.core.read_snapshot().previews.contains_key(&win);

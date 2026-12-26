@@ -81,8 +81,8 @@ fn fixture_failure(
         Ok(violations) => violations,
         Err(e) => {
             return Some(format!(
-                "{fixture}.markdown in {theme:?}: check could not judge the payload's readings: \
-                 {e}\n{readings}"
+                "{fixture}.markdown in {theme:?}, full width {full_width}: check could not judge \
+                 the payload's readings: {e}\n{readings}"
             ))
         }
     };
@@ -109,17 +109,17 @@ fn fixture_failure(
     );
     if full_width && column_left.is_none_or(|left| left >= EDITOR_PADDING_PX + 1.0) {
         return Some(format!(
-            "{fixture}.markdown in {theme:?}: premise: the content column's left edge reads \
-             {column_left:?} in the document on a full-width root, wants it within the root's \
-             {EDITOR_PADDING_PX} px padding and 1 px"
+            "{fixture}.markdown in {theme:?}, full width {full_width}: premise: the content \
+             column's left edge reads {column_left:?} in the document on a full-width root, \
+             wants it within the root's {EDITOR_PADDING_PX} px padding and 1 px"
         ));
     }
     if !full_width && column_left.is_none_or(|left| left < EDITOR_PADDING_PX + 1.0) {
         return Some(format!(
-            "{fixture}.markdown in {theme:?}: premise: the content column's left edge reads \
-             {column_left:?} in the document, within the root's {EDITOR_PADDING_PX} px padding \
-             and 1 px, so the capped root carries no left margin and the page cannot tell a \
-             document coordinate from one read against the root"
+            "{fixture}.markdown in {theme:?}, full width {full_width}: premise: the content \
+             column's left edge reads {column_left:?} in the document, within the root's \
+             {EDITOR_PADDING_PX} px padding and 1 px, so the capped root carries no left margin \
+             and the page cannot tell a document coordinate from one read against the root"
         ));
     }
     if violations.is_empty() {
@@ -127,8 +127,9 @@ fn fixture_failure(
     }
     let listed: Vec<String> = violations.iter().map(ToString::to_string).collect();
     Some(format!(
-        "WebKitGTK's page of {fixture}.markdown in {theme:?} breaks the active range's rules, \
-         each line a rule's anchor, the step and what it read against what the rule wants:\n{}",
+        "WebKitGTK's page of {fixture}.markdown in {theme:?}, full width {full_width}, breaks \
+         the active range's rules, each line a rule's anchor, the step and what it read against \
+         what the rule wants:\n{}",
         listed.join("\n")
     ))
 }
@@ -194,10 +195,10 @@ fn assert_fixtures_hold_in(test: &str, theme: PreviewTheme) {
         .collect();
     assert!(
         failures.is_empty(),
-        "{test}: {} of the {} fixture(s) {stems:?} capped and {CELL_FIXTURE} full width fail in \
-         WebKitGTK in {theme:?}:\n\n{}",
+        "{test}: {} of the {} run(s), each fixture of {stems:?} capped and {CELL_FIXTURE} full \
+         width, fail in WebKitGTK in {theme:?}:\n\n{}",
         failures.len(),
-        stems.len(),
+        stems.len() + 1,
         failures.join("\n\n")
     );
 }
