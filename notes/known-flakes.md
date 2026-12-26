@@ -37,14 +37,11 @@ The tests that still fail intermittently, and the timing checks whose worst read
 
 - Target: `cargo test -p wolf-ffi --test buffer_picker`, Linux.
 - Signature: the poll in `crates/wolf-ffi/tests/common/mod.rs` panics with `timed out after 10s waiting for the active pane to show buffer_c.md; the last read was "buffer_a.md"`.
-- Signature, again: the MRU assertion at `crates/wolf-ffi/tests/buffer_picker.rs:132` fails with `the most-recently-used listed buffer (buffer_b.md) must sort to index 0: ["buffer_a.md", "buffer_b.md", "Untitled.md", "buffer_c.md"]`, A ahead of B, as `ranked`'s `bufnr` tie-break orders buffers of equal `lastused`.
 - Rate: it failed once under `cargo test --locked --no-fail-fast -p wolf-ffi -p wolf-gnome` in session-c task 2 on 2026-12-10, a task that touched neither the test nor the buffer picker, then passed 10 of 10 runs of its binary alone.
-- Rate, again: the MRU signature failed once, at 1.247 s, under the Linux implementation gate in link-face task 2 on 2026-12-25, a task that touched neither the test nor the buffer picker. It then failed 1 of 10 runs of the test alone with no other load, at 1.23 s, each passing run taking 1.36 s to 1.39 s.
-- Rate, a third time: the MRU signature failed once, at 1.231 s, under the Linux implementation gate's `cargo nextest run` in raw-cmdline task 13 on 2026-12-26, a task that touched neither the test nor the buffer picker. The gate's next run, on the same tree, passed.
 - Rate under load: it passed in the runs of 2026-12-24 under `editorconfig` above.
-- Rate on the merged tree: on 2026-12-26, in raw-cmdline task 15, it failed 1 of 5 whole-suite runs under `restore` above, and 2 of 20 under `cargo nextest run --locked --workspace --no-fail-fast --stress-count 20 --success-output final -E 'binary_id(wolf-ffi::buffer_picker) & test(=buffer_picker_lists_switches_and_restores_view)'` beside the loop under `restore` above.
-- Each of those failures was the MRU signature, at `buffer_picker.rs:132` with the message above: at 1.228 s in the second whole-suite run, and at 1.233 s and 1.230 s in the stress run's iterations 11 and 14, in a task that changed no file.
-- Cause: unknown for the timeout, as for `editorconfig` above. A guess, not measured, for the MRU signature: since its failing runs end about 130 ms sooner, the test's 1100 ms sleep between `:e` of A and of B sometimes leaves both in one second of `lastused`.
+- Rate on the merged tree: on 2026-12-26, in raw-cmdline task 15, it did not time out in 5 whole-suite runs under `restore` above, nor in 20 runs of `cargo nextest run --locked --workspace --no-fail-fast --stress-count 20 --success-output final -E 'binary_id(wolf-ffi::buffer_picker) & test(=buffer_picker_lists_switches_and_restores_view)'` beside the loop under `restore` above. Its failures there were the buffer picker's order, a signature that the use stamp of raw-cmdline task 17 fixed.
+- Rate after the use stamp: on 2026-12-26, in raw-cmdline task 17, it passed 60 of 60 runs of that filterset under `cargo nextest run --locked --workspace --no-fail-fast --stress-count 60 --success-output final -E` alone, and 60 of 60 twice beside a loop of `cargo nextest run --locked --workspace --no-fail-fast`, which they met from 180 s to 196 s and from 90 s to 107 s into its run, at a load average of about 3 to 4. None timed out.
+- Cause: unknown, as for `editorconfig` above.
 
 ## `drawer_last_pane`: `x_beside_the_drawer_writes_and_closes_the_tab` and `zz_beside_the_drawer_writes_and_closes_the_tab`
 

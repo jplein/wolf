@@ -106,7 +106,7 @@ The cost is the snapshot's lag of a flush: a capture misses movement Neovim has 
 
 - `copy_visual_selection`: Copy writes the yanked text to the clipboard.
 - `ignorecase`: the search panel's case-toggle seed, which only macOS reads.
-- `list_buffers`: the buffer picker's candidates. The snapshot holds no listed buffers, `lastused` or modified flags.
+- `list_buffers`: the buffer picker's candidates. The snapshot holds no listed buffers, use stamps or modified flags.
 - `open_preview`, `edit_source`, `preview_in_other`, `edit_in_other`, `preview_file` and `preview_buffer`: a front-end, or core previewing a placed file, turns a `0` into a refusal or a fallback.
 - `request_close_tab`, `request_unsaved` and `show_unsaved`: the close and quit checks must see the last edit, so they take their turn behind queued input. `show_unsaved`'s answer is unused, but it runs only on a refused close.
 - `open_split_left` and `rebuild_layout`: their window handles go into the pane model.
