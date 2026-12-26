@@ -43,8 +43,8 @@ pub(super) struct HeldThumb {
 
 impl PaneInner {
     /// Pane `pane_id`'s scrollbar at its current allocation and what it scrolls; `None` where
-    /// none draws: a preview, an editor pane with no grid in the snapshot, or a document that
-    /// fits.
+    /// none draws: a pane hosting a page, whose web view scrolls itself, an editor pane with no
+    /// grid in the snapshot, or a document that fits.
     fn scrollbar_of(&self, pane_id: PaneId) -> Option<(ScrollbarGeometry, ScrollbarTarget)> {
         let (win, grid, session, width, rect) = {
             let panes = self.panes.borrow();
