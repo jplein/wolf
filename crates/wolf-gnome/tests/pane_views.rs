@@ -2,10 +2,10 @@
 //! the views of its rebuilt leaves through `wolf_core::saved_tab::restored_views`, which the
 //! GNOME pane view uses, the preview scroll report `wolf_gnome::preview_ui` reads and the
 //! script it applies a saved scroll with (`specs/application-state.md` §2, §4 and §5), which load
-//! restores a recorded scroll, which load's finish ends a full load in flight, and that only a page
-//! that holds a load with no full load in flight is settled; and that a
-//! pane's theme change reloads its page in full, carrying the page's last reported scroll across
-//! (`specs/pane-model.md#preview-themes`).
+//! restores a recorded scroll, which load's finish ends a full load in flight, and that a
+//! web-process end ends it, and that only a page that holds a load with no full load in flight is
+//! settled; and that a pane's theme change reloads its page in full, carrying the page's last
+//! reported scroll across (`specs/pane-model.md#preview-themes`).
 //!
 //! Pure: no display, no Neovim and no WebKit. Every expected value is written out by hand, and
 //! pane ids are chosen apart from every index asserted on. Whether the page posts and applies a
@@ -421,6 +421,46 @@ fn a_page_is_settled_only_with_a_load_and_no_full_load_in_flight() {
              right the page's due one. A true with a full load in flight lets a present land in \
              the page that load replaces; a false for a load and none in flight presents the page \
              nothing"
+        );
+    }
+}
+
+/// FL4: the end of a page view's web process ends the full load in flight, whether its `Started`
+/// had come or not, since the ended process reports no `Finished` for it. The page is then settled
+/// with the load it holds, and the next full load handed ends at its own `Finished`.
+#[test]
+fn a_web_process_end_ends_the_full_load_in_flight() {
+    let load = PreviewLoad {
+        source_bufnr: 7,
+        body_version: 3,
+        theme: PreviewTheme::Modern,
+    };
+    for (case, events) in [
+        ("handed", &["hand"][..]),
+        ("handed and started", &["hand", "started"][..]),
+    ] {
+        let mut full_load = FullLoad::default();
+        for event in events {
+            match *event {
+                "hand" => full_load.hand(),
+                _ => full_load.started(),
+            }
+        }
+        full_load.web_process_ended();
+        assert_eq!(
+            (full_load.in_flight(), page_settled(Some(load), full_load)),
+            (false, true),
+            "a full load {case}, then a web-process end: left is (in flight, page_settled with a \
+             load). In flight with the page unsettled means the end left the full load waiting for \
+             a Finished the ended process never sends, so nothing reaches the page again"
+        );
+        full_load.hand();
+        full_load.started();
+        assert!(
+            full_load.finished(),
+            "a full load {case}, a web-process end, then the next load handed and started: its \
+             Finished must answer true, ending the full load; false means the end left a state \
+             that takes the next load's Finished for a superseded one's"
         );
     }
 }

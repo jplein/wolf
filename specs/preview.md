@@ -44,7 +44,7 @@ No markup a document carries can therefore be a tag, though a raw-markup block o
 
 ## Edit-in-place pages
 
-An edit pane that edits in place ([Edit in place](pane-model.md#edit-in-place)) shows its Markdown buffer as that same page, with the same colours and width rule, in Traditional's head whatever its pane's theme. Its title strip ends in its pane's theme label, as a preview's does, once the pane has a theme ([Preview themes](pane-model.md#preview-themes)).
+An edit pane that edits in place ([Edit in place](pane-model.md#edit-in-place)) shows its Markdown buffer as that same page, with the same colours and width rule, in its pane's theme ([Preview themes](pane-model.md#preview-themes)). Its title strip ends in that theme's label, as a preview's does ([Loading a page](#loading-a-page)), while the pane shows the page: the label goes when the pane flips to plain or its window shows a buffer that is not Markdown, and comes back with the page.
 
 For each window of such a pane that shows a named buffer whose `filetype` is `markdown`, the test of the Preview command's gate applied to the window's own buffer, core reports one `InPlaceInfo { source_bufnr, source_path, source_full_width, cursor }` in `Snapshot.in_place`, keyed by window handle as `previews` is.
 
@@ -56,9 +56,9 @@ Core renders an entry's buffer as it renders a previewed source, on the same tri
 
 ## Loading a page
 
-A front-end joins a preview's `previews` entry to `preview_bodies` by `source_bufnr`, and reloads a preview pane when its body's version moves or its pane's theme changes: it brings the pushed body into the page it loaded, and a theme change takes the full-load path.
+A front-end joins a preview's `previews` entry, or an edit-in-place page's `in_place` entry, to `preview_bodies` by `source_bufnr`, and reloads a pane's page of either kind when its body's version moves or its pane's theme changes: it brings the pushed body into the page it loaded, an edit-in-place page's as [Presenting frames](edit-in-place.md#presenting-frames) says, and a theme change takes the full-load path.
 
-A preview pane renders in its own theme ([Preview themes](pane-model.md#preview-themes)), one of those `PaneLayout::themes` lists. Its title strip ends in the theme's name and a chevron, and a press on either opens a menu of those themes, whose item runs Set Theme for the pane.
+A pane renders its page of either kind in its own theme ([Preview themes](pane-model.md#preview-themes)), one of those `PaneLayout::themes` lists. Its title strip ends in the theme's name and a chevron, and a press on either opens a menu of those themes, whose item runs Set Theme for the pane.
 
 For a full load it loads core's page around the body it read, in its pane's theme, composed by `markdown::preview_page` with `root_style` on its `<html>` tag. That style carries the page's colours and its links' face ([Colours](markdown-stylesheet.md#colours)), as `preview_colour_properties` writes them, and the editor's cells a theme reads ([Manuscript](markdown-stylesheet.md#manuscript)), as `editor_cell_properties` writes them.
 

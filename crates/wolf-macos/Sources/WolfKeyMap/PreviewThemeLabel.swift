@@ -1,8 +1,8 @@
-// Pure layout and hit test of the theme label at the right end of a preview pane's title strip.
+// Pure layout and hit test of the theme label at the right end of a pane's title strip.
 
 import Foundation
 
-/// The theme label of a preview pane's title strip: the pane's theme name with a chevron after
+/// The theme label of a pane's title strip: the pane's theme name with a chevron after
 /// it, right-aligned at the end of the strip's text span on the file name's line, and what a
 /// click on the strip lands on.
 ///

@@ -54,8 +54,7 @@ use webkit6::prelude::{PolicyDecisionExt, WebViewExt};
 
 use wolf_core::markdown::active_range::ACTIVE_RANGE_SCRIPT;
 use wolf_core::markdown::{
-    editor_cell_properties, patch, presentation, preview_page, projection, PreviewTheme,
-    PREVIEW_PATCH_JS,
+    editor_cell_properties, patch, presentation, preview_page, projection, PREVIEW_PATCH_JS,
 };
 use wolf_core::preview::link::{self, PreviewLink};
 use wolf_core::preview::PREVIEW_SCHEME;
@@ -407,7 +406,7 @@ impl PaneInner {
     /// [`Self::on_preview_navigation_refused`], `load-changed` records a load's start through
     /// [`Self::on_preview_load_started`] and its finish through
     /// [`Self::on_preview_load_finished`], which catches the pane up and applies a waiting
-    /// cross-file fragment or saved scroll, `web-process-terminated` drops the load in flight
+    /// cross-file fragment or saved scroll, `web-process-terminated` ends the loads in flight
     /// through [`Self::on_preview_web_process_terminated`], and the view's own
     /// `webkit6::UserContentManager` runs [`preview_ui::SCROLL_REPORT_JS`] and hands
     /// each report to [`Self::on_scroll_report`] and each post of
@@ -846,12 +845,16 @@ impl PaneInner {
         });
     }
 
-    /// Drops pane `pane_id`'s load in flight when its view's web process ends, which sends that
-    /// load no `LoadEvent::Finished`. It issues nothing: the next pass's full load starts a new
-    /// web process.
+    /// Drops pane `pane_id`'s load in flight and ends its full load in flight
+    /// ([`FullLoad::web_process_ended`]) when its view's web process ends, which sends that load
+    /// no `LoadEvent::Finished`. It issues nothing: the next pass's full load starts a new web
+    /// process.
     fn on_preview_web_process_terminated(&self, pane_id: PaneId) {
         if let Some(p) = self.panes.borrow().get(&pane_id) {
             p.load_in_flight.set(LoadInFlight::default());
+            let mut load = p.full_load.get();
+            load.web_process_ended();
+            p.full_load.set(load);
         }
     }
 
@@ -954,10 +957,11 @@ impl PaneInner {
         let read = self.core.borrow().as_ref().and_then(|core| {
             let snap = core.read_snapshot();
             let (frame, body) = snap.in_place_frame(win)?;
+            // A swap keeps the page's theme, so a theme change still finds the load it replaces.
             let named = PreviewLoad {
                 source_bufnr: frame.source_bufnr,
                 body_version: frame.body_version,
-                theme: PreviewTheme::Traditional,
+                theme: loaded?.theme,
             };
             let paint = projection::search_paint(&snap, win);
             Some((

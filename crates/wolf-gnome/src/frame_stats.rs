@@ -67,7 +67,7 @@
 //!   restart arrives from a deferred one-shot timer or the crash overlay's Restart
 //!   button, so it is outside every `wake` region and its `pane.wake` samples have
 //!   no parent at all — not a `wake.tabs` and not a `wake`.
-//! - `count(pane.prev)` may exceed `count(pane.wake)`: a theme chosen from a preview's theme
+//! - `count(pane.prev)` may exceed `count(pane.wake)`: a theme chosen from a page's theme
 //!   label, a preview load's finish and the reissue after a refused navigation each refresh a
 //!   preview outside every `wake` region, opening a `pane.prev` of their own with no
 //!   `pane.wake` parent.

@@ -21,7 +21,7 @@
 //! - [`mod@scrollbar`]: a pane's scrollbar from its window's rows, what a press on it and a thumb
 //!   drag ask for, and its fade.
 //! - [`mod@statusbar_layout`]: the per-pane statusbar's geometry, font size and colours.
-//! - [`mod@preview_theme_label`]: where a preview's theme label lies on its title strip, what the
+//! - [`mod@preview_theme_label`]: where a pane's theme label lies on its title strip, what the
 //!   file name keeps beside it, and what a press on the strip lands on.
 //! - [`mod@cmdline_ui`]: the command-line strip, the message toast and the completion popup.
 //! - [`mod@config_seam`]: the rules for consuming a [`wolf_core::WolfConfig`].

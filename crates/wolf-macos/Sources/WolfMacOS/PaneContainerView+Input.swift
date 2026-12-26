@@ -264,7 +264,7 @@ extension PaneContainerView {
     hoverScrollbar(at: nil)
   }
 
-  /// A divider or the drawer's edge grabbed, a scrollbar pressed, a preview's theme menu opened,
+  /// A divider or the drawer's edge grabbed, a scrollbar pressed, a theme menu opened,
   /// a pane drag's press held back, or else a press into the pane under it. A pane whose page
   /// takes its clicks (`PageHostSeam.Kind.forwardsPress` is false) is focused alone.
   override func mouseDown(with event: NSEvent) {

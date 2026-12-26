@@ -448,7 +448,7 @@ struct PaneState {
     /// The page it hosts, or `None` for a pane that hosts none.
     page: Option<HostedPage>,
     /// The `(source_bufnr, body_version, theme)` join for this wake, `None` for a pane that
-    /// hosts no page, before core pushed a body, and for a preview pane with no theme yet.
+    /// hosts no page, before core pushed a body, and for a pane with no theme yet.
     load: Option<PreviewLoad>,
     /// Its terminal session, or `None` for an editor pane or a pane that hosts a page.
     terminal: Option<TerminalId>,
@@ -898,18 +898,13 @@ impl PaneInner {
                             snap.previews.get(&win),
                             snap.in_place.get(&win),
                         );
-                        // A preview pane with no theme yet has no load, so its page waits for one.
+                        // A pane with no theme has no load yet, so its page waits for one.
                         let load = page.as_ref().and_then(|page| {
                             let body = snap.preview_bodies.get(&page.source_bufnr)?;
-                            let theme = match page.kind {
-                                PageKind::Preview => *themes.get(&id)?,
-                                // An edit-in-place page renders in Traditional, not its pane's theme.
-                                PageKind::EditInPlace => PreviewTheme::Traditional,
-                            };
                             Some(PreviewLoad {
                                 source_bufnr: page.source_bufnr,
                                 body_version: body.version,
-                                theme,
+                                theme: *themes.get(&id)?,
                             })
                         });
                         PaneJoin {

@@ -125,9 +125,9 @@ extension PaneContainerView {
   /// whenever its body version moves or its pane's theme changes (the live-on-change gate; core
   /// renders a keystroke burst on its own cadence). Every such window is recorded in `pageKinds`,
   /// so `scrollbar(of:at:)` gives the pane no scrollbar, and a preview's grid in
-  /// `previewNamesByGrid`, so `paintStatusbar` shows `Preview: <name>`, and its theme's display
-  /// name in `previewThemeTitlesByGrid` for the strip's theme label. Web views for windows that no
-  /// longer host a page (or closed) are removed.
+  /// `previewNamesByGrid`, so `paintStatusbar` shows `Preview: <name>`, and each page's grid with
+  /// its pane's theme's display name in `previewThemeTitlesByGrid`, for the strip's theme label.
+  /// Web views for windows that no longer host a page (or closed) are removed.
   ///
   /// A preview whose pane zoom hides stays live: its web view is kept, or created,
   /// with `isHidden` set, and it keeps reloading. A removed one would reload and lose
@@ -212,11 +212,9 @@ extension PaneContainerView {
       let paneTheme = published.paneThemes[pane]
       previewThemeTitlesByGrid[grid] = published.themes.first { $0.name == paneTheme }?.title
 
-      // An edit-in-place page renders in Traditional, not its pane's preview theme.
-      let loadTheme = page.kind == .editInPlace ? published.themes.first?.name : paneTheme
       // `PreviewLoad` keeps the cursor out, so a cursor-only change cannot arm the reload. Version 0
-      // is no body yet, and a preview pane with no theme yet has no load either.
-      if document.bodyVersion > 0, let theme = loadTheme {
+      // is no body yet, and a pane with no theme yet has no load either.
+      if document.bodyVersion > 0, let theme = paneTheme {
         current[win] = PreviewSeam.PreviewLoad(
           sourceBufnr: document.sourceBufnr, bodyVersion: document.bodyVersion, theme: theme)
       }
@@ -318,10 +316,7 @@ extension PaneContainerView {
     for (win, page) in hostedPages() {
       let document = page.document
       kinds[win] = page.kind
-      // An edit-in-place page renders in Traditional, not its pane's preview theme.
-      let theme =
-        page.kind == .editInPlace
-        ? published.themes.first?.name : paneForWin(win).flatMap { published.paneThemes[$0] }
+      let theme = paneForWin(win).flatMap { published.paneThemes[$0] }
       // CRITICAL INVARIANT (see `syncPreviewWebViews`): `PreviewLoad` keeps the cursor out, so a
       // cursor-only change can never arm a reload.
       if document.bodyVersion > 0, let theme {
@@ -717,9 +712,9 @@ extension PaneContainerView {
     case .swapAndPresent:
       presentedFrames[win] = presentation
       pageBodyVersions[win] = named
-      // The page holds the named body, so the reload gate compares the newest against it, in the
-      // Traditional theme an edit-in-place page's load takes (`syncPreviewWebViews`).
-      if let theme = published.themes.first?.name {
+      // The page holds the named body in its own load's theme, so the reload gate compares the
+      // newest against it, and a theme change still finds the load it replaces.
+      if let theme = lastPreviewLoads[win]?.theme {
         lastPreviewLoads[win] = PreviewSeam.PreviewLoad(
           sourceBufnr: page.document.sourceBufnr, bodyVersion: named, theme: theme)
       }

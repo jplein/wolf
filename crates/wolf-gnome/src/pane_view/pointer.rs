@@ -56,7 +56,7 @@
 //! are the bar's ([`super::scrollbar_control`]). The bar's press is tried before a pane drag's,
 //! so a Ctrl+Alt press on the strip arms no drag, and every other wheel event shows the bars.
 //!
-//! A primary press on a preview's theme label or its chevron opens the pane's theme menu
+//! A primary press on a theme label or its chevron opens the pane's theme menu
 //! ([`super::theme_label`]), tried after the bar's press and before a pane drag's, so it arms no
 //! drag, with Ctrl+Alt held or not, and focuses no pane.
 //!
@@ -164,7 +164,7 @@ impl PaneInner {
     }
 
     /// The gesture's press at pane-local `(x, y)`: the scrollbar's on its strip
-    /// ([`Self::press_scrollbar`]), a preview's theme menu on its label
+    /// ([`Self::press_scrollbar`]), a pane's theme menu on its label
     /// ([`Self::open_theme_menu`]), held back when it arms a pane drag
     /// ([`Self::hold_pane_press`]), else the pane's at once ([`Self::press_pane`]).
     pub(super) fn on_pane_press(

@@ -1,6 +1,6 @@
-//! The theme label of a preview pane's title strip, as values: where the label and its chevron
-//! lie at the end of the strip's text span, how much of the span the file name keeps, and what a
-//! press on the strip lands on.
+//! The theme label of the title strip of a pane that shows a page, as values: where the label
+//! and its chevron lie at the end of the strip's text span, how much of the span the file name
+//! keeps, and what a press on the strip lands on.
 //!
 //! GTK-free, in device pixels, the unit the strip is painted in. `crate::pane_view` lays the
 //! label out from the grid rect's span and the label's measured width when it paints a strip, and
@@ -24,7 +24,7 @@ pub fn chevron_width(font_size: f64) -> f64 {
     (font_size * CHEVRON_SCALE).ceil()
 }
 
-/// What a press on a preview's title strip lands on.
+/// What a press on a title strip that shows a theme label lands on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ThemeLabelHit {
     /// The label, or the gap between it and the chevron.
@@ -35,7 +35,7 @@ pub enum ThemeLabelHit {
     Strip,
 }
 
-/// The theme label of a preview pane's title strip: the pane's theme name with a chevron after
+/// The theme label of a pane's title strip: the pane's theme name with a chevron after
 /// it, right-aligned at the end of the strip's text span on the file name's line.
 ///
 /// The file name gives way first: it keeps the span left of the label, less [`NAME_GAP`], down to

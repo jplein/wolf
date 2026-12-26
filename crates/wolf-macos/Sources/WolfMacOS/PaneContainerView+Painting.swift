@@ -12,7 +12,7 @@ extension PaneContainerView {
   private static let scrollbarThumbAlpha: CGFloat = 0.45
   /// Repaint cadence while an `.overlay` scrollbar is fading (s).
   private static let scrollbarOverlayFadeTick: TimeInterval = 1.0 / 30.0
-  /// The stroke width of a preview's theme chevron (pt).
+  /// The stroke width of a theme label's chevron (pt).
   private static let themeChevronLineWidth: CGFloat = 1.25
 
   // MARK: - Painting
@@ -166,7 +166,7 @@ extension PaneContainerView {
   }
 
   /// Paints the per-pane statusbar strip: the background, the pane's base filename
-  /// (primary line), its display path (secondary line) and, on a preview, its theme label
+  /// (primary line), its display path (secondary line) and, on a page, its theme label
   /// at the primary line's right end, where `previewThemeLabel(grid:paneRect:)` places it.
   ///
   /// The fill and the text take `fg` and `bg`, the editor defaults (`Normal`) that
@@ -242,7 +242,7 @@ extension PaneContainerView {
       ? .boldSystemFont(ofSize: CGFloat(statusbarPrimaryFontSize))
       : .systemFont(ofSize: CGFloat(statusbarPrimaryFontSize))
 
-    // A preview's theme label takes the line's right end, and the file name what it leaves.
+    // A theme label takes the line's right end, and the file name what it leaves.
     let theme = previewThemeLabel(grid: grid, paneRect: paneRect)
     let primaryRect = CGRect(
       x: textLeft, y: strip.minY + CGFloat(layout.primaryLineTop),
@@ -267,7 +267,7 @@ extension PaneContainerView {
     ctx.restoreGState()
   }
 
-  /// Paints a preview's theme label `title` where `label` places it, in the strip's font at the
+  /// Paints a theme label `title` where `label` places it, in the strip's font at the
   /// file name's size and in `color`, and the chevron after it, a "v" stroked from code across
   /// the chevron's box, centred on the label's x-height.
   private func paintThemeLabel(

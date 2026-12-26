@@ -562,8 +562,8 @@ impl LoadInFlight {
 /// The full loads a page's view was handed through `load_html`, as WebKitGTK reports them: a load
 /// handed before the last one's `Started` replaces it with no event of its own, and one handed
 /// after it cancels that one, which still reports its `Finished` before the new load's `Started`.
-/// So the full load in flight ends only at a `Finished` that follows the `Started` of the last
-/// load handed, and the cancel's `load-failed` is no finish.
+/// So the full load in flight ends at a `Finished` that follows the `Started` of the last load
+/// handed, or when the view's web process ends, and the cancel's `load-failed` is no finish.
 ///
 /// `crates/wolf-gnome/tests/smoke_headless/preview_loads.rs` measures both under `cage`:
 /// `nix develop --command cargo test -p wolf-gnome --test smoke_headless -- preview_loads::`.
@@ -587,6 +587,12 @@ impl FullLoad {
     /// Takes a `Started` the view reported.
     pub fn started(&mut self) {
         *self = Self::Started;
+    }
+
+    /// Takes the end of the view's web process, which reports no `Finished` for the load in
+    /// flight: none is in flight after it.
+    pub fn web_process_ended(&mut self) {
+        *self = Self::default();
     }
 
     /// Takes a `Finished` the view reported, answering whether it is the last load's: `false`

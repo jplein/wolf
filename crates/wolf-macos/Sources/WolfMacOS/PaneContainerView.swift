@@ -318,11 +318,11 @@ final class PaneContainerView: NSView {
   /// `fullWidth(forGrid:)` so the page's occlusion test and statusbar span resolve the same
   /// capped-vs-full geometry as its root style.
   var previewFullWidthByGrid: [UInt64: Bool] = [:]
-  /// The display name of each preview pane's theme, keyed by the pane's bound GRID, rebuilt
+  /// The display name of the theme of each pane that shows a page, keyed by its bound GRID, rebuilt
   /// every wake by `syncPreviewWebViews` from the published layout. Consulted by
   /// `previewThemeLabel(grid:paneRect:)`, which `paintStatusbar` and a press on the strip read.
   var previewThemeTitlesByGrid: [UInt64: String] = [:]
-  /// Shows a preview's theme menu with its top-left at a point in a view, through AppKit's menu
+  /// Shows a theme menu with its top-left at a point in a view, through AppKit's menu
   /// tracking. A test stands in for it: with no screen, `popUp` raises and ends the process.
   var presentThemeMenu: (NSMenu, CGPoint, NSView) -> Void = { menu, point, view in
     _ = menu.popUp(positioning: nil, at: point, in: view)

@@ -72,7 +72,7 @@ The page of an `in_place` window takes the body its window's frame names, and th
 
 A presentation says the user acted when its frame's `act` differs from that of the presentation the page drew before, and `present()` follows the cursor only then ([Page rules](edit-in-place-page.md#page-rules)).
 
-Before the window's first frame its page takes each body pushed for its buffer by the page logic's [`swap()`](edit-in-place-page.md#active-range) with no version, with nothing active. Neither front-end presents a page whose full load is in flight, and the last load's finish presents the frame on the body that load brought. Once it has a frame, the front-end brings no body into the page but one a frame names: when the page shows another body, one script brings the named body in and presents, in one JavaScript task.
+Before the window's first frame its page takes each body pushed for its buffer by the page logic's [`swap()`](edit-in-place-page.md#active-range) with no version, with nothing active. Once it has a frame, the front-end brings no body into the page but one a frame names: when the page shows another body, one script brings the named body in and presents, in one JavaScript task.
 
 That script hands the page core's [patch](edit-in-place-page.md#the-patch) from the body the front-end keeps for the page, when it keeps one and core answers one, and otherwise swaps the named body in with its version. A patch the page refuses changes nothing, and the front-end then swaps the named body in and presents in a second script, unless a full load of the page is in flight by then, whose finish presents the frame. The body it keeps is the one it last swapped in with its version or patched the page to, so it keeps none after a full load.
 
@@ -81,6 +81,8 @@ It hands the page's [`paint()`](edit-in-place-page.md#painting) the match string
 Each front-end deactivates the range and clears the painted ranges, with `paint('')` in the same script, when its pane stops showing the page, so a preview's page never has either, and the page scrolls only as [Page rules](edit-in-place-page.md#page-rules) says, following no cursor.
 
 What a front-end records of a page, the presentation and the match string it handed it, the body it keeps for it and its asks of the page's view with the view it last forwarded, it drops when the page's kind changes and when a full load replaces the page, so it hands a page that comes back both strings again and forwards its view again.
+
+Neither front-end presents a page whose full load is in flight, whether that load is the page's first, the one a change of its pane's theme takes ([Loading a page](preview.md#loading-a-page)) or any other, and the last load's finish presents the frame on the body that load brought. A body pushed during the load reaches the page once the last load finishes.
 
 ## The slice
 
@@ -152,7 +154,7 @@ Neovim holds the page's last answer, which comes back only once a present or a s
 
 ## The pane's grid
 
-While an edit pane that edits in place shows its page, its grid is sized in the page's cells, the columns and rows `metrics()` answers ([The cell](edit-in-place-page.md#the-cell)), so a raw line wraps at the page's content column, and it is sized in the native cells again once the pane shows its plain grid.
+While an edit pane that edits in place shows its page, its grid is sized in the page's cells, the columns and rows `metrics()` answers ([The cell](edit-in-place-page.md#the-cell)), so a raw line wraps at the page's content column, and it is sized in the native cells again once the pane shows its plain grid. The cell is the page's theme's, so a front-end asks the page for them again after each full load, and resizes the grid only when they differ from those it last sent.
 
 ## Search matches
 

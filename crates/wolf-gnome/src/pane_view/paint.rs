@@ -33,7 +33,7 @@ use crate::CellMetrics;
 
 use super::PaneInner;
 
-/// The stroke width of a preview's theme chevron, in device pixels.
+/// The stroke width of a theme label's chevron, in device pixels.
 const THEME_CHEVRON_LINE_WIDTH: f64 = 1.25;
 
 /// What one pane's draw reads, which a wake compares with the sample of the pane's last draw.
@@ -47,8 +47,8 @@ pub(super) struct PaneSample {
     active: bool,
     /// Whether the grid rectangle is uncapped.
     full_width: bool,
-    /// The theme a preview's strip names in its label; `None` for any other pane, and for a
-    /// preview with no theme yet.
+    /// The theme the strip of a pane that hosts a page names in its label; `None` for any other
+    /// pane, and for one with no theme yet.
     theme: Option<PreviewTheme>,
     /// What paints below the strip.
     body: PaneBody,
@@ -265,7 +265,7 @@ impl PaneInner {
     }
 
     /// Paints the whole of pane `pane_id` from [`Self::read_pane`]: the editor background across
-    /// the entire allocation, the statusbar strip's two lines of text and a preview's theme
+    /// the entire allocation, the statusbar strip's two lines of text and a page's theme
     /// label, then its grid through its [`GridCanvas`] plus the cursor iff this pane owns the
     /// cursor's grid. It records the sample it paints for [`Self::queue_damaged`], and the theme
     /// label it lays out for a press on the strip to hit.
@@ -445,7 +445,7 @@ impl PaneInner {
 
     /// Draws a pane's statusbar strip, `width` wide along the top of `cr` and clipped to it:
     /// `status`'s lines in `text`'s colours and weight, from `rect.x`, the grid's text origin,
-    /// and for a preview's `theme` its label at the end of `rect`'s span
+    /// and for a page's `theme` its label at the end of `rect`'s span
     /// ([`draw_primary_line`]). Answers the label's layout, `None` with no `theme`.
     fn draw_strip(
         &self,
@@ -503,7 +503,7 @@ struct PrimaryLine<'a> {
 }
 
 /// Draws a strip's primary line on `line`: `filename` from `rect.x` in `text`'s primary colour
-/// and weight, and for a preview's `theme` its label and chevron at the end of `rect`'s span,
+/// and weight, and for a page's `theme` its label and chevron at the end of `rect`'s span,
 /// where [`PreviewThemeLabel`] lays them out. Answers that layout, `None` with no `theme`.
 ///
 /// The label is in the regular font, on the file name's baseline, in `text`'s secondary colour,
@@ -601,7 +601,7 @@ fn fill_thumb(cr: &cairo::Context, thumb: GridRect, bg: Rgb, alpha: f64) {
     cr.fill().expect("cairo scrollbar thumb fill failed");
 }
 
-/// Strokes a preview's theme chevron in `fg`: a "v" drawn from code across `chevron`'s width,
+/// Strokes a theme label's chevron in `fg`: a "v" drawn from code across `chevron`'s width,
 /// its arms ending a quarter of that width above `middle` and its point a quarter below.
 fn draw_theme_chevron(cr: &cairo::Context, chevron: GridRect, middle: f64, fg: Rgb) {
     let quarter = chevron.w / 4.0;
