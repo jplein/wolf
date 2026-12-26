@@ -65,6 +65,9 @@ pub(crate) const TL_OCR_TRADITIONAL: &str = "traditional";
 /// What L's strip band reads once L is in Manuscript, as [`TL_OCR_TRADITIONAL`] is.
 pub(crate) const TL_OCR_MANUSCRIPT: &str = "manuscript";
 
+/// What the strip band of GT2's pane P reads once P is in Modern, as [`TL_OCR_TRADITIONAL`] is.
+pub(crate) const TL_OCR_MODERN: &str = "modern";
+
 /// How far left of the gap before the chevron the label is pressed, in output pixels: inside the
 /// label's box for every theme, since the narrowest title is several glyphs of the strip's font.
 const LABEL_POINT_INSET_PX: f64 = 8.0;
@@ -577,7 +580,7 @@ fn preview_theme_label_chooses_a_theme_under_cage() {
 
 /// The Markdown buffer the edit-in-place scenarios edit in place. Its name carries no asserted
 /// term.
-const EIT_FILE: &str = "eitdoc.md";
+pub(crate) const EIT_FILE: &str = "eitdoc.md";
 
 /// The line the search starts on, the first of the three paragraphs that hold `quagga`.
 const EIT_SEARCH_LINE: u32 = 123;
@@ -603,7 +606,8 @@ const EIT_FACES: [(PreviewTheme, &str); 3] = [
     (PreviewTheme::Manuscript, "iA Writer Mono S"),
 ];
 
-/// The palette query GT2 types, which its list narrows to Preview Theme: Manuscript.
+/// Typed into the palette by GT2 to reach the Preview Theme: Manuscript row: a subsequence of its
+/// title and of no other, which [`assert_palette_queries_are_unique`] checks before launch.
 const EIT_PALETTE_QUERY: &str = "manuscript";
 
 /// The start of the line GT3 writes to the cage log with the count of the app's web processes it
@@ -1319,6 +1323,13 @@ fn an_edit_in_place_panes_label_loads_its_page_in_the_chosen_theme_under_cage() 
     );
 }
 
+/// GT2's readback of P's window, under the cage's runtime directory. Its path is typed into the
+/// command line.
+pub(crate) const EIT_B_P_NAME: &str = "wolf_gnome_eit_b_p.txt";
+
+/// GT2's readback of Q's window, as [`EIT_B_P_NAME`] is.
+pub(crate) const EIT_B_Q_NAME: &str = "wolf_gnome_eit_b_q.txt";
+
 /// What GT2's exit codes mean, for failure messages.
 const EIT_B_CODES: &str = "Exit 16: a page script did not run: gdbus is not on PATH, its \
      org.gtk.Actions.Activate of the page-script action exited non-zero, or the app logged no \
@@ -1455,12 +1466,14 @@ exit 0
 ///   `crates/wolf-core/tests/in_place_theme.rs` asserts, so Q shows a page.
 /// - The window `<C-w>v` makes is the current one, and the page-script action runs in the active
 ///   pane's page, so R4 reads Q's page; the precondition row checks every answer's window.
-/// - The palette's list narrows to Preview Theme: Manuscript for [`EIT_PALETTE_QUERY`], so Return
-///   runs it.
+/// - [`EIT_PALETTE_QUERY`] is a subsequence of Preview Theme: Manuscript's title and of no other,
+///   which [`assert_palette_queries_are_unique`] checks before launch, so Return runs that command.
 #[test]
 fn a_new_pane_takes_the_stored_default_and_a_command_sets_one_pane_under_cage() {
     const SMOKE: &str =
         "a_new_pane_takes_the_stored_default_and_a_command_sets_one_pane_under_cage";
+
+    assert_palette_queries_are_unique(SMOKE, &[(EIT_PALETTE_QUERY, "preview_theme_manuscript")]);
 
     let model = DragModel::at_launch();
     let output_w = exact_f64(CAGE_OUTPUT_W_EXPECTED, "CAGE_OUTPUT_W_EXPECTED");
@@ -1475,8 +1488,8 @@ fn a_new_pane_takes_the_stored_default_and_a_command_sets_one_pane_under_cage() 
     let runtime_dir = require_smoke_env();
     let cwd = make_temp_cwd();
     write_eit_doc(SMOKE, &cwd);
-    let p_path = runtime_dir.join("wolf_gnome_eit_b_p.txt");
-    let q_path = runtime_dir.join("wolf_gnome_eit_b_q.txt");
+    let p_path = runtime_dir.join(EIT_B_P_NAME);
+    let q_path = runtime_dir.join(EIT_B_Q_NAME);
     let c1_png = runtime_dir.join("wolf_gnome_eit_b_c1.png");
     let c1_band = runtime_dir.join("wolf_gnome_eit_b_c1_strip.png");
     let out_png = runtime_dir.join("wolf_gnome_eit_b_unused.png");
@@ -1560,12 +1573,12 @@ fn a_new_pane_takes_the_stored_default_and_a_command_sets_one_pane_under_cage() 
     pt_check(
         &mut failures,
         "EB2",
-        c1.contains("modern") && !c1.contains(TL_OCR_TRADITIONAL),
+        c1.contains(TL_OCR_MODERN) && !c1.contains(TL_OCR_TRADITIONAL),
         || {
             format!(
                 "after :WolfPreviewThemeModern, OCR of P's strip band {strip_band:?} reads \
-                 {c1:?}; want \"modern\", P's theme, and no {TL_OCR_TRADITIONAL:?}. The crop is \
-                 {}.",
+                 {c1:?}; want {TL_OCR_MODERN:?}, P's theme, and no {TL_OCR_TRADITIONAL:?}. The \
+                 crop is {}.",
                 c1_band.display()
             )
         },

@@ -50,7 +50,8 @@ use super::preview_in_flight::{
     IF_FIRST_FILE, IF_OCR_AFTER_END, IF_OCR_EDIT, IF_OCR_SWITCHED, IF_SECOND_FILE, IF_THIRD_FILE,
 };
 use super::preview_theme_label::{
-    TL_FILE, TL_G0_NAME, TL_G1_NAME, TL_OCR_MANUSCRIPT, TL_OCR_TRADITIONAL,
+    EIT_B_P_NAME, EIT_B_Q_NAME, EIT_FILE, TL_FILE, TL_G0_NAME, TL_G1_NAME, TL_OCR_MANUSCRIPT,
+    TL_OCR_MODERN, TL_OCR_TRADITIONAL,
 };
 use super::recovery::{
     RESTART_OCR_BANNER, RESTART_OCR_HEADING, RESTART_OCR_OVERLAY, RESTART_OCR_UNSAVED, STALL_FILE,
@@ -378,6 +379,11 @@ use super::*;
 ///   [`TG_OCR_TREE_ROW`], covered through their owners' rows, and on the empty tab's title,
 ///   `new_tab::NT_OCR_TITLE`, which has no row: [`TEMP_CWD_PREFIX`] spells it, so the
 ///   temp-cwd guard would refuse it. That module's own guard checks what its captures draw.
+/// * `an_edit_in_place_panes_label_loads_its_page_in_the_chosen_theme_under_cage` OCRs only
+///   [`TL_OCR_TRADITIONAL`] and [`TL_OCR_MANUSCRIPT`], covered through their owner's rows.
+///   `a_theme_load_whose_web_process_ends_presents_on_the_next_page_under_cage` captures nothing:
+///   its observables are the active-range lines the app writes to the cage log, the answer of the
+///   page script it runs and a readback of its window.
 ///
 /// The other pointer smokes DO OCR and their terms are listed below. For
 /// `click_then_close_keeps_keyboard_input_alive_under_cage` the OCR pair is
@@ -938,6 +944,11 @@ const ASSERTED_OCR_TERMS: &[(&str, &str, &str)] = &[
         "preview_theme_label_chooses_a_theme_under_cage",
     ),
     (
+        TL_OCR_MODERN,
+        "TL_OCR_MODERN",
+        "a_new_pane_takes_the_stored_default_and_a_command_sets_one_pane_under_cage",
+    ),
+    (
         IF_OCR_SWITCHED,
         "IF_OCR_SWITCHED",
         "a_body_pushed_during_a_full_load_shows_once_the_load_finishes_under_cage",
@@ -1187,6 +1198,12 @@ const RELAUNCH_FIXTURE_NAMES: &[(&str, &str, &str)] = fixture_rows! {
         TL_FILE,
         TL_G0_NAME,
         TL_G1_NAME,
+    ],
+    // The readbacks live under XDG_RUNTIME_DIR, but their paths are typed into the cmdline.
+    "a_new_pane_takes_the_stored_default_and_a_command_sets_one_pane_under_cage" => [
+        EIT_FILE,
+        EIT_B_P_NAME,
+        EIT_B_Q_NAME,
     ],
     "a_body_pushed_during_a_full_load_shows_once_the_load_finishes_under_cage" => [
         IF_FIRST_FILE,
