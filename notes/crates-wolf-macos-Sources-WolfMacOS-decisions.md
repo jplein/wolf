@@ -104,6 +104,8 @@ Only a window's latest navigation is waited for, by identity. Two can straddle o
 
 Recovery is one step and self-limiting. A failed in-place update clears that window's live-document descriptor and re-arms the reload gate, so the next pass takes the full path: at most one extra load, no loop, and normal service resumes as soon as one commits.
 
+A page's web view keeps its website data in memory, on a store of its own ([why](crates/wolf-macos/Sources/WolfMacOS/PaneContainerView+Preview.swift.md#a-pages-data-store)). `PreviewSeam.LoadJournal` records each window's web view's making, its loads, the decision on each navigation that is not a link and the delegate's callbacks. A test prints it when a page does not finish loading, and nothing in the app reads it.
+
 ## A preview's content width
 
 A preview's `WKWebView` spans its pane below the statusbar strip, and the page caps its own content. A view framed to the capped grid rect puts the page's scrollbar beside the content and leaves the margins and padding gutters to the container, dead to the wheel. The page instead carries an inline style on its root element, [`PreviewWidthSeam`](../crates/wolf-macos/Sources/WolfKeyMap/PreviewWidthSeam.swift)'s: the pane padding, plus a `max-width` of the column cap centred by auto side margins unless the source is full width, so the content lands where an editor's capped grid paints.

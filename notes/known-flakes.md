@@ -75,27 +75,6 @@ The tests that still fail intermittently, and the timing checks whose worst read
 - Cause: unknown. An inference from the recorded run's timing, not measured: its wait for the light readback ran out `wait_file`'s `FILE_TRIES` tries of `WAIT_INTERVAL`, at least 20 s, so its other steps took at most about 4.5 s, against about 4.8 s for a whole passing run alone. Those steps ran at an unloaded pace, which tells against load delaying the readback, and suggests that the readback's keys or its command failed outright.
 - On failure, a readback wait that runs out prints the screen's `tesseract` words to the cage log on one line, `the screen reads: …`, beside the failure line in the log's tail.
 
-## `WolfMacOSTests`: an edit-in-place page that does not finish loading
-
-- Target: `//crates/wolf-macos:WolfMacOSTests`, macOS: `EditInPlaceClickTests/testAPressOnThePanesStripSendsNeovimNothing`, `EditInPlaceClickTests/testAShiftPressOnACellExtendsTheSelectionInNeovim`, `EditInPlaceClickTests/testAClickOnAWordPlacesTheCursorThereAndKeepsItsUnitsTop`, `EditInPlaceScrollCommandTests/testZtPutsTheCursorsRowAtTheViewportsTop`, `PreviewActiveRangeDomTests/testEveryActiveRangeFixtureHoldsInThePreview`, `EditInPlaceActiveRangeTests/testMovingTheCursorIntoAnotherUnitRetargets` and `EditInPlaceScrollTests/testAKindChangeRoundTripNamesANewerBodyInThePagesView`.
-- Signature: `waitForLoadedPage` in `PreviewViewFixture.swift` fails with "premise: the page in window 1000 did not finish loading within 30.0 s" before the test acts: through `EditInPlaceClickTests`' `loadedFixture()` at the click tests' `probe.md`, through `Fixture.loaded` at `EditInPlaceScrollCommandTests.swift:182`, and through `PreviewViewFixture.waitForPage` in `PreviewActiveRangeDomTests`' `testEveryActiveRangeFixtureHoldsInThePreview`.
-- Rate: `EditInPlaceClickTests` failed once in the coder's first run of the macOS implementation gate in in-place-rest task 30 on 2026-12-23, then passed alone, 12 of 12 in its class, and in the gate's second run with the tree unchanged. That task reached the page only through `base.css` and `ACTIVE_RANGE_SCRIPT`, and the page holds no footnote.
-- `EditInPlaceScrollCommandTests` failed once in the coder's first run of the macOS implementation gate in raw-cmdline task 2 on 2026-12-24, then passed alone with `--nocache_test_results`, 3 of 3 in its class, and in the gate's second run with the tree unchanged. That task changed `ACTIVE_RANGE_SCRIPT`, which the page runs, so its run is not clear of the change.
-- `PreviewActiveRangeDomTests` failed once in a coder's run of its class with `PreviewStylesheetDomTests` and `EditInPlaceWholeTests` in raw-cmdline task 6 on 2026-12-24, then passed in the next coder's run of the same classes. That task changed `base.css`'s rules and the body every page loads, so its run is not clear of the change.
-- `EditInPlaceActiveRangeTests` and `EditInPlaceScrollTests` failed together in the coder's first run of the macOS implementation gate in raw-cmdline task 9 on 2026-12-25, through `EditInPlaceViewFixture.loaded` at `EditInPlaceActiveRangeTests.swift:44` and its `waitForPage` at `EditInPlaceScrollTests.swift:823`. Each then passed alone with `--nocache_test_results`, and so did the gate's second run with the tree unchanged. That task added `patch()` to `ACTIVE_RANGE_SCRIPT`, which the page runs, so its run is not clear of the change.
-- `EditInPlaceClickTests/testAShiftPressOnACellExtendsTheSelectionInNeovim` failed once in the coder's first run of the macOS implementation gate in raw-cmdline task 11 on 2026-12-25, then its class passed alone, 12 of 12, and so did the gate's second run with the tree unchanged. The class ran as `nix develop --command bazel test //crates/wolf-macos:WolfMacOSTests --color=no --curses=no --test_output=errors --nocache_test_results --test_filter=EditInPlaceClickTests`. That task changed `__wolfUpdate`, in the state script every page runs, so its run is not clear of the change.
-- `EditInPlaceClickTests/testAClickOnAWordPlacesTheCursorThereAndKeepsItsUnitsTop` failed once, at `EditInPlaceClickTests.swift:354` through `loadedFixture()`, in the second of the whole-suite runs under `many_cores` above in raw-cmdline task 15 on 2026-12-26, a task that changed no file, and passed in the other runs.
-- Alone, `testAClickOnAWordPlacesTheCursorThereAndKeepsItsUnitsTop` then passed 20 of 20 under `bazel test --keep_going --color=no --curses=no --show_progress_rate_limit=30 --lockfile_mode=error --test_output=errors --test_summary=short --nocache_test_results --runs_per_test=20 --local_test_jobs=1 '--test_filter=^EditInPlaceClickTests/testAClickOnAWordPlacesTheCursorThereAndKeepsItsUnitsTop$' //crates/wolf-macos:WolfMacOSTests`, and 20 of 20 under the same without `--local_test_jobs=1`.
-- Rate on the merged tree: on 2026-12-26, in raw-cmdline task 15, the Target's other tests failed 0 of 5 whole-suite runs and the sixth under `many_cores` above. Under this command, at Bazel's default `--local_test_jobs`, 12 on that host, `testAPressOnThePanesStripSendsNeovimNothing` failed 3 of 20 and `testEveryActiveRangeFixtureHoldsInThePreview` 4 of 20, each with the signature, in 6 of the 20 runs, and the others passed 20 of 20:
-
-  ```sh
-  bazel test --keep_going --color=no --curses=no --show_progress_rate_limit=30 --lockfile_mode=error --test_output=errors --test_summary=short --nocache_test_results --runs_per_test=20 '--test_filter=^(EditInPlaceClickTests/testAPressOnThePanesStripSendsNeovimNothing|EditInPlaceClickTests/testAShiftPressOnACellExtendsTheSelectionInNeovim|EditInPlaceScrollCommandTests/testZtPutsTheCursorsRowAtTheViewportsTop|PreviewActiveRangeDomTests/testEveryActiveRangeFixtureHoldsInThePreview|EditInPlaceActiveRangeTests/testMovingTheCursorIntoAnotherUnitRetargets|EditInPlaceScrollTests/testAKindChangeRoundTripNamesANewerBodyInThePagesView)$' //crates/wolf-macos:WolfMacOSTests
-  ```
-
-- Runs 1, 2, 3, 4, 10 and 14 of that command failed.
-- Rate on the merged tree, alone: each of those tests passed 20 of 20 under the same command with `--local_test_jobs=1`.
-- Cause: unknown. A guess, not measured: under the whole suite's load, the navigation failed or WebKit's content process started late.
-
 ## `terminal_show`: `showing_a_terminal_with_the_drawer_active_puts_it_in_the_drawer`
 
 - Target: `//crates/wolf-core:terminal_show`, macOS.
@@ -138,3 +117,17 @@ The tests that still fail intermittently, and the timing checks whose worst read
 - Rate on Linux: it failed 0 of 5 whole-suite runs, 0 of 20 under the WebKitGTK command above, and 0 of 20 alone under `cargo nextest run --locked --workspace --no-fail-fast --stress-count 20 --success-output final -E 'binary_id(wolf-gnome::smoke_headless) & test(=preview_dom::page_calls_cost_alike_in_a_long_document_under_cage)'`, whose worst reading was `typed` at 0.800 of its bound.
 - It failed once on Linux, `fewer` reading 8.78, 1.098 of its bound, in the loop's partial whole-suite run beside `edit_in_place_incsearch`'s first stress run above.
 - Cause: unknown.
+
+## `WolfMacOSTests`: a patch cost script that does not settle
+
+- Target: `//crates/wolf-macos:WolfMacOSTests`, macOS: `PreviewStylesheetDomTests/testAPatchCostsAFractionOfASwap`.
+- Signature: `evaluateInPage` in `PreviewViewFixture.swift` fails with "premise: the script did not settle within 30.0 s" at `PreviewStylesheetDomTests.swift:418`, through `assertCallCheck("patch-cost")`, after the page has finished loading. The test case fails in 31.0 s to 32.4 s.
+- Rate: it failed once in the coder's first run of the macOS implementation gate in raw-cmdline task 16 on 2026-12-26. That task gave the page's web view a non-persistent website data store and journaled its loads.
+- Alone, in that task, it failed 2 of 80 runs with the signature in four rounds of this command, and 1 of 80 in four more with `ensurePreviewWebView`'s store set to `.default()`, the rounds alternating, at 1-minute load averages from 2.86 to 26.00:
+
+  ```sh
+  bazel test --keep_going --color=no --curses=no --lockfile_mode=error --test_output=errors --test_summary=short --nocache_test_results --runs_per_test=20 '--test_filter=^PreviewStylesheetDomTests/testAPatchCostsAFractionOfASwap$' //crates/wolf-macos:WolfMacOSTests
+  ```
+
+- In the `.default()` rounds two more runs failed, at 61.5 s and 61.8 s, as a page that does not finish loading, which the non-persistent store removes ([why](crates/wolf-macos/Sources/WolfMacOS/PaneContainerView+Preview.swift.md#a-pages-data-store)). The passing runs took 19.7 s to 26.5 s on the non-persistent store and 19.7 s to 27.1 s on `.default()`.
+- Cause: unknown. Not measured: whether the script runs past `PreviewViewFixture.pageTimeout` under load or never settles, since `evaluateInPage` reads nothing of the page when it does not settle.
