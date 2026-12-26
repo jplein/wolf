@@ -1,4 +1,4 @@
-// Pure Markdown-preview reload arithmetic, navigation admission and the click-to-focus script.
+// Pure preview reload arithmetic, load admission and journals, and the click-to-focus script.
 
 import Foundation
 
@@ -103,6 +103,103 @@ public enum PreviewSeam {
       }
       pending.remove(at: at)
       return true
+    }
+  }
+
+  /// What one page web view's loads did, oldest first: its making, each load the container
+  /// issued, each decision `AppLoads` made on a navigation that is not a link, and each of the
+  /// navigation delegate's callbacks, with when. Nothing in the app reads it: a test prints it
+  /// when a page does not finish loading. It keeps at most `capacity` entries, since a window
+  /// pinned on full loads would otherwise grow it on every keystroke.
+  public struct LoadJournal: Equatable {
+    /// Which of a window's navigations a callback is about: its latest, one a later load
+    /// superseded, or one arriving while the window awaits none.
+    public enum Navigation: String, Equatable {
+      case latest
+      case superseded
+      case unawaited
+    }
+
+    /// The web view's making, a load issued, a policy decision, or a delegate callback.
+    public enum Event: Equatable, CustomStringConvertible {
+      case created
+      /// A load issued with the base of this absolute string, `nil` for an unsaved buffer's.
+      case issued(String?)
+      /// A navigation to the URL of this absolute string that `AppLoads.admit(url:isOther:)`
+      /// admitted or refused, as it compares URLs.
+      case policy(admitted: Bool, url: String?, isOther: Bool)
+      case started(Navigation)
+      case committed(Navigation)
+      case finished(Navigation)
+      /// A committed navigation failed, with its error as `describe(_:)` gives it.
+      case failed(Navigation, String)
+      /// A navigation failed before it committed, with its error as `describe(_:)` gives it.
+      case failedProvisionally(Navigation, String)
+      /// WebKit's content process for the web view ended.
+      case contentProcessEnded
+
+      public var description: String {
+        switch self {
+        case .created:
+          return "web view created"
+        case .issued(let base):
+          return "issued \(base ?? "with no base")"
+        case .policy(let admitted, let url, let isOther):
+          let type = isOther ? "" : " of a type other than .other"
+          return "\(admitted ? "admitted" : "refused") \(url ?? "no URL")\(type)"
+        case .started(let navigation):
+          return "started (\(navigation.rawValue))"
+        case .committed(let navigation):
+          return "committed (\(navigation.rawValue))"
+        case .finished(let navigation):
+          return "finished (\(navigation.rawValue))"
+        case .failed(let navigation, let error):
+          return "failed (\(navigation.rawValue)): \(error)"
+        case .failedProvisionally(let navigation, let error):
+          return "failed provisionally (\(navigation.rawValue)): \(error)"
+        case .contentProcessEnded:
+          return "content process ended"
+        }
+      }
+    }
+
+    /// One event and the `ProcessInfo.systemUptime` it was recorded at.
+    public struct Entry: Equatable {
+      public let event: Event
+      public let at: TimeInterval
+    }
+
+    /// The most entries a journal keeps.
+    public static let capacity = 32
+
+    /// The entries kept, oldest first.
+    public private(set) var entries: [Entry] = []
+    /// How many entries were dropped to keep `capacity`.
+    public private(set) var dropped = 0
+
+    public init() {}
+
+    /// Appends `event`, recorded at uptime `at`, and drops the oldest entry past `capacity`.
+    public mutating func record(_ event: Event, at: TimeInterval) {
+      entries.append(Entry(event: event, at: at))
+      if entries.count > Self.capacity {
+        entries.removeFirst()
+        dropped += 1
+      }
+    }
+
+    /// The entries, oldest first, each with how long before uptime `now` it was recorded, as
+    /// `finished (latest) 2.500 s ago`, after the count of those dropped when there are any.
+    public func report(now: TimeInterval) -> String {
+      let kept = entries.map { "\($0.event) \(String(format: "%.3f", now - $0.at)) s ago" }
+      let all = (dropped > 0 ? ["\(dropped) earlier entries dropped"] : []) + kept
+      return all.isEmpty ? "no entries" : all.joined(separator: "; ")
+    }
+
+    /// `error`'s domain, code and description, as `domain code: description`.
+    public static func describe(_ error: any Error) -> String {
+      let error = error as NSError
+      return "\(error.domain) \(error.code): \(error.localizedDescription)"
     }
   }
 }

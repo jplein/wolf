@@ -17,20 +17,43 @@ extension PaneContainerView {
   }
 
   /// Loads core's `html` into preview window `win`'s `web`, recording the load first so that
-  /// `admitPreviewNavigation` lets WebKit's navigation for it through, once, and returns the
-  /// navigation `loadHTMLString` started.
+  /// `admitPreviewNavigation` lets WebKit's navigation for it through, once, and journaling it,
+  /// and returns the navigation `loadHTMLString` started.
   @discardableResult
   func loadPreviewDocument(_ html: String, into web: WKWebView, win: Int64, baseURL: URL?)
     -> WKNavigation?
   {
     previewAppLoads[win, default: PreviewSeam.AppLoads()].issue(baseURL: baseURL)
+    recordPreviewLoad(.issued(baseURL?.absoluteString), win: win)
     return web.loadHTMLString(html, baseURL: baseURL)
   }
 
   /// Whether a main-frame navigation of preview window `win` to `url` answers a load
-  /// `loadPreviewDocument` issued, consuming it; `isOther` is whether its type is `.other`.
+  /// `loadPreviewDocument` issued, consuming it; `isOther` is whether its type is `.other`. The
+  /// window's load journal records the answer.
   func admitPreviewNavigation(win: Int64, url: URL?, isOther: Bool) -> Bool {
-    previewAppLoads[win]?.admit(url: url, isOther: isOther) ?? false
+    let admitted = previewAppLoads[win]?.admit(url: url, isOther: isOther) ?? false
+    recordPreviewLoad(
+      .policy(admitted: admitted, url: url?.absoluteString, isOther: isOther), win: win)
+    return admitted
+  }
+
+  /// Records `event` in window `win`'s load journal at the current uptime, while the window has
+  /// a web view, so a late callback for a removed one leaves no journal behind.
+  func recordPreviewLoad(_ event: PreviewSeam.LoadJournal.Event, win: Int64) {
+    guard previewWebViews[win] != nil else { return }
+    previewLoadJournals[win, default: PreviewSeam.LoadJournal()].record(
+      event, at: ProcessInfo.processInfo.systemUptime)
+  }
+
+  /// Which of window `win`'s navigations `navigation` is, by the identity that
+  /// `previewLoadSettled(win:navigation:succeeded:)` compares: the latest,
+  /// `previewNavigations[win]`, one it superseded, or one arriving while the window awaits none.
+  func previewNavigationKind(win: Int64, _ navigation: WKNavigation?)
+    -> PreviewSeam.LoadJournal.Navigation
+  {
+    guard let latest = previewNavigations[win] else { return .unawaited }
+    return latest === navigation ? .latest : .superseded
   }
 
   /// The root style preview window `win`'s page carries or has last been sent, or `nil` when
@@ -467,6 +490,9 @@ extension PaneContainerView {
     // A previewed document's own script never runs; the app's runs in `previewWorld`.
     // See specs/preview-trust.md
     config.defaultWebpagePreferences.allowsContentJavaScript = false
+    // A persistent store can leave an admitted load unstarted while other processes load pages.
+    // See notes/crates/wolf-macos/Sources/WolfMacOS/PaneContainerView+Preview.swift.md#a-pages-data-store
+    config.websiteDataStore = .nonPersistent()
     let proxy = PreviewClickFocusHandler(win: win, container: self)
     previewFocusHandlers[win] = proxy
     config.userContentController.add(
@@ -539,6 +565,7 @@ extension PaneContainerView {
     let web = PreviewWebView(frame: .zero, configuration: config)
     web.container = self
     previewWebViews[win] = web
+    recordPreviewLoad(.created, win: win)
     // The web view holds `navigationDelegate` weakly, so retain it here; it holds `self` weakly.
     let delegate = PreviewNavigationDelegate(win: win, container: self)
     web.navigationDelegate = delegate
@@ -921,6 +948,7 @@ extension PaneContainerView {
     // a document it never committed, or arm a reload for a window that no longer exists.
     previewNavigations[win] = nil
     previewAppLoads[win] = nil
+    previewLoadJournals[win] = nil
     pendingPreviewDocuments[win] = nil
     previewLiveDocuments[win] = nil
     previewForcedReloads.remove(win)

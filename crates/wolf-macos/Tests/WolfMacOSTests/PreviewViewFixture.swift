@@ -279,26 +279,105 @@ final class StubNavigationAction: WKNavigationAction {
 }
 
 /// Runs render wakes of `container` until window `win`'s page has finished loading, and returns
-/// whether it did within `PreviewViewFixture.pageTimeout`; when it did not, it fails the calling
-/// test with a `premise:` message.
+/// whether it did within `PreviewViewFixture.pageTimeout`. When it did not, it runs wakes for a
+/// further `pageTimeout`, which tells a slow load from one that never finishes, and then fails
+/// the calling test with a `premise:` message holding `pageLoadReport(of:in:now:)` at the
+/// deadline and at the end of that further wait.
+///
+/// WebKit ends a page's content process under a Seatbelt profile without `seatbelt-webkit`'s
+/// grants (notes/.claude-skills-regina-decisions.md#seatbelt-webkit).
 @MainActor
 @discardableResult
 func waitForLoadedPage(
   of win: Int64, in container: PaneContainerView, live: LiveCore, file: StaticString, line: UInt
 ) -> Bool {
-  let loaded = live.waitFor(timeout: PreviewViewFixture.pageTimeout) {
+  let finished = {
     container.onRenderWake()
     return container.previewLoadedWins.contains(win)
   }
-  if !loaded {
-    let url = container.previewWebViews[win]?.url
-    XCTFail(
-      "premise: the page in window \(win) did not finish loading within"
-        + " \(PreviewViewFixture.pageTimeout) s, at \(String(describing: url)): the navigation"
-        + " failed or was cancelled, or WebKit's content process did not run, as under a Seatbelt"
-        + " profile without seatbelt-webkit's grants", file: file, line: line)
+  if live.waitFor(timeout: PreviewViewFixture.pageTimeout, finished) { return true }
+  let deadline = ProcessInfo.processInfo.systemUptime
+  let atDeadline = pageLoadReport(of: win, in: container, now: deadline)
+  let late = live.waitFor(timeout: PreviewViewFixture.pageTimeout, finished)
+  let end = ProcessInfo.processInfo.systemUptime
+  let after =
+    late
+    ? String(format: "It finished %.3f s after the deadline", end - deadline)
+    : "It did not finish in a further \(PreviewViewFixture.pageTimeout) s either"
+  XCTFail(
+    "premise: the page in window \(win) did not finish loading within"
+      + " \(PreviewViewFixture.pageTimeout) s. \(after). At the deadline, \(atDeadline). At the"
+      + " end of the further wait, \(pageLoadReport(of: win, in: container, now: end))",
+    file: file, line: line)
+  return false
+}
+
+/// What window `win`'s page and `container` hold of its load at uptime `now`, for a failure
+/// message: the app's load journal for the window, the app's record of the window's load, the
+/// body and theme core holds for it, and the web view's own state and WebKit's processes.
+@MainActor
+func pageLoadReport(of win: Int64, in container: PaneContainerView, now: TimeInterval) -> String {
+  let journal = container.previewLoadJournals[win]?.report(now: now) ?? "none"
+  let app =
+    "a load awaited \(container.previewNavigations[win] != nil), its last load"
+    + " \(String(describing: container.lastPreviewLoads[win])), its loads not yet admitted"
+    + " \(String(describing: container.previewAppLoads[win])), its live document"
+    + " \(String(describing: container.previewLiveDocuments[win])), its pending document"
+    + " \(String(describing: container.pendingPreviewDocuments[win])), a forced reload"
+    + " \(container.previewForcedReloads.contains(win)) and its kind"
+    + " \(String(describing: container.pageKinds[win]))"
+  let document = container.hostedPages()[win]?.document
+  let theme = container.paneForWin(win).flatMap { container.published.paneThemes[$0] }
+  let core =
+    "body version \(String(describing: document?.bodyVersion)) of buffer"
+    + " \(String(describing: document?.sourceBufnr)) in theme \(String(describing: theme))"
+  let view = container.previewWebViews[win].map {
+    "loading \($0.isLoading), progress \($0.estimatedProgress), at \(String(describing: $0.url)),"
+      + " hidden \($0.isHidden), in a window \($0.window != nil), \(webKitProcesses(of: $0))"
   }
-  return loaded
+  return "its load journal: \(journal). The app holds \(app). Core holds \(core). Its web view:"
+    + " \(view ?? "none")"
+}
+
+/// WebKit's processes for `web`: its content process, the one a provisional navigation runs in,
+/// its GPU process and its networking process, each as `webKitProcess(_:of:)` reads it.
+@MainActor
+private func webKitProcesses(of web: WKWebView) -> String {
+  [
+    ("content", "_webProcessIdentifier"),
+    ("provisional content", "_provisionalWebProcessIdentifier"),
+    ("GPU", "_gpuProcessIdentifier"), ("networking", "_networkProcessIdentifier"),
+  ].map { "its \($0.0) process \(webKitProcess($0.1, of: web))" }.joined(separator: ", ")
+}
+
+/// The process whose pid `web` answers for the WebKit SPI key `key`: the pid, how long ago it
+/// started and the CPU time it has used, or `none`, `gone` or `unknown` when the web view
+/// answers no pid, a pid of no process, or nothing for the key.
+///
+/// The key is read only when the web view answers it. `proc_pid_rusage` gives its times in Mach
+/// time units, which `mach_timebase_info` converts.
+@MainActor
+private func webKitProcess(_ key: String, of web: WKWebView) -> String {
+  guard web.responds(to: NSSelectorFromString(key)),
+    let pid = (web.value(forKey: key) as? NSNumber)?.int32Value
+  else { return "unknown" }
+  guard pid > 0 else { return "none" }
+  var usage = rusage_info_v2()
+  let read = withUnsafeMutablePointer(to: &usage) {
+    $0.withMemoryRebound(to: rusage_info_t?.self, capacity: 1) {
+      proc_pid_rusage(pid, RUSAGE_INFO_V2, $0)
+    }
+  }
+  guard read == 0 else { return "\(pid), gone" }
+  var timebase = mach_timebase_info_data_t()
+  mach_timebase_info(&timebase)
+  let seconds = { (ticks: UInt64) in
+    Double(ticks) * Double(timebase.numer) / Double(timebase.denom) / 1e9
+  }
+  return String(
+    format: "%d, started %.3f s ago, %.3f s of CPU", pid,
+    seconds(mach_absolute_time() - usage.ri_proc_start_abstime),
+    seconds(usage.ri_user_time + usage.ri_system_time))
 }
 
 /// Why a script run by `runInPage(_:in:)` answered no string.

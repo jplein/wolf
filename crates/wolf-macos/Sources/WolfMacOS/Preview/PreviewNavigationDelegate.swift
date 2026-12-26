@@ -6,6 +6,9 @@ import WolfKeyMap
 
 /// Routes a preview web view's clicked links through `PreviewLinkSeam` back into
 /// its `PaneContainerView`, and cancels every other navigation the container did not issue.
+/// Each navigation callback, and the decision on a navigation that is not a link, goes in the
+/// container's load journal for the window, a callback before the container acts on it, which
+/// can stop awaiting its navigation.
 final class PreviewNavigationDelegate: NSObject, WKNavigationDelegate {
   /// The preview WINDOW handle this delegate serves (identifies the pane in the
   /// container's per-window maps).
@@ -70,9 +73,20 @@ final class PreviewNavigationDelegate: NSObject, WKNavigationDelegate {
     }
   }
 
+  /// A navigation started. Only journaled.
+  func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
+    record(navigation, PreviewSeam.LoadJournal.Event.started)
+  }
+
+  /// A navigation committed. Only journaled.
+  func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+    record(navigation, PreviewSeam.LoadJournal.Event.committed)
+  }
+
   /// A preview load finished: let the container run any pending post-load scroll
   /// (a cross-file `other.md#anchor` navigation).
   func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+    record(navigation, PreviewSeam.LoadJournal.Event.finished)
     container?.previewDidFinishLoad(win: win, navigation: navigation)
   }
 
@@ -83,6 +97,7 @@ final class PreviewNavigationDelegate: NSObject, WKNavigationDelegate {
   /// straddle one page load and WebKit can send the SUPERSEDED one no callback at all.
   func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: any Error)
   {
+    record(navigation) { .failed($0, PreviewSeam.LoadJournal.describe(error)) }
     container?.previewDidFailLoad(win: win, navigation: navigation)
   }
 
@@ -97,6 +112,22 @@ final class PreviewNavigationDelegate: NSObject, WKNavigationDelegate {
     didFailProvisionalNavigation navigation: WKNavigation!,
     withError error: any Error
   ) {
+    record(navigation) { .failedProvisionally($0, PreviewSeam.LoadJournal.describe(error)) }
     container?.previewDidFailLoad(win: win, navigation: navigation)
+  }
+
+  /// WebKit's content process for the web view ended. Only journaled.
+  func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+    container?.recordPreviewLoad(.contentProcessEnded, win: win)
+  }
+
+  /// Journals the event `make` builds from which of the window's navigations `navigation` is.
+  private func record(
+    _ navigation: WKNavigation?,
+    _ make: (PreviewSeam.LoadJournal.Navigation) -> PreviewSeam.LoadJournal.Event
+  ) {
+    guard let container else { return }
+    container.recordPreviewLoad(
+      make(container.previewNavigationKind(win: win, navigation)), win: win)
   }
 }

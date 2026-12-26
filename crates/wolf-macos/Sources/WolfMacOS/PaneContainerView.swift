@@ -247,6 +247,9 @@ final class PaneContainerView: NSView {
   /// The loads issued into each preview web view that WebKit has not yet asked about, recorded
   /// by `loadPreviewDocument` and consumed by `admitPreviewNavigation`.
   var previewAppLoads: [Int64: PreviewSeam.AppLoads] = [:]
+  /// What each page web view's loads did, as `recordPreviewLoad(_:win:)` records them from its
+  /// making to its removal, for a test to print when a page does not finish loading.
+  var previewLoadJournals: [Int64: PreviewSeam.LoadJournal] = [:]
   /// What the MOST RECENTLY issued `loadHTMLString` for each preview window will
   /// commit.
   ///

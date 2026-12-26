@@ -238,4 +238,41 @@ final class PreviewSeamTests: XCTestCase {
       "with no load issued nothing may be admitted, or any `.other` navigation a page makes"
         + " replaces it")
   }
+
+  // MARK: - LoadJournal: what a page web view's loads did, for a failure message
+
+  func testAJournalKeepsItsNewestEntriesAndCountsTheDropped() {
+    let capacity = PreviewSeam.LoadJournal.capacity
+    let extra = 3
+    var journal = PreviewSeam.LoadJournal()
+    for at in 0..<(capacity + extra) {
+      journal.record(.created, at: TimeInterval(at))
+    }
+    XCTAssertEqual(
+      journal.entries.map(\.at), (extra..<(capacity + extra)).map { TimeInterval($0) },
+      "a journal past its capacity must keep its newest entries, oldest first; one that kept"
+        + " every entry would grow on each load of a window pinned on full loads")
+    XCTAssertEqual(
+      journal.dropped, extra, "a journal must count the entries it dropped to keep its capacity")
+    XCTAssertTrue(
+      journal.report(now: 100).hasPrefix("\(extra) earlier entries dropped; "),
+      "a journal's report must open with the count of the entries it dropped:"
+        + " \(journal.report(now: 100))")
+  }
+
+  func testAJournalReportsEachEntrysAgeAndAnErrorsDomainCodeAndDescription() {
+    var journal = PreviewSeam.LoadJournal()
+    journal.record(.issued("wolf-preview:/w/doc.md"), at: 10)
+    journal.record(.finished(.latest), at: 12.5)
+    XCTAssertEqual(
+      journal.report(now: 15),
+      "issued wolf-preview:/w/doc.md 5.000 s ago; finished (latest) 2.500 s ago",
+      "a journal's report must give each entry, oldest first, with how long before `now` it was"
+        + " recorded")
+    let error = NSError(
+      domain: "WolfKeyMapTests", code: 7, userInfo: [NSLocalizedDescriptionKey: "a probe failed"])
+    XCTAssertEqual(
+      PreviewSeam.LoadJournal.describe(error), "WolfKeyMapTests 7: a probe failed",
+      "a failure's event must carry its error's domain, code and description")
+  }
 }
