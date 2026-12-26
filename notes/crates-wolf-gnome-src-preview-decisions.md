@@ -52,6 +52,10 @@ A scratch page without core's `data:` fonts is not cancelled: it runs on to its 
 
 A view therefore holds `preview_ui::FullLoad`, which ends the full load in flight only at a `Finished` after the `Started` of the last load handed to it, and the pane acts on no other finish: none presents to the outgoing page or spends a waiting fragment or scroll on it. The last finish takes no saved scroll for an edit-in-place page, whose saved view is its cursor and top line.
 
+Beside it the view holds `preview_ui::LoadInFlight`, the full load handed and not yet finished, which holds back each pushed body until that finish, issues again a load a refused navigation cancelled, and is dropped when the web process ends ([measured](preview-typing-path.md#gnome)).
+
+The two trackers answer different questions from the same handlers: `FullLoad` which finish is the last load's, `LoadInFlight` whether the view may take a body. `load_preview_document` hands each load to both, a reissue included, and `LoadInFlight::finish` runs only at a finish `FullLoad` takes as the last, so the two cannot disagree.
+
 GNOME's plain grid draws no hollow cursor, so the focus a presentation carries is the test the terminal cursor takes, the active pane of the focused window. A window's activation change brings no wake, so the pane presents each page again when that focus changes.
 
 Every page web view carries `ACTIVE_RANGE_SCRIPT`, a preview's too, because Preview and Edit over an in-place pane keep the view and its page. A page that becomes a preview's is sent a deactivation, `DEACTIVATE_JS`, which also clears its painted ranges with `paint('')`, and a page that becomes an edit-in-place page is presented its frame and asked its grid, with no reload. `paint()` keeps its string across `deactivate()`, and a preview that shows the same body takes no swap, so without the clear the preview would keep the highlights.

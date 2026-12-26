@@ -86,6 +86,8 @@ A doc outside a smoke names the smoke whose assertion it cites because assertion
 
 A process that vanishes because the main loop panicked looks exactly like one that shut down cleanly, so "exited non-zero" gets its own code rather than joining "still alive". Frozen evidence is read before the exit status for the same reason: a later failure also exits non-zero. Likewise "the app died with its Neovim", "not exactly one live child" and "the killed child never left the process table" are each distinct: folding two causes into one code destroys evidence.
 
+The pairs of bands `SHARED_EXIT_BANDS` lists share codes because the 8-bit exit status leaves no code free for either band of a pair, outside every band and the codes the preambles and `quit_app` share. That costs little: a smoke reads its exit against its own band alone, so a shared code is ambiguous only in a message that spells both bands out.
+
 A tab served inside the app asks its Neovim on close, which refuses while any of its buffers is modified, so a smoke clears the flag before it closes one. A focus chord is an intent core's pane model applies on a later wake's sync, while a click's `focus_win` rides the ordered input channel ahead of the keys that follow it, so only a click puts those keys in the pane.
 
 A smoke runs a script in a page through the page-script action because nothing else reaches the app's page with a number the smoke sets: a wheel scrolls by what WebKit makes of a detent, and the active-range log reads a page only when the pane sends it a script. The action reads the script from a file the smoke names, so no JavaScript is quoted inside a GVariant inside a shell string, and its answer line lets the scenario wait on the script rather than on a settle.

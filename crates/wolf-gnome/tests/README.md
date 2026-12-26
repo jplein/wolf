@@ -13,7 +13,7 @@ The devShell is not optional, for the reasons [Activating the dev environment](.
 
 Each file's `//!` doc says what it covers.
 
-Most test the library's pure code, with no display, Neovim or compositor: keys; a pane drag's gesture and its ghost's place; a scrollbar's geometry in rows, its presses, its drag's pace and its fade; the layout's arithmetic, pane damage and a wake's passes; the preview, with its editor cells, theme-change load, patch rule, theme label and the body it holds back during a full load; the page a pane hosts and, for an edit-in-place page, its frames, grid, scripts, menus, view and presses.
+Most test the library's pure code, with no display, Neovim or compositor: keys; a pane drag's gesture and its ghost's place; a scrollbar's geometry in rows, its presses, its drag's pace and its fade; the layout's arithmetic, pane damage and a wake's passes; the preview, with its editor cells, theme-change load, theme label and the body it holds back during a full load; the page a pane hosts and, for an edit-in-place page, its frames, grid, scripts, menus, view and presses.
 
 They also cover the sidebar, the overlays and the pickers; tabs and windows; the titlebar and the command line; the saved state and opening files; terminal panes; the session and remote seams; Save As; the About text; and the frame-time instrument with nothing armed.
 

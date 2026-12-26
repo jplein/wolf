@@ -72,6 +72,8 @@ Neovim has no option that stops a scroll at a window's last screen: near the end
 
 No key is mapped to stop at the limit, since with the check no flushed frame of `<C-e>`, `<ScrollWheelDown>`, `<C-d>` or `<C-f>` shows past it, and a user's own mapping of a key stays the user's. A pane grown taller waits for the count, since a grid resize fires no event and `wolf_recount_scroll_rows` schedules the count.
 
+A window that shows its edit-in-place page is never scrolled back. The refit puts its active range at its top, which near the document's end shows rows past it, and while the window is shown whole only Neovim's own search sets its view. A scroll back would move the window off the rows its frame names, so the page would read other lines in the range's rows. The window stays counted, so its rows still reach `Snapshot.scroll_rows`.
+
 ## Markdown notifications
 
 Nothing but a page, a preview's or an edit-in-place pane's, reads the Markdown cursor and dirty notifications, and each would cost core a write lock and a wake per keystroke. The opening sends so that either page starts from the current tick and cursor, not ones that went stale while nothing was sent.

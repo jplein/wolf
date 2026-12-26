@@ -64,7 +64,7 @@ A user file that never returns fails the tab's start once core's time limit elap
 
 **A window's rows for its scrollbar are counted in `init.lua` by `nvim_win_text_height`, and no scroll counts the whole document** ([costs](../../notes/wolf-core/scroll-rows.md)). `wolf_scroll_to_row` scrolls by Neovim's own `<C-e>` and `<C-y>`, never by a view restore, as [its entry](../../specs/init-lua-contract.md#wolf_scroll_to_rowwin-row) gives.
 
-**No scroll leaves a window past its last screen, and no key is mapped for it**: the row tracking scrolls a window back by Neovim's own `<C-y>` before the redraw, on `WinScrolled`, a change to its text and a `SafeState` check, as [its entry](../../specs/init-lua-contract.md#wolf_setup_scroll_rowschan) gives ([why](../../notes/runtime-nvim-decisions.md#the-scroll-limit)).
+**No scroll leaves a window past its last screen, but one that shows its edit-in-place page, and no key is mapped for it**: the row tracking scrolls a window back by Neovim's own `<C-y>` before the redraw, as [its entry](../../specs/init-lua-contract.md#wolf_setup_scroll_rowschan) gives ([why](../../notes/runtime-nvim-decisions.md#the-scroll-limit)).
 
 **The Markdown cursor and dirty notifications go only to a buffer [a page shows](../../specs/init-lua-contract.md#when-wolf_markdown_dirty-and-wolf_markdown_cursor-are-sent), and once when a page of it opens** ([why](../../notes/runtime-nvim-decisions.md#markdown-notifications)).
 

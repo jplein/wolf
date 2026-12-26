@@ -10,7 +10,7 @@ The testing posture follows from [the pure seam](crates-wolf-macos-decisions.md#
 
 **Key-window routing, event delivery such as `keyDown:`, menu validation and dispatch, a page's answer to a key event and real clicks are compile-verified and manual-smoke only**, and XCUITest is unavailable.
 
-A preview's page does load in a never-shown window, which the stylesheet's DOM tests measure and the patch tests edit.
+A preview's page does load in a never-shown window, which the stylesheet's DOM tests measure and the typing path's tests edit.
 
 ## Cases kept in step with wolf-gnome
 

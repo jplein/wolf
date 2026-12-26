@@ -1,6 +1,6 @@
 # Following a link in the preview
 
-Last verified at commit `0ca8c66433bb2cd381aa2ac0305a49b21e0b87a6`.
+Last verified at commit `e039e7cd4174b688dffc89951892aece6043ded8`.
 
 A part of [the decisions of wolf-gnome's `src/preview/`](../crates-wolf-gnome-src-preview-decisions.md).
 

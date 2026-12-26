@@ -1,6 +1,6 @@
 # `crates/wolf-gnome/src/pane_view/preview.rs`
 
-Last verified at commit `0ca8c66433bb2cd381aa2ac0305a49b21e0b87a6`.
+Last verified at commit `e039e7cd4174b688dffc89951892aece6043ded8`.
 
 ## Every due pane has a view
 

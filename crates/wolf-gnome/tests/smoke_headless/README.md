@@ -37,7 +37,7 @@ It runs wolf-core's [call checks](../../../../specs/edit-in-place-page.md#active
 
 ## The typing path's DOM tests
 
-`preview_patch.rs` loads a page core renders into the app's own preview view, in a cage of its own per test as the stylesheet's DOM tests do ([why](../../../../notes/crates-wolf-gnome-tests-smoke_headless-decisions.md#the-stylesheets-dom-tests)), patches it with the app's `preview_patch_script` and core's body for an edit, and asserts which top-level elements and images the page keeps, that its body equals core's, where its scroll offset and the cursor's anchor stay, and that the page reports the offset the update leaves. `-- preview_patch::` runs them.
+`preview_patch.rs` loads a page core renders into the app's own preview view, in a cage of its own per test as the stylesheet's DOM tests do ([why](../../../../notes/crates-wolf-gnome-tests-smoke_headless-decisions.md#the-stylesheets-dom-tests)), swaps core's body for an edit in with the app's `preview_update_script`, and asserts that its body equals core's, where its scroll offset and the cursor's anchor stay, and that the page reports the offset the update leaves. `-- preview_patch::` runs them.
 
 Their images are `data:` URIs, since a view that belongs to no pane gets no image through the `wolf-preview:` scheme.
 
@@ -89,7 +89,7 @@ Each page's root is capped narrower than the cage's viewport, and a page whose c
 - **Frozen evidence is asserted before the exit status.** A frozen file that tells one cause from another is read before `status.success()`, guarded on its existence.
 - A smoke runs a script in a page through the test-only `smoke-page-script` action, which `WOLF_SMOKE_PAGE_SCRIPT` arms, over the cage's bus as `edit_in_place_view.rs` does, and waits for its answer line ([why](../../../../notes/crates-wolf-gnome-tests-smoke_headless-decisions.md#evidence)).
 - Run 2 of a relaunch smoke reads what it restored live, from Neovim or the page ([why](../../../../notes/wolf-gnome/application-state.md#restoring-the-extras)).
-- **Exit codes carry meaning**, with the line a scenario echoes as it exits. `main.rs`'s `exit_bands!` table, which `exit_bands_do_not_overlap` guards, declares each scenario's band and is full, so a new scenario declares none and reuses the shared preamble's codes and its helpers', as `edit_in_place_click.rs` does. The table holds none of the codes scenarios share, the preambles' and `quit_app`'s (`QUIT_APP_TIMEOUT_EXIT` and `QUIT_APP_STATUS_EXIT` in `readiness.rs`), so a new band is checked against them by hand.
+- **Exit codes carry meaning**, with the line a scenario echoes as it exits. `main.rs`'s `exit_bands!` table, which `exit_bands_do_not_overlap` guards, declares each scenario's band, no two sharing a code but `SHARED_EXIT_BANDS`' pairs, and is full, so a new scenario declares none and reuses the shared preamble's codes and its helpers', as `edit_in_place_click.rs` does. The table holds none of the codes scenarios share, the preambles' and `quit_app`'s (`QUIT_APP_TIMEOUT_EXIT` and `QUIT_APP_STATUS_EXIT` in `readiness.rs`), so a new band is checked against them by hand.
 - A smoke closes a tab by its close button or a middle-click only once the tab is unmodified, typing `:set nomodified` in it first.
 - A smoke clicks a pane before typing into it, and never moves to it with a focus chord.
 
