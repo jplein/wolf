@@ -6,15 +6,15 @@ A previewed document is untrusted input. Its Markdown may carry raw HTML, which 
 
 Every page core composes for a preview carries `PREVIEW_CSP` as a `<meta http-equiv="Content-Security-Policy">`, first in the head [`preview_head`](../crates/wolf-core/src/markdown.rs) builds, after the charset. Its directives, each with its reason:
 
-| Directive                   | Why                                                                                                              |
-| --------------------------- | ---------------------------------------------------------------------------------------------------------------- |
-| `script-src 'none'`         | No document script runs, inline or by file.                                                                      |
-| `object-src 'none'`         | An `<object>` or `<embed>` loads a document of its own, as a frame does.                                         |
-| `frame-src 'none'`          | No frame loads another page into the preview.                                                                    |
-| `form-action 'none'`        | No form submission navigates.                                                                                    |
-| `base-uri 'none'`           | A `<base href>` cannot redirect a clicked relative link. Neither front-end's base URI is a `<base>` element.     |
-| `style-src 'unsafe-inline'` | The inlined stylesheet and the highlight spans' `style` attributes apply, and a linked stylesheet file does not. |
-| `font-src data:`            | The inlined `data:` faces load, and no other font does.                                                          |
+| Directive                   | Why                                                                                                                                                                                                                                    |
+| --------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `script-src 'none'`         | No document script runs, inline or by file.                                                                                                                                                                                            |
+| `object-src 'none'`         | An `<object>` or `<embed>` loads a document of its own, as a frame does.                                                                                                                                                               |
+| `frame-src 'none'`          | No frame loads another page into the preview.                                                                                                                                                                                          |
+| `form-action 'none'`        | No form submission navigates.                                                                                                                                                                                                          |
+| `base-uri 'none'`           | A `<base href>` cannot redirect a clicked relative link. Neither front-end's base URI is a `<base>` element.                                                                                                                           |
+| `style-src 'unsafe-inline'` | The theme's inlined stylesheets, the highlight spans' `style` attributes and the root element's style a front-end sets, which carries the colours, the link face and the editor's cells, apply, and a linked stylesheet file does not. |
+| `font-src data:`            | The inlined `data:` faces load, and no other font does.                                                                                                                                                                                |
 
 The policy sets no `default-src`, so images and media are unrestricted. A relative `![](img.png)` resolves through the image URL scheme of [section 5](#5-the-image-url-scheme). The cost is that a document can load a remote image and so learn that it was previewed.
 

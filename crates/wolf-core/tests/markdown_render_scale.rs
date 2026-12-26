@@ -159,7 +159,7 @@ fn image_source(payload: &str) -> String {
 }
 
 /// The span that opens every body and declares the process's key
-/// (specs/markdown-stylesheet.md#the-key).
+/// (specs/preview.md#the-key).
 fn key_span() -> String {
     format!(
         "<span class=\"wolf-src\" data-wolf-key=\"{}\"><wbr /></span>",

@@ -86,7 +86,7 @@ fn ew_zephyr_unit() -> String {
 /// edges, lies in the fixed slot, and the unit and slot of the element at each 4 px down the
 /// content column's centre. It then runs `@AFTER@`. An element is tagged when its
 /// `data-wolf-unit` carries the key the body's first node declares
-/// (`specs/markdown-stylesheet.md#the-key`).
+/// (`specs/preview.md#the-key`).
 const EW_SCRIPT_TEMPLATE: &str = r#"(function () {
   var logic = window.__wolfInPlace;
   var first = document.body.firstChild;

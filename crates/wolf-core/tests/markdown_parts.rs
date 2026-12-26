@@ -676,51 +676,53 @@ fn compounds(list: &str, out: &mut Vec<Compound>) {
     }
 }
 
-/// P6. No selector of the embedded sheets finds a part by its place: no compound whose type is
-/// `wolf-part` carries a pseudo-class of place, in a rule inside `@media` and in the argument
-/// of `:is()`, `:not()`, `:has()` and `:where()` too (specs/markdown-stylesheet.md#tests).
+/// P6. No selector of any theme's embedded sheets finds a part by its place: no compound whose
+/// type is `wolf-part` carries a pseudo-class of place, in a rule inside `@media` and in the
+/// argument of `:is()`, `:not()`, `:has()` and `:where()` too (specs/markdown-stylesheet.md#tests).
 #[test]
 fn no_sheet_finds_a_part_by_its_place() {
-    let head = preview_head(PreviewTheme::Traditional);
-    let sheet = head
-        .split_once("<style>")
-        .and_then(|(_, rest)| rest.split_once("</style>"))
-        .map(|(sheet, _)| uncommented(sheet))
-        .expect("premise: the preview head holds a <style> element");
-    let mut found = Vec::new();
-    let lists = selector_lists(&sheet);
-    for list in &lists {
-        compounds(list, &mut found);
+    for theme in PreviewTheme::ALL {
+        let name = theme.name();
+        let sheet = preview_head(theme)
+            .split_once("<style>")
+            .and_then(|(_, rest)| rest.split_once("</style>"))
+            .map(|(sheet, _)| uncommented(sheet))
+            .unwrap_or_else(|| panic!("premise: {name}'s preview head holds no <style> element"));
+        let mut found = Vec::new();
+        let lists = selector_lists(&sheet);
+        for list in &lists {
+            compounds(list, &mut found);
+        }
+        let parts: Vec<&Compound> = found
+            .iter()
+            .filter(|compound| compound.element() == ELEMENT)
+            .collect();
+        assert!(
+            !parts.is_empty(),
+            "premise: {name}'s sheets' {} selector list(s) must hold a compound of type \
+             {ELEMENT}, as the rule of a part and the edge rules of `base.css` do, so the check \
+             below reads them: it read {} compound(s), none of that type",
+            lists.len(),
+            found.len()
+        );
+        let by_place: Vec<&str> = parts
+            .iter()
+            .filter(|compound| {
+                compound
+                    .pseudo_classes
+                    .iter()
+                    .any(|name| PLACE_PSEUDO_CLASSES.contains(&name.as_str()))
+            })
+            .map(|compound| compound.text.as_str())
+            .collect();
+        assert!(
+            by_place.is_empty(),
+            "of {name}'s sheets' {} compound(s) of type {ELEMENT}, these carry a pseudo-class of \
+             place, one of {PLACE_PSEUDO_CLASSES:?}, which finds a part by its place among the \
+             body's children: {by_place:?}",
+            parts.len()
+        );
     }
-    let parts: Vec<&Compound> = found
-        .iter()
-        .filter(|compound| compound.element() == ELEMENT)
-        .collect();
-    assert!(
-        !parts.is_empty(),
-        "premise: the sheets' {} selector list(s) must hold a compound of type {ELEMENT}, as the \
-         rule of a part and the edge rules do, so the check below reads them: it read {} \
-         compound(s), none of that type",
-        lists.len(),
-        found.len()
-    );
-    let by_place: Vec<&str> = parts
-        .iter()
-        .filter(|compound| {
-            compound
-                .pseudo_classes
-                .iter()
-                .any(|name| PLACE_PSEUDO_CLASSES.contains(&name.as_str()))
-        })
-        .map(|compound| compound.text.as_str())
-        .collect();
-    assert!(
-        by_place.is_empty(),
-        "of the sheets' {} compound(s) of type {ELEMENT}, these carry a pseudo-class of place, \
-         one of {PLACE_PSEUDO_CLASSES:?}, which finds a part by its place among the body's \
-         children: {by_place:?}",
-        parts.len()
-    );
 }
 
 /// The offset of each keyed start tag of a part in `body`, one of [`start_tags`], in order.

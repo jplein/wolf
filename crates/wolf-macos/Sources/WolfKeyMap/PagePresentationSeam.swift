@@ -191,11 +191,13 @@ public enum PagePresentationSeam {
 
   /// The `callAsyncJavaScript` function body that swaps a pushed body, ``htmlArgumentName``, into
   /// a page whose window has no frame, and reapplies the page's range with the scroll position it
-  /// read before the swap. It answers as ``swapAndPresentJS(_:painting:)`` does.
+  /// read before the swap. It hands `__wolfUpdate` the version `null`, which swaps through the
+  /// page logic and leaves the page holding no version, where an update with no version is a
+  /// preview's patch. It answers as ``swapAndPresentJS(_:painting:)`` does.
   public static let swapJS =
     "if (!window.__wolfUpdate || !window.__wolfInPlace) { return 0; }\n"
     + "var y = window.scrollY;\n"
-    + "if (!window.__wolfUpdate(\(htmlArgumentName), 0, 0)) { return 0; }\n"
+    + "if (!window.__wolfUpdate(\(htmlArgumentName), 0, 0, null)) { return 0; }\n"
     + "window.__wolfInPlace.reapply(y);\n"
     + "return 1;"
 

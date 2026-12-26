@@ -113,7 +113,7 @@ Points the function has to get right:
 
 The page always holds every unit rendered. Making a unit active hides its rendered form and sizes the slot. Core renders nothing for it, because moving the cursor does not change the text.
 
-Wrapping each unit in an element would break child selectors in `markdown/base.css`, so `render_body` tags each unit as [Unit tags](../specs/markdown-stylesheet.md#unit-tags) specifies, from the walk that computes the unit table. Each body core publishes carries the unit table of the text it renders, so the page's tags and the table always match.
+Wrapping each unit in an element would break child selectors in `markdown/base.css`, so `render_body` tags each unit as [Unit tags](../specs/preview.md#unit-tags) specifies, from the walk that computes the unit table. Each body core publishes carries the unit table of the text it renders, so the page's tags and the table always match.
 
 ### Tracking in Neovim
 

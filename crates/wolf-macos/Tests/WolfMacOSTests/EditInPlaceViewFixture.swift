@@ -283,7 +283,7 @@ final class EditInPlaceViewFixture {
   /// The script that answers a page's reading, as JSON. A row's text has its trailing spaces
   /// trimmed, since a row holds every cell of the grid's width. It reads an element as tagged
   /// only when its `data-wolf-unit` carries the key the body's first node declares, as the page
-  /// logic does (specs/markdown-stylesheet.md#the-key), and names it by its unit, `F-L`.
+  /// logic does (specs/preview.md#the-key), and names it by its unit, `F-L`.
   static let readingScript = """
     const logic = window.__wolfInPlace;
     const first = document.body.firstChild;

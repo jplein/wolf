@@ -1,9 +1,9 @@
 //! The edit-in-place patch smokes: an edit pane that edits in place brings a later body into its
 //! page by core's patch from the body the page holds, so a block the edit leaves stays the same
 //! node; a body core answers no patch for comes by a swap; a patch the page refuses is followed by
-//! a swap of the body; and a substitute's body comes by a patch and the page lands as it does
-//! after a swap (`specs/edit-in-place.md#presenting-frames`,
-//! `specs/edit-in-place-page.md#the-patch`).
+//! a swap of the body; a substitute's body comes by a patch and the page lands as it does after a
+//! swap; and a full load drops the body the pane kept, so the fresh page takes its next body by a
+//! swap (`specs/edit-in-place.md#presenting-frames`, `specs/edit-in-place-page.md#the-patch`).
 //!
 //! The observables are the cage log's lines and readbacks the captive Neovim writes, as in
 //! `edit_in_place_whole`: the page answers each reading through the test-only page-script
@@ -117,7 +117,7 @@ fn ps_share(source: &str, held: impl Fn(&str) -> bool) -> (f64, usize) {
 /// fixed slot's rows' texts, the range's slot's cursor's viewport top, the cell's height while no
 /// fixed slot stands, `scrollY`, `innerHeight` and the root's `scrollHeight`. An element is
 /// tagged when its `data-wolf-unit` carries the key the body's first node declares
-/// (`specs/markdown-stylesheet.md#the-key`).
+/// (`specs/preview.md#the-key`).
 const PS_SCRIPT_TEMPLATE: &str = r#"(function () {
   var logic = window.__wolfInPlace;
   var first = document.body.firstChild;
@@ -177,12 +177,13 @@ struct PsReading {
     units: Vec<String>,
 }
 
-/// One launch of a patch scenario: its smoke's name, its document, its body, its readings, its
-/// markers, the variables it exports beyond those [`ps_launch`] sets, and the readbacks beside V
-/// that it writes.
+/// One launch of a patch scenario: its smoke's name, its document, the other files it writes
+/// beside it by name, its body, its readings, its markers, the variables it exports beyond those
+/// [`ps_launch`] sets, and the readbacks beside V that it writes.
 struct PsLaunch<'a> {
     smoke: &'a str,
     doc: &'a str,
+    others: &'a [(&'a str, &'a str)],
     body: &'a str,
     readings: &'a [PsReading],
     markers: &'a [&'a str],
@@ -205,7 +206,8 @@ const PS_CODES: &str = "Exit 14: Neovim did not answer a readback. 16: a page sc
      WOLF_SMOKE_PAGE_SCRIPT did not arm it.";
 
 /// Runs `launch`'s body, appended to [`POINTER_PREAMBLE`], [`EXTRAS_HELPERS`], [`FR_HELPERS`] and
-/// [`SL_HELPERS`], in a lone pane over its document as [`PS_DOC_FILE`] in a fresh cwd, with
+/// [`SL_HELPERS`], in a lone pane over its document as [`PS_DOC_FILE`], beside its other files, in
+/// a fresh cwd, with
 /// `ACTIVE_RANGE_LOG_ENV` and [`SMOKE_PAGE_SCRIPT_ENV`] set. Each reading's
 /// [`PS_SCRIPT_TEMPLATE`] script is exported as `PS_<label>`, the markers as `PS_M1` on, and V's
 /// file, which the body writes `[win_getid()]` to, as `PS_V`. Panics on a precondition the
@@ -214,11 +216,14 @@ fn ps_launch(launch: &PsLaunch<'_>, runtime_dir: &CageRuntime<'_>) -> PsRun {
     let smoke = launch.smoke;
     let cwd = make_temp_cwd();
     // The writer ends the file in a newline of its own; one more would be an empty last line.
-    write_relaunch_fixtures(
-        smoke,
-        &cwd,
-        &[(PS_DOC_FILE, launch.doc.trim_end_matches('\n'))],
+    let mut written = vec![(PS_DOC_FILE, launch.doc.trim_end_matches('\n'))];
+    written.extend(
+        launch
+            .others
+            .iter()
+            .map(|&(name, text)| (name, text.trim_end_matches('\n'))),
     );
+    write_relaunch_fixtures(smoke, &cwd, &written);
     let out_png = runtime_dir.join("wolf_gnome_ps_unused.png");
     let v_path = runtime_dir.join("wolf_gnome_ps_v.txt");
     clear_evidence(&v_path, smoke);
@@ -461,6 +466,7 @@ fn typing_patches_the_page_and_keeps_its_far_blocks_under_cage() {
         &PsLaunch {
             smoke: SMOKE,
             doc: &doc,
+            others: &[],
             body: PS1_BODY,
             readings: &readings,
             markers: &PS1_MARKERS,
@@ -673,6 +679,7 @@ fn typing_after_an_open_div_swaps_the_page_under_cage() {
         &PsLaunch {
             smoke: SMOKE,
             doc: &doc,
+            others: &[],
             body: PS2_BODY,
             readings: &readings,
             markers: &PS2_MARKERS,
@@ -877,6 +884,7 @@ fn a_substitute_brings_its_body_by_a_patch_and_lands_under_cage() {
         &PsLaunch {
             smoke: SMOKE,
             doc: &doc,
+            others: &[],
             body: PS3_BODY,
             readings: &readings,
             markers: &PS3_MARKERS,
@@ -1051,6 +1059,7 @@ fn a_patch_the_page_refuses_brings_the_body_by_a_swap_under_cage() {
         &PsLaunch {
             smoke: SMOKE,
             doc: &doc,
+            others: &[],
             body: PS2_BODY,
             readings: &readings,
             markers: &PS4_MARKERS,
@@ -1125,6 +1134,224 @@ fn a_patch_the_page_refuses_brings_the_body_by_a_swap_under_cage() {
              nodes, carrying no mark, since the body came by a swap; B reads {b}"
         )
     });
+
+    assert!(
+        failures.is_empty(),
+        "{SMOKE}: {} of the assertions failed. The cage log is at {}.\n{}",
+        failures.len(),
+        run.log.fr.path.display(),
+        failures.join("\n")
+    );
+}
+
+// --- PS5: a full load drops the kept body ------------------------------------------------------
+
+/// The second Markdown buffer PS5 opens in the same window. Its name carries no asserted term.
+const PS_OTHER_FILE: &str = "psnext.md";
+
+/// The paragraph of [`PS_OTHER_FILE`]'s document that differs from [`PS_DOC_FILE`]'s, so core
+/// answers a patch between the two bodies.
+const PS_OTHER_PARAGRAPH: u32 = 30;
+
+/// What PS5 types after the return to [`PS_DOC_FILE`], in insert mode at [`PS_EDIT_COL`].
+const PS_RETYPE: &str = "z";
+
+/// The text PS5's edited paragraph holds after the return's edit, which no other paragraph holds.
+const PS_RETYPED: &str = "zxq";
+
+/// The markers [`PS5_BODY`] writes to stderr, in order; each splits the cage log.
+const PS5_MARKERS: [&str; 5] = [
+    "PS5_M1_PRIMED",
+    "PS5_M2_TYPED",
+    "PS5_M3_SWITCHED",
+    "PS5_M4_RETURNED",
+    "PS5_M5_RETYPED",
+];
+
+/// The calls of the active-range log that bring a body into an edit-in-place page.
+const PS_BODY_CALLS: [&str; 3] = ["swap-present", "patch-present", "patch-refused"];
+
+/// The calls of `run`'s window's lines between marker `k - 1` and marker `k`, in order.
+fn ps_calls(run: &PsRun, k: usize) -> Vec<&str> {
+    run.log
+        .fr
+        .segment(run.win, k)
+        .iter()
+        .map(|line| line.call.as_str())
+        .collect()
+}
+
+/// Body of [`a_full_load_drops_the_kept_body_under_cage`], appended to [`POINTER_PREAMBLE`],
+/// [`EXTRAS_HELPERS`], [`FR_HELPERS`] and [`SL_HELPERS`].
+///
+/// Open [`PS_DOC_FILE`] on [`PS_EDITED`]'s line at [`PS_EDIT_COL`] and toggle it in place; have
+/// Neovim write V. Type `i` and [`PS_PRIME`]; M1. Type [`PS_NEXT`]; M2. Escape and `:w`; `:e`
+/// [`PS_OTHER_FILE`]; M3. `:b#`; M4. Put the cursor back at [`PS_EDIT_COL`] of the edited line,
+/// type `i` and [`PS_RETYPE`]; M5. Escape. Each step follows a settle.
+///
+/// It adds no exit code to [`POINTER_PREAMBLE`]'s and its helpers'.
+const PS5_BODY: &str = r#"
+nvim_ex "e $PS_DOC"
+nvim_ex "call cursor($PS_LINE, $PS_COL)"
+nvim_ex "WolfToggleEditInPlace"
+sleep "$FR_PAGE_SETTLE"
+nvim_ex "call writefile([win_getid()], '$PS_V')"
+sleep "$MOVE_SETTLE"
+
+wtype -- i
+wtype -- "$PS_PRIME"
+sleep "$EDIT_SETTLE"
+echo "$PS_M1" >&2
+
+wtype -- "$PS_NEXT"
+sleep "$EDIT_SETTLE"
+echo "$PS_M2" >&2
+
+wtype -k Escape
+sleep "$MOVE_SETTLE"
+nvim_ex "w"
+nvim_ex "e $PS_OTHER"
+sleep "$FR_PAGE_SETTLE"
+echo "$PS_M3" >&2
+
+nvim_ex "b#"
+sleep "$FR_PAGE_SETTLE"
+echo "$PS_M4" >&2
+
+nvim_ex "call cursor($PS_LINE, $PS_COL)"
+sleep "$MOVE_SETTLE"
+wtype -- i
+wtype -- "$PS_RETYPE"
+sleep "$EDIT_SETTLE"
+echo "$PS_M5" >&2
+
+wtype -k Escape
+sleep "$MOVE_SETTLE"
+hsend quit
+exit 0
+"#;
+
+/// **PS5. After an edit pane that edits in place has patched its page, `:e` of another Markdown
+/// file and `:b#` back each load the page anew, and the next body comes into the fresh page by a
+/// swap: the pane keeps no body across a full load, from which it would hand the page a patch it
+/// refuses (`specs/edit-in-place.md#presenting-frames`).**
+///
+/// ## The scenario
+///
+/// One launch in a lone pane at the default font, with `ACTIVE_RANGE_LOG_ENV` set, over
+/// [`ps_body`] with [`PS_HEAD`] beside [`PS_OTHER_FILE`], the same document but for paragraph
+/// [`PS_OTHER_PARAGRAPH`]. [`PS5_BODY`] walks it through its keys, [`PS5_MARKERS`] splitting the
+/// cage log. V reads `[win_getid()]`. "The body lines" are the window's lines whose call is one
+/// of [`PS_BODY_CALLS`].
+///
+/// The page a full load leaves holds no version, so it refuses every patch
+/// (`specs/edit-in-place-page.md#the-patch`), and a pane that kept a body across the loads logs
+/// `patch-refused` first after the return.
+///
+/// ## Assertions
+///
+/// Preconditions panic first: the scenario ran; V names a window; each marker is one whole line
+/// of the cage log, in order; and every active-range line parses. The assertions are each
+/// evaluated and collected, and the test fails at the end listing every failed one by its ID.
+///
+/// | ID | assertion | kind |
+/// | --- | --- | --- |
+/// | PS5-patched | a line of the window between M1 and M2 has the call `patch-present` | premise |
+/// | PS5-retyped | a line of the window between M4 and M5 hides [`PS_EDITED`]'s unit alone, its text holding [`PS_RETYPED`] | premise |
+/// | PS5-swapped | the window's first body line after M3 has the call `swap-present` | discriminator |
+#[test]
+fn a_full_load_drops_the_kept_body_under_cage() {
+    const SMOKE: &str = "a_full_load_drops_the_kept_body_under_cage";
+
+    let doc = ps_body(PS_HEAD, |_| "plain");
+    let other = ps_body(PS_HEAD, |k| {
+        if k == PS_OTHER_PARAGRAPH {
+            "other"
+        } else {
+            "plain"
+        }
+    });
+    let runtime_dir = require_smoke_env();
+    let run = ps_launch(
+        &PsLaunch {
+            smoke: SMOKE,
+            doc: &doc,
+            others: &[(PS_OTHER_FILE, &other)],
+            body: PS5_BODY,
+            readings: &[],
+            markers: &PS5_MARKERS,
+            env: &[
+                ("PS_LINE", ps_line(PS_EDITED).to_string()),
+                ("PS_COL", PS_EDIT_COL.to_string()),
+                ("PS_PRIME", PS_PRIME.to_owned()),
+                ("PS_NEXT", PS_NEXT.to_owned()),
+                ("PS_OTHER", PS_OTHER_FILE.to_owned()),
+                ("PS_RETYPE", PS_RETYPE.to_owned()),
+            ],
+            readbacks: &[],
+        },
+        &runtime_dir,
+    );
+    let edited = ps_unit(PS_EDITED);
+    let typed_calls = ps_calls(&run, 2);
+    let retyped_lines = run.log.fr.segment(run.win, 5);
+    let returned: Vec<&str> = [4, 5]
+        .into_iter()
+        .flat_map(|k| ps_calls(&run, k))
+        .filter(|call| PS_BODY_CALLS.contains(call))
+        .collect();
+    eprintln!(
+        "{SMOKE} readings: window {}; the calls between M1 and M2 {typed_calls:?}; the body \
+         calls after M3 {returned:?}",
+        run.win
+    );
+
+    // --- The assertions, collected ------------------------------------------------------
+    let mut failures = Vec::new();
+
+    pt_check(
+        &mut failures,
+        "PS5-patched",
+        typed_calls.contains(&"patch-present"),
+        || {
+            format!(
+                "premise: after {PS_NEXT:?} is typed, a line of window {} between M1 and M2 must \
+                 have the call patch-present, so the pane keeps a body for a full load to drop; \
+                 the calls there are {typed_calls:?}",
+                run.win
+            )
+        },
+    );
+
+    pt_check(
+        &mut failures,
+        "PS5-retyped",
+        ps_hidden_holds(&retyped_lines, &edited, PS_RETYPED),
+        || {
+            format!(
+                "premise: after {PS_RETYPE:?} is typed back in {PS_DOC_FILE}, a line of window {} \
+                 between M4 and M5 must hide {edited} alone with its text holding \
+                 {PS_RETYPED:?}, so a body reached the page after the return; the lines are [{}]",
+                run.win,
+                fr_text(&retyped_lines)
+            )
+        },
+    );
+
+    pt_check(
+        &mut failures,
+        "PS5-swapped",
+        returned.first() == Some(&"swap-present"),
+        || {
+            format!(
+                "after :e {PS_OTHER_FILE} and :b# load the page anew, window {}'s first body line \
+                 after M3 must have the call swap-present; the body calls after M3 are \
+                 {returned:?}. A patch-refused first is a patch from a body the pane kept across \
+                 the loads, and a patch-present first one the fresh page took",
+                run.win
+            )
+        },
+    );
 
     assert!(
         failures.is_empty(),

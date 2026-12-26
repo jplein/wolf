@@ -1,5 +1,5 @@
 //! A test that the key every unit tag carries, `markdown::unit_key`, is drawn anew in each process
-//! (specs/markdown-stylesheet.md#the-key), so a document's author cannot know it.
+//! (specs/preview.md#the-key), so a document's author cannot know it.
 //!
 //! A second process cannot be had in this one, so the test re-executes this binary twice on the
 //! `#[ignore]`d payload [`key_payload`], as `state_processes.rs` does, and each child writes its

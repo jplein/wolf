@@ -380,7 +380,7 @@ extension PaneContainerView {
       {
       case .inPlace(let body):
         pageBodyVersions[win] = load.bodyVersion
-        // Neither swap names a version, so the page holds no body a patch leads from.
+        // Neither update records a version, so the page takes no patch from the body it brings in.
         pageBodies[win] = nil
         let cursor = currentCursors[win] ?? PreviewScrollSeam.CursorPos(line: 0, col: 0)
         // `__wolfUpdate` ends with `__wolfFollow`, so record the cursor as applied, as

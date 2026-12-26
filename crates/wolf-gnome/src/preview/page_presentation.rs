@@ -239,7 +239,7 @@ pub const PAGE_GRID_JS: &str = "(function () {
 /// - `slot`, what `slot()` answers;
 /// - `hidden`, the unit, `F-L`, of each tagged element whose computed `display` is `none`, a
 ///   tagged element being one whose `data-wolf-unit` names its unit with the key the body's
-///   first node declares (specs/markdown-stylesheet.md#the-key);
+///   first node declares (specs/preview.md#the-key);
 /// - `hiddenText`, for each unit with a hidden element, the `textContent` of its elements in
 ///   document order;
 /// - `scroll`, how far the root's top sits above the viewport's;

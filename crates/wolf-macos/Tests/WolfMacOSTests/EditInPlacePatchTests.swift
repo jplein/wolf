@@ -28,6 +28,7 @@ import XCTest
 /// | PF2 | `testTypingAfterAnOpenDivSwapsThePage` |
 /// | PF3 | `testASubstituteBringsItsBodyByAPatchAndLands` |
 /// | PF4 | `testAPatchThePageRefusesBringsTheBodyByASwap` |
+/// | PF5 | `testAFullLoadDropsTheBodyThePageKept` |
 @MainActor
 final class EditInPlacePatchTests: XCTestCase {
 
@@ -90,7 +91,7 @@ final class EditInPlacePatchTests: XCTestCase {
   /// outside them, the fixed slot's rows' texts, the range's slot's cursor's viewport top, the
   /// cell's height while no fixed slot stands, `scrollY`, `innerHeight` and the root's
   /// `scrollHeight`. An element is tagged when its `data-wolf-unit` carries the key the body's
-  /// first node declares (specs/markdown-stylesheet.md#the-key).
+  /// first node declares (specs/preview.md#the-key).
   private static func marksScript(mark: Bool, parts: [Int], units: [String] = []) -> String {
     let named = "[" + units.map { "'\($0)'" }.joined(separator: ", ") + "]"
     let indices = "[" + parts.map(String.init).joined(separator: ", ") + "]"
@@ -419,6 +420,59 @@ final class EditInPlacePatchTests: XCTestCase {
       "after q, the blocks at both marked parts' places must be other nodes, carrying no mark,"
         + " since the body came by a swap; left is whether they are, of \(raw)")
     fixture.pressEscape()
+  }
+
+  // MARK: - PF5
+
+  /// PF5. After a first edit, which leaves the container keeping the body it swapped in, a full
+  /// load of the page, forced as a failed in-place update forces one, drops that body, so the
+  /// fresh page takes its first body by a swap and no patch from a body it never held
+  /// (`specs/edit-in-place.md#presenting-frames`).
+  func testAFullLoadDropsTheBodyThePageKept() {
+    let unit = Self.unit(Self.edited)
+    guard
+      let fixture = presented(
+        Self.document(head: Self.head), line: Self.line(Self.edited), column: Self.editColumn,
+        unit: unit)
+    else { return }
+    defer { fixture.shutdown() }
+    var raw = ""
+    fixture.type("ix")
+    let container = fixture.container
+    let win = fixture.win
+    guard
+      marks(
+        fixture, raw: &raw, parts: [1, -1], units: [unit],
+        until: { $0.texts[unit]?.contains("xholds") == true })?.texts[unit]?.contains("xholds")
+        == true,
+      container.pageBodies[win] != nil
+    else {
+      XCTFail(
+        "premise: after the first edit the page must hold it in \(unit) and the container must"
+          + " keep the body it brought in; it keeps"
+          + " \(container.pageBodies[win] == nil ? "none" : "one"), and the page read \(raw)")
+      return
+    }
+
+    container.previewLiveDocuments[win] = nil
+    container.previewForcedReloads.insert(win)
+    container.reloadDirtyPreviews()
+    let issued = container.previewNavigations[win] != nil
+    let kept = container.pageBodies[win] != nil
+    _ = LiveCore.spin(timeout: PreviewViewFixture.pageTimeout) {
+      container.previewNavigations[win] == nil
+    }
+    guard issued else {
+      XCTFail(
+        "premise: with no live document and the window forced, reloadDirtyPreviews must issue a"
+          + " full load of the page, but no navigation is in flight for it, so nothing tells a"
+          + " dropped body from one a load never reached")
+      return
+    }
+    XCTAssertFalse(
+      kept,
+      "the full load the container issued must drop the body it kept for the page, or the fresh"
+        + " page's first body comes by a patch from a body it does not hold; it still keeps one")
   }
 
   // MARK: - PF3

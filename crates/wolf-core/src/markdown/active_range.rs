@@ -59,7 +59,7 @@ pub const ACTIVE_RANGE_SCRIPT: &str = concat!(
     overscan_rows!(),
     r##";
   // A tag counts only with the key the body's first node declares, which a document cannot know.
-  // See specs/markdown-stylesheet.md#the-key
+  // See specs/preview.md#the-key
   const keyOf = () => {
     const first = document.body.firstChild;
     return first && first.nodeType === Node.ELEMENT_NODE ? first.getAttribute('data-wolf-key') : null;
@@ -142,7 +142,7 @@ pub const ACTIVE_RANGE_SCRIPT: &str = concat!(
     return index;
   };
   // The nodes of a run of a later body's parts, parsed after a `wbr` as `swap()` parses them after
-  // the key's span, which holds one. See specs/markdown-stylesheet.md#the-key
+  // the key's span, which holds one. See specs/preview.md#the-key
   const parsedRun = (html) => {
     const parsed = new DOMParser().parseFromString('<wbr>' + html, 'text/html').body;
     return Array.from(parsed.childNodes).slice(1);

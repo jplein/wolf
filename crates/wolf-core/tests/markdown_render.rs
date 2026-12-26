@@ -86,7 +86,7 @@ fn marker_id(line: u32, col: u32) -> String {
 }
 
 /// The start tag of a paragraph that is the unit `unit`, `F-L`, as its tag names it with the
-/// process's key (specs/markdown-stylesheet.md#unit-tags).
+/// process's key (specs/preview.md#unit-tags).
 fn tagged_p(unit: &str) -> String {
     format!("<p data-wolf-unit=\"{unit} {}\">", unit_key())
 }

@@ -216,10 +216,12 @@ final class PagePresentationSeamTests: XCTestCase {
       PagePresentationSeam.swapJS,
       "if (!window.__wolfUpdate || !window.__wolfInPlace) { return 0; }\n"
         + "var y = window.scrollY;\n"
-        + "if (!window.__wolfUpdate(h, 0, 0)) { return 0; }\n"
+        + "if (!window.__wolfUpdate(h, 0, 0, null)) { return 0; }\n"
         + "window.__wolfInPlace.reapply(y);\n"
         + "return 1;",
-      "the swap of a page with no frame must read the scroll before the swap and reapply with it")
+      "the swap of a page with no frame must read the scroll before the swap, hand __wolfUpdate"
+        + " the version null, which swaps through the page logic where an update with no version"
+        + " is a preview's patch, and reapply with the scroll it read")
     XCTAssertEqual(
       PagePresentationSeam.deactivateJS,
       "window.__wolfInPlace&&window.__wolfInPlace.deactivate();"

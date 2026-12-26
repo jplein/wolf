@@ -933,7 +933,7 @@ fn images_case<C: CoreApi>(start: fn() -> Panes<C>) {
 }
 
 /// The start tag `open`, such as `<p`, closed with the tag of the unit `unit`, `F-L`, carrying
-/// the process's key (specs/markdown-stylesheet.md#unit-tags).
+/// the process's key (specs/preview.md#unit-tags).
 fn unit_start_tag(open: &str, unit: &str) -> String {
     format!("{open} data-wolf-unit=\"{unit} {}\">", unit_key())
 }

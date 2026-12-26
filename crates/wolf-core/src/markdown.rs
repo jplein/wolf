@@ -201,13 +201,15 @@
 //!    viewport-edge threshold. On the paths that still navigate (first bind, a
 //!    source switch, a pending cross-file `#fragment`, a load already in flight) it
 //!    captures the anchor's viewport offset before the reload and restores it
-//!    afterward. On the TYPING path it does not navigate at all: it swaps the body
-//!    core pushed ([`render_body`]) into the live page (`__wolfUpdate`, through the page
-//!    logic's `swap()` in [`active_range::ACTIVE_RANGE_SCRIPT`]), re-anchoring in the SAME
-//!    JavaScript task, so typing neither jumps the preview to the top nor flickers. GNOME's
-//!    typing path is `wolf_gnome::pane_view::preview_update_script`, which swaps through the
-//!    same `swap()`, re-anchors the cursor's line as `__wolfUpdate` does, and follows no
-//!    cursor.
+//!    afterward. On the TYPING path it does not navigate at all: it patches the body
+//!    core pushed ([`render_body`]) into the live page (`__wolfUpdate`) by the rule of
+//!    [`PREVIEW_PATCH_JS`], so a block the edit left alone keeps its node, with its
+//!    images, its math and the selection, and it re-anchors in the SAME JavaScript task,
+//!    so typing neither jumps the preview to the top nor flickers. GNOME's typing path
+//!    wraps the same rule in `wolf_gnome::pane_view::preview_patch_script`, which
+//!    re-anchors the cursor's line in the same task as `__wolfUpdate` does, and follows
+//!    no cursor. An edit-in-place page takes a body through the page logic of
+//!    [`active_range::ACTIVE_RANGE_SCRIPT`] instead, by its `swap()` or its `patch()`.
 //!
 //!    That body-only update is sound because every page of a theme carries the one
 //!    head [`preview_head`] builds once: the [`PREVIEW_CSP`] policy, the CSS, the
@@ -274,7 +276,7 @@
 //! ## Unit tags
 //!
 //! The page tags every unit of [`unit_table`] so that a script finds a unit's rendered nodes
-//! from its first and last line; the scheme is `specs/markdown-stylesheet.md#unit-tags`. What a
+//! from its first and last line; the scheme is `specs/preview.md#unit-tags`. What a
 //! later change must keep:
 //!
 //! - One step function, [`LeafWalk::step`], classifies events into leaves for both the table and
@@ -362,6 +364,77 @@ pub const MARKDOWN_EXTENSIONS: &[&str] = &["md", "markdown", "mdown", "mkd", "mk
 /// (`100`, `200`, …). A named const so the "every 100 columns" rule is explicit
 /// (no magic number).
 pub const MARKER_COLUMN_STRIDE: usize = 100;
+
+/// The preview's patch rule: the JavaScript that declares `same` and `patch`, and runs nothing,
+/// for an in-place update of a preview pane's loaded page to wrap. `__wolfUpdate` in WolfKeyMap's
+/// `PreviewScrollSeam` reads it through `wolf_ffi_preview_patch_js`, and
+/// `wolf_gnome::pane_view::preview_patch_script` embeds it. An edit-in-place page takes core's
+/// patch instead (`specs/edit-in-place-page.md#the-patch`).
+///
+/// `patch(live, next)` makes `live`, the page's body, equal `next`, the parsed body core pushed,
+/// but for the cell's probe the page logic keeps in the key's span. That span stays when `next`'s
+/// first node declares the same key. Of the nodes after it, the runs at each end of `live` that
+/// equal `next`'s stay, the same nodes with their images, math and selection, and only the nodes
+/// between them are removed and `next`'s moved into their place, which adopts them into the page.
+///
+/// Through `same(x, y)`, a node that differs from its partner only in the lines core writes in
+/// it, as one below an added or removed line does, takes its partner's and stays. Each
+/// `.wolf-src` element and each element with a `data-wolf-unit` takes the partner's `id`,
+/// `data-line`, `data-col`, `data-wolf-unit` and `data-wolf-unit-end`, each set or absent as the
+/// partner's is, and each unit comment the partner's text, so a node it mutates is either equal
+/// to its partner or removed.
+///
+/// The loops index the live `childNodes` and never call `Function.prototype.apply` or
+/// `Array.from`: a long README has thousands of top-level children, and `apply` with a very large
+/// argument list can throw `RangeError` on exactly the documents where the patch matters most.
+/// Nothing here reads or moves the viewport, which each wrapper measures before `patch` and
+/// re-anchors after it. The measurements behind the rule are in `notes/preview-typing-path.md`.
+pub const PREVIEW_PATCH_JS: &str = "var lined = function (x) {
+  var all = x.matches('.wolf-src, [data-wolf-unit]') ? [x] : [];
+  var inner = x.querySelectorAll('.wolf-src, [data-wolf-unit]');
+  for (var k = 0; k < inner.length; k++) { all.push(inner[k]); }
+  return all;
+};
+var unitComment = function (c) {
+  return c.data.indexOf('wolf-unit ') === 0 || c.data.indexOf('/wolf-unit ') === 0;
+};
+var lineNames = ['id', 'data-line', 'data-col', 'data-wolf-unit', 'data-wolf-unit-end'];
+var same = function (x, y) {
+  if (x.isEqualNode(y)) { return true; }
+  if (x.nodeType !== 1 || x.nodeName !== y.nodeName) { return false; }
+  var xs = lined(x);
+  var ys = lined(y);
+  if (xs.length === 0 || xs.length !== ys.length) { return false; }
+  for (var k = 0; k < xs.length; k++) {
+    for (var n = 0; n < lineNames.length; n++) {
+      var v = ys[k].getAttribute(lineNames[n]);
+      if (v === null) { xs[k].removeAttribute(lineNames[n]); } else { xs[k].setAttribute(lineNames[n], v); }
+    }
+  }
+  var cx = document.createTreeWalker(x, NodeFilter.SHOW_COMMENT);
+  var cy = y.ownerDocument.createTreeWalker(y, NodeFilter.SHOW_COMMENT);
+  for (var a = cx.nextNode(), b = cy.nextNode(); a && b; a = cx.nextNode(), b = cy.nextNode()) {
+    if (unitComment(a) && unitComment(b)) { a.data = b.data; }
+  }
+  return x.isEqualNode(y);
+};
+var keyOf = function (x) {
+  return x && x.nodeType === 1 && x.hasAttribute('data-wolf-key') ? x.getAttribute('data-wolf-key') : null;
+};
+var patch = function (live, next) {
+  var a = live.childNodes;
+  var b = next.childNodes;
+  var n = a.length;
+  var m = b.length;
+  var i = keyOf(a[0]) !== null && keyOf(a[0]) === keyOf(b[0]) ? 1 : 0;
+  var j = 0;
+  while (i < n && i < m && same(a[i], b[i])) { i++; }
+  while (j < n - i && j < m - i && same(a[n - 1 - j], b[m - 1 - j])) { j++; }
+  for (var k = n - i - j; k > 0; k--) { live.removeChild(a[i]); }
+  var frag = document.createDocumentFragment();
+  for (k = m - i - j; k > 0; k--) { frag.appendChild(b[i]); }
+  live.insertBefore(frag, a[i] || null);
+};";
 
 /// How far (in BYTES, each way) an interior marker's inline split point may move
 /// to land on a word boundary instead of mid-word.
@@ -849,7 +922,7 @@ pub fn unit_table(source: &str) -> Vec<Unit> {
 
 impl Unit {
     /// The unit as its tags name it, `F-L K`, with `K` the process's [`unit_key`]
-    /// (specs/markdown-stylesheet.md#unit-tags).
+    /// (specs/preview.md#unit-tags).
     fn tag_name(&self) -> String {
         format!("{}-{} {}", self.first_line, self.last_line, unit_key())
     }
@@ -857,7 +930,7 @@ impl Unit {
 
 /// The key every unit tag of a body this process renders carries, which the body's first node
 /// declares: 16 lowercase hexadecimal digits drawn at random once per process, so that a
-/// document's author cannot know it (specs/markdown-stylesheet.md#the-key).
+/// document's author cannot know it (specs/preview.md#the-key).
 #[must_use]
 pub fn unit_key() -> &'static str {
     static KEY: OnceLock<String> = OnceLock::new();
@@ -867,7 +940,7 @@ pub fn unit_key() -> &'static str {
 /// The span that opens every body and declares [`unit_key`]. The `wbr` in it sets the HTML
 /// parser's frameset-ok flag to "not ok", so a `<frameset>` in the document's markup cannot take
 /// the body's place when the body is parsed with no `<body>` tag before it
-/// (specs/markdown-stylesheet.md#the-key).
+/// (specs/preview.md#the-key).
 fn key_span() -> String {
     format!(
         "<span class=\"wolf-src\" data-wolf-key=\"{}\"><wbr /></span>",
@@ -1254,7 +1327,7 @@ pub fn render_html_with_highlights(
 /// lines, so that the tags name the lines of the buffer the text holds.
 ///
 /// The body opens with a `.wolf-src` span that declares [`unit_key`], which every unit tag in
-/// it carries (specs/markdown-stylesheet.md#the-key), and everything after it stands in the
+/// it carries (specs/preview.md#the-key), and everything after it stands in the
 /// body's parts ([`parts`]).
 #[must_use]
 pub fn render_body(source: &str, code_highlights: &[Option<BlockHighlight>]) -> String {
@@ -1977,7 +2050,7 @@ fn unit_attribute(unit: &str) -> String {
 
 /// An iterator adapter over [`CodeHighlighter`]'s events that bounds the unit of each run of a
 /// list item's own text with a pair of `.wolf-src` spans, and each raw-markup block with a pair
-/// of comments (specs/markdown-stylesheet.md#unit-tags).
+/// of comments (specs/preview.md#unit-tags).
 ///
 /// It steps a [`LeafWalk`] through the events, as [`unit_walk`] stepped one through the parse
 /// that gave `leaves`, so its leaves are those of `leaves` in order. Each event it adds is an

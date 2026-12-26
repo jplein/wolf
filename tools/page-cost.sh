@@ -15,7 +15,7 @@ milliseconds.'
 size=900x800
 root_style='box-sizing:border-box;padding-top:16px;padding-right:16px;padding-bottom:16px;'
 root_style="${root_style}padding-left:16px;max-width:720px;margin-left:auto;margin-right:auto"
-groups='swap frame patch neighbours slot replace turns layout typed swapAgain'
+groups='swap frame patch previewRule neighbours slot replace turns layout typed swapAgain'
 
 if [[ "${WOLF_DEV_SHELL:-}" != 1 ]]; then
   echo "page-cost.sh: run it in the dev shell:" \
@@ -100,7 +100,19 @@ else
 fi
 echo "the document: $(($(wc -l <"$p/doc.md"))) lines, $(($(wc -c <"$p/doc.md"))) bytes"
 
-steps=(--js-file "${here}/page-cost.js")
+# The scenario's first step declares PREVIEW_PATCH_JS's rule as previewPatch, cut from markdown.rs,
+# whose string of it holds no quote or backslash, so its text is the literal's.
+rule="$(perl -0ne 'print $1 if /pub const PREVIEW_PATCH_JS: &str = "(.*?)";\n/s' \
+  "${root}/crates/wolf-core/src/markdown.rs")"
+if [[ -z "${rule}" ]]; then
+  echo "page-cost.sh: crates/wolf-core/src/markdown.rs holds no PREVIEW_PATCH_JS to time" >&2
+  exit 2
+fi
+{
+  printf 'const previewPatch = (() => {\n%s\nreturn patch;\n})();\n' "${rule}"
+  cat "${here}/page-cost.js"
+} >"$p/scenario.js"
+steps=(--js-file "$p/scenario.js")
 for group in ${groups}; do
   steps+=(--js "return window.__wolfPageCost('${group}')")
 done

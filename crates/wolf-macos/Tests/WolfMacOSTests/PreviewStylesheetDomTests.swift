@@ -33,7 +33,9 @@ import XCTest
 /// links and then over the first.
 ///
 /// D14 runs wolf-core's swap check in the page instead, which times the page logic's `swap()` of
-/// two bodies, and asserts that `wolf_ffi_swap_check` answers no line for what it read. D15 to D17
+/// two bodies, and asserts that `wolf_ffi_swap_check` answers no line for what it read; D30 and
+/// D31 run it on a page whose style is Modern's and Manuscript's, put in as the `modern` and
+/// `manuscript` fixtures' theme. D15 to D17
 /// run wolf-core's parts checks there (specs/markdown-stylesheet.md#parts), each the script
 /// `wolf_ffi_parts_script` gives, and assert that `wolf_ffi_parts_check` answers no line.
 ///
@@ -48,7 +50,9 @@ import XCTest
 /// same bridge, as `patch-<group>` and `patch-cost`: D22 to D27 each play a group of cases by
 /// `patch()` and by `swap()` of the same newer body and judge that the patch left the page as the
 /// swap did, or that the page refused a patch it cannot apply and changed nothing, and D28 times
-/// a patch against a swap in the long document. No test here reads a painted range's pixels
+/// a patch against a swap in the long document. D29 plays the `preview` group, whose newer body
+/// comes in by the preview's patch rule, `PREVIEW_PATCH_JS`, in place of `patch()`, and judges
+/// too that the rule kept the key's span and the parts the patch keeps. No test here reads a painted range's pixels
 /// (notes/crates-wolf-core-src-markdown-decisions-projection.md#the-pages-ranges).
 ///
 /// | ID | Test | Fixture |
@@ -75,6 +79,9 @@ import XCTest
 /// | D26 | `testAPatchedRunParsesAsTheWholeBodyDoes` | `paragraphs` |
 /// | D27 | `testAPatchedPagePaintsAsASwappedOne` | `paragraphs` |
 /// | D28 | `testAPatchCostsAFractionOfASwap` | `paragraphs` |
+/// | D29 | `testThePreviewRuleLeavesThePageAsASwapDoes` | `paragraphs` |
+/// | D30 | `testASwapCostsInProportionToItsBodyInModern` | `paragraphs` in Modern |
+/// | D31 | `testASwapCostsInProportionToItsBodyInManuscript` | `paragraphs` in Manuscript |
 @MainActor
 final class PreviewStylesheetDomTests: XCTestCase {
 
@@ -312,16 +319,19 @@ final class PreviewStylesheetDomTests: XCTestCase {
   /// WebKit, every sheet core embeds loaded: no rule of them makes a change to the body's
   /// children cost time in proportion to their count.
   func testASwapCostsInProportionToItsBody() {
-    guard let fixture = loadedFixture("paragraphs") else { return }
-    defer { fixture.shutdown() }
-    guard let reading = fixture.evaluateInPage(wolf_ffi_swap_script().toString()) else { return }
-    let lines = wolf_ffi_swap_check(reading).map { $0.as_str().toString() }
-    print("PreviewStylesheetDomTests swap readings: \(reading)")
-    XCTAssertTrue(
-      lines.isEmpty,
-      "WebKit's swaps break the swap check, specs/markdown-stylesheet.md#selector-cost. Each line"
-        + " gives each body's least swap time against the bound, or why no ratio reads:\n"
-        + lines.joined(separator: "\n"))
+    assertSwapCheck(theme: nil)
+  }
+
+  /// D30. D14 on a page whose style is Modern's: no rule of Modern's sheets makes a change to the
+  /// body's children cost time in proportion to their count.
+  func testASwapCostsInProportionToItsBodyInModern() {
+    assertSwapCheck(theme: "modern")
+  }
+
+  /// D31. D14 on a page whose style is Manuscript's: no rule of Manuscript's sheets makes a change
+  /// to the body's children cost time in proportion to their count.
+  func testASwapCostsInProportionToItsBodyInManuscript() {
+    assertSwapCheck(theme: "manuscript")
   }
 
   /// D15. The body of every stylesheet, active-range and parts fixture, parsed in WebKit with each
@@ -404,6 +414,13 @@ final class PreviewStylesheetDomTests: XCTestCase {
   /// `swap()` of the same newer body with the same present, paint and layout.
   func testAPatchCostsAFractionOfASwap() {
     assertCallCheck("patch-cost")
+  }
+
+  /// D29. Each edit of wolf-core's `preview` group, brought in by the preview's patch rule and
+  /// then a unit of the newer body presented, leaves the page as `swap()` of the same body and the
+  /// same present leave it, with the key's span and each part the patch keeps the same node.
+  func testThePreviewRuleLeavesThePageAsASwapDoes() {
+    assertCallCheck("patch-preview")
   }
 
   /// D20. `metrics()` answers the same cell before and after a `present()`, a cell 2 px wider
@@ -602,6 +619,32 @@ final class PreviewStylesheetDomTests: XCTestCase {
       return false
     }
     return true
+  }
+
+  /// Runs wolf-core's swap check on the `paragraphs` fixture's loaded page, with the style of the
+  /// theme the stylesheet fixture `theme` names put in first when `theme` is not `nil`, prints its
+  /// reading, and asserts that `wolf_ffi_swap_check` answers no line for it.
+  private func assertSwapCheck(
+    theme: String?, file: StaticString = #filePath, line: UInt = #line
+  ) {
+    guard let fixture = loadedFixture("paragraphs", file: file, line: line) else { return }
+    defer { fixture.shutdown() }
+    if let theme {
+      guard putFixtureStyle(theme, in: fixture, file: file, line: line) else { return }
+    }
+    guard
+      let reading = fixture.evaluateInPage(
+        wolf_ffi_swap_script().toString(), file: file, line: line)
+    else { return }
+    let lines = wolf_ffi_swap_check(reading).map { $0.as_str().toString() }
+    let name = theme ?? "traditional"
+    print("PreviewStylesheetDomTests swap readings in \(name): \(reading)")
+    XCTAssertTrue(
+      lines.isEmpty,
+      "WebKit's swaps in \(name)'s style break the swap check,"
+        + " specs/markdown-stylesheet.md#selector-cost. Each line gives each body's least swap"
+        + " time against the bound, or why no ratio reads:\n" + lines.joined(separator: "\n"),
+      file: file, line: line)
   }
 
   /// Runs the script of wolf-core's call check `name` on the `paragraphs` fixture's loaded page,

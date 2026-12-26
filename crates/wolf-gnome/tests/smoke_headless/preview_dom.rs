@@ -14,7 +14,8 @@
 //!
 //! DG6 runs wolf-core's swap check on such a page instead, which times the page logic's
 //! `swap()` of two bodies and judges the ratio of their times
-//! (specs/markdown-stylesheet.md#selector-cost). DG7 to DG9 run wolf-core's parts checks
+//! (specs/markdown-stylesheet.md#selector-cost), and DG15 and DG16 run it on the page in Modern
+//! and in Manuscript. DG7 to DG9 run wolf-core's parts checks
 //! (specs/markdown-stylesheet.md#parts) on the same page: DG7 parses the body of every fixture of
 //! wolf-core's stylesheet, active-range and parts directories with its parts and with none, DG8
 //! lays out the long document with its parts and with none, and DG9 times changes near its top
@@ -26,7 +27,8 @@
 //! range's colour from the view's own snapshot. PG1 to PG6 and PG8 run wolf-core's patch checks
 //! there (specs/edit-in-place-page.md#the-patch), each group of cases played by `patch()` and by
 //! `swap()` and the cost check timing one against the other in the long document, and PG7 reads
-//! a patched page's painted ranges from the snapshot.
+//! a patched page's painted ranges from the snapshot. PG9 plays the `preview` group, whose newer
+//! body comes in by the preview's patch rule, `PREVIEW_PATCH_JS`, in place of `patch()`.
 //!
 //! No app runs. Each fixture runs this binary again inside a cage of its own, on the `#[ignore]`d
 //! payload [`measure_page_payload`], which builds the view, loads the fixture's page as
@@ -932,11 +934,42 @@ fn stylesheet_links_take_a_bold_italic_undercurl_face_under_cage() {
 /// children cost time in proportion to their count.
 #[test]
 fn a_swap_costs_in_proportion_to_its_body_under_cage() {
-    const TEST: &str = "a_swap_costs_in_proportion_to_its_body_under_cage";
+    assert_swap_check(
+        "a_swap_costs_in_proportion_to_its_body_under_cage",
+        PreviewTheme::Traditional,
+    );
+}
+
+/// DG15. DG6 on the page in Modern: no rule of Modern's sheets makes a change to the body's
+/// children cost time in proportion to their count.
+#[test]
+fn a_swap_costs_in_proportion_to_its_body_in_modern_under_cage() {
+    assert_swap_check(
+        "a_swap_costs_in_proportion_to_its_body_in_modern_under_cage",
+        PreviewTheme::Modern,
+    );
+}
+
+/// DG16. DG6 on the page in Manuscript: no rule of Manuscript's sheets makes a change to the
+/// body's children cost time in proportion to their count.
+#[test]
+fn a_swap_costs_in_proportion_to_its_body_in_manuscript_under_cage() {
+    assert_swap_check(
+        "a_swap_costs_in_proportion_to_its_body_in_manuscript_under_cage",
+        PreviewTheme::Manuscript,
+    );
+}
+
+/// Runs wolf-core's swap check on the `paragraphs.markdown` page in `theme`, built as
+/// [`fixture_page`] builds Traditional's, in a cage of its own, writes the line the check judges
+/// the reading with to stderr as `{test} readings: {line}`, and panics with it when the check
+/// fails the reading.
+fn assert_swap_check(test: &str, theme: PreviewTheme) {
     let source_path = fixture_dir().join("paragraphs.markdown");
-    let (_, page, base) = fixture_page(TEST, &source_path, ColumnCap::uncapped(1.0), None);
+    let (text, base) = fixture_source(test, &source_path);
+    let page = page_of(theme, &text, ColumnCap::uncapped(1.0), "", None);
     let reading = cage_reading(
-        TEST,
+        test,
         "paragraphs.markdown",
         &page,
         &base,
@@ -944,10 +977,13 @@ fn a_swap_costs_in_proportion_to_its_body_under_cage() {
     );
     let judged = swap_metrics::check(&reading);
     let line = judged.as_ref().unwrap_or_else(|line| line);
-    writeln!(std::io::stderr(), "{TEST} readings: {line}")
-        .unwrap_or_else(|e| panic!("{TEST}: failed to write the readings to stderr: {e}"));
+    writeln!(std::io::stderr(), "{test} readings: {line}")
+        .unwrap_or_else(|e| panic!("{test}: failed to write the readings to stderr: {e}"));
     if let Err(line) = judged {
-        panic!("{TEST}: WebKitGTK's swaps break the swap check: {line}");
+        panic!(
+            "{test}: WebKitGTK's swaps in {} break the swap check: {line}",
+            theme.name()
+        );
     }
 }
 
@@ -1619,4 +1655,16 @@ fn a_patched_page_draws_its_painted_ranges_under_cage() {
 #[test]
 fn a_patch_costs_a_fraction_of_a_swap_under_cage() {
     assert_patch_check("a_patch_costs_a_fraction_of_a_swap_under_cage", "cost");
+}
+
+/// PG9. In WebKitGTK each edit of `patch_metrics`' `preview` group, brought in by the preview's
+/// patch rule and then a unit of the newer body presented, leaves the page as `swap()` of the
+/// same body and the same present leave it, with the key's span and each part the patch keeps the
+/// same node.
+#[test]
+fn the_preview_rule_leaves_the_page_as_a_swap_does_under_cage() {
+    assert_patch_check(
+        "the_preview_rule_leaves_the_page_as_a_swap_does_under_cage",
+        "preview",
+    );
 }

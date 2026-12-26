@@ -1,5 +1,5 @@
-// The page-cost scenario, which tools/page-cost.sh runs as its first step: it defines the groups of
-// costs each later step runs through window.__wolfPageCost(name), and answers the page's shape.
+// The page-cost scenario, which tools/page-cost.sh runs as its first step, after previewPatch: it
+// defines the groups later steps run through window.__wolfPageCost(name), and answers the shape.
 const W = window.__wolfInPlace;
 const RUNS = 5;
 const LOOP = 20;
@@ -138,6 +138,26 @@ const groups = {
     }), ['a new body by a patch: patch() and present()',
       'a split by a patch: patch() and present()']);
     W.deactivate();
+    W.swap(html);
+    return out;
+  },
+  // The paragraph near the top edited and brought in by the preview's patch rule, over a fresh
+  // swap, its new body parsed in the time as a preview's update parses it; the body goes back.
+  previewRule() {
+    W.deactivate();
+    W.swap(html);
+    const part = Array.from(document.body.children).find((el) => el.contains(node(top)));
+    const next = html.replace(part.outerHTML, part.outerHTML.replace(/(<p [^>]*>)/, '$1x'));
+    if (next === html) {
+      throw new Error('page-cost.js: the part near the top does not stand in the body as parsed');
+    }
+    const out = samples(() => {
+      W.swap(html);
+      layout();
+      return [timed(() => {
+        previewPatch(document.body, new DOMParser().parseFromString(next, 'text/html').body);
+      })];
+    }, ['a new body by the preview patch rule']);
     W.swap(html);
     return out;
   },

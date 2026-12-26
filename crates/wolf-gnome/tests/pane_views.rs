@@ -2,7 +2,8 @@
 //! the views of its rebuilt leaves through `wolf_core::saved_tab::restored_views`, which the
 //! GNOME pane view uses, the preview scroll report `wolf_gnome::preview_ui` reads and the
 //! script it applies a saved scroll with (`specs/application-state.md` §2, §4 and §5), which load
-//! restores a recorded scroll, and which load's finish ends a full load in flight; and that a
+//! restores a recorded scroll, which load's finish ends a full load in flight, and that only a page
+//! that holds a load with no full load in flight is settled; and that a
 //! pane's theme change reloads its page in full, carrying the page's last reported scroll across
 //! (`specs/pane-model.md#preview-themes`).
 //!
@@ -16,8 +17,9 @@ use wolf_core::app_state::{Cursor, Layout, Node, Pane, PaneOrientation};
 use wolf_core::saved_tab::{restored_views, PaneView};
 use wolf_core::{PaneId, PreviewTheme};
 use wolf_gnome::preview_ui::{
-    arrives, changes_theme, document_update, needs_reload, reported_scroll, scroll_to_fraction_js,
-    DocumentUpdate, FullLoad, PreviewLoad, SCROLL_REPORT_HANDLER, SCROLL_REPORT_JS,
+    arrives, changes_theme, document_update, needs_reload, page_settled, reported_scroll,
+    scroll_to_fraction_js, DocumentUpdate, FullLoad, PreviewLoad, SCROLL_REPORT_HANDLER,
+    SCROLL_REPORT_JS,
 };
 
 /// E12a and E12b: only a leaf whose saved fields make a whole view seeds one, keyed by the
@@ -368,6 +370,55 @@ fn only_the_last_loads_finish_ends_a_full_load() {
              load's Finished; left is (the finishes' answers, in flight after each event). A true \
              for an earlier Finished ends the full load while the last load is in flight; a false \
              for the last leaves it in flight for good"
+        );
+    }
+}
+
+/// PV1: a page is settled, so that it may be presented, swapped into or asked, only while it
+/// holds a load and no full load is in flight to it: a page whose full load is handed or started
+/// is handed nothing, which would land in the page that load replaces
+/// (`specs/edit-in-place.md#presenting-frames`).
+#[test]
+fn a_page_is_settled_only_with_a_load_and_no_full_load_in_flight() {
+    let load = PreviewLoad {
+        source_bufnr: 7,
+        body_version: 3,
+        theme: PreviewTheme::Traditional,
+    };
+    for (case, loaded, full_load, settled) in [
+        ("no load and none in flight", None, FullLoad::Idle, false),
+        (
+            "a load and none in flight",
+            Some(load),
+            FullLoad::Idle,
+            true,
+        ),
+        (
+            "a load and a full load handed",
+            Some(load),
+            FullLoad::Handed,
+            false,
+        ),
+        (
+            "a load and a full load started",
+            Some(load),
+            FullLoad::Started,
+            false,
+        ),
+        (
+            "no load and a full load started",
+            None,
+            FullLoad::Started,
+            false,
+        ),
+    ] {
+        assert_eq!(
+            page_settled(loaded, full_load),
+            settled,
+            "page_settled for {case}, loaded {loaded:?} and {full_load:?}: left is its answer, \
+             right the page's due one. A true with a full load in flight lets a present land in \
+             the page that load replaces; a false for a load and none in flight presents the page \
+             nothing"
         );
     }
 }

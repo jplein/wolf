@@ -360,9 +360,9 @@ pub enum DocumentUpdate {
     /// Replace the whole document through `load_html`, re-establishing the base URI
     /// and producing the `LoadEvent::Finished` edge a pending fragment scroll needs.
     FullLoad,
-    /// The body MAY be swapped into the loaded page in place, keeping the reader's place
-    /// in the page where a full load resets it to the top. The swap may move the scroll
-    /// offset to hold the cursor's line (`preview_update_script`).
+    /// The body MAY be brought into the loaded page in place, keeping the reader's place
+    /// in the page where a full load resets it to the top. A preview's patch may move the
+    /// scroll offset to hold the cursor's line (`preview_patch_script`).
     InPlaceEligible,
 }
 
@@ -605,6 +605,14 @@ impl FullLoad {
     pub fn in_flight(self) -> bool {
         self != Self::Idle
     }
+}
+
+/// Whether a page's view may be presented, swapped into or asked: it holds a load, `loaded`, and
+/// no full load is in flight to it, by `full_load`. The last load's finish presents the page, so
+/// nothing reaches the page that load replaces.
+#[must_use]
+pub fn page_settled(loaded: Option<PreviewLoad>, full_load: FullLoad) -> bool {
+    loaded.is_some() && !full_load.in_flight()
 }
 
 /// The settings every preview view is created with: page script markup off, so a document's

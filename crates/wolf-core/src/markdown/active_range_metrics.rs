@@ -105,7 +105,7 @@ const NAMED = /^(\d+)-(\d+) (\S+)$/;
 const OPENING = /^wolf-unit (.+)$/;
 const LABEL = 'div.footnote-definition > sup.footnote-definition-label';
 // Tags are read as the page logic reads them: by the key the body's first node declares.
-// See specs/markdown-stylesheet.md#the-key
+// See specs/preview.md#the-key
 const keyOf = () => {
   const first = document.body.firstChild;
   return first && first.nodeType === Node.ELEMENT_NODE ? first.getAttribute('data-wolf-key') : null;

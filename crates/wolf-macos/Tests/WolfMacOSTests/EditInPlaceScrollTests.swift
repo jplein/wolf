@@ -53,6 +53,7 @@ import XCTest
 /// | ES8 | `testAPageWithAFullLoadInFlightIsAskedNothing` |
 /// | ES9 | `testHoldingJDownTheBlockDrawsTheCursorAndItsRowAtEveryWake` |
 /// | ES10 | `testAKindChangeRoundTripNamesANewerBodyInThePagesView` |
+/// | ES11 | `testAPageWithAFullLoadInFlightIsPresentedNothing` |
 @MainActor
 final class EditInPlaceScrollTests: XCTestCase {
 
@@ -661,7 +662,7 @@ final class EditInPlaceScrollTests: XCTestCase {
 
   // MARK: - ES8
 
-  /// The navigation ES8 marks the page's full load in flight with. It lives for the whole
+  /// The navigation ES8 and ES11 mark the page's full load in flight with. It lives for the whole
   /// process: a bare `WKNavigation` released from `previewNavigations` crashed the test process
   /// (exit 139), and one a `static let` keeps alive did not.
   private static let inFlight = WKNavigation()
@@ -701,6 +702,42 @@ final class EditInPlaceScrollTests: XCTestCase {
       during, before,
       "a page with a full load in flight must be asked nothing; left is its asks after the call,"
         + " right those before")
+  }
+
+  // MARK: - ES11
+
+  /// ES11. A page whose full load is in flight is presented nothing: the presentation would land
+  /// in the page that load replaces (specs/edit-in-place.md#presenting-frames).
+  func testAPageWithAFullLoadInFlightIsPresentedNothing() {
+    guard case (let fixture, _)? = blockFixture() else { return }
+    defer { fixture.shutdown() }
+    let container = fixture.container
+    let win = fixture.win
+    guard container.previewNavigations[win] == nil, container.presentedFrames[win] != nil else {
+      XCTFail(
+        "premise: the settled page must have no full load in flight and a presentation; the"
+          + " navigation reads \(String(describing: container.previewNavigations[win])), the"
+          + " presentation \(String(describing: container.presentedFrames[win]))")
+      return
+    }
+
+    container.presentedFrames[win] = nil
+    container.previewNavigations[win] = Self.inFlight
+    container.presentPageFrames(container.hostedPages())
+    let during = container.presentedFrames[win]
+    container.previewNavigations[win] = nil
+    container.presentPageFrames(container.hostedPages())
+    guard container.presentedFrames[win] != nil else {
+      XCTFail(
+        "premise: with no full load in flight the same call must present the page its window's"
+          + " frame, but the container records no presentation for it, so the call tells no"
+          + " page in flight from one with nothing to present")
+      return
+    }
+    XCTAssertNil(
+      during,
+      "a page with a full load in flight must be presented nothing, but the container recorded"
+        + " a presentation handed to it: \(String(describing: during))")
   }
 
   // MARK: - ES9

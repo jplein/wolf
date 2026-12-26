@@ -6,13 +6,13 @@
 //! list item, a premise of the table.
 //!
 //! The rest test the unit tags `render_body` writes into a page, which name each unit of that
-//! table (specs/markdown-stylesheet.md#unit-tags), over the same sources and generated documents:
+//! table (specs/preview.md#unit-tags), over the same sources and generated documents:
 //! the start tags name the table's units in order, each once; each start span and start comment
 //! is ended before the next start; each leaf's tag sits on what its kind puts it on; the nodes
 //! between a pair are the unit's own; no tag carries a position marker's attributes; and the
 //! markup is pulldown-cmark's but for the tags. [`unit_tags`] reads the tags of a body for all of
 //! them, taking only those that carry the key the body declares
-//! (specs/markdown-stylesheet.md#the-key). U22 and U23 test that key: no carrier a document's
+//! (specs/preview.md#the-key). U22 and U23 test that key: no carrier a document's
 //! own markup writes is a tag, and every body opens with the process's key.
 //!
 //! Pure: no Neovim.
@@ -694,7 +694,7 @@ const KEY_OPEN: &str = "<span class=\"wolf-src\" data-wolf-key=\"";
 /// end tag.
 const KEY_CLOSE: &str = "\"><wbr /></span>";
 
-/// The span that declares `key`, which a body opens with (specs/markdown-stylesheet.md#the-key).
+/// The span that declares `key`, which a body opens with (specs/preview.md#the-key).
 fn key_span(key: &str) -> String {
     format!("{KEY_OPEN}{key}{KEY_CLOSE}")
 }
@@ -715,7 +715,7 @@ fn keyed_unit<'a>(value: &'a str, key: &str) -> Option<&'a str> {
     (found == key && digits(first) && digits(last)).then_some(unit)
 }
 
-/// One unit tag of a rendered body (specs/markdown-stylesheet.md#unit-tags).
+/// One unit tag of a rendered body (specs/preview.md#unit-tags).
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct UnitTag {
     /// Whether it opens its unit: an element's attribute, a start span or a start comment.

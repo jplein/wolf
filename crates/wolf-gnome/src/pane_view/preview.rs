@@ -3,7 +3,7 @@
 //! strip, filled with the body core pushes, and, for an edit-in-place page, presented its
 //! window's frames.
 //!
-//! Its pure seams are `preview_swap_payload` and `preview_update_script`.
+//! Its pure seams are `preview_swap_payload` and `preview_patch_script`.
 //!
 //! ## One hosting for both kinds of page
 //!
@@ -55,6 +55,7 @@ use webkit6::prelude::{PolicyDecisionExt, WebViewExt};
 use wolf_core::markdown::active_range::ACTIVE_RANGE_SCRIPT;
 use wolf_core::markdown::{
     editor_cell_properties, patch, presentation, preview_page, projection, PreviewTheme,
+    PREVIEW_PATCH_JS,
 };
 use wolf_core::preview::link::{self, PreviewLink};
 use wolf_core::preview::PREVIEW_SCHEME;
@@ -208,7 +209,7 @@ struct DueRender {
     /// The source file's absolute path, for [`link::base_uri_for`] and the pane's history. Empty
     /// for a nameless buffer, which is exactly the case that yields no base URI.
     source: PathBuf,
-    /// Whether this body may be swapped into the loaded page or must go through a full
+    /// Whether this body may be brought into the loaded page in place or must go through a full
     /// `load_html` ([`preview_ui::pushed_body_update`]).
     update: DocumentUpdate,
     /// Whether this load brings the view a document it did not hold ([`preview_ui::arrives`]),
@@ -722,7 +723,7 @@ impl PaneInner {
     ///
     /// Connected to `load-changed` and reached on [`webkit6::LoadEvent::Finished`] alone, as
     /// [`Self::on_preview_load_started`] is on `Started`. That edge is produced by a real
-    /// `load_html` and NEVER by an in-place body swap, which is why
+    /// `load_html` and NEVER by an in-place update of the body, which is why
     /// [`preview_ui::document_update`] forces a full load whenever the fragment slot is occupied.
     /// A restored preview's first load is a full one, since nothing was loaded before it, and so
     /// is every arrival ([`preview_ui::arrives`]).
@@ -867,7 +868,7 @@ impl PaneInner {
             .panes
             .borrow()
             .iter()
-            .filter(|(_, p)| p.loaded.get().is_some() && !p.full_load.get().in_flight())
+            .filter(|(_, p)| preview_ui::page_settled(p.loaded.get(), p.full_load.get()))
             .filter_map(|(id, p)| Some((*id, p.page.borrow().as_ref()?.kind)))
             .collect();
         for (id, kind) in due {
@@ -914,7 +915,7 @@ impl PaneInner {
             .panes
             .borrow()
             .get(&pane_id)
-            .is_some_and(|p| p.loaded.get().is_some() && !p.full_load.get().in_flight());
+            .is_some_and(|p| preview_ui::page_settled(p.loaded.get(), p.full_load.get()));
         if ready {
             self.present_page_frame(pane_id, true);
         }
@@ -1156,7 +1157,7 @@ impl PaneInner {
         let target = self.panes.borrow().get(&pane_id).and_then(|p| {
             let in_place =
                 p.page.borrow().as_ref().map(|page| page.kind) == Some(PageKind::EditInPlace);
-            let ready = in_place && p.loaded.get().is_some() && !p.full_load.get().in_flight();
+            let ready = in_place && preview_ui::page_settled(p.loaded.get(), p.full_load.get());
             let view = p.web.borrow().clone()?;
             let inner = registered_pane(&view)?;
             (ready && p.view_asks.borrow_mut().want()).then_some((view, inner))
@@ -1525,7 +1526,7 @@ impl PaneInner {
         });
         let in_place =
             p.page.borrow().as_ref().map(|page| page.kind) == Some(PageKind::EditInPlace);
-        let ask = in_place && p.loaded.get().is_some() && !p.full_load.get().in_flight();
+        let ask = in_place && preview_ui::page_settled(p.loaded.get(), p.full_load.get());
         drop(panes);
         if ask {
             self.ask_page_grid(pane_id);
@@ -1533,8 +1534,9 @@ impl PaneInner {
     }
 
     /// Puts `body`, a body core pushed, on screen in pane `pane_id`'s web view: IN PLACE by
-    /// swapping it into the loaded page, a preview's with [`preview_update_script`], where `update`
-    /// allows, which keeps `cursor`'s line where it was in the viewport, and otherwise by a full
+    /// patching it into a preview's loaded page with [`preview_patch_script`], or swapping it into
+    /// an edit-in-place one, where `update` allows, which keeps `cursor`'s line where it was in the
+    /// viewport, and otherwise by a full
     /// `load_html` of
     /// core's page around it in `load`'s theme ([`preview_page`]), which carries the pane's root
     /// style in its `<html>` tag, so it never paints uncapped. `load` is the key of the body
@@ -1542,7 +1544,7 @@ impl PaneInner {
     /// source with it.
     ///
     /// Returns `true` when it handed the view a full load, which is then in flight, and `false`
-    /// when it swapped the body in or the pane has no view.
+    /// when it brought the body in or the pane has no view.
     ///
     /// An edit-in-place page's swap, with `in_place`, reapplies its active range in the swap's
     /// own JavaScript task ([`page_presentation::swap_js`]). A full load drops what its page was
@@ -1558,9 +1560,9 @@ impl PaneInner {
     /// The symptom of "simplifying" this is the reader thrown back to the top of the
     /// document on every keystroke, which is exactly what a live preview is not.
     ///
-    /// ## The swap and the full load
+    /// ## The in-place update and the full load
     ///
-    /// Every page of a theme shares the head core builds once for it, so a body swapped into a
+    /// Every page of a theme shares the head core builds once for it, so a body brought into a
     /// page loaded in its pane's theme lands under the head it was rendered for. The caller's
     /// [`preview_ui::document_update`] forces a full load for a first load, a source switch,
     /// which needs the new file's base URI, a waiting cross-file fragment, which needs a
@@ -1570,7 +1572,7 @@ impl PaneInner {
     ///
     /// A full load is in flight from `load_html` until its `LoadEvent::Finished`, recorded in the
     /// pane's `LoadInFlight`. The caller hands the view no body meanwhile
-    /// ([`preview_ui::pushed_body_update`]), because one swapped in before the commit lands in the
+    /// ([`preview_ui::pushed_body_update`]), because one brought in before the commit lands in the
     /// outgoing document, and the finish catches the pane up ([`Self::on_preview_load_finished`]).
     ///
     /// ## The base URI
@@ -1624,7 +1626,7 @@ impl PaneInner {
     /// ## Neither path runs the document's script
     ///
     /// Page script is off in the view and refused by the document's policy
-    /// (`specs/preview-trust.md`), and a `<script>` adopted by the body swap would not run
+    /// (`specs/preview-trust.md`), and a `<script>` adopted by an in-place update would not run
     /// regardless, being flagged "already started" by `DOMParser`.
     fn load_preview_document(
         &self,
@@ -1652,7 +1654,7 @@ impl PaneInner {
                 preview_swap_payload(body)
                     .map(|literal| page_presentation::swap_js(&preview_swap_script(&literal, None)))
             } else {
-                preview_update_script(body, cursor)
+                preview_patch_script(body, cursor)
             };
             match script {
                 Ok(script) => {
@@ -1802,7 +1804,7 @@ fn evaluate_patch(view: &webkit6::WebView, pane_id: PaneId, win: i64, script: &s
 }
 
 /// `body` as a JavaScript string literal whose VALUE is `body`'s JSON text, ready to
-/// embed in [`preview_update_script`]'s `JSON.parse(…)`.
+/// embed in [`preview_patch_script`]'s `JSON.parse(…)`.
 ///
 /// **Encoded TWICE, and both halves are load-bearing.** The inner
 /// `serde_json::to_string` turns the html into a JSON text; the outer one turns that
@@ -1833,28 +1835,30 @@ fn preview_swap_payload(body: &str) -> Result<String, serde_json::Error> {
         .replace('\u{2029}', "\\u2029"))
 }
 
-/// How many preceding lines [`preview_update_script`]'s anchor lookup tries by id before it sweeps
+/// How many preceding lines [`preview_patch_script`]'s anchor lookup tries by id before it sweeps
 /// the column-0 markers, the bound WolfKeyMap's `PreviewScrollSeam.maxAnchorScanLines` sets.
 const ANCHOR_SCAN_LINES: u32 = 200;
 
-/// The script that swaps `body`, a body core pushed, into a loaded preview page in place, its
+/// The script that patches `body`, a body core pushed, into a loaded preview page in place, its
 /// html encoded by [`preview_swap_payload`], whose failure is the `Err`, and keeps `cursor`'s
 /// line at the offset it had in the viewport, whatever grew or shrank above it.
 ///
-/// The script hands the body to the page logic's `swap()`, [`ACTIVE_RANGE_SCRIPT`]'s. Before it
-/// the script resolves `cursor`'s anchor and measures its viewport top, and after it resolves the
-/// anchor again and scrolls it back to that top. When the anchor does not resolve both before and
-/// after the swap, as for the cursor-unknown `line` of `0`, it scrolls back to the offset the
-/// page had before the swap. The swap, the measures and the scroll run in one JavaScript task, so
-/// no frame between them is painted. The script follows no cursor, and the page's scroll
-/// listener reports the offset it leaves ([`preview_ui::SCROLL_REPORT_JS`]).
+/// The patch is core's rule, [`PREVIEW_PATCH_JS`]. Before it the script resolves `cursor`'s
+/// anchor and measures its viewport top, and after it resolves the anchor again and scrolls it
+/// back to that top. When the anchor does not resolve both before and after the patch, as for
+/// the cursor-unknown `line` of `0`, it scrolls back to the offset the page had before the patch.
+/// WebKitGTK's own scroll anchoring stays on and can move the page during the patch's layout,
+/// and the re-anchor reads the anchor's rect after it. The patch, the measures and the scroll
+/// run in one JavaScript task, so no frame between them is painted. The script follows no
+/// cursor, and the page's scroll listener reports the offset it leaves
+/// ([`preview_ui::SCROLL_REPORT_JS`]).
 ///
 /// An anchor is the marker at `cursor`'s column rounded down to [`MARKER_COLUMN_STRIDE`], else
 /// its line's column-0 marker, else the nearest preceding line's within [`ANCHOR_SCAN_LINES`],
 /// else the last column-0 marker of a line at or before it. The seam this is shared with is named
 /// in `crates/wolf-gnome/src/README.md#ports-of-wolfkeymap-seams`, and the measurements behind it
 /// are in `notes/preview-typing-path.md`.
-pub fn preview_update_script(
+pub fn preview_patch_script(
     body: &str,
     cursor: MarkdownCursor,
 ) -> Result<String, serde_json::Error> {
@@ -1862,6 +1866,7 @@ pub fn preview_update_script(
     let MarkdownCursor { line, col } = cursor;
     Ok(format!(
         "(function () {{
+{PREVIEW_PATCH_JS}
   var resolve = function (line, col) {{
     if (line < 1) {{ return null; }}
     var c = Math.floor(col / {MARKER_COLUMN_STRIDE}) * {MARKER_COLUMN_STRIDE};
@@ -1879,12 +1884,12 @@ pub fn preview_update_script(
     }}
     return null;
   }};
+  var doc = new DOMParser().parseFromString(JSON.parse({literal}), \"text/html\");
+  if (!doc.body || !document.body) {{ return; }}
   var before = resolve({line}, {col});
   var beforeTop = before ? before.getBoundingClientRect().top : null;
   var beforeY = window.scrollY;
-  var logic = window.__wolfInPlace;
-  if (!logic || !document.body) {{ return; }}
-  if (!logic.swap(JSON.parse({literal}))) {{ return; }}
+  patch(document.body, doc.body);
   var after = resolve({line}, {col});
   if (after && beforeTop !== null) {{
     window.scrollTo(0, after.getBoundingClientRect().top + window.scrollY - beforeTop);
@@ -1992,7 +1997,7 @@ mod tests {
     ///
     /// The inner `serde_json::to_string` turns the html into JSON TEXT; the outer one
     /// turns that text into a JS string literal, whose VALUE is therefore JSON text
-    /// rather than html — and [`preview_update_script`]'s `JSON.parse` is what undoes
+    /// rather than html — and [`preview_patch_script`]'s `JSON.parse` is what undoes
     /// the inner encoding at the far end. `assert_ne!(once, body)` is the row that
     /// states that: with a single encoding the literal's value IS the html, `JSON.parse`
     /// is handed `<`, and every swap throws `SyntaxError: JSON Parse error:
@@ -2053,7 +2058,7 @@ mod tests {
             assert_ne!(
                 once, body,
                 "preview_swap_payload({body:?}) produced a literal whose VALUE is the body itself \
-                 — {desc}. That is the SINGLE-ENCODING defect: `preview_update_script` hands this \
+                 — {desc}. That is the SINGLE-ENCODING defect: `preview_patch_script` hands this \
                  value to `JSON.parse`, which is then parsing html and throws `Unrecognized token \
                  '<'` on the very first swap, leaving the previous document on screen while the \
                  user types. The value must be the body's JSON TEXT, which the script's `JSON.parse` \
@@ -2064,7 +2069,7 @@ mod tests {
             let twice: String = serde_json::from_str(&once).unwrap_or_else(|e| {
                 panic!(
                     "the value of preview_swap_payload({body:?}) is {once:?}, which is not JSON text \
-                     ({e}) — {desc}. `preview_update_script`'s `JSON.parse` performs exactly this \
+                     ({e}) — {desc}. `preview_patch_script`'s `JSON.parse` performs exactly this \
                      decode in the web view, so what fails here fails there."
                 )
             });
@@ -2116,28 +2121,33 @@ mod tests {
         );
     }
 
-    /// The same pairing for a preview's typing path: [`preview_update_script`] embeds the
-    /// literal verbatim inside a `JSON.parse(` call, and hands what it parses to the page logic's
-    /// `swap()`.
+    /// The payload and the script are ONE mechanism: the script's `JSON.parse` is what
+    /// undoes the payload's inner encoding.
+    ///
+    /// Property: [`preview_patch_script`] embeds the literal verbatim, inside a
+    /// `JSON.parse(` call. Without this, deleting the `JSON.parse` from the script
+    /// would leave [`preview_swap_payload_double_encodes_and_round_trips`] green while
+    /// the web view was handed JSON text as if it were html — the two halves are only
+    /// correct together, so the pairing is asserted rather than assumed.
     #[test]
-    fn preview_update_script_parses_the_literal_it_is_given() {
+    fn preview_patch_script_parses_the_literal_it_is_given() {
         let body = "<p>she said \"go\"</p>";
         let payload = preview_swap_payload(body).expect("encoding a &str cannot fail");
-        let script = preview_update_script(body, MarkdownCursor::default())
+        let script = preview_patch_script(body, MarkdownCursor::default())
             .expect("encoding a &str cannot fail");
 
         assert!(
             script.contains(&format!("JSON.parse({payload})")),
-            "preview_update_script did not embed the payload inside a `JSON.parse(...)` call. The \
+            "preview_patch_script did not embed the payload inside a `JSON.parse(...)` call. The \
              payload is DOUBLE encoded precisely because this parse undoes the inner half: without \
-             it the page is handed JSON text — quotes, backslash escapes and all — and renders \
-             the document's source instead of the document. Script was:\n{script}"
+             it the DOMParser is handed JSON text — quotes, backslash escapes and all — and \
+             renders the document's source instead of the document. Script was:\n{script}"
         );
         assert!(
-            script.contains("window.__wolfInPlace") && script.contains(".swap(JSON.parse("),
-            "preview_update_script no longer hands the decoded body to the page logic's `swap()`, \
-             and this assertion is what keeps this test from passing against a script that merely \
-             parses the payload and drops it. Script was:\n{script}"
+            script.contains("insertBefore"),
+            "preview_patch_script no longer moves the parsed nodes into the page through \
+             `insertBefore`, and this assertion is what keeps this test from passing against a \
+             script that merely parses the payload and drops it. Script was:\n{script}"
         );
     }
 }

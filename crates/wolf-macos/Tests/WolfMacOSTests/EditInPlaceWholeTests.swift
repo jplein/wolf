@@ -78,7 +78,7 @@ final class EditInPlaceWholeTests: XCTestCase {
   /// its parent lies in a `.wolf-slot`, and its rows' viewport tops and texts, the texts of the
   /// range's rows, the grid and the column. It reads an element as tagged only when its
   /// `data-wolf-unit` carries the key the body's first node declares
-  /// (specs/markdown-stylesheet.md#the-key).
+  /// (specs/preview.md#the-key).
   private static let wholeScript = """
     const logic = window.__wolfInPlace;
     const first = document.body.firstChild;

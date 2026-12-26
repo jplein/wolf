@@ -11,6 +11,12 @@
 //!
 //! Every patch here is [`diff`]'s, whatever its share of the newer body, so a case can replace
 //! every part, or [`diff`]'s with its last run split in two.
+//!
+//! The `preview` group brings each newer body in by the preview's patch rule,
+//! [`PREVIEW_PATCH_JS`], in place of `patch()`, as a preview pane's page takes one
+//! (specs/preview.md#loading-a-page), and then presents a unit of the newer body both ways, as a
+//! page that comes to edit in place is presented. [`check`] judges too that the rule kept the
+//! key's span and each child of the older body that [`diff`]'s patch keeps or moves.
 
 use std::ops::Range;
 use std::sync::Arc;
@@ -21,10 +27,13 @@ use super::active_range::ACTIVE_RANGE_SCRIPT;
 use super::long_document::{generate, DEFAULT_LINES};
 use super::patch::diff;
 use super::render_body_with_projection;
+use super::PREVIEW_PATCH_JS;
 use crate::PreviewBody;
 
 /// The groups of cases [`script`] plays and [`check`] judges.
-pub const GROUPS: &[&str] = &["equal", "kept", "refused", "edges", "parser", "painted"];
+pub const GROUPS: &[&str] = &[
+    "equal", "kept", "refused", "edges", "parser", "painted", "preview",
+];
 
 /// The most a patch, its present and a layout may take, as a share of a swap of the same newer
 /// body with its present and layout.
@@ -171,7 +180,12 @@ const margins = () => {
   return [first ? getComputedStyle(first).marginTop : null,
     last ? getComputedStyle(last).marginBottom : null];
 };
-// Plays case `c` by `patch()` or by `swap()`, and answers what the page holds after it.
+// A preview pane's update of its page: the newer body parsed and brought in by the patch rule.
+const previewed = (html) => {
+  previewPatch(document.body, new DOMParser().parseFromString(html, 'text/html').body);
+  return true;
+};
+// Plays case `c` by `patch()`, or the rule with `by`, or by `swap()`, and answers the page after.
 const play = (c, mode) => {
   W.deactivate();
   W.paint('');
@@ -181,7 +195,8 @@ const play = (c, mode) => {
   const { pick, later } = fates(c.patch, keyOf());
   const older = partsNow();
   const at = c.range === null ? null : pick[c.range];
-  if (at === undefined || c.paint.some((fate) => pick[fate] === undefined)) {
+  const shown = at === null && c.show ? pick[c.show] : at;
+  if (shown === undefined || c.paint.some((fate) => pick[fate] === undefined)) {
     return null;
   }
   const before = at === null ? null : firstTag(older[at]);
@@ -208,11 +223,14 @@ const play = (c, mode) => {
     window.scrollTo(0, recorded + 120);
     layout();
   }
+  const first = document.body.firstChild;
+  const children = Array.from(document.body.childNodes);
   const y = window.scrollY;
-  const answered = mode === 'patch' ? W.patch(c.patch) : W.swap(c.newer, c.to);
+  const answered = mode === 'swap' ? W.swap(c.newer, c.to)
+    : c.by === 'rule' ? previewed(c.newer) : W.patch(c.patch);
   const newer = partsNow();
   const there = (i) => newer[Math.min(later[i], newer.length - 1)];
-  const after = at === null ? null : firstTag(there(at));
+  const after = shown === null ? null : firstTag(there(shown));
   if (after !== null) {
     W.present(pres(after, c.to, c.whole ? { rows: 20, whole: true } : {}), y);
   } else {
@@ -233,6 +251,8 @@ const play = (c, mode) => {
     out.landed = window.scrollY;
   }
   out.kept = marked.map(([fate, j]) => [fate, (blocksOf(newer[j])[0] || {}).__wolfKept === fate]);
+  out.key = document.body.firstChild === first;
+  out.held = children.filter((node) => node.parentNode === document.body).length;
   out.body = document.body.cloneNode(true);
   return out;
 };
@@ -280,7 +300,8 @@ const results = cases.map((c) => {
     second: [p.second, s.second], viewport: [0, 0, window.innerWidth, window.innerHeight],
     recorded: [p.recorded, s.recorded], landed: [p.landed, s.landed],
     kept: p.kept.map(([fate, kept], i) => [fate, kept, s.kept[i][1]]),
-    painted: [p.painted, s.painted] };
+    painted: [p.painted, s.painted], key: [p.key, s.key], held: [p.held, s.held],
+    expected: c.expected };
 });
 W.deactivate();
 W.paint('');
@@ -719,6 +740,29 @@ fn cases(group: &str) -> Option<Vec<Value>> {
                 }
             }
         }
+        "preview" => {
+            let open = edit(OPEN_PART, &replaced(OPEN_PART, "One.", "One x."));
+            let mut edits: Vec<(String, Edit)> =
+                ["E1", "E2", "E3", "E4", "E6", "E7", "E13", "E14", "E15"]
+                    .into_iter()
+                    .map(|name| (name.to_owned(), named(name)))
+                    .collect();
+            edits.push(("an edit inside the open last part".to_owned(), open));
+            for (name, e) in &edits {
+                let parts = e.patch["parts"].as_u64().unwrap_or(0);
+                let replaced: u64 = e.patch["replace"].as_array().map_or(0, |runs| {
+                    runs.iter().filter_map(|r| r["count"].as_u64()).sum()
+                });
+                let show = if replaced > 0 { "replaced" } else { "moved" };
+                let case = format!("{name}, by the preview's patch rule, then {show} shown");
+                out.push(played(
+                    &case,
+                    e,
+                    &json!({ "keep": true, "by": "rule", "show": show,
+                        "expected": parts - replaced + 1 }),
+                ));
+            }
+        }
         "painted" => {
             let typed = named("E1");
             let split = named("E4");
@@ -767,7 +811,8 @@ fn cases(group: &str) -> Option<Vec<Value>> {
 pub fn script(group: &str) -> Option<String> {
     let cases = cases(group)?;
     Some(format!(
-        "{ACTIVE_RANGE_SCRIPT}\nconst cases = {};\n{HARNESS}",
+        "{ACTIVE_RANGE_SCRIPT}\nconst previewPatch = (() => {{\n{PREVIEW_PATCH_JS}\n\
+         return patch;\n}})();\nconst cases = {};\n{HARNESS}",
         Value::from(cases)
     ))
 }
@@ -831,7 +876,7 @@ fn faults(group: &str, case: &Value) -> Vec<String> {
         }
     }
     let kept = field(case, "kept").as_array().cloned().unwrap_or_default();
-    if group == "kept" && kept.is_empty() {
+    if (group == "kept" || group == "preview") && kept.is_empty() {
         out.push(format!(
             "{name}: premise: no node was marked, so nothing reads"
         ));
@@ -848,6 +893,27 @@ fn faults(group: &str, case: &Value) -> Vec<String> {
                 "{name}: premise: the node marked in a {} part survived the swap, so the mark \
                  tells no node from another",
                 entry[0]
+            ));
+        }
+    }
+    if group == "preview" {
+        let key = field(case, "key");
+        if key[0] != Value::Bool(true) {
+            out.push(format!(
+                "{name}: the key's span is another node after the rule"
+            ));
+        }
+        if key[1] != Value::Bool(false) {
+            out.push(format!(
+                "{name}: premise: the key's span survived the swap, so it tells no node from another"
+            ));
+        }
+        let held = field(case, "held");
+        if &held[0] != field(case, "expected") {
+            out.push(format!(
+                "{name}: the rule kept {} of the older body's children, not {}",
+                held[0],
+                field(case, "expected")
             ));
         }
     }

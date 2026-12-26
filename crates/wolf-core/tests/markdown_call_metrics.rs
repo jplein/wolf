@@ -7,7 +7,8 @@
 //! It tests the patch checks too (specs/edit-in-place-page.md#the-patch): each group of
 //! `patch_metrics::GROUPS` has a script and no other name does, `patch_metrics::check` passes a
 //! case the patch left as the swap did and fails each way a case can part from it, judges a
-//! refused case by its answer and its body and each group's own premises, and
+//! refused case by its answer and its body and each group's own premises, judges the `preview`
+//! group's rule by the key's span and the children it kept, and
 //! `patch_metrics::cost_check` judges each share against `FRACTION` and reads nothing where the
 //! page refused a patch it timed.
 //!
@@ -30,6 +31,8 @@
 //! | PJ5 | [`the_kept_and_painted_groups_judge_their_own_premises`] |
 //! | PJ6 | [`the_patch_check_names_a_reading_it_cannot_judge`] |
 //! | PJ7 | [`the_cost_check_judges_each_share_against_the_fraction`] |
+//! | PJ8 | [`the_preview_group_passes_a_rule_that_kept_what_the_patch_keeps`] |
+//! | PJ9 | [`the_preview_group_fails_a_rule_that_replaced_the_key_or_a_child`] |
 
 use serde_json::{json, Value};
 use wolf_core::markdown::active_range::ACTIVE_RANGE_SCRIPT;
@@ -649,5 +652,74 @@ fn the_cost_check_judges_each_share_against_the_fraction() {
             "patch_metrics::cost_check's line failing {what}, {read}, must hold \"nothing reads\" \
              and not {EVERY_COST:?}, which only a judgement of the shares writes: it reads {line:?}"
         );
+    }
+}
+
+/// A sound case of the `preview` group: the rule kept the key's span, which the swap replaced, 7
+/// of the older body's children, the count the case expects, and a node marked in a kept part,
+/// which the swap lost.
+fn previewed() -> Value {
+    played(
+        SOUND,
+        &json!({
+            "kept": [["kept", true, false]], "key": [true, false], "held": [7, 0], "expected": 7,
+        }),
+    )
+}
+
+/// PJ8. The preview group passes a case whose rule kept the key's span and the children the case
+/// expects, and its line counts the one case.
+#[test]
+fn the_preview_group_passes_a_rule_that_kept_what_the_patch_keeps() {
+    let read = reading(&[previewed()]);
+    let line = patch_metrics::check("preview", &read).unwrap_or_else(|line| {
+        panic!(
+            "patch_metrics::check(\"preview\") must pass {read}, a rule that kept the key's span \
+             and the 7 children the case expects: it failed it with {line:?}"
+        )
+    });
+    assert!(
+        line.contains("1 case(s)"),
+        "patch_metrics::check(\"preview\")'s line passing {read} must count the 1 case it judged: \
+         it reads {line:?}"
+    );
+}
+
+/// PJ9. The preview group fails a case whose key's span is another node after the rule, one
+/// whose swap kept the span, which is the premise, and one whose rule kept another count of
+/// children, each naming it and not a sound case beside it.
+#[test]
+fn the_preview_group_fails_a_rule_that_replaced_the_key_or_a_child() {
+    let sound = previewed();
+    let case_of = |name: &str, fields: Value| {
+        let mut case = previewed();
+        case["name"] = json!(name);
+        if let (Some(case), Value::Object(fields)) = (case.as_object_mut(), fields) {
+            case.extend(fields);
+        }
+        case
+    };
+    let cases = [
+        (
+            case_of(
+                "the case of a replaced key",
+                json!({ "key": [false, false] }),
+            ),
+            "the key's span is another node after the rule",
+        ),
+        (
+            case_of(
+                "the case of a key both kept",
+                json!({ "key": [true, true] }),
+            ),
+            "the key's span survived the swap",
+        ),
+        (
+            case_of("the case of a child replaced", json!({ "held": [6, 0] })),
+            "the rule kept 6 of the older body's children, not 7",
+        ),
+    ];
+    for (failing, needle) in &cases {
+        assert_fails("preview", &sound, failing, needle);
     }
 }

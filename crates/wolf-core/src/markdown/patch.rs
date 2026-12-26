@@ -282,7 +282,7 @@ fn number(digits: &[u8]) -> Option<i64> {
 
 /// Each line core writes in a body's text, as the byte range of its digits, in order: the line
 /// of a position marker's `id` and its `data-line`, and the first and the last line of each unit
-/// tag that carries the body's key (specs/markdown-stylesheet.md#unit-tags).
+/// tag that carries the body's key (specs/preview.md#unit-tags).
 struct Sites<'a> {
     text: &'a str,
     html: &'a [u8],
