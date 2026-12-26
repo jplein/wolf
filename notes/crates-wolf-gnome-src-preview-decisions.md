@@ -54,7 +54,7 @@ A view therefore holds `preview_ui::FullLoad`, which ends the full load in fligh
 
 Beside it the view holds `preview_ui::LoadInFlight`, the full load handed and not yet finished, which holds back each pushed body until that finish, issues again a load a refused navigation cancelled, and is dropped when the web process ends ([measured](preview-typing-path.md#gnome)).
 
-The two trackers answer different questions: `FullLoad` which finish is the last load's, `LoadInFlight` whether the view may take a body. They agree on which finish is the last load's, because `load_preview_document` hands each load to both, a reissue included, and `LoadInFlight::finish` runs only at a finish `FullLoad` takes as the last. A refused navigation and a web-process end reach `LoadInFlight` alone, so after a web-process end `FullLoad` stays in flight until the next load handed to the view finishes.
+The two trackers answer different questions: `FullLoad` which finish is the last load's, `LoadInFlight` whether the view may take a body. They agree on which finish is the last load's, because `load_preview_document` hands each load to both, a reissue included, and `LoadInFlight::finish` runs only at a finish `FullLoad` takes as the last. A refused navigation reaches `LoadInFlight` alone. A web-process end reaches both, since the ended process sends the load in flight no `Finished` that either could take.
 
 GNOME's plain grid draws no hollow cursor, so the focus a presentation carries is the test the terminal cursor takes, the active pane of the focused window. A window's activation change brings no wake, so the pane presents each page again when that focus changes.
 
