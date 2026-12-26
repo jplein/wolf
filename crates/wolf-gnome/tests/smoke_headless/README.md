@@ -31,13 +31,13 @@ Each file's `//!` doc says what its smokes cover, and each smoke's doc its scena
 
 A new fixture needs no test of its own here. It holds no image but a `data:` one, and nothing clicks a link in one.
 
-`preview_dom.rs` also runs wolf-core's swap check in a cage of its own, which times the page logic's `swap()` of two bodies and asserts that the sheets keep their [selector cost](../../../../specs/markdown-stylesheet.md#selector-cost). It also runs wolf-core's [parts](../../../../specs/markdown-stylesheet.md#parts) checks, each in a cage of its own: the tree check over every fixture of wolf-core's stylesheet, active-range and parts directories, and the layout and cost checks on the long document.
+`preview_dom.rs` also runs wolf-core's [swap check](../../../../specs/markdown-stylesheet.md#selector-cost) in a page of each theme, each in a cage of its own. It also runs wolf-core's [parts](../../../../specs/markdown-stylesheet.md#parts) checks, each in a cage of its own: the tree check over every fixture of wolf-core's stylesheet, active-range and parts directories, and the layout and cost checks on the long document.
 
 It runs wolf-core's [call checks](../../../../specs/edit-in-place-page.md#active-range) and [patch checks](../../../../specs/edit-in-place-page.md#the-patch), each in a cage of its own, reads the cell across a `present()` and a root style, loads every stylesheet fixture with the cell's probe in place, and reads a painted range's colour from the view's snapshot, before a patch and after one, which no wolf-macos test can ([why](../../../../notes/crates-wolf-core-src-markdown-decisions-projection.md#the-pages-ranges)).
 
 ## The typing path's DOM tests
 
-`preview_patch.rs` loads a page core renders into the app's own preview view, in a cage of its own per test as the stylesheet's DOM tests do ([why](../../../../notes/crates-wolf-gnome-tests-smoke_headless-decisions.md#the-stylesheets-dom-tests)), swaps core's body for an edit in with the app's `preview_update_script`, and asserts that its body equals core's, where its scroll offset and the cursor's anchor stay, and that the page reports the offset the update leaves. `-- preview_patch::` runs them.
+`preview_patch.rs` loads a page core renders into the app's own preview view, in a cage of its own per test as the stylesheet's DOM tests do ([why](../../../../notes/crates-wolf-gnome-tests-smoke_headless-decisions.md#the-stylesheets-dom-tests)), patches it with the app's `preview_patch_script` and core's body for an edit, and asserts which top-level elements and images the page keeps, that its body equals core's, where its scroll offset and the cursor's anchor stay, and that the page reports the offset the update leaves. `-- preview_patch::` runs them.
 
 Their images are `data:` URIs, since a view that belongs to no pane gets no image through the `wolf-preview:` scheme.
 

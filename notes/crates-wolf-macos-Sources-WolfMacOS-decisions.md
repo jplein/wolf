@@ -80,13 +80,15 @@ Each tab is its own `MainWindow`, with its own toolbar and observer, so a tab sw
 
 ## How a preview reaches its web view
 
-These files jointly honor one model, so do not change any of them without reading this section: `WolfKeyMap/PageHostSeam` decides which windows host a page, `WolfKeyMap/PreviewScrollSeam` owns the rules, `PaneContainerView+Preview.swift` the bookkeeping, `PreviewScrollStateHandler` the state channel, `PreviewNavigationDelegate` the navigation callbacks, and `WolfKeyMap/PreviewCopySeam` the selection push that follows a swap.
+These files jointly honor one model, so do not change any of them without reading this section: `WolfKeyMap/PageHostSeam` decides which windows host a page, `WolfKeyMap/PreviewScrollSeam` owns the rules, `PaneContainerView+Preview.swift` the bookkeeping, `PreviewScrollStateHandler` the state channel, `PreviewNavigationDelegate` the navigation callbacks, and `WolfKeyMap/PreviewCopySeam` the selection push the patch makes.
 
 The page of an edit pane that edits in place reaches its web view by the same path ([why](crates-wolf-macos-Sources-WolfMacOS-decisions-edit-in-place.md#one-hosting-for-both-kinds-of-page)).
 
-A body core pushes reaches the page by an in-place swap or a full load, chosen per window by `PreviewScrollSeam.updateStrategy`. The typing path swaps the body into the page in place through the page logic's `swap()`, so a keystroke never re-ships the head's inlined base64 fonts across the WebKit boundary. It keeps no node, so an edit loses the page's selection, though an image stays `complete` with no new request ([why](preview-typing-path.md)).
+A body core pushes reaches a preview's page by an in-place patch or a full load, chosen per window by `PreviewScrollSeam.updateStrategy`. The typing path patches the body in place, so a keystroke never re-ships the head's inlined base64 fonts across the WebKit boundary, and it replaces only the top-level nodes that differ from core's, so an unchanged block keeps its node, images and selection ([why](preview-typing-path.md)).
 
-Every other case navigates with `loadHTMLString` of core's page around the pushed body, `FfiPushedBody.page`, in the pane's theme. The swap compares no heads: a theme's pages share its head, and a theme change takes the full load.
+An edit-in-place page's script hands `__wolfUpdate` a version, a number or `null`, and the update then swaps the body in through the page logic's `swap()` ([Presenting frames](../specs/edit-in-place.md#presenting-frames)).
+
+Every other case navigates with `loadHTMLString` of core's page around the pushed body, `FfiPushedBody.page`, in the pane's theme. An in-place update compares no heads: a theme's pages share its head, and a theme change takes the full load.
 
 The in-place body travels as a real `callAsyncJavaScript` argument, never interpolated into JavaScript source, and it must run in `PaneContainerView.previewWorld`, the private world every user script and handler of a preview lives in. A wrong world returns the falsy sentinel on every call, pinning every window on the full-load path silently. `PreviewTrustTests` checks the user scripts' world, and `PreviewPatchTests` take the typing path through this call, so a wrong world fails them.
 
@@ -94,7 +96,7 @@ Scroll state is pushed out of the page, never pulled. A full load destroys `wind
 
 The script-message handlers of click-to-focus, scroll state, selection, the page's scroll and its presses ride on one page web view's content controller, under names that must differ, as `PreviewCopySeam.selectionHandlerName`'s doc comment says. Every one of them must be removed at teardown, or the controller keeps the container alive. They live in the preview world, and `removeScriptMessageHandler(forName:)` clears only the page world, so teardown calls `removeAllScriptMessageHandlers()`.
 
-Edit > Copy reads the pushed selection cache for the same reason the pre-reload capture reads the scroll cache ([why synchronous](crates/wolf-macos/Sources/WolfKeyMap/PreviewCopySeam.swift.md#synchronous-copy)). That cache is cleared synchronously before every update, wherever a page's document or body is replaced, rather than trusting the page to report the collapse, and the update then posts the selection the swap leaves. A push landing before WebKit commits a full load can still re-populate it, which is benign because such a push reads the live selection.
+Edit > Copy reads the pushed selection cache for the same reason the pre-reload capture reads the scroll cache ([why synchronous](crates/wolf-macos/Sources/WolfKeyMap/PreviewCopySeam.swift.md#synchronous-copy)). That cache is cleared synchronously before every update, wherever a page's document or body is replaced, rather than trusting the page to report the collapse, and the update then posts the selection its patch or swap leaves. A push landing before WebKit commits a full load can still re-populate it, which is benign because such a push reads the live selection.
 
 The rules behind the channel and the copy-source decision are [`PreviewCopySeam`](../crates/wolf-macos/Sources/WolfKeyMap/PreviewCopySeam.swift)'s.
 

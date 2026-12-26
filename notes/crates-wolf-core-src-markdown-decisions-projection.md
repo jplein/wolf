@@ -205,7 +205,9 @@ It answered no error in any row.
 
 ## One swap
 
-Both front-ends and the active-range check's scenario bring a pushed body in through the page logic's `swap()` or `patch()`, macOS's `__wolfUpdate` and GNOME's `preview_swap_script` among them, because a parse per caller can part from the others with no test noticing, and a fixture proves a swap only when it swaps as the front-ends do. `swap()` and `patch()` also tell the page its body changed, so the version it shows resets until the next `present()`.
+Both front-ends bring a pushed body into an edit-in-place page, and the active-range check's scenario into its page, through the page logic's `swap()` or `patch()`, macOS's `__wolfUpdate` given a version and GNOME's `preview_swap_script` among them, because a parse per caller can part from the others with no test noticing, and a fixture proves a swap only when it swaps as the front-ends do. `swap()` and `patch()` also tell the page its body changed, so the version it shows resets until the next `present()`.
+
+A preview's page takes a body by the preview's patch rule instead ([Loading a page](../specs/preview.md#loading-a-page)).
 
 It moves the parsed body's children into one fragment in a loop and commits one `replaceChildren`, because passing a long body's thousands of children as arguments, through `apply` or a spread, can throw `RangeError`.
 

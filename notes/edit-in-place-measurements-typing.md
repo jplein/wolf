@@ -16,13 +16,14 @@ nix develop --command bazel run -c opt //crates/wolf-core:typing_cost           
 nix develop --command cargo run --release --locked -p wolf-core --example typing_cost   # Linux
 ```
 
-`tools/page-cost.sh` loads the document through `tools/webview-probe.sh --markdown` in the view of its `size` under its `root_style`, a capped page's, those of the orchestrator's readings below, and runs [`page-cost.js`](../tools/page-cost.js) in the page. Its first step defines the groups of costs and answers the page's shape, and each later step runs one group. A group runs once untimed and then `RUNS` times, and a line gives a cost's best and median in milliseconds.
+`tools/page-cost.sh` loads the document through `tools/webview-probe.sh --markdown` in the view of its `size` under its `root_style`, a capped page's, those of the orchestrator's readings below, and runs [`page-cost.js`](../tools/page-cost.js) in the page, after `PREVIEW_PATCH_JS` cut from `markdown.rs` as `previewPatch`. Its first step defines the groups of costs and answers the page's shape, and each later step runs one group. A group runs once untimed and then `RUNS` times, and a line gives a cost's best and median in milliseconds.
 
 A cost is its calls and the layout after them, which a read of `document.documentElement.scrollHeight` forces, but for the `swap` and `frame` groups, whose layouts have lines of their own. A cost under a few milliseconds is a loop of `LOOP` calls divided, since the page's clock reads whole milliseconds in `WKWebView` and in WebKitGTK. Each cost stands at the first paragraph from the middle on whose neighbours are paragraphs a blank line away, and a cost near the top at the sixth paragraph. The groups, in the order the command runs them:
 
 - `swap`: with nothing active, `swap()` of the page's own body, then the layout after it.
 - `frame`: what a front-end's script does when a frame names a new body, `swap()` and then `present()` with the scroll position read before, then the layout after them.
 - `patch`: the paragraph near the top edited by a [patch](../specs/edit-in-place-page.md#the-patch) of its part, and that split in two with the lines of every later part moved, each over a fresh swap that names the body's version, then `present()` with the scroll position read before.
+- `previewRule`: the paragraph near the top edited and brought in by the preview's patch rule, over a fresh swap and its layout, its new body parsed in the time; the body goes back after it.
 - `neighbours`: `present()` of the paragraph after the active one, and of the one before it.
 - `slot`: `present()` of the active range with one row fewer, then with the row back, near the top and in the middle.
 - `replace`: a paragraph outside the range, the sixth or the second after the active one, replaced by a parse of its own HTML, then by a copy holding the first half of its text.
@@ -500,6 +501,30 @@ that publication to the frame that names the body: n=20 least=5.012ms median=7.8
 patch from the body before a typed character: n=200 least=0.681ms median=0.789ms p90=0.794ms, a string of 2312 bytes over a body of 3289203
 presentation::build with a search highlighted: n=200 least=0.012ms median=0.012ms p90=0.013ms, a string of 5949 bytes over a body of 3289202
 search_paint with a search highlighted: n=200 least=0.322ms median=0.327ms p90=0.332ms, 5000 matches, a string of 107483 bytes
+```
+
+### The preview's patch rule
+
+On 2026-12-25 on the same workers, `a new body by the preview patch rule` times the `previewRule` group. Its time holds the parse of the whole new body, as a preview's update makes it.
+
+`tools/page-cost.sh` on macOS, of its lines:
+
+```text
+the document: 21700 lines, 1199126 bytes
+the body: 2666 child nodes, 2666 elements, 3289200 characters of HTML; the page 396680 px tall
+cost                                               best ms median ms
+a new body by a patch: patch() and present()           9.0      10.0
+a new body by the preview patch rule                  21.0      22.0
+```
+
+On Linux:
+
+```text
+the document: 21700 lines, 1199126 bytes
+the body: 2666 child nodes, 2666 elements, 3289200 characters of HTML; the page 383192 px tall
+cost                                               best ms median ms
+a new body by a patch: patch() and present()          27.0      28.0
+a new body by the preview patch rule                  58.0      60.0
 ```
 
 ## Live ranges from `view()`

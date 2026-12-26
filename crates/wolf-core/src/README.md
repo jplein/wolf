@@ -88,13 +88,13 @@ The rationale for the decisions below, and the present limitations, are in [the 
 
 - One matcher, `rank.rs`'s, ranks the file pickers, the buffer picker and the palette.
 - A tree view reads the published `FileSearchState::tree`, never the free `children_of`.
-- A pane drag takes whether it may start from `may_drag_pane` and its drop target from `drop_target`, and a front-end tests no pane's edges itself ([Moving a pane](../../../specs/pane-model.md#moving-a-pane)).
 - `cell_shapes` defines its shapes in pixels relative to the cell, and its sextant and octant tables follow the characters' Unicode names ([why](../../../notes/crates-wolf-core-src-decisions.md#cells-drawn-from-code)).
 
 ## Preview
 
 - `markdown.rs` purely renders a preview's body and its page, whose head, built once, carries the licence notices as a constant comment, never in the body ([why](../../../notes/wolf-core/preview.md#notices-in-the-head)). Its position markers follow [one contract](../../../notes/wolf-core/preview.md#the-preview-position-marker-contract).
 - `markdown.rs` finds a document's front matter itself, never through pulldown-cmark's metadata options ([why](../../../notes/wolf-core/preview.md#front-matter)).
+- `PREVIEW_PATCH_JS` in `markdown.rs` is a preview pane's patch rule, which each front-end wraps and none copies ([why](../../../notes/preview-typing-path.md#why-the-patch-is-shaped-as-it-is)).
 - `highlight_cache.rs` keeps code-block highlights until a `wolf_theme` or new default colours ([why](../../../notes/wolf-core/preview.md#the-code-block-highlight-cache)).
 - `preview.rs` pushes the body of each buffer a preview or an edit-in-place window shows, rendered outside the liveness accounting; a failure publishes nothing ([why](../../../notes/wolf-core/preview.md#the-pushed-body)). It offers Neovim each such body's unit table for an edit-in-place window through [`wolf_set_unit_table`](../../../specs/edit-in-place.md#the-unit-marks), but for one rendered again at the tick of the table Neovim holds ([why](../../../notes/wolf-core/preview.md#the-unit-table-offer)).
 - The fold derives `Snapshot.in_place` from the `wolf_windows` report, never from the pane layout ([why](../../../notes/wolf-core/preview.md#the-in-place-entry-comes-from-the-windows-report)).
