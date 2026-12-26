@@ -13,7 +13,7 @@ The rationale for the conventions below is in [the decisions of wolf-core's test
 
 Each file's `//!` doc says what it covers.
 
-Together they cover attaching to Neovim and the render state folded from its `redraw` stream; input and the blocking queries; a window's rows for its scrollbar, the scrolls a scrollbar asks for and the last screen every scroll stops at; commands, Ex interception, the layout intents and core's pane model, with each edit pane's mode, which its saved tab keeps, and Toggle Edit in Place; the name lists of the `init.lua` contract; and liveness, restart and saving.
+Together they cover attaching to Neovim and the render state folded from its `redraw` stream; input and the blocking queries; a window's rows for its scrollbar, the scrolls a scrollbar asks for and the last screen a scroll stops at; commands, Ex interception, the layout intents and core's pane model, with each edit pane's mode, which its saved tab keeps, and Toggle Edit in Place; the name lists of the `init.lua` contract; and liveness, restart and saving.
 
 For an edit pane that edits in place, they cover the page core publishes, the unit marks Neovim keeps for its buffer, its window's frames and the body each names, the presentation core builds of a frame, the projection of a body's source onto its page and back, the patch from one body to a later one, the search matches Neovim sends, what a search or `:` command line entered from its window shows and the rows a `:` line's preview takes, and the string core answers for a page, the slice a page's view asks for, Vim's scroll commands against that view, and the clicks on its page.
 
