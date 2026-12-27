@@ -19,10 +19,10 @@
 //! [`NEGATIVE_SETTLE`].
 //!
 //! A command line is open while a case reads Neovim, and [`probe_values`] types a `:` line of its
-//! own, so a case reads Neovim during the line through the autocommand [`watch_lines`] defines,
-//! which runs at each change of the line, or through a Neovim timer, and reads core through the
-//! snapshot. Every case runs in process alone: what it asserts is what Neovim sends, holds and
-//! draws.
+//! own, so a case reads Neovim during the line through the autocommands [`watch_lines`] defines,
+//! which record each change of the line and write the last once Neovim waits for a key, or
+//! through a Neovim timer, and reads core through the snapshot. Every case runs in process alone:
+//! what it asserts is what Neovim sends, holds and draws.
 //!
 //! ## Premises about the components
 //!
@@ -169,6 +169,14 @@
 //!   --eval '"shorter"' --keys '<C-u>s/long //g' --eval '"esc"' --keys '<Esc>'` printed every
 //!   `probe_seen ["changed",3,"para 3 long long long long long long long long end"]`, and after
 //!   `"shorter"` `probe_seen ["on_win",2,"para 3 end"]`, with row 2 then drawn as `para 4`.
+//! - P21: `SafeState` fires in Command-line mode only after the keys typed so far are used up,
+//!   and not at all for a line those keys also close, so [`watch_lines`] writes a line's record
+//!   once Neovim waits with the line open and never for a line typed with its `<CR>`. `nix
+//!   develop --command tools/nvim-probe.sh --ui 40x8 --wolf --only '' --ex 'let g:seen = []' --ex
+//!   'autocmd CmdlineChanged * call add(g:seen, getcmdtype() .. getcmdline())' --ex 'autocmd
+//!   SafeState * call add(g:seen, mode())' --keys '/ze' --eval 'g:seen' --keys '<Esc>' --ex 'let
+//!   g:seen = []' --keys ':mes<CR>' --eval 'g:seen'` printed `["n","n","/z","/ze","c","c"]` and
+//!   `["n","n",":m",":me",":mes","n","n"]`.
 //!
 //! | ID | Test |
 //! | --- | --- |
@@ -213,7 +221,7 @@ const NEGATIVE_SETTLE: Duration = Duration::from_millis(1500);
 /// The Markdown file every case's start writes into its cwd.
 const DOC: &str = "doc.md";
 
-/// The file [`watch_lines`]'s autocommand writes into the case's cwd.
+/// The file [`watch_lines`]' autocommands write into the case's cwd.
 const LINE_FILE: &str = "line.txt";
 
 /// IS5's and IS13's text: one-line plain paragraphs, each with a blank line after it but the
@@ -363,28 +371,40 @@ fn wait_own<C: CoreApi>(case: &Case<C>, bufnr: i64, want: &[(u32, u32, u32)], st
     );
 }
 
-/// Defines the autocommand that writes, at each change of a `/` or `?` command line, or of a `:`
+/// Defines the autocommands that record, at each change of a `/` or `?` command line, or of a `:`
 /// line that is not a `call` nor typing one, as [`probe_values`]' lines are, the line's type and
 /// text, `line('.')`, `col('.')`, `&incsearch`, `&inccommand`, `getmatches()` as JSON, and the
 /// counts of `wolf_refit` and `wolf_search_matches` since the last [`count_notifications`], `0`
-/// before any, one a line, to the case's [`LINE_FILE`].
+/// before any, and that write the last record, one value a line, to the case's [`LINE_FILE`] once
+/// Neovim waits for a key with the line open, at a `SafeState` in Command-line mode (premise P21).
+///
+/// A line Neovim closes before it waits writes nothing, so the `:lua` and `:set` lines a case
+/// types through [`ex_command`] cost no file write. A write at each change would put one behind
+/// every key of those lines, so that a file system stalling any of them would hold each wait
+/// after them. The autocommand that ends a closed line's record is defined first, and the one
+/// that records last, so no line typed here leaves a record.
 fn watch_lines<C: CoreApi>(case: &Case<C>) {
+    ex_command(&case.core, "autocmd CmdlineLeave * unlet! g:wolf_test_line");
     ex_command(
         &case.core,
         &format!(
-            "autocmd CmdlineChanged * if getcmdtype() =~# '[/?]' || (getcmdtype() ==# ':' && \
-             getcmdline() !~# '^c\\%[all]$' && getcmdline() !~# '^call ') | \
-             call writefile([getcmdtype() .. getcmdline(), line('.'), col('.'), &incsearch, \
-             &inccommand, json_encode(getmatches()), \
-             luaeval(\"(_G.wolf_test_counts or {{}})['wolf_refit'] or 0\"), \
-             luaeval(\"(_G.wolf_test_counts or {{}})['wolf_search_matches'] or 0\")], '{}') | \
-             endif",
+            "autocmd SafeState * if mode() ==# 'c' && exists('g:wolf_test_line') | \
+             call writefile(g:wolf_test_line, '{}') | unlet g:wolf_test_line | endif",
             case.cwd.join(LINE_FILE).display()
         ),
     );
+    ex_command(
+        &case.core,
+        "autocmd CmdlineChanged * if getcmdtype() =~# '[/?]' || (getcmdtype() ==# ':' && \
+         getcmdline() !~# '^c\\%[all]$' && getcmdline() !~# '^call ') | \
+         let g:wolf_test_line = [getcmdtype() .. getcmdline(), line('.'), col('.'), &incsearch, \
+         &inccommand, json_encode(getmatches()), \
+         luaeval(\"(_G.wolf_test_counts or {})['wolf_refit'] or 0\"), \
+         luaeval(\"(_G.wolf_test_counts or {})['wolf_search_matches'] or 0\")] | endif",
+    );
 }
 
-/// What [`watch_lines`]'s autocommand wrote at one change.
+/// What [`watch_lines`] recorded at one change.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct LineRead {
     /// The line's type and text, as `/alp`.
@@ -408,15 +428,15 @@ fn forget_line<C: CoreApi>(case: &Case<C>) {
     let _ = std::fs::remove_file(case.cwd.join(LINE_FILE));
 }
 
-/// Polls the case's [`LINE_FILE`] until the autocommand wrote it at the change that made the line
-/// read `line`, and answers what it wrote.
+/// Polls the case's [`LINE_FILE`] until it holds what [`watch_lines`] recorded at the change that
+/// made the line read `line`, and answers that record.
 fn line_read<C: CoreApi>(case: &Case<C>, line: &str) -> LineRead {
     let path = case.cwd.join(LINE_FILE);
     let read = poll_until(
         &case.waiter,
         &format!(
-            "the autocommand to write {} at the change that made the command line read {line:?}; \
-             the last observation is the file's lines",
+            "the autocommands to write {} with the record of the change that made the command \
+             line read {line:?}; the last observation is the file's lines",
             path.display()
         ),
         || {
