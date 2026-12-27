@@ -2,7 +2,7 @@
 
 Last verified at commit `07fc8788736cbddd48933a99056f218f414ed3b1`.
 
-The tests that still fail intermittently, and the timing checks whose worst reading came within a third of their bound, with what is known of each; an entry leaves this file when its flake is fixed.
+The tests that still fail intermittently, with what is known of each; an entry leaves this file when its flake is fixed.
 
 ## `restore`: `three_tabs_survive_a_relaunch_under_cage`
 
@@ -91,29 +91,6 @@ The tests that still fail intermittently, and the timing checks whose worst read
 - Rate on the merged tree: on 2026-12-26, in raw-cmdline task 15, none of its cases failed in 5 whole-suite runs under `restore` above, nor in 20 runs of the binary under two runs of `cargo nextest run --locked --workspace --no-fail-fast --stress-count 10 --success-output final -E 'binary_id(wolf-core::edit_in_place_incsearch)'` beside the loop under `restore` above.
 - Rate on the merged tree, alone: none failed in 20 runs of the binary under the same command with `--stress-count 20` and no loop beside it.
 - Cause: unknown. In the failing run the binary's first cases to finish passed, and of those that finished from `a_nested_line_neither_ends_nor_starts_the_whole_state` on, only `a_visual_substitute_turns_only_past_the_active_range` and `a_colon_line_that_previews_nothing_never_turns` passed, each reading a typed `:` line through `line_read`. The tests of other binaries that finished among them passed.
-
-## `call_metrics::cost_check`: page calls near their bounds in `BOUNDS`
-
-- Target: `//crates/wolf-macos:WolfMacOSTests`, macOS: `PreviewStylesheetDomTests/testPageCallsCostAlikeInALongDocument`; and `cargo nextest run` of `wolf-gnome::smoke_headless`, Linux: `preview_dom::page_calls_cost_alike_in_a_long_document_under_cage`.
-- Signature: `cost_check` in `crates/wolf-core/src/markdown/call_metrics.rs` fails the reading with `a call past its bound does work in proportion to the document's length (specs/edit-in-place-page.md#active-range): …; every call: …`, each call as `` `<call>` <long> ms against <short> ms, <ratio> of <bound> ``. `assertCallCheck`'s `XCTAssertTrue` reports it at `PreviewStylesheetDomTests.swift:363`, and `assert_call_check` panics with it at `preview_dom.rs:1102`, after `WebKitGTK's page logic breaks the call check: `.
-- Worst readings on WebKit, on 2026-12-26 in raw-cmdline task 15, a task that changed no file: in the 5 whole-suite runs and the sixth under `many_cores` above, `view` read a ratio of 1.510, 0.755 of its bound in `BOUNDS`, and no other call came within a third of its bound.
-- In 20 runs under this command, `view` read 2.850, 1.425 of its bound, and `paint` 2.255, 1.128, both in the run that failed, where `hit-slot` read 0.889 of its bound and `typed` 0.688. In the other 19, `view` read at worst 0.730 of its bound and `fewer` 0.676:
-
-  ```sh
-  bazel test --keep_going --color=no --curses=no --show_progress_rate_limit=30 --lockfile_mode=error --test_output=errors --test_summary=short --nocache_test_results --runs_per_test=20 --local_test_jobs=1 '--test_filter=^PreviewStylesheetDomTests/(testASwapCostsInProportionToItsBody|testASwapCostsInProportionToItsBodyInModern|testASwapCostsInProportionToItsBodyInManuscript|testAChangeNearTheTopCostsAFractionOfALayout|testPageCallsCostAlikeInALongDocument|testASwapAfterTheCallsCostsWhatOneBeforeDoes|testAPatchCostsAFractionOfASwap)$' //crates/wolf-macos:WolfMacOSTests
-  ```
-
-- Worst readings on WebKitGTK: in the 5 whole-suite runs under `restore` above, `before` read 5.23, 0.951 of its bound, and within a third too were `fewer` at 0.845 of its bound, `landing` 0.838, `typed` 0.824, `cycle` 0.744, `after` 0.727 and `turns` 0.726.
-- In 20 runs one test at a time, under three runs of this command with `--stress-count` 7, 7 and 6, `typed` read 3.94, 0.788 of its bound, and within a third too were `fewer` at 0.750, `before` 0.744, `landing` 0.744, `cycle` 0.738, `after` 0.727 and `turns` 0.671:
-
-  ```sh
-  cargo nextest run --locked --workspace --no-fail-fast --stress-count 7 --success-output final --test-threads 1 -E 'binary_id(wolf-gnome::smoke_headless) & (test(=preview_dom::a_swap_costs_in_proportion_to_its_body_under_cage) | test(=preview_dom::a_swap_costs_in_proportion_to_its_body_in_modern_under_cage) | test(=preview_dom::a_swap_costs_in_proportion_to_its_body_in_manuscript_under_cage) | test(=preview_dom::a_change_near_the_top_costs_a_fraction_of_a_layout_under_cage) | test(=preview_dom::page_calls_cost_alike_in_a_long_document_under_cage) | test(=preview_dom::a_swap_after_the_calls_costs_what_one_before_does_under_cage) | test(=preview_dom::a_patch_costs_a_fraction_of_a_swap_under_cage))'
-  ```
-
-- Rate on macOS: it failed 0 of 5 whole-suite runs and the sixth, and 1 of 20 under the WebKit command above, with `view` and `paint` past their bounds. In that run the short body's times read several times those of the other runs: `view` 0.625 ms where the first whole-suite run read 0.024 ms.
-- Rate on Linux: it failed 0 of 5 whole-suite runs, 0 of 20 under the WebKitGTK command above, and 0 of 20 alone under `cargo nextest run --locked --workspace --no-fail-fast --stress-count 20 --success-output final -E 'binary_id(wolf-gnome::smoke_headless) & test(=preview_dom::page_calls_cost_alike_in_a_long_document_under_cage)'`, whose worst reading was `typed` at 0.800 of its bound.
-- It failed once on Linux, `fewer` reading 8.78, 1.098 of its bound, in the loop's partial whole-suite run beside `edit_in_place_incsearch`'s first stress run above.
-- Cause: unknown.
 
 ## `WolfMacOSTests`: a patch cost check that a slow page fails
 
@@ -214,5 +191,5 @@ The tests that still fail intermittently, and the timing checks whose worst read
   ```
 
 - Cause: unknown. A slow run's content process works, at full priority on performance cores, and uses more than twice the CPU of the others for the same page logic, so the slow mode is the content process's. A lead, not measured: a collector thread starved while the page's main thread waits on it, which `__XPC_JSC_useConcurrentGC=false` under the first command above would test, and which a process that works rather than waits makes less likely.
-- The [`call_metrics::cost_check` entry](#call_metricscost_check-page-calls-near-their-bounds-in-bounds)'s failing macOS run read the short body's calls at several times their usual time, a likeness that no run has tied to this one.
+- The call cost check's [slow pages](crates-wolf-core-src-markdown-decisions-active-range-costs.md#a-slow-page) read the short body's calls at several times their usual time, a likeness that no run has tied to this one.
 - A person's check: what a slow run's main thread works on. Under Seatbelt, `/usr/bin/sample <pid> 1 -mayDie` of a content process prints "sample cannot examine process <pid> (com.apple.WebKit.WebContent) because you do not have appropriate privileges to examine it". A person with `sudo`, outside Seatbelt, can run the first command above and `sample` or `spindump` the content process of a run whose script passes 30 s.

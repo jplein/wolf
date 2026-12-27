@@ -125,6 +125,8 @@ END
 nix develop --command tools/webview-probe.sh --markdown "$p/body.md" --js-file "$p/swap.js"
 ```
 
+With the label rule as a selector added to Modern's and to Manuscript's sheets, DG15 and DG16 read swap ratios of 9.16 and 8.89 in WebKitGTK, 1.145 and 1.111 times `RATIO_BOUND`, where those sheets alone read 4.69 and 4.42 ([raw-cmdline-11](retrospectives/raw-cmdline-11.md)). So the swap check catches that rule in those themes on that engine with little room.
+
 The person chose that a definition opening with any other block, or with none, keeps its label on a line of its own. `paragraph_neighbours` passes over an HTML block of comments alone, as it does for the paragraph classes, so a comment before a note's paragraph keeps the label beside it, and a raw `p` is raw HTML, whose label stands on a line of its own.
 
 pulldown-cmark's writer writes a definition's `div` and its label in one start tag, and numbers a footnote where it first sees one, so `FootnoteWriter` writes every definition's start tag and every reference, numbered in the writer's order by `FootnoteNumbers`: writing only the classed definitions would leave the writer numbering the rest without them. `footnotes_render_as_pulldown_cmark_writes_them` compares the two renders.

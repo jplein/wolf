@@ -1,6 +1,6 @@
 # `crates/wolf-macos/Tests/WolfMacOSTests/PreviewViewFixture.swift`
 
-Last verified at commit `18a46e39f06fd6405987c6a6acbe0990d7904f01`.
+Last verified at commit `a2695595d8f177a13588f62d513355e56ee4d71a`.
 
 ## The patch cost script's bound
 
@@ -16,3 +16,16 @@ bazel test --keep_going --color=no --curses=no --lockfile_mode=error --test_outp
 ```
 
 ## The call metrics scripts' bound
+
+`callMetricsTimeout` bounds the scripts of `call_metrics::cost_script()` and `call_metrics::swap_script()`, which `testPageCallsCostAlikeInALongDocument` and `testASwapAfterTheCallsCostsWhatOneBeforeDoes` run. With `active_range.rs` written from commit `938f7c10`, whose page logic walks the body at each call, the swap script settled 32.629 s to 33.930 s after its call, past `pageTimeout`'s 30 s. So under `pageTimeout` that failure would read as a script that did not settle, and not as the check's line. The cost script settled there in 24.874 s.
+
+Sound, the cost script settled in 10.690 s to 13.299 s in 20 runs at once, at load 1.71 → 26.73, and in 10.915 s to 11.183 s in 20 runs one test at a time, at load 18.22 → 2.19. The swap test's cases took 7.355 s to 10.630 s and 6.520 s to 6.629 s in the same runs: a script that settles within a third of `pageTimeout` writes no `runInPage:` line, so its case's time stands for it.
+
+Its value, 90 s, is 2.65 times the worst time measured, the swap script's 33.930 s. A passing run waits no longer under it than under `pageTimeout`, since the wait ends when the script settles. The sound runs were the first two commands, in the dev shell, and the runs with `active_range.rs` written from `git show 938f7c10:crates/wolf-core/src/markdown/active_range.rs`, and restored after, the last two, at load 1.63 → 1.75 and 1.83 → 1.24:
+
+```sh
+bazel test --keep_going --color=no --curses=no --lockfile_mode=error --test_output=errors --test_summary=short --nocache_test_results --runs_per_test=20 '--test_filter=^PreviewStylesheetDomTests/(testASwapCostsInProportionToItsBody|testASwapCostsInProportionToItsBodyInModern|testASwapCostsInProportionToItsBodyInManuscript|testTheLongDocumentLaysOutWithPartsAsWithNone|testAChangeNearTheTopCostsAFractionOfALayout|testPageCallsCostAlikeInALongDocument|testASwapAfterTheCallsCostsWhatOneBeforeDoes|testAPatchCostsAFractionOfASwap)$' //crates/wolf-macos:WolfMacOSTests
+bazel test --keep_going --color=no --curses=no --show_progress_rate_limit=30 --lockfile_mode=error --test_output=errors --test_summary=short --nocache_test_results --runs_per_test=20 --local_test_jobs=1 '--test_filter=^PreviewStylesheetDomTests/(testPageCallsCostAlikeInALongDocument|testASwapAfterTheCallsCostsWhatOneBeforeDoes)$' //crates/wolf-macos:WolfMacOSTests
+bazel test --color=no --curses=no --test_output=errors '--test_filter=^PreviewStylesheetDomTests/(testPageCallsCostAlikeInALongDocument|testASwapAfterTheCallsCostsWhatOneBeforeDoes)$' //crates/wolf-macos:WolfMacOSTests
+bazel test --color=no --curses=no --test_output=errors --nocache_test_results --runs_per_test=3 --local_test_jobs=1 '--test_filter=^PreviewStylesheetDomTests/testASwapAfterTheCallsCostsWhatOneBeforeDoes$' //crates/wolf-macos:WolfMacOSTests
+```
