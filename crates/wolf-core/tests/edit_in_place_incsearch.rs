@@ -378,11 +378,13 @@ fn wait_own<C: CoreApi>(case: &Case<C>, bufnr: i64, want: &[(u32, u32, u32)], st
 /// before any, and that write the last record, one value a line, to the case's [`LINE_FILE`] once
 /// Neovim waits for a key with the line open, at a `SafeState` in Command-line mode (premise P21).
 ///
-/// A line Neovim closes before it waits writes nothing, so the `:lua` and `:set` lines a case
-/// types through [`ex_command`] cost no file write. A write at each change would put one behind
-/// every key of those lines, so that a file system stalling any of them would hold each wait
-/// after them. The autocommand that ends a closed line's record is defined first, and the one
-/// that records last, so no line typed here leaves a record.
+/// A line Neovim closes before it waits writes nothing, so a `:lua` or `:set` line a case types
+/// through [`ex_command`] costs no file write when it reaches Neovim in one input batch, and a
+/// batch split mid-line writes only that part's record, which [`line_read`]'s text match skips.
+/// A write at each change would put one behind every key of those lines, so that a file system
+/// stalling any of them would hold each wait after them. The autocommand that ends a closed
+/// line's record is defined first, and the one that records last, so no line typed here leaves a
+/// record.
 fn watch_lines<C: CoreApi>(case: &Case<C>) {
     ex_command(&case.core, "autocmd CmdlineLeave * unlet! g:wolf_test_line");
     ex_command(
@@ -636,7 +638,7 @@ fn grid_rows<C: CoreApi>(core: &C, win: i64) -> usize {
         .rows
 }
 
-/// Starts a case on [`zeta_text`], defines [`watch_lines`]' autocommand, puts the cursor on
+/// Starts a case on [`zeta_text`], defines [`watch_lines`]' autocommands, puts the cursor on
 /// [`OPEN_LINE`] and waits for its pinned frame. Returns the case and the document's buffer.
 fn start_zeta() -> (Case<wolf_core::WolfCore>, i64) {
     let case = start_case(true, start_panes, &zeta_text());
