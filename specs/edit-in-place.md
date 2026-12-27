@@ -158,23 +158,45 @@ While an edit pane that edits in place shows its page, its grid is sized in the 
 
 ## Search matches
 
-For each buffer that a window [`wolf_set_in_place`](#which-windows-edit-in-place) lists shows, named and with the `filetype` `markdown`, as the last window scan of [`wolf_setup_window_tracking`](init-lua-contract.md#wolf_setup_window_trackingchan) found them, `init.lua` notifies **`wolf_search_matches`** with `(buf, tick, matches)`: the buffer's `changedtick` and the matches of the last search pattern, `@/`, as one flat list of a 1-based line, a 0-based byte offset and a byte length for each match. It sends no other buffer's.
+For each buffer that a window [`wolf_set_in_place`](#which-windows-edit-in-place) lists shows, named and with the `filetype` `markdown`, as the last window scan of [`wolf_setup_window_tracking`](init-lua-contract.md#wolf_setup_window_trackingchan) found them, `init.lua` notifies **`wolf_search_matches`** with `(buf, tick, matches)`: the buffer's `changedtick` and the matches of the search pattern, as one flat list of a 1-based line, a 0-based byte offset and a byte length for each match. It sends no other buffer's.
 
-The list holds the matches Neovim highlights while `'hlsearch'` is on and `v:hlsearch` is `1`, and is empty otherwise, as after `:nohlsearch` until `n` or a new search. `matchbufline()` finds them, each within one line, and applies `'ignorecase'`. `init.lua` adds `'smartcase'`, which `matchbufline()` leaves out: while both options are on, a pattern that holds an upper-case letter, as Neovim's own test reads it, matches with case.
+The pattern is the last search pattern, `@/`, and the list holds the matches Neovim highlights while `'hlsearch'` is on and `v:hlsearch` is `1`, and is empty otherwise, as after `:nohlsearch` until `n` or a new search. While a `/` or `?` command line that holds text is open with `'incsearch'` and `'hlsearch'` both on, in any window and on any buffer, the pattern is [the one typed in it](#a-typed-pattern), whose matches Neovim highlights whatever `v:hlsearch` is.
 
-Two differences from Neovim's own highlight remain: the list reads every pattern with `'magic'` on, and after `*`, `#`, `g*` or `g#` it applies `'smartcase'`, which Neovim's highlight then leaves out.
+`matchbufline()` finds the matches, each within one line, so a pattern whose every match spans lines, typed or not, sends an empty list, and applies `'ignorecase'`. `init.lua` adds `'smartcase'`, which `matchbufline()` leaves out: while both options are on, a pattern that holds an upper-case letter, as Neovim's own test reads it, matches with case.
+
+The list differs from Neovim's own highlight where it reads every pattern with `'magic'` on, where after `*`, `#`, `g*` or `g#` it applies `'smartcase'`, which Neovim's highlight then leaves out, where `matchbufline()` ends a line's matches at its first match of no text, so that `two\|` finds only a `two` that starts its line ([measurement](../notes/edit-in-place-measurements-typed-search.md#a-match-of-no-text)), and for a typed line in the cases [A typed pattern](#a-typed-pattern) names.
 
 A match of no text is left out, so a pattern that matches only the empty string, such as `\zs`, sends an empty list, and so does one that does not compile, whose error the user never sees.
 
 A list holds at most `MATCH_LIMIT` matches, a constant of `init.lua`, those of no text counted before they are left out: those on the lines nearest the cursor's line, the current window's when it shows the buffer and otherwise the first listed window's that does, so that one send stays short ([measurement](../notes/edit-in-place-measurements-search.md#search-matches)).
 
+### A typed pattern
+
+`init.lua` reads the pattern typed so far at each `CmdlineChanged` of the line, from the line's text, since `@/` holds the last search's pattern until `<CR>` runs the line ([why](../runtime/nvim/README.md#decisions)). It reads the pattern as Neovim's incremental search does:
+
+- The pattern runs to the first terminator, the line's `/` or `?`, that no backslash escapes and that lies outside a `[]` collection, so `/a\/b` searches for `a\/b` and `/x[/]y` for `x[/]y`. A collection runs to the `]` that closes it, or to the line's end, as Neovim's `skip_regexp_ex()` reads one.
+- In a `?` line an escaped `?` stands for itself, so `?a\?b` searches for `a?b`.
+- An offset may follow the terminator, as in `/alp/e`, and a `;` after the offset chains a search for another pattern, which is then the one read, so `/alp/;/two` reads `two`.
+- An empty pattern, as in `//e`, is the one searched for before it: `@/`, or in a chain the pattern before it.
+- A line Neovim takes to match everything, such as one that ends in `\|`, sends an empty list, since Neovim then highlights none.
+
+While the line holds nothing, as it opens or once what was typed is deleted, the buffer's own list stands, though Neovim highlights none once a typed pattern is deleted. A chain whose earlier search finds nothing ends there in Neovim, which highlights that search's pattern, where the list reads the chain's last.
+
+The state belongs to the line's `v:event.cmdlevel`: a line opened inside it, as by `<C-r>=`, neither reads its text as the pattern nor ends the state. A `:` line sends nothing for a typed key, nor does a `/` or `?` line while either option is off, since Neovim then highlights no other match.
+
+Neovim's incremental search moves the current window's cursor to the match the line would land on at each key that comes with no other key pending, and at none that comes with others, as each key of the pattern in `/alpha<CR>` sent at once does ([measurement](../notes/edit-in-place-measurements-typed-search.md#the-cursor-while-keys-are-pending)). The [bound](#search-matches) on a typed list of that window's buffer is taken around the line the cursor stands on at the key, and the close [sends such a list again](#when-the-matches-are-sent) where it reached `MATCH_LIMIT`.
+
 ### When the matches are sent
 
-`init.lua` checks each such buffer on `SafeState`, which Neovim triggers after each of `/`, `?`, `*`, `#`, `n`, `:let @/`, `:nohlsearch`, an option set and an edit, and in Insert mode after each typed key ([measurement](../notes/edit-in-place-measurements-search.md#search-matches)).
+`init.lua` checks each such buffer on `SafeState`, which Neovim triggers after each of `/`, `?`, `*`, `#`, `n`, `:let @/`, `:nohlsearch`, an option set and an edit, and in Insert mode after each typed key ([measurement](../notes/edit-in-place-measurements-search.md#search-matches)), and at each `CmdlineChanged` of a line whose [pattern it reads](#a-typed-pattern).
 
 It sends a buffer's list when what the list is found from differs from what it was found from at the last send: while Neovim highlights matches, the pattern, `'ignorecase'`, `'smartcase'` and the `changedtick`, and while it highlights none, only that, so an edit then sends nothing.
 
 A cursor move changes none of these, so it sends nothing, and a list cut at `MATCH_LIMIT` stays as it was found. A buffer the window scan drops forgets its last send, so it sends again when it comes back.
+
+As the line closes, its pattern stops standing for `@/`, so the `SafeState` after it, whether `<Esc>` or another way out abandoned the line or `<CR>` ran it, sends each buffer's own list where what it is found from differs from what the typed list was found from: that of `@/` as Neovim puts it back, or as the search set it.
+
+Where a buffer's last list was sent while the line was open and reached `MATCH_LIMIT`, those of no text counted, that `SafeState` sends its list again whether or not what it is found from differs, cut around the cursor's line as the line leaves it ([A typed pattern](#a-typed-pattern)).
 
 ### What core answers
 
@@ -188,7 +210,7 @@ A buffer with no match answers the body's string with no range at any tick, so `
 
 A `/` or `?` command line entered from a window that shows its page, one that [`wolf_set_in_place`](#which-windows-edit-in-place) lists whose buffer took a [unit table](#the-unit-marks), shows the window whole when `'incsearch'` is on as it opens, and a `:` line entered from it does from the change that [turns it](#a-colon-line). Each is a search line here.
 
-From the refit that shows the window whole to the first refit after the line ran, the page draws every row of the window's grid as Neovim draws it, and no rendered unit ([Page rules](edit-in-place-page.md#page-rules)). Neovim's own incremental search and preview move the window's view and cursor and draw what they show, and Wolf sets neither `'incsearch'` nor `'inccommand'`, sets no view, adds no match and sends nothing for a typed key ([why](../runtime/nvim/README.md#decisions)).
+From the refit that shows the window whole to the first refit after the line ran, the page draws every row of the window's grid as Neovim draws it, and no rendered unit ([Page rules](edit-in-place-page.md#page-rules)). Neovim's own incremental search and preview move the window's view and cursor and draw what they show, and Wolf sets neither `'incsearch'` nor `'inccommand'`, sets no view and adds no match, and for a typed key sends only each buffer's list of [the typed pattern's matches](#a-typed-pattern) ([why](../runtime/nvim/README.md#decisions)).
 
 The refit that shows the window whole sends a frame whose `whole` is set, naming the active range the line opened from, with the window's height as its `rows` and an `anchor` of `0`, and flushes. It pins nothing, so the window shows the view Neovim has then. As a `/` or `?` line opens, `CmdlineEnter` runs it, and the window shows the view the line opened with, the active range's first line at its top when the range fits the window.
 

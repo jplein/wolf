@@ -581,12 +581,24 @@ local MATCH_LIMIT = 5000
 local MATCH_ROUND = 256
 -- Per buffer, what the last matches it sent were found from, as match_key gives it.
 local matches_sent = {}
+-- The / or ? line held at its cmdlevel, the pattern last read in it, and the buffers whose list
+-- sent while it was held reached MATCH_LIMIT. See specs/edit-in-place.md#a-typed-pattern
+local typed_line = nil
 
 -- What `buf`'s matches are found from: the pattern, the options that decide case and the
 -- changedtick while Neovim highlights matches, and nothing while it highlights none.
 local function match_key(buf)
-	local pattern = vim.fn.getreg("/")
-	if not vim.o.hlsearch or vim.v.hlsearch ~= 1 or pattern == "" then
+	local pattern = nil
+	if typed_line ~= nil and vim.o.incsearch and vim.o.hlsearch then
+		pattern = typed_line.pattern
+	end
+	if pattern == nil then
+		pattern = vim.fn.getreg("/")
+		if not vim.o.hlsearch or vim.v.hlsearch ~= 1 then
+			return {}
+		end
+	end
+	if pattern == "" then
 		return {}
 	end
 	return { pattern, vim.o.ignorecase, vim.o.smartcase, vim.api.nvim_buf_get_changedtick(buf) }
@@ -637,6 +649,162 @@ local function match_pattern(pattern)
 	return pattern
 end
 
+-- The escapes Neovim's skip_anyof() steps over inside a collection, the second set unless
+-- 'cpoptions' holds `l`, and the class names its get_char_class() reads as `[:name:]`.
+local RANGE_ESCAPES, ABBR_ESCAPES = "]^-n\\", "nrtebdoxuU"
+local CHAR_CLASSES = { "alnum", "alpha", "backspace", "blank", "cntrl", "digit", "escape", "fname",
+	"graph", "ident", "keyword", "lower", "print", "punct", "return", "space", "tab", "upper",
+	"xdigit" }
+
+-- The byte after the `[:name:]`, `[=c=]` or `[.c.]` whose `[` is at byte `at` of `line`, or nil.
+local function class_end(line, at)
+	local kind = line:sub(at + 1, at + 1)
+	if kind == ":" then
+		for _, name in ipairs(CHAR_CLASSES) do
+			local item = name .. ":]"
+			if line:sub(at + 2, at + 1 + #item) == item then
+				return at + 2 + #item
+			end
+		end
+	elseif (kind == "=" or kind == ".") and at + 2 <= #line then
+		local width = vim.str_utf_end(line, at + 2) + 1
+		if line:sub(at + width + 2, at + width + 3) == kind .. "]" then
+			return at + width + 4
+		end
+	end
+	return nil
+end
+
+-- The byte of the `]` that closes the collection whose body starts at byte `at`, past the end of
+-- `line` when none does: a port of Neovim's skip_anyof().
+local function skip_collection(line, at)
+	local abbr = not vim.o.cpoptions:find("l", 1, true)
+	local last = #line
+	if line:sub(at, at) == "^" then
+		at = at + 1
+	end
+	if line:sub(at, at) == "]" or line:sub(at, at) == "-" then
+		at = at + 1
+	end
+	while at <= last and line:sub(at, at) ~= "]" do
+		local c, after = line:sub(at, at), line:sub(at + 1, at + 1)
+		local width = vim.str_utf_end(line, at) + 1
+		if width > 1 then
+			at = at + width
+		elseif c == "-" then
+			at = at + 1
+			if at <= last and line:sub(at, at) ~= "]" then
+				at = at + vim.str_utf_end(line, at) + 1
+			end
+		elseif
+			c == "\\"
+			and after ~= ""
+			and (RANGE_ESCAPES:find(after, 1, true) or (abbr and ABBR_ESCAPES:find(after, 1, true)))
+		then
+			at = at + 2
+		elseif c == "[" then
+			at = class_end(line, at) or at + 1
+		else
+			at = at + 1
+		end
+	end
+	return at
+end
+
+-- One pattern of a search line, from byte `at` to the first `delim` outside a collection that no
+-- backslash escapes, `\?` read as `?` when `delim` is `?`: a port of Neovim's skip_regexp_ex().
+local function read_pattern(line, at, delim)
+	local out, magic = {}, "on"
+	local last = #line
+	while at <= last do
+		local c, after = line:sub(at, at), line:sub(at + 1, at + 1)
+		if c == delim then
+			break
+		end
+		-- Only \v and \V change the magicness skip_regexp_ex() reads a collection's start by.
+		if (c == "[" and magic ~= "none") or (c == "\\" and after == "[" and magic == "none") then
+			local close = skip_collection(line, at + 1)
+			out[#out + 1] = line:sub(at, close)
+			at = close + 1
+		elseif c == "\\" and after ~= "" then
+			out[#out + 1] = (delim == "?" and after == "?") and "?" or c .. after
+			if after == "v" then
+				magic = "all"
+			elseif after == "V" then
+				magic = "none"
+			end
+			at = at + 2
+		else
+			out[#out + 1] = c
+			at = at + 1
+		end
+	end
+	return table.concat(out), at, magic
+end
+
+-- The byte after the search offset at byte `at` of `line`, as Neovim's do_search() skips it.
+local function skip_offset(line, at)
+	local c = line:sub(at, at)
+	if not c:match("^[-+%d]$") and c:match("^[esb]$") then
+		at = at + 1
+	end
+	if line:sub(at, at):match("^[-+%d]$") then
+		at = at + 1
+		while line:sub(at, at):match("^%d$") do
+			at = at + 1
+		end
+	end
+	return at
+end
+
+-- Whether Neovim takes the search line `line` to match everything, and so highlights nothing, with
+-- `magic` the magicness its first pattern ends in: a port of its empty_pattern_magic().
+local function matches_everything(line, magic)
+	local len = #line
+	while len >= 2 and line:sub(len - 1, len - 1) == "\\" do
+		if not ("mMvVcCZ"):find(line:sub(len, len), 1, true) then
+			break
+		end
+		len = len - 2
+	end
+	if len == 0 then
+		return true
+	end
+	if len == 1 or line:sub(len, len) ~= "|" then
+		return false
+	end
+	local escaped = line:sub(len - 1, len - 1) == "\\"
+	return (escaped and magic == "on") or (not escaped and magic == "all")
+end
+
+-- The pattern Neovim's incremental search highlights for the `kind` line `line`: nil for an empty
+-- line, "" where it highlights none. See specs/edit-in-place.md#a-typed-pattern
+local function typed_pattern(line, kind)
+	if line == "" then
+		return nil
+	end
+	local pattern = vim.fn.getreg("/")
+	local part, at, magic = read_pattern(line, 1, kind)
+	local everything = matches_everything(line, magic)
+	-- An empty pattern searches for the last one, and a `;` after an offset chains another search.
+	while true do
+		if part ~= "" then
+			pattern = part
+		end
+		if line:sub(at, at) ~= kind then
+			break
+		end
+		at = skip_offset(line, at + 1)
+		local chained = line:sub(at + 1, at + 1)
+		if line:sub(at, at) ~= ";" or (chained ~= "/" and chained ~= "?") then
+			break
+		end
+		kind = chained
+		part, at = read_pattern(line, at + 2, kind)
+	end
+	return not everything and pattern or ""
+end
+
 -- The line `buf`'s matches are found nearest: the cursor's of the current window when it shows
 -- `buf`, else that of the first listed window that does.
 local function match_line(buf)
@@ -653,7 +821,7 @@ local function match_line(buf)
 end
 
 -- The matches of `pattern` in `buf` nearest line `line`, at most MATCH_LIMIT counted with those
--- of no text, as flat triples of a line, a byte offset and a length, those of no text left out.
+-- of no text, as flat triples with those of no text left out, and whether their count reached it.
 local function find_matches(buf, pattern, line)
 	local last = vim.api.nvim_buf_line_count(buf)
 	local found = {}
@@ -689,19 +857,20 @@ local function find_matches(buf, pattern, line)
 			flat[#flat + 1] = len
 		end
 	end
-	return flat
+	return flat, #found >= MATCH_LIMIT
 end
 
--- What `buf`'s own matches are found from, as match_key gives it, and the matches as flat triples.
-local function own_matches(buf)
+-- What `buf`'s matches are found from, as match_key gives it, the matches as flat triples, and
+-- whether find_matches reached MATCH_LIMIT.
+local function matches_of(buf)
 	local key = match_key(buf)
-	local flat = {}
+	local flat, full = {}, false
 	if key[1] ~= nil then
 		-- A pattern that does not compile raises, and so finds no match.
-		local ok, found = pcall(find_matches, buf, match_pattern(key[1]), match_line(buf))
-		flat = ok and found or {}
+		local ok, found, reached = pcall(find_matches, buf, match_pattern(key[1]), match_line(buf))
+		flat, full = ok and found or {}, ok and reached
 	end
-	return key, flat
+	return key, flat, full
 end
 
 -- Sends the matches of each buffer an in-place window shows when what they are found from changed
@@ -710,11 +879,43 @@ local function send_matches(chan)
 	for buf in pairs(in_place_bufs) do
 		local key = vim.api.nvim_buf_is_valid(buf) and match_key(buf)
 		if key and not vim.deep_equal(matches_sent[buf], key) then
-			local flat
-			key, flat = own_matches(buf)
+			local flat, full
+			key, flat, full = matches_of(buf)
 			matches_sent[buf] = key
+			if typed_line ~= nil then
+				typed_line.full[buf] = full or nil
+			end
 			vim.rpcnotify(chan, "wolf_search_matches", buf, vim.api.nvim_buf_get_changedtick(buf), flat)
 		end
+	end
+end
+
+-- Holds a / or ? line as it opens, unless one is held already, as a line opened inside it finds.
+local function hold_typed()
+	local kind = vim.v.event.cmdtype
+	if typed_line == nil and (kind == "/" or kind == "?") then
+		typed_line = { level = vim.v.event.cmdlevel, kind = kind, pattern = nil, full = {} }
+	end
+end
+
+-- Reads the pattern typed so far in the held line, at its own level, and sends each buffer's
+-- matches that changed. See specs/edit-in-place.md#when-the-matches-are-sent
+local function read_typed(chan)
+	if typed_line == nil or vim.v.event.cmdlevel ~= typed_line.level then
+		return
+	end
+	typed_line.pattern = typed_pattern(vim.fn.getcmdline(), typed_line.kind)
+	send_matches(chan)
+end
+
+-- Drops the held line as it closes at its own level, and what a list sent while it was held that
+-- reached MATCH_LIMIT was found from. See specs/edit-in-place.md#when-the-matches-are-sent
+local function release_typed()
+	if typed_line ~= nil and vim.v.event.cmdlevel == typed_line.level then
+		for buf in pairs(typed_line.full) do
+			matches_sent[buf] = nil
+		end
+		typed_line = nil
 	end
 end
 
@@ -4256,6 +4457,7 @@ function _G.wolf_setup_preview(chan)
 		callback = function()
 			hold_line()
 			open_whole()
+			hold_typed()
 		end,
 	})
 	-- Neovim previews the typed line and moves its view before this, but flushes after it.
@@ -4264,6 +4466,7 @@ function _G.wolf_setup_preview(chan)
 		group = group,
 		callback = function()
 			turn_line()
+			read_typed(chan)
 		end,
 	})
 	vim.api.nvim_create_autocmd("CmdlineLeave", {
@@ -4271,6 +4474,7 @@ function _G.wolf_setup_preview(chan)
 		callback = function()
 			release_line()
 			close_whole()
+			release_typed()
 		end,
 	})
 	-- A preview's text stands only while Neovim redraws it, so only the redraw can measure it.

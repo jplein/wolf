@@ -177,6 +177,12 @@
 //!   SafeState * call add(g:seen, mode())' --keys '/ze' --eval 'g:seen' --keys '<Esc>' --ex 'let
 //!   g:seen = []' --keys ':mes<CR>' --eval 'g:seen'` printed `["n","n","/z","/ze","c","c"]` and
 //!   `["n","n",":m",":me",":mes","n","n"]`.
+//! - P22: an autocommand defined after another for the same event runs after it, so the
+//!   `CmdlineChanged` record [`watch_lines`] defines after `init.lua`'s handler holds the counts
+//!   of what that handler sent at the same change (IS15). `nix develop --command
+//!   tools/nvim-probe.sh --ex 'augroup First | autocmd CmdlineChanged * let g:o = get(g:, "o", "")
+//!   .. "1" | augroup END' --ex 'autocmd CmdlineChanged * let g:o = g:o .. "2"' --keys '/a' --eval
+//!   'g:o'` printed `"12"`.
 //!
 //! | ID | Test |
 //! | --- | --- |
@@ -699,8 +705,9 @@ fn recorded_refits<C: CoreApi>(case: &Case<C>) -> Vec<String> {
 
 /// IS5: from the blank line 6, `/alp<CR>` lands on line 7's `alp`, frames its unit and publishes
 /// every `alp`; from line 6 again, `/alp<CR>` lands there again and frames that unit, and from its
-/// `/` on Neovim sends no `wolf_search_matches`, since what the matches are found from is what the
-/// last send's were found from (premise P9).
+/// `/` on Neovim sends one `wolf_search_matches` for each of the typed `a`, `al` and `alp`, and
+/// none as `<CR>` closes the line, since what its own matches are then found from is what the
+/// typed `alp`'s were (premise P9), a list far short of `init.lua`'s `MATCH_LIMIT`.
 #[test]
 fn return_moves_the_cursor_and_the_frame_to_the_match_and_sends_the_own_matches() {
     let _lock = hold_setting();
@@ -736,11 +743,11 @@ fn return_moves_the_cursor_and_the_frame_to_the_match_and_sends_the_own_matches(
     sync_settle(core, waiter, NEGATIVE_SETTLE);
     let sends = notification_count(core, "wolf_search_matches", &cwd.join("count.txt"));
     assert_eq!(
-        sends, 0,
-        "from the second / on, Neovim must send no wolf_search_matches, since the pattern, the \
-         case options and the changedtick are those of the last send (premise P9) and nothing of \
-         the typed pattern is sent; left is how many it sent. One is a send as <CR> closes the \
-         line, of the matches core already holds"
+        sends, 3,
+        "from the second / on, Neovim must send one wolf_search_matches for each of the typed a, \
+         al and alp, and none as <CR> closes the line, since the pattern, the case options and \
+         the changedtick are then those of the typed alp's send (premise P9); left is how many it \
+         sent. Four is a send as <CR> closes the line, and none is no typed list"
     );
     case.core.shutdown().expect("shutdown should be Ok");
 }
@@ -891,8 +898,9 @@ fn a_search_line_opens_its_window_whole_in_the_view_it_had() {
 /// IS15: on [`zeta_text`] with the cursor on line 5, `/zeta` has the window's presentation hold
 /// a run of `zeta` in the background Neovim draws an incremental match in (premise P11), while the
 /// frame still says the window is shown whole with the act of the frame before the `/`, and at the
-/// change reading `/zeta` Neovim has sent the one `wolf_refit` that opened the line, no
-/// `wolf_search_matches`, and holds no match in the window (premise P7).
+/// change reading `/zeta` Neovim has sent the one `wolf_refit` that opened the line and one
+/// `wolf_search_matches` for each of `/z`, `/ze`, `/zet` and `/zeta`, of the typed pattern's
+/// matches, that change's included (premise P22), and holds no match in the window (premise P7).
 #[test]
 fn a_typed_pattern_draws_neovims_incremental_match_with_no_refit() {
     let _lock = hold_setting();
@@ -918,9 +926,10 @@ fn a_typed_pattern_draws_neovims_incremental_match_with_no_refit() {
             read.sends.as_str(),
             read.matches.as_str()
         ),
-        ("1", "0", "[]"),
+        ("1", "4", "[]"),
         "at the change reading /zeta Neovim must have sent the one wolf_refit that opened the \
-         line, no wolf_search_matches, and hold no match in the window; left is the counts of \
+         line, one wolf_search_matches for each of /z, /ze, /zet and /zeta, and hold no match in \
+         the window; left is the counts of \
          wolf_refit and wolf_search_matches since before the /, and getmatches() as JSON. More \
          refits are refits of the moved view; a match is one Wolf added (premise P7). The match's \
          line is row {row} of {:?}; Search's background is {search}",

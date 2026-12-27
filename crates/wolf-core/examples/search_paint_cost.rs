@@ -12,11 +12,12 @@
 //! ```
 //!
 //! It writes the edit-in-place setting on, opens a temp Markdown file of [`PARAGRAPHS`]
-//! paragraphs that each hold `alpha`, searches `/alpha`, and once the buffer's matches and the
-//! window's string are published times [`SAMPLES`] calls on one snapshot read, after
-//! [`WARM_UP`]. It exits `1` unless the list is shorter than the file's `alpha`s, so that the
-//! list is at the cap. `WOLF_STATE_DIR` always points at a temp directory, so no run touches the
-//! user's state. The paths are found as `local_hop`'s are.
+//! paragraphs that each hold `alpha`, searches `/alpha`, and once the buffer's matches of `alpha`,
+//! each five bytes long where those of the typed `a` to `alph` are shorter, and the window's
+//! string are published times [`SAMPLES`] calls on one snapshot read, after [`WARM_UP`]. It exits
+//! `1` unless the list is shorter than the file's `alpha`s, so that the list is at the cap.
+//! `WOLF_STATE_DIR` always points at a temp directory, so no run touches the user's state. The
+//! paths are found as `local_hop`'s are.
 
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver};
@@ -162,7 +163,7 @@ fn main() {
     core.send_input(key(Key::Enter));
     let matches = wait_for(&core, &rx, "the buffer's matches and its string", |s| {
         let found = s.search_matches.get(&bufnr)?;
-        let done = !found.ranges.is_empty();
+        let done = !found.ranges.is_empty() && found.ranges.iter().all(|r| r.end - r.start == 5);
         (done && search_paint(s, win).is_some()).then_some(found.ranges.len())
     });
     if matches >= PARAGRAPHS {

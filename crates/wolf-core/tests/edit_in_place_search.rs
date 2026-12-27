@@ -45,6 +45,14 @@
 //!   modified<CR>' --eval '[b:changedtick, &modified]' --keys ':w<CR>' --eval '[b:changedtick,
 //!   &modified]' --keys '/beta<CR>' --eval '[b:changedtick, &modified]'` printed `[2,0]`,
 //!   `[2,1]`, `[3,0]`, `[3,0]`.
+//! - Keys `feedkeys()` queues come to Neovim at once, so its incremental search moves the cursor
+//!   at none of a pattern's keys that come with a `<CR>` after them (SM11). `nix develop --command
+//!   tools/nvim-probe.sh --ui 80x24 --only '' --ex 'call setline(1, ["# Search", ""] +
+//!   map(range(1, 6000), {_, n -> "alpha " .. n}))' --ex 'set incsearch hlsearch' --ex 'call
+//!   cursor(3002, 1)' --ex 'autocmd CmdlineChanged / let g:seen = get(g:, "seen", []) +
+//!   [getcmdline() .. ":" .. line(".")]' --keys ':call feedkeys("/alpha\<lt>CR>", "t")<CR>'
+//!   --eval '[g:seen, line(".")]'` printed
+//!   `[["a:3002","al:3002","alp:3002","alph:3002","alpha:3002"],3003]`.
 //!
 //! | ID | Test |
 //! | --- | --- |
@@ -807,8 +815,10 @@ const LONG_FROM: u32 = 3000;
 
 /// SM11: on a buffer of `MATCH_LIMIT + 1000` lines `alpha N`, `/alpha<CR>` from line 3000 lands
 /// on line 3001 and publishes fewer matches than the buffer has lines, on one run of lines that
-/// holds the cursor's line and reaches as far above it as below it, within a line. In process
-/// alone, as the module's doc says.
+/// holds the cursor's line and reaches as far above it as below it, within a line. `feedkeys()`
+/// queues the keys at once, so Neovim's incremental search moves the cursor at none of them, each
+/// typed list is cut around line 3000, and the close sends the list again. In process alone, as
+/// the module's doc says.
 #[test]
 fn a_long_buffers_list_is_cut_around_the_cursor() {
     let _lock = hold_setting();
@@ -822,36 +832,43 @@ fn a_long_buffers_list_is_cut_around_the_cursor() {
     // The heading and its blank line come first, so line `alpha N` is buffer line N + 2.
     let from = LONG_FROM + 2;
     ex_command(core, &format!("call cursor({from}, 1)"));
-    feed(core, "/alpha<CR>");
+    ex_command(core, r#"call feedkeys("/alpha\<CR>", "t")"#);
     let cursor = from + 1;
-    let (_, ranges) = poll_synced(
+    let (count, low, high, contiguous) = poll_synced(
         core,
         waiter,
-        &format!("buffer {b}'s matches to be published after /alpha<CR> from line {from}"),
-        |c| matches_of(&c.read_snapshot(), b),
-        |matches| matches.as_ref().is_some_and(|(_, r)| !r.is_empty()),
+        &format!(
+            "buffer {b}'s matches of alpha, every range five bytes long, to be published after \
+             /alpha<CR> from line {from} on lines that reach as far above the cursor's line \
+             {cursor} as below it, within one; the last observation is their count, their lowest \
+             and highest lines and whether those run with no gap"
+        ),
+        |c| matches_of(&c.read_snapshot(), b).and_then(|(_, r)| alpha_run(&r)),
+        |run| {
+            run.is_some_and(|(_, low, high, _)| {
+                low <= cursor && cursor <= high && (cursor - low).abs_diff(high - cursor) <= 1
+            })
+        },
     )
     .expect("the poll returned only once the matches were there");
-    let matched: Vec<u32> = ranges.iter().map(|&(line, _, _)| line).collect();
-    let (low, high) = (
-        matched.first().copied().unwrap_or(0),
-        matched.last().copied().unwrap_or(0),
-    );
-    let contiguous = matched.windows(2).all(|w| w[1] == w[0] + 1);
-    let (above, below) = (cursor.saturating_sub(low), high.saturating_sub(cursor));
     assert!(
-        matched.len() < lines as usize,
+        count < lines as usize,
         "a buffer of {lines} matching lines must publish fewer matches than that; it published \
-         {}, lines {low} to {high}",
-        matched.len()
+         {count}, lines {low} to {high}"
     );
     assert!(
-        contiguous && low <= cursor && cursor <= high && above.abs_diff(below) <= 1,
-        "the {} matches published must lie on one run of lines holding the cursor's line \
-         {cursor}, reaching as many lines above it as below it, within one; they run from line \
-         {low} to {high}, contiguous: {contiguous}, {above} lines above the cursor and {below} \
-         below",
-        matched.len()
+        contiguous,
+        "the {count} matches published must lie on one run of lines; they run from line {low} to \
+         {high} with a gap"
     );
     case.core.shutdown().expect("shutdown should be Ok");
+}
+
+/// SM11's reading of a list once every range is five bytes long, `alpha`'s length: how many
+/// matches it holds, its lowest and highest lines, and whether those run with no gap.
+fn alpha_run(ranges: &[(u32, u32, u32)]) -> Option<(usize, u32, u32, bool)> {
+    let five = !ranges.is_empty() && ranges.iter().all(|&(_, start, end)| end - start == 5);
+    let lines: Vec<u32> = ranges.iter().map(|&(line, _, _)| line).collect();
+    let contiguous = lines.windows(2).all(|w| w[1] == w[0] + 1);
+    five.then(|| (lines.len(), lines[0], lines[lines.len() - 1], contiguous))
 }
