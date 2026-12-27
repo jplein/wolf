@@ -38,7 +38,7 @@ TMPDIR=$(mktemp -d /tmp/w.XXXXXX) cargo test --locked -p wolf-gnome --test smoke
 TMPDIR=$(mktemp -d /tmp/w.XXXXXX) cargo test --locked -p wolf-gnome --test smoke_headless -- --exact preview_dom::a_swap_after_the_calls_costs_what_one_before_does_under_cage --nocapture
 ```
 
-The runs after were these, the first on macOS at load 18.22 → 2.19, and the second twice on Linux in the dev shell, each in a `TMPDIR` of its own after `cargo build --locked --workspace --all-targets` and a `sync`:
+The runs after were these, the first on macOS at load 18.22 → 2.19, and the second twice on Linux in the dev shell, each in a `TMPDIR` of its own after `cargo build --locked --workspace --all-targets` and a `sync`, with their logs, and those of the runs 20 at once below, read by [the test logs' reader](crates-wolf-core-src-markdown-decisions-active-range-costs-probes.md#the-test-logs-reader):
 
 ```sh
 nix develop --command bazel test --keep_going --color=no --curses=no --show_progress_rate_limit=30 --lockfile_mode=error --test_output=errors --test_summary=short --nocache_test_results --runs_per_test=20 --local_test_jobs=1 '--test_filter=^PreviewStylesheetDomTests/(testPageCallsCostAlikeInALongDocument|testASwapAfterTheCallsCostsWhatOneBeforeDoes)$' //crates/wolf-macos:WolfMacOSTests
@@ -67,7 +67,7 @@ The doubling costs no time: alone, `cost_redo.js` took 11.3 s against 12.1 s to 
 
 A page whose content process runs slow for its whole life reads every call slower, the small reads most, and a reading is slow when the short body's least `view` reads past 0.1 ms. Under `sh par.sh 12 base12 "$p/cost.js"`, with the `cost.js` of `20f65ad6`, at load 2.27 → 7.13, 2 of 12 pages read that `view` at 0.625 ms and 0.656 ms against 0.023 ms to 0.025 ms. Their small reads took 15 to 70 times as long as the others', `hit-slot` 0.049 ms against 0.0011 ms, and their changes about twice.
 
-A slow page stays slow in every run it makes: under `par3.sh` above one page was slow in all three of its runs, about 36 s each, and passed each at bounds of 2.0 for `view` and `paint`, at worst `typed` 0.877 of its bound. Under `mix.sh` above a page of `cost_f3.js` was slow in all three and passed each, at worst `view` 0.958 of 2.0. With `__XPC_JSC_useJIT=false` before the single probe's command, the short body's `view` read 0.078 ms, so the slow mode is not a page without its compiler.
+A slow page stays slow in every run it makes: under `par3.sh` above one page was slow in all three of its runs, about 36 s for the three, and passed each at bounds of 2.0 for `view` and `paint`, at worst `typed` 0.877 of its bound. Under `mix.sh` above a page of `cost_f3.js` was slow in all three and passed each, at worst `view` 0.958 of 2.0. With `__XPC_JSC_useJIT=false` before the single probe's command, the short body's `view` read 0.078 ms, so the slow mode is not a page without its compiler.
 
 In the test, one run of 20 under the second command below read the short body's `view` at 0.625 ms, against 0.024 ms in a whole-suite run, and failed with `view` at 2.850 and `paint` at 2.255 against bounds of 2.0. The slow mode is the content process's, as [the patch cost flake](known-flakes.md#wolfmacostests-a-patch-cost-check-that-a-slow-page-fails) found, and no reading taken in that page escapes it.
 

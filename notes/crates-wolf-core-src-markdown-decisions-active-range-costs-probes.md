@@ -2,7 +2,7 @@
 
 Last verified at commit `a2695595d8f177a13588f62d513355e56ee4d71a`.
 
-A part of [the page logic's costs](crates-wolf-core-src-markdown-decisions-active-range-costs.md), for the decisions of [`crates/wolf-core/src/markdown/README.md`](../crates/wolf-core/src/markdown/README.md): the whole scripts behind the `WKWebView` probe readings it quotes. Each ran on the macOS worker through `tools/webview-probe.sh`, in wolf-ffi's paragraphs page, with the load read from `uptime`.
+A part of [the page logic's costs](crates-wolf-core-src-markdown-decisions-active-range-costs.md), for the decisions of [`crates/wolf-core/src/markdown/README.md`](../crates/wolf-core/src/markdown/README.md): the whole scripts behind the `WKWebView` probe readings it quotes, and the reader of the test logs behind its shares of the tests' runs. Each probe ran on the macOS worker through `tools/webview-probe.sh`, in wolf-ffi's paragraphs page, with the load read from `uptime`.
 
 ## The page's scripts
 
@@ -279,3 +279,94 @@ if secs:
 ```
 
 A run's own times are in each answer line, as `json.loads(json.loads(line))`, with `r['short']['times']['past']` the short body's runs of `past` and `r['shorts']` and `r['redo']` the variants' counts. A counted run gives its call as its `place`, the script's count of the calls `timed` met before it in the round: the short body's calls that change the page in `BOUNDS` order, then the long body's, and after the last round the reads.
+
+## The test logs' reader
+
+`readings.py` reads the call checks' readings and times out of the tests' logs: each round's `run_*_of_20/test.log` files, copied out as [`build.md`'s "Running the tests"](../build.md#running-the-tests) says, and a nextest run's output written to a file, such as `stress.log`. It reads `BOUNDS` and `SWAP_BOUND` from the checkout, so it runs from the repository root, as `nix develop --command python3 "$p/readings.py" <logs>`.
+
+Under `--success-output final` nextest writes each `PASS [` line twice, so the reader times a line it has already seen in a log no more. A count of readings short of the runs a round made means a form the reader missed, as [raw-cmdline-15's retrospective](retrospectives/raw-cmdline-15.md) found.
+
+```python
+# Reads the call checks' readings and times out of test logs, macOS test.log files or Linux
+# nextest logs, and prints for each check and engine how many readings it found, how many it
+# failed, each call's or swap's worst share of its bound, and each test's least and most time.
+# Run from the repository root: python3 readings.py LOG...
+import json
+import re
+import sys
+
+SRC = open('crates/wolf-core/src/markdown/call_metrics.rs').read()
+BOUNDS = {n: float(b) for n, b in re.findall(
+    r'\("([a-z-]+)", ([0-9.]+)\)', SRC.split('pub const BOUNDS')[1].split('];')[0])}
+SWAP_BOUND = float(re.search(r'pub const SWAP_BOUND: f64 = ([0-9.]+);', SRC).group(1))
+CALL = re.compile(r'`([a-z-]+)` [0-9.]+ ms against [0-9.]+ ms, ([0-9.]+) of ([0-9.]+)')
+GNOME_SWAP = re.compile(r'took ([0-9.]+) ms, after `views` ([0-9.]+) ms, after `hit` ([0-9.]+) '
+                        r'ms, after `paint` ([0-9.]+) ms')
+CASE = re.compile(r"Test Case '-\[\S+ (\w+)\]' (started|passed|failed)(?: \(([0-9.]+) seconds\))?")
+NEXTEST = re.compile(r'^\s*(PASS|FAIL) \[\s*([0-9.]+)s\] .*preview_dom::(\w+)')
+SETTLED = re.compile(r'runInPage: a script settled in ([0-9.]+) s')
+least = lambda v: min(v) if isinstance(v, list) else v
+found, worst, times = {}, {}, {}
+
+
+def note(key, shares):
+    count = found.setdefault(key, [0, 0])
+    count[0] += 1
+    count[1] += any(s > 1 for s in shares.values())
+    w = worst.setdefault(key, {})
+    for name, share in shares.items():
+        w[name] = max(w.get(name, 0.0), share)
+
+
+def took(key, seconds):
+    times.setdefault(key, []).append(float(seconds))
+
+
+for path in sys.argv[1:]:
+    case = None
+    seen = set()
+    for line in open(path, errors='replace'):
+        line = line.rstrip('\n')
+        m = CASE.search(line)
+        if m:
+            case = m.group(1)
+            if m.group(3):
+                took(f'{case} case', m.group(3))
+        m = SETTLED.search(line)
+        if m and case:
+            took(f'{case} script', m.group(1))
+        m = NEXTEST.search(line)
+        if m and line not in seen:
+            seen.add(line)
+            took(f'{m.group(3)} test', m.group(2))
+        m = re.search(r'cost readings: (\{"short".*\})$', line)
+        if m:
+            r = json.loads(m.group(1))
+            s, g = r['short']['times'], r['long']['times']
+            note('cost WebKit', {k: least(g[k]) / least(s[k]) / b for k, b in BOUNDS.items()})
+            continue
+        m = re.search(r'swap readings: (\{"before".*\})$', line)
+        if m:
+            r = json.loads(m.group(1))
+            note('swap WebKit', {k: least(r[k]) / least(r['before']) / SWAP_BOUND
+                                 for k in ('views', 'hit', 'paint')})
+            continue
+        m = re.search(r'page_calls_cost_alike_in_a_long_document_under_cage readings: (.*)$', line)
+        if m:
+            text = m.group(1).split('every call: ')[-1]
+            note('cost WebKitGTK', {n: float(r) / float(b) for n, r, b in CALL.findall(text)})
+            continue
+        m = re.search(r'a_swap_after_the_calls_costs_what_one_before_does_under_cage readings: '
+                      r'(.*)$', line)
+        if m:
+            g = GNOME_SWAP.search(m.group(1))
+            if g:
+                before, *after = map(float, g.groups())
+                note('swap WebKitGTK', {k: ms / before / SWAP_BOUND
+                                        for k, ms in zip(('views', 'hit', 'paint'), after)})
+for key, (n, past) in sorted(found.items()):
+    shares = ' '.join(f'{k}={v:.3f}' for k, v in worst[key].items())
+    print(f'{key}: {n} reading(s), {past} past a bound; worst share: {shares}')
+for key, values in sorted(times.items()):
+    print(f'{key}: {len(values)} time(s), {min(values):.3f} s to {max(values):.3f} s')
+```
