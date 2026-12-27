@@ -20,7 +20,7 @@ With `'writebackup'` off, a write that stops partway leaves the file truncated. 
 
 ## Modelines
 
-With modelines on, prose such as `Some notes, ex: buy milk` in a file's first or last five lines reads as a modeline and raises `E518`, which refuses [`wolf_open_split_left`](../specs/init-lua-contract.md#wolf_open_split_leftpath) and shows as a toast on an open or a restore. A real modeline could also turn the document's swap file off or make its buffer `nofile`.
+With modelines on, prose such as `Some notes, ex: buy milk` in a file's first or last five lines reads as a modeline and raises `E518`, which refuses [`wolf_open_split_left`](../specs/init-lua-helpers.md#wolf_open_split_leftpath) and shows as a toast on an open or a restore. A real modeline could also turn the document's swap file off or make its buffer `nofile`.
 
 ## Spell checking
 

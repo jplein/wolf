@@ -245,7 +245,7 @@ Every run passes `ControlMaster=auto` and `ControlPersist`, so one authenticated
 
 Each channel runs one remote command, `wolf internal-broker` or `wolf internal-attach --session ID`, which `sshd` hands the remote account's shell. A non-interactive command's `PATH` can lack `wolf`, so the command runs `wolf` through that account's login shell, as `exec "$SHELL" -l -c 'exec wolf …'`, but given the path of the machine's `wolf`, which `wolf-config.yaml`'s `remote-wolf` holds per machine, it runs that path, with no login shell.
 
-The command line holds no text a user typed: a path crosses the link inside a [broker](#the-broker) message, and reaches Neovim as its server's working directory or through [`wolf_path_cmd`](init-lua-contract.md#wolf_path_cmdcmd-path-bang-mods), never as Ex text.
+The command line holds no text a user typed: a path crosses the link inside a [broker](#the-broker) message, and reaches Neovim as its server's working directory or through [`wolf_path_cmd`](init-lua-helpers.md#wolf_path_cmdcmd-path-bang-mods), never as Ex text.
 
 Each remote command writes a line ending in `wolf-ready` on stdout before anything else, and then only frames, as [The connection](#the-connection) has them. A client discards what precedes that line, such as a login profile's output, and a channel that ends first, or sends no such line within `CHANNEL_TIMEOUT`, fails with `RemoteError::Unreachable`, carrying what `ssh` and the remote shell wrote on stderr.
 

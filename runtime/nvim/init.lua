@@ -1617,7 +1617,7 @@ local function emit_cursor_shown(chan, buf)
 end
 
 -- Set only through wolf_suppress_windows: a flag left true kills window tracking for the session.
--- See specs/init-lua-contract.md#wolf_suppress_windowsfn.
+-- See specs/init-lua-helpers.md#wolf_suppress_windowsfn.
 _G.wolf_windows_suppressed = false
 
 -- Nests: only the outermost call re-emits, and an error is re-raised after the flag is restored.
@@ -1719,7 +1719,7 @@ function _G.wolf_setup_window_tracking(chan)
 	-- finishes, and for re-emits after a flag write, which fires no autocmd.
 	_G.wolf_emit_windows = emit
 	-- Emits now, then waits on a request core answers only once that emit is applied.
-	-- See specs/init-lua-contract.md#wolf_rebuild_layoutspec_json.
+	-- See specs/init-lua-helpers.md#wolf_rebuild_layoutspec_json.
 	function _G.wolf_sync_windows()
 		if not _G.wolf_windows_suppressed then
 			emit_now()
@@ -1881,7 +1881,7 @@ function _G.wolf_setup_theme_tracking(chan)
 end
 
 -- Never return an empty table for a block (msgpack reads it as a map): use false. Module level on
--- purpose; see specs/init-lua-contract.md#wolf_highlight_code_blocksblocks.
+-- purpose; see specs/init-lua-helpers.md#wolf_highlight_code_blocksblocks.
 function _G.wolf_highlight_code_blocks(blocks)
 	-- Resolve a capture to its style via @name, trimming dotted suffixes like treesitter's fallback.
 	-- nil when there is no fg and no emphasis, so no empty <span style=""> is emitted.
@@ -2732,7 +2732,7 @@ function _G.wolf_setup_commands(chan, commands)
 	end
 end
 
--- See specs/init-lua-contract.md#wolf_path_cmdcmd-path-bang-mods.
+-- See specs/init-lua-helpers.md#wolf_path_cmdcmd-path-bang-mods.
 function _G.wolf_path_cmd(cmd, path, bang, mods)
 	-- nvim_cmd still reads a leading `+` as +cmd and `++` as ++opt, and :tcd reads `-` and `~`.
 	if path ~= "" and path:sub(1, 1) ~= "/" then
@@ -2751,7 +2751,7 @@ function _G.wolf_path_cmd(cmd, path, bang, mods)
 	return ok
 end
 
--- See specs/init-lua-contract.md#wolf_buf_path_cmdbuf-cmd-path-bang.
+-- See specs/init-lua-helpers.md#wolf_buf_path_cmdbuf-cmd-path-bang.
 function _G.wolf_buf_path_cmd(buf, cmd, path, bang)
 	if not vim.api.nvim_buf_is_valid(buf) then
 		echo_error(string.format("E86: Buffer %d does not exist", buf))
@@ -2787,7 +2787,7 @@ function _G.wolf_set_window_cursor(win, line, col, top_line)
 end
 
 -- Handles come back in DFS leaf order, matching the caller's depth-first leaves; a leaf Neovim
--- cannot make returns 0. See specs/init-lua-contract.md#wolf_rebuild_layoutspec_json.
+-- cannot make returns 0. See specs/init-lua-helpers.md#wolf_rebuild_layoutspec_json.
 function _G.wolf_rebuild_layout(spec_json)
 	local ok, spec = pcall(vim.json.decode, spec_json)
 	if not ok or spec == nil then
@@ -3102,7 +3102,7 @@ function _G.wolf_terminal_close(win)
 	return 0
 end
 
--- See specs/init-lua-contract.md#wolf_toggle_full_width.
+-- See specs/init-lua-helpers.md#wolf_toggle_full_width.
 function _G.wolf_toggle_full_width()
 	local cur = vim.api.nvim_get_current_buf()
 	-- Resolve the effective buffer: the SOURCE buffer when the current pane is a
@@ -3265,7 +3265,7 @@ function _G.wolf_setup_view_tracking()
 	})
 
 	-- Keyed on (win, buf) so a pane never borrows another pane's scroll. Returns pcall's ok flag; see
-	-- specs/init-lua-contract.md#wolf_switch_bufferwin-buf.
+	-- specs/init-lua-helpers.md#wolf_switch_bufferwin-buf.
 	function _G.wolf_switch_buffer(win, buf)
 		local ok = pcall(function()
 			-- A buffer win already shows keeps its live view, which a cached one, if any, predates.
@@ -3501,13 +3501,13 @@ function _G.wolf_setup_scroll_rows(chan)
 		scroll_rows_timer:stop()
 		scroll_rows_timer:start(SCROLL_ROWS_RECOUNT_MS, 0, vim.schedule_wrap(recount))
 	end
-	-- See specs/init-lua-contract.md#wolf_recount_scroll_rows.
+	-- See specs/init-lua-helpers.md#wolf_recount_scroll_rows.
 	function _G.wolf_recount_scroll_rows()
 		schedule()
 	end
 
 	-- Scrolls by Neovim's own <C-e> and <C-y>, so the cursor moves as a scroll moves it, and
-	-- scrolls a miss once more. See specs/init-lua-contract.md#wolf_scroll_to_rowwin-row.
+	-- scrolls a miss once more. See specs/init-lua-helpers.md#wolf_scroll_to_rowwin-row.
 	function _G.wolf_scroll_to_row(win, row)
 		if not tracked(win) then
 			return
@@ -3632,7 +3632,7 @@ function _G.wolf_history_set_buf(win, bufnr)
 end
 
 -- Rebind an existing buffer before bufadd, so an unsaved Untitled N.md is restored, not re-read.
--- See specs/init-lua-contract.md#wolf_history_openwin-path.
+-- See specs/init-lua-helpers.md#wolf_history_openwin-path.
 function _G.wolf_history_open(win, path)
 	if path == nil or path == "" then
 		return 0
@@ -3708,7 +3708,7 @@ untitled_swap_file = function(abspath)
 end
 
 -- Two criteria, either sufficient: the exact mangled .swp, then an owner-path scan of the swap dir.
--- See specs/init-lua-contract.md#wolf_untitled_swap_existsabspath.
+-- See specs/init-lua-helpers.md#wolf_untitled_swap_existsabspath.
 function _G.wolf_untitled_swap_exists(abspath)
 	local uv = vim.uv or vim.loop
 	if not uv then
@@ -3742,7 +3742,7 @@ function _G.wolf_untitled_swap_exists(abspath)
 end
 
 -- Pure: swap existence arrives only through extra_collision. See
--- specs/init-lua-contract.md#wolf_next_untitledcwd-exclude_buf-extra_collision.
+-- specs/init-lua-helpers.md#wolf_next_untitledcwd-exclude_buf-extra_collision.
 function _G.wolf_next_untitled(cwd, exclude_buf, extra_collision)
 	local uv = vim.uv or vim.loop
 	local i = 1
@@ -3801,7 +3801,7 @@ function _G.wolf_new_untitled()
 end
 
 -- Never renames a saved file. extra_collision defaults to the swap check; see
--- specs/init-lua-contract.md#wolf_name_untitled_currentextra_collision.
+-- specs/init-lua-helpers.md#wolf_name_untitled_currentextra_collision.
 function _G.wolf_name_untitled_current(extra_collision)
 	local uv = vim.uv or vim.loop
 	if vim.bo.buftype ~= "" or vim.bo.modified then
@@ -3853,7 +3853,7 @@ local function name_preview_buf(preview_buf, source_buf, source_path)
 	end
 end
 
--- See specs/init-lua-contract.md#wolf_ensure_preview_bufsource_buf-source_path.
+-- See specs/init-lua-helpers.md#wolf_ensure_preview_bufsource_buf-source_path.
 function _G.wolf_ensure_preview_buf(source_buf, source_path)
 	local preview_buf = _G.wolf_preview_bufs[source_buf]
 	if not preview_buf or not vim.api.nvim_buf_is_valid(preview_buf) then
@@ -3869,7 +3869,7 @@ function _G.wolf_ensure_preview_buf(source_buf, source_path)
 	return preview_buf
 end
 
--- See specs/init-lua-contract.md#wolf_open_preview.
+-- See specs/init-lua-helpers.md#wolf_open_preview.
 function _G.wolf_open_preview()
 	if vim.bo.filetype ~= "markdown" then
 		return 0
@@ -3900,7 +3900,7 @@ function _G.wolf_open_preview()
 	return preview_buf
 end
 
--- See specs/init-lua-contract.md#wolf_edit_source.
+-- See specs/init-lua-helpers.md#wolf_edit_source.
 function _G.wolf_edit_source()
 	local cur_buf = vim.api.nvim_get_current_buf()
 	local source_path = vim.b[cur_buf].wolf_preview_source
@@ -3936,7 +3936,7 @@ function _G.wolf_edit_source()
 	return source_bufnr or 0
 end
 
--- See specs/init-lua-contract.md#wolf_preview_bufferwin-bufnr.
+-- See specs/init-lua-helpers.md#wolf_preview_bufferwin-bufnr.
 function _G.wolf_preview_buffer(win, bufnr)
 	if bufnr == nil or bufnr == 0 or not vim.api.nvim_buf_is_valid(bufnr) then
 		return 0
@@ -3984,7 +3984,7 @@ function _G.wolf_preview_buffer(win, bufnr)
 end
 
 -- path is already absolute; this does no relative-path resolution. See
--- specs/init-lua-contract.md#wolf_preview_filewin-path.
+-- specs/init-lua-helpers.md#wolf_preview_filewin-path.
 function _G.wolf_preview_file(win, path)
 	if path == nil or path == "" then
 		return 0
@@ -4024,7 +4024,7 @@ local function wolf_other_pane_target_ok(target_win)
 	return true
 end
 
--- Gated before any split. See specs/init-lua-contract.md#wolf_preview_in_othertarget_win.
+-- Gated before any split. See specs/init-lua-helpers.md#wolf_preview_in_othertarget_win.
 function _G.wolf_preview_in_other(target_win)
 	if vim.bo.filetype ~= "markdown" then
 		return 0
@@ -4062,7 +4062,7 @@ function _G.wolf_preview_in_other(target_win)
 end
 
 -- Returns the bound window's buffer, deliberately unlike wolf_edit_source; see
--- specs/init-lua-contract.md#wolf_edit_in_othertarget_win.
+-- specs/init-lua-helpers.md#wolf_edit_in_othertarget_win.
 function _G.wolf_edit_in_other(target_win)
 	local cur_buf = vim.api.nvim_get_current_buf()
 	local source_path = vim.b[cur_buf].wolf_preview_source

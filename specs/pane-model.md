@@ -128,7 +128,7 @@ Close on the tab's last tree pane takes `:q`'s path whatever the drawer holds, s
 
 Any other root is checked before Neovim is asked to make anything: a split with fewer than two children, a weight count other than its child count, a weight that is not finite or is negative, weights summing to zero, more than `MAX_RESTORE_LEAVES` leaves or a nesting deeper than `MAX_RESTORE_DEPTH` fail the restore and keep the pane.
 
-Otherwise core rebuilds the windows through [`wolf_rebuild_layout`](init-lua-contract.md#wolf_rebuild_layoutspec_json), blocking, and the sync ends there. No answer at all, or a count other than the leaf count, fails the restore. Otherwise the saved tree, its weights copied as they are, replaces the pane, and a leaf Neovim could not make leaves the tree as a close does. Each leaf saved as an `edit` pane takes its saved mode, never the setting, once the model first finds it an edit pane.
+Otherwise core rebuilds the windows through [`wolf_rebuild_layout`](init-lua-helpers.md#wolf_rebuild_layoutspec_json), blocking, and the sync ends there. No answer at all, or a count other than the leaf count, fails the restore. Otherwise the saved tree, its weights copied as they are, replaces the pane, and a leaf Neovim could not make leaves the tree as a close does. Each leaf saved as an `edit` pane takes its saved mode, never the setting, once the model first finds it an edit pane.
 
 Then the extras apply. The drawer takes its saved share when it is finite and between 0 and 1. The saved focus becomes active, else the first leaf; a saved zoom wins the focus, and a reference to a leaf the rebuild dropped names nothing. With no drawer saved open, or one whose shell cannot start, a saved leaf zoom applies at once and the restore ends.
 

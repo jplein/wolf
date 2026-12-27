@@ -18,7 +18,7 @@ A terminal pane's keys reach the input method by `TerminalInputSeam`'s rules, an
 
 A terminal pane's focus loss is what makes core rescan the project ([The file-tree rescan](../specs/terminal-panes.md#the-file-tree-rescan)), so `resetAfterRestart()` ends with `syncTerminalFocus()`, though no terminal view is left: it reports the loss of the session whose pane the restart dropped.
 
-Close Pane's menu item is always enabled, because on the tree's last leaf, even beside the drawer, only Neovim knows whether to close the tab or refuse unsaved changes ([`wolf_close_pane`](../specs/init-lua-contract.md#wolf_close_pane)). `closeActivePane()` and `splitActivePane(_:)` send no `focus_win` of their own: core's pane model queues a focus of the active pane's window first ([Layout operations](../specs/pane-model.md#layout-operations)), so they act on the pane the view shows active even while a focus move is in flight.
+Close Pane's menu item is always enabled, because on the tree's last leaf, even beside the drawer, only Neovim knows whether to close the tab or refuse unsaved changes ([`wolf_close_pane`](../specs/init-lua-helpers.md#wolf_close_pane)). `closeActivePane()` and `splitActivePane(_:)` send no `focus_win` of their own: core's pane model queues a focus of the active pane's window first ([Layout operations](../specs/pane-model.md#layout-operations)), so they act on the pane the view shows active even while a focus move is in flight.
 
 A picked file goes through `openPickedFile`, which sends it to `openFile` while the drawer is active, because `open` edits in Neovim's current window, the drawer's ([The drawer](../specs/terminal-panes.md#the-drawer)).
 

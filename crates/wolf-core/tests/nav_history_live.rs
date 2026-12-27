@@ -1234,7 +1234,7 @@ fn win_buffers_carries_bufnrs_unnamed_windows_and_skips_previews() {
 /// Navigating Back to an unsaved buffer rebinds **that same modified buffer**
 /// instead of reading a file that was never written to disk.
 ///
-/// This is the contract `specs/init-lua-contract.md`'s `wolf_history_open`
+/// This is the contract `specs/init-lua-helpers.md`'s `wolf_history_open`
 /// states, and it is **LOAD-BEARING**: the startup buffer is a NAMED
 /// `<cwd>/Untitled.md` (`wolf_name_untitled`) that has no file behind it, so
 /// `_G.wolf_history_open`'s `vim.fn.bufadd(<cwd>/Untitled.md)` must resolve to the

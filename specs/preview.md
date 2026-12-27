@@ -6,7 +6,7 @@ It links what it does not own. What a previewed document may do is in [Preview t
 
 ## Previews and their bodies
 
-A preview pane is a real Neovim scratch buffer carrying [`b:wolf_preview_source`](init-lua-contract.md#wolf_ensure_preview_bufsource_buf-source_path), so the shell invents no document type of its own. Core reports one `PreviewInfo { source_bufnr, source_path, source_full_width }` per preview window in `Snapshot.previews`.
+A preview pane is a real Neovim scratch buffer carrying [`b:wolf_preview_source`](init-lua-helpers.md#wolf_ensure_preview_bufsource_buf-source_path), so the shell invents no document type of its own. Core reports one `PreviewInfo { source_bufnr, source_path, source_full_width }` per preview window in `Snapshot.previews`.
 
 Core renders each previewed source's body itself whenever the source's `changedtick` or the code highlights' colours change, and publishes it in `Snapshot.preview_bodies`, keyed by `source_bufnr`, with a `version` that rises with every publish. Each body carries the unit table of the text it renders, `units`, and its page tags every unit as [Unit tags](#unit-tags) specifies, so a reader of one body holds the table its tags name.
 

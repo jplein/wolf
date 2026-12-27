@@ -75,7 +75,7 @@ The grid is sized to the visible viewport only, resized through `nvim_ui_try_res
 
 A scrollbar is therefore a control that asks Neovim to scroll, and it is measured in screen rows: a window's document as Neovim wraps and folds it, its virtual lines included, so that the thumb keeps its size while soft-wrapped lines scroll by. `init.lua` counts the rows with `nvim_win_text_height` and sends them in [`wolf_scroll_rows`](init-lua-contract.md#wolf_setup_scroll_rowschan), and core publishes them per window handle in `Snapshot.scroll_rows`: the document's total, the rows above the window's first visible row and the window's height.
 
-A drag or a click on an editor pane's scrollbar calls `scroll_to_row`, which makes a row of the document the window's first visible row through [`wolf_scroll_to_row`](init-lua-contract.md#wolf_scroll_to_rowwin-row). One on a terminal pane's calls `terminal_scroll_to`, which moves the session's scrollback to a row offset, in the rows of its frame's `scrollbar`. Both are input, as a wheel scroll is: each dismisses a message toast that is not a prompt and makes the session client that sends it the driver. Whether a front-end draws a scrollbar at all is its own decision, per decision 2.
+A drag or a click on an editor pane's scrollbar calls `scroll_to_row`, which makes a row of the document the window's first visible row through [`wolf_scroll_to_row`](init-lua-helpers.md#wolf_scroll_to_rowwin-row). One on a terminal pane's calls `terminal_scroll_to`, which moves the session's scrollback to a row offset, in the rows of its frame's `scrollbar`. Both are input, as a wheel scroll is: each dismisses a message toast that is not a prompt and makes the session client that sends it the driver. Whether a front-end draws a scrollbar at all is its own decision, per decision 2.
 
 An edit pane that edits in place is the exception while it shows its page ([Edit in place](pane-model.md#edit-in-place)): no scroll gesture over it reaches Neovim as a scroll, one over the page scrolls it, and Neovim's refit pins its window's view to the active range, but while a search line entered from it is open, when the page shows the window whole ([A search command line](edit-in-place.md#a-search-command-line)). The runtime never scrolls the pane's window back to its last screen ([the contract](init-lua-contract.md#wolf_setup_scroll_rowschan)).
 
@@ -247,7 +247,7 @@ A `Key`, `Mouse`, `PageMouse`, `Scroll` or `ScrollToRow` also dismisses a showin
 
 A dismissal by a terminal pane's action fires the wake without bumping `seq`, since no redraw flush need follow it. The exemption for a scroll gesture landing over the toast lives in the front-end, which never forwards that gesture.
 
-Several variants delegate to [helpers](init-lua-contract.md#on-demand-helpers) in `runtime/nvim/init.lua`, so their behaviour is defined there rather than in core ([`input.rs`](../crates/wolf-core/src/input.rs)).
+Several variants delegate to [helpers](init-lua-helpers.md#on-demand-helpers) in `runtime/nvim/init.lua`, so their behaviour is defined there rather than in core ([`input.rs`](../crates/wolf-core/src/input.rs)).
 
 ## Threading and event-loop model
 

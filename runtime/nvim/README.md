@@ -62,7 +62,7 @@ A user file that never returns fails the tab's start once core's time limit elap
 
 **`wolf_current_file` skips a notification identical to the last it sent** ([why](../../notes/runtime-nvim-decisions.md#current-file-notifications)).
 
-**A window's rows for its scrollbar are counted in `init.lua` by `nvim_win_text_height`, and no scroll counts the whole document** ([costs](../../notes/wolf-core/scroll-rows.md)). `wolf_scroll_to_row` scrolls by Neovim's own `<C-e>` and `<C-y>`, never by a view restore, as [its entry](../../specs/init-lua-contract.md#wolf_scroll_to_rowwin-row) gives.
+**A window's rows for its scrollbar are counted in `init.lua` by `nvim_win_text_height`, and no scroll counts the whole document** ([costs](../../notes/wolf-core/scroll-rows.md)). `wolf_scroll_to_row` scrolls by Neovim's own `<C-e>` and `<C-y>`, never by a view restore, as [its entry](../../specs/init-lua-helpers.md#wolf_scroll_to_rowwin-row) gives.
 
 **No scroll leaves a window past its last screen, but one that shows its edit-in-place page, and no key is mapped for it**: the row tracking scrolls a window back by Neovim's own `<C-y>` before the redraw, as [its entry](../../specs/init-lua-contract.md#wolf_setup_scroll_rowschan) gives ([why](../../notes/runtime-nvim-decisions.md#the-scroll-limit)).
 

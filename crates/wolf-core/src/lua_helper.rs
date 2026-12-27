@@ -3,7 +3,7 @@
 //! [`LuaHelper`] names every one of them, and core builds the Lua code of each call from a
 //! variant, never from a name typed into the code, so
 //! `crates/wolf-core/tests/lua_contract.rs` checks each name against a live Neovim's `_G`. What
-//! each helper does is its entry in `specs/init-lua-contract.md`.
+//! each helper does is its entry in `specs/init-lua-contract.md` or `specs/init-lua-helpers.md`.
 //!
 //! A call with arguments passes them as `...`, and a call with none names the helper bare, as
 //! `wolf_toggle_full_width()`. Both run the helper the same way.
