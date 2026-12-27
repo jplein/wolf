@@ -162,7 +162,7 @@ For each buffer that a window [`wolf_set_in_place`](#which-windows-edit-in-place
 
 The pattern is the last search pattern, `@/`, and the list holds the matches Neovim highlights while `'hlsearch'` is on and `v:hlsearch` is `1`, and is empty otherwise, as after `:nohlsearch` until `n` or a new search. While a `/` or `?` command line that holds text is open with `'incsearch'` and `'hlsearch'` both on, in any window and on any buffer, the pattern is [the one typed in it](#a-typed-pattern), whose matches Neovim highlights whatever `v:hlsearch` is.
 
-`matchbufline()` finds the matches, each within one line, so a pattern whose every match spans lines, typed or not, sends an empty list, and applies `'ignorecase'`. `init.lua` adds `'smartcase'`, which `matchbufline()` leaves out: while both options are on, a pattern that holds an upper-case letter, as Neovim's own test reads it, matches with case.
+`matchbufline()` finds the matches, each within one line, and applies `'ignorecase'`, so a pattern whose every match spans lines, typed or not, sends an empty list. `init.lua` adds `'smartcase'`, which `matchbufline()` leaves out: while both options are on, a pattern that holds an upper-case letter, as Neovim's own test reads it, matches with case.
 
 The list differs from Neovim's own highlight where it reads every pattern with `'magic'` on, where after `*`, `#`, `g*` or `g#` it applies `'smartcase'`, which Neovim's highlight then leaves out, where `matchbufline()` ends a line's matches at its first match of no text, so that `two\|` finds only a `two` that starts its line ([measurement](../notes/edit-in-place-measurements-typed-search.md#a-match-of-no-text)), and for a typed line in the cases [A typed pattern](#a-typed-pattern) names.
 
