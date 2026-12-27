@@ -111,20 +111,109 @@ The tests that still fail intermittently, and the timing checks whose worst read
   ```
 
 - Rate on macOS: it failed 0 of 5 whole-suite runs and the sixth, and 1 of 20 under the WebKit command above, with `view` and `paint` past their bounds. In that run the short body's times read several times those of the other runs: `view` 0.625 ms where the first whole-suite run read 0.024 ms.
+- On 2026-12-26 in raw-cmdline task 18, a task that changed neither the check nor its script, it failed 4 of 20 runs of the long-document checks at once, at load 25.93 → 24.43, under the long-document checks' command in [the patch cost entry](#wolfmacostests-a-patch-cost-check-that-a-slow-page-fails). Past their bounds were `typed` at 5.45 against 5 and `before` at 6.27 against 5.5 in one run, `before` at 5.64 against 5.5, `after` at 6.64 against 5.5, and `fewer` at 9.29 against 8.
 - Rate on Linux: it failed 0 of 5 whole-suite runs, 0 of 20 under the WebKitGTK command above, and 0 of 20 alone under `cargo nextest run --locked --workspace --no-fail-fast --stress-count 20 --success-output final -E 'binary_id(wolf-gnome::smoke_headless) & test(=preview_dom::page_calls_cost_alike_in_a_long_document_under_cage)'`, whose worst reading was `typed` at 0.800 of its bound.
 - It failed once on Linux, `fewer` reading 8.78, 1.098 of its bound, in the loop's partial whole-suite run beside `edit_in_place_incsearch`'s first stress run above.
 - Cause: unknown.
 
-## `WolfMacOSTests`: a patch cost script that does not settle
+## `WolfMacOSTests`: a patch cost check that a slow page fails
 
 - Target: `//crates/wolf-macos:WolfMacOSTests`, macOS: `PreviewStylesheetDomTests/testAPatchCostsAFractionOfASwap`.
-- Signature: `evaluateInPage` in `PreviewViewFixture.swift` fails with "premise: the script did not settle within 30.0 s" at `PreviewStylesheetDomTests.swift:418`, through `assertCallCheck("patch-cost")`, after the page has finished loading. The test case fails in 31.0 s to 32.4 s.
+- Signature: `assertCallCheck("patch-cost")`'s `XCTAssertTrue` fails at `PreviewStylesheetDomTests.swift:418` with "a patch costs more than 0.25 of a swap of the same body", naming `moved`, measured at 0.743 to 0.829 of 0.25. Before it, the test's log reads `runInPage: a script settled in <t> s, past a third of pageTimeout, within its bound of 90.0 s`, with `<t>` measured at 53.117 to 69.000. The test case fails in 54.5 s to 70.8 s.
 - Rate: it failed once in the coder's first run of the macOS implementation gate in raw-cmdline task 16 on 2026-12-26. That task gave the page's web view a non-persistent website data store and journaled its loads.
-- Alone, in that task, it failed 2 of 80 runs with the signature in four rounds of this command, and 1 of 80 in four more with `ensurePreviewWebView`'s store set to `.default()`, the rounds alternating, at 1-minute load averages from 2.86 to 26.00:
+- Alone, in that task, it failed 2 of 80 runs as "premise: the script did not settle within 30.0 s" in four rounds of this command, and 1 of 80 in four more with `ensurePreviewWebView`'s store set to `.default()`, the rounds alternating, at 1-minute load averages from 2.86 to 26.00:
 
   ```sh
   bazel test --keep_going --color=no --curses=no --lockfile_mode=error --test_output=errors --test_summary=short --nocache_test_results --runs_per_test=20 '--test_filter=^PreviewStylesheetDomTests/testAPatchCostsAFractionOfASwap$' //crates/wolf-macos:WolfMacOSTests
   ```
 
 - In the `.default()` rounds two more runs failed, at 61.5 s and 61.8 s, as a page that does not finish loading, which the non-persistent store removes ([why](crates/wolf-macos/Sources/WolfMacOS/PaneContainerView+Preview.swift.md#a-pages-data-store)). The passing runs took 19.7 s to 26.5 s on the non-persistent store and 19.7 s to 27.1 s on `.default()`.
-- Cause: unknown. Not measured: whether the script runs past `PreviewViewFixture.pageTimeout` under load or never settles, since `evaluateInPage` reads nothing of the page when it does not settle.
+- Rate under `PreviewViewFixture.patchCostTimeout`, on 2026-12-26 in raw-cmdline task 18: it failed 3 of 160 runs in eight rounds of the command above, at round loads from 1.62 to 38.76, the failing rounds at 34.14 → 24.20 and 24.20 → 19.33. It failed 2 of 120 in six more rounds, at round loads from 1.36 to 31.47, the failing rounds at 29.76 → 20.74 and 20.74 → 15.23.
+- In the same task it failed 1 of 20 runs of the long-document checks at once, at load 25.93 → 24.43, under this command, and it passed every run alone and a whole-target run ([commands](crates/wolf-macos/Tests/WolfMacOSTests/PreviewViewFixture.swift.md#the-patch-cost-scripts-bound)):
+
+  ```sh
+  bazel test --keep_going --color=no --curses=no --lockfile_mode=error --test_output=errors --test_summary=short --nocache_test_results --runs_per_test=20 '--test_filter=^PreviewStylesheetDomTests/(testASwapCostsInProportionToItsBody|testASwapCostsInProportionToItsBodyInModern|testASwapCostsInProportionToItsBodyInManuscript|testTheLongDocumentLaysOutWithPartsAsWithNone|testAChangeNearTheTopCostsAFractionOfALayout|testPageCallsCostAlikeInALongDocument|testASwapAfterTheCallsCostsWhatOneBeforeDoes|testAPatchCostsAFractionOfASwap)$' //crates/wolf-macos:WolfMacOSTests
+  ```
+
+- The script's time: every run whose script took past 30 s failed, each past 50 s, and every other run passed. A passing run's script took 17.811 s to 24.856 s under these commands.
+- The slow runs' readings: `moved`'s patch reads 338 to 461 ms and painting again 501 to 643 ms, where a run of the test alone, at load 1.41, read 22 ms and 21 ms. The swaps of `replaced` and `moved` read 411 to 598 ms, against 360 ms and 361 ms alone, so the patch slows about 15 to 21 times and the swap at most 1.7 times. In the six rounds, a passing run read `moved`'s patch at 0.047 to 0.085 of its swap.
+- Ruled out, a stall: every run settled within `patchCostTimeout`. The page logic's own clock: it reads none and sets no timer, so a patch does the same work for the same body in every run, as this printed nothing:
+
+  ```sh
+  grep -n -e 'performance\.now' -e 'Date\.now' -e 'new Date' -e 'setTimeout' -e 'requestIdleCallback' -e 'requestAnimationFrame' -e 'setInterval' -e 'Date(' -e 'queueMicrotask' -e 'performance\.' crates/wolf-core/src/markdown/active_range.rs
+  ```
+
+- Ruled out, JavaScriptCore's just-in-time compiler off and a collector that runs all the time: in the web-view probe alone, the script read `moved` at 21 ms against a swap of 355 ms plain, 32 against 361 with `__XPC_JSC_useJIT=false`, and 42 against 369 with `__XPC_JSC_collectContinuously=true`, none near 0.25. With the compiler off, painting again read 105 ms against 20 ms plain, so the option reaches the content process. These commands, from the repository root, gave the readings:
+
+  ```sh
+  p=$(mktemp -d "${TMPDIR:-/tmp}/cost.XXXXXX")
+  cat >"$p/main.swift" <<'EOF'
+  // Writes wolf-ffi's call check script NAME, or with "fixture" the DOM fixture NAME, to OUT.
+  import Foundation
+  import WolfFFI
+
+  let args = CommandLine.arguments
+  let text =
+    args.count > 3 && args[3] == "fixture"
+    ? wolf_ffi_dom_fixture(args[1]).toString() : wolf_ffi_calls_script(args[1]).toString()
+  try! text.write(toFile: args[2], atomically: true, encoding: .utf8)
+  EOF
+  nix develop --command bazel build --symlink_prefix=/ --lockfile_mode=error //crates/wolf-ffi:wolf_ffi_staticlib
+  lib="$(nix develop --command bazel info --lockfile_mode=error execution_root)/$(nix develop --command bazel cquery --symlink_prefix=/ --lockfile_mode=error --output=files //crates/wolf-ffi:wolf_ffi_staticlib)"
+  xcrun swiftc -module-cache-path "$p/mc" -I crates/wolf-ffi/generated crates/wolf-ffi/generated/SwiftBridgeCore.swift crates/wolf-ffi/generated/wolf-ffi.swift "$p/main.swift" "$lib" -framework Foundation -framework Security -framework SystemConfiguration -o "$p/dump"
+  "$p/dump" patch-cost "$p/cost.js" && "$p/dump" paragraphs "$p/paragraphs.md" fixture
+  nix develop --command tools/webview-probe.sh --markdown "$p/paragraphs.md" --js-file "$p/cost.js"
+  __XPC_JSC_useJIT=false nix develop --command tools/webview-probe.sh --markdown "$p/paragraphs.md" --js-file "$p/cost.js"
+  __XPC_JSC_collectContinuously=true nix develop --command tools/webview-probe.sh --markdown "$p/paragraphs.md" --js-file "$p/cost.js"
+  ```
+
+- Ruled out, a content process that waits, runs at a low priority or on efficiency cores, and memory pressure: beside the 120 runs above, a monitor read each content process's `proc_pid_rusage`. A slow run's process used CPU for its whole life, 53.30 s in 53.10 s and 53.84 s in 53.70 s, 99.3% of it at user-interactive QoS and 99.5% on performance cores. It used 2.3 and 2.4 times its round's median CPU, where the median ran about 69% on performance cores. `kern.memorystatus_vm_pressure_level` read 1 in every sample and `kern.memorystatus_level` at least 89.
+- The monitor, with `$s` a scratch directory and `$d` one per round, compiled as `xcrun swiftc -module-cache-path "$s/mc" "$s/mon.swift" -o "$s/mon"`, ran as `"$s/mon" "$d/stop" >"$d/mon.txt" &` beside each round, with `(while [ ! -f "$d/stop" ]; do printf '%s %s\n' "$(sysctl -n kern.memorystatus_vm_pressure_level)" "$(sysctl -n kern.memorystatus_level)"; sleep 1; done) >"$d/mem.txt" &`, and `touch "$d/stop"` after the round. `$s/mon.swift`:
+
+  ```swift
+  // Samples each WebKit WebContent process's rusage until the file STOP exists, then prints, for each
+  // one first seen within 2 s of its start, its life and the CPU, P-core CPU and QoS times it used.
+  import Darwin
+  import Foundation
+
+  let stop = CommandLine.arguments[1]
+  var timebase = mach_timebase_info_data_t()
+  mach_timebase_info(&timebase)
+  func secs(_ t: UInt64) -> Double { Double(t) * Double(timebase.numer) / Double(timebase.denom) / 1e9 }
+  struct Use { var age, cpu, p, bg, util, def, uin, ui: Double }
+  func use(_ pid: Int32) -> Use? {
+    var r = rusage_info_v6()
+    let ok = withUnsafeMutablePointer(to: &r) {
+      $0.withMemoryRebound(to: rusage_info_t?.self, capacity: 1) { proc_pid_rusage(pid, RUSAGE_INFO_V6, $0) }
+    }
+    guard ok == 0 else { return nil }
+    return Use(
+      age: secs(mach_absolute_time() - r.ri_proc_start_abstime), cpu: secs(r.ri_user_time + r.ri_system_time),
+      p: secs(r.ri_user_ptime + r.ri_system_ptime), bg: secs(r.ri_cpu_time_qos_background),
+      util: secs(r.ri_cpu_time_qos_utility), def: secs(r.ri_cpu_time_qos_default),
+      uin: secs(r.ri_cpu_time_qos_user_initiated), ui: secs(r.ri_cpu_time_qos_user_interactive))
+  }
+  var first: [Int32: Use] = [:]
+  var last: [Int32: Use] = [:]
+  while !FileManager.default.fileExists(atPath: stop) {
+    var pids = [Int32](repeating: 0, count: 8192)
+    let n = proc_listallpids(&pids, Int32(pids.count * MemoryLayout<Int32>.size))
+    for pid in pids.prefix(Int(n)) where pid > 0 {
+      var name = [CChar](repeating: 0, count: 256)
+      proc_name(pid, &name, 256)
+      guard String(cString: name).hasPrefix("com.apple.WebKit.WebContent"), let u = use(pid) else { continue }
+      if first[pid] == nil { first[pid] = u }
+      last[pid] = u
+    }
+    usleep(250_000)
+  }
+  for (pid, u) in last.sorted(by: { $0.key < $1.key }) where first[pid]!.age < 2 {
+    print(String(
+      format: "%d life %.1f cpu %.2f pcore %.2f ecore %.2f ui %.2f uin %.2f def %.2f util %.2f bg %.2f",
+      pid, u.age, u.cpu, u.p, u.cpu - u.p, u.ui, u.uin, u.def, u.util, u.bg))
+  }
+  ```
+
+- Cause: unknown. A slow run's content process works, at full priority on performance cores, and uses more than twice the CPU of the others for the same page logic, so the slow mode is the content process's. A lead, not measured: a collector thread starved while the page's main thread waits on it, which `__XPC_JSC_useConcurrentGC=false` under the first command above would test, and which a process that works rather than waits makes less likely.
+- The [`call_metrics::cost_check` entry](#call_metricscost_check-page-calls-near-their-bounds-in-bounds)'s failing macOS run read the short body's calls at several times their usual time, a likeness that no run has tied to this one.
+- A person's check: what a slow run's main thread works on. Under Seatbelt, `/usr/bin/sample <pid> 1 -mayDie` of a content process prints "sample cannot examine process <pid> (com.apple.WebKit.WebContent) because you do not have appropriate privileges to examine it". A person with `sudo`, outside Seatbelt, can run the first command above and `sample` or `spindump` the content process of a run whose script passes 30 s.

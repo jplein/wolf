@@ -379,6 +379,8 @@ bazel test //crates/wolf-macos:WolfKeyMapTests --test_output=all \
 
 `--test_filter=<Class>/<method>` selects one XCTest method, and `--test_filter=<Class>` one class; `--test_arg=--exact` filters no XCTest. rules_swift treats the filter as a regular expression and runs every test whose `<Class>/<method>` contains a match, so `StatusbarText` also selects `StatusbarTextSpanTests`. A comma-separated list matches nothing: it fails with `ERROR: No tests were executed` and exits 3. Select several classes with an alternation, as `'--test_filter=^(CellMetricsMathTests|FrameStatsTests)/'`.
 
+`--runs_per_test=<N>` runs a target `N` times, and each run's log is `bazel-testlogs/<package>/<target>/run_<k>_of_<N>/test.log`, beside the `test.log` of the last command that ran the target once. A passing run's log is kept too, though `--test_output=errors` prints nothing of it. A later command writes over the logs of the runs it makes and leaves the others, so copy a round's `run_<k>_of_<N>/` directories before the next round, and count from the copies.
+
 A real-Neovim target runs at most `NVIM_TEST_THREADS` of its tests at once ([test threads](crates/wolf-test-support/README.md#test-threads)).
 
 Targets tagged `manual` are excluded from wildcard expansion: the optimized `//crates/wolf-macos:WolfRelease` build with `:InstallWolf`, which is built on it, and the `//tools/lint` fix targets. A plain `bazel test //...` therefore never pulls in an opt rebuild or rewrites a file, while it does run every `//tools/lint` check. Run the `manual` targets explicitly.

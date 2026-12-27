@@ -15,6 +15,7 @@ Each file's header comment and its tests' doc comments say what it covers. Toget
 - **Scrollbars:** a thumb drag and a track press, which reach Neovim and the session as no mouse event, an overlay bar under the pointer, and a wake that changes only a window's rows repainting its pane.
 - **Previews:** a preview web view's layout, background, [trust](../../../../specs/preview-trust.md) rules, image scheme handler and place below the overlays, the menus' key equivalents over it, and the typing path.
 - **The preview's page:** the [stylesheet's rules](../../../../specs/markdown-stylesheet.md#tests), what they cost a body's [swap](../../../../specs/markdown-stylesheet.md#selector-cost), the [parts](../../../../specs/markdown-stylesheet.md#parts) a body stands in, and the [active range](../../../../specs/edit-in-place-page.md#active-range)'s page logic in its loaded page, what its calls cost and its cell's probe.
+- **A page's waits:** what a wait reports of a page that does not finish loading and of a script that does not settle within its bound, and the website data store a page's web view is built on.
 - **Preview themes:** a page's reload by a theme command; its theme label, which a long file name gives way to, and the label's menu; and Manuscript on the editor's cells.
 - **The edit-in-place page:** its text, colours, theme, width, coming and going, grid, scrolling, command gates and clicks; and its frames: the slot, a retarget, edits and reloads, a selection, completion, the search matches, a search or `:` line shown whole, a substitute previewed in the active range's rows, and its view against Vim's scroll commands.
 - **Tabs and windows:** tab cores' lives, a tab on a session server or of another version, tab and window IDs, closing, new-window placement and the menus' items.
@@ -39,14 +40,9 @@ Offscreen differs from a shown window where the tests have met it:
 
 ## Fixtures
 
-A helper file holds no `XCTestCase` subclass and asserts nothing, though one fails the calling test when it cannot stage what the test needs.
+A helper file holds no `XCTestCase` subclass and asserts nothing, though one fails the calling test when it cannot stage what the test needs. Each helper file's header comment says what it gives a test, and `TerminalPaneFixture`, a container showing one terminal session, is in `TerminalPaneRenderTests.swift`.
 
-- `OffscreenRenderer` renders a view in its Aqua `OffscreenWindow`, or through `capture(_:)` in any window, and samples what it drew in sRGB.
-- `LiveCore` starts a real core over the staged Neovim, in a session server inside the test process, and prepares the process's environment once.
-- `TerminalViewFixture` hosts and drives a `PaneContainerView` over a `LiveCore`, `PreviewViewFixture` makes a preview its active pane and runs scripts in its page, and `MainWindowFixture` puts a container and a real sidebar in a production `MainWindow`.
-- `EditInPlaceViewFixture` does what `PreviewViewFixture` does for an edit pane that edits in place, and puts back the setting it found. A wait for a frame or a slot can return before the present it brings, so a test that acts on the page first runs render wakes through its `settle()`.
-- `TerminalPaneFixture`, in `TerminalPaneRenderTests.swift`, hosts a container showing one terminal session.
-- `LighthouseColours` reads the vendored Lighthouse's expected colours from its pinned `colors/lighthouse.lua`, and `stageLighthouse()` stages it beside a copy of `init.lua`.
+A wait of `EditInPlaceViewFixture` for a frame or a slot can return before the present it brings, so a test that acts on the page first runs render wakes through its `settle()`.
 
 ## Adding a test file
 
@@ -57,6 +53,7 @@ A new file goes directly in this directory, by [the suites' rule](../README.md#a
 - A staged tree or tool is `data` on the target, with the `WOLF_TEST_*` variable naming it in its `env`. A test reads it through `LiveCore.runfile(_:)`, and fails, naming the variable, when it does not resolve; it never skips.
 - A failure message that starts `premise:` says something the test rests on did not hold, such as a setup step, the environment, or the comparison's power to tell the outcomes apart, never that the behaviour under test is wrong.
 - A test that reads a page waits for it through its fixture's `waitForPage()`, unless the load is what it asserts, and no other test depends on a page. A test reads an edit-in-place page's rendered text through `EditInPlaceViewFixture.renderedText`, never the whole body's. A test compares colours in sRGB, through `colorDistance(_:_:)`, and the accent as `controlAccentColor` resolved at run time, never a literal.
+- A test runs a script in a page through `PreviewViewFixture.evaluateInPage` or `runInPage`. Past its bound, `pageTimeout` unless the test gives another, the helper waits as long again, then reports whether the script settled and when, and what the web view held at both moments. A script that needs longer gets a bound of its own, a constant beside `pageTimeout` whose doc comment links the times measured against it, as `patchCostTimeout` does. A script that settles past a third of `pageTimeout` prints its time in the test's log.
 - A state that must hold, such as a restored focus or zoom, or a move that must change nothing, is sampled at every wake of a settle, not once ([why](ExtrasRestoreTests.swift)).
 - A test class whose doc comment links a spec section links there every section whose rule its tests assert, and a test method's doc comment links none.
 - A test that sets process-wide state, such as an environment variable, `NSApp.appearance`, the edit-in-place setting or the default theme, which every core of the process reads from one `wolf.sqlite`, puts it back before it ends. It sets an environment variable after `LiveCore` has prepared the environment, and while no core runs ([why](LiveCore.swift)).
@@ -64,7 +61,7 @@ A new file goes directly in this directory, by [the suites' rule](../README.md#a
 
 ## What only a person checks
 
-What needs a delivered event, a key window or a screen reaches no test here, and a loaded page reaches only the stylesheet's, the background's, the typing path's, the theme's and the edit-in-place page's tests, so these are a person's checks ([why](../../../../notes/crates-wolf-macos-Tests-decisions.md#testing-posture)):
+What needs a delivered event, a key window or a screen reaches no test here, and a loaded page reaches only the stylesheet's, the background's, the typing path's, the theme's, the wait reports' and the edit-in-place page's tests, so these are a person's checks ([why](../../../../notes/crates-wolf-macos-Tests-decisions.md#testing-posture)):
 
 - **Delivered events:** `WolfWindowController`'s forwards, the palette's rows, and `CommandDispatcher`'s arms but `.closeTab`'s and `.closeWindow`'s, which the tests call past, though [the app-launch smoke](../README.md#what-the-tests-cover) drives some; the emoji picker and dictation; the tab-switch and window-close captures and the sidebar's change writes; and AppKit's hit-testing and cursor rects over the drawer's edge.
 - **A key window:** the titlebar's active and inactive title colours; and the terminal pickers' focus: their search field taking typing, opened from a menu or the palette, and Esc or a choice leaving the active pane focused, with keys reaching the shell a choice showed; and Rename Terminal's name sheet, its field holding the current name and taking typing, from a terminal pane and from the Rename picker.
@@ -79,16 +76,5 @@ What needs a delivered event, a key window or a screen reaches no test here, and
 
 - **A session of another version:** its restart at launch, from each route and by the reconnect, and its prompt on a display, clicked or with its window closed under it, which [PC10](../../../../notes/crates-wolf-core-src-session-decisions-spikes.md#pc10-a-session-of-another-version-on-macos) lists.
 - **Two clients of one session:** what one paints while the other drives, the claim on focus and on input, a divider drag and its echo, and what stays each one's own, which [PC8](../../../../notes/crates-wolf-core-src-session-decisions-spikes.md#pc8-two-clients-of-one-session-on-macos) lists.
-- **The edit-in-place page**, in the order a person walks it:
-  - toggling: the page shown on a Markdown file and the grid on toggling back or on another file, the pane keeping the focus; Toggle Edit in Place's checkmark in the real View menu as it opens, following the key tab's active edit pane and the setting; and its toast, an empty tab's above its empty state;
-  - typing: in insert and normal mode and in Modern and Manuscript, changing the page at core's cadence and feeling immediate, with nothing flashing at the slot; the command line and a toast above the page; the completion popup following a trackpad scroll of the page; and a real window's key change reaching `windowKeyChanged()`;
-  - a long document of their own: typing in a paragraph, splitting one, joining two and deleting one each showing at once, the page not jumping when a body arrives, and a selection made in rendered text outside the edited block surviving a pause in typing;
-  - moving through blocks: holding `j` and `k` through them feeling immediate;
-  - scrolling a tall block: a wheel and a trackpad, momentum included, scrolling the page and a tall code block smoothly, never changing the active range, with empty rows at most briefly at an edge;
-  - the scroll commands: holding `Ctrl-E` scrolling smoothly, and `Ctrl-U` moving about half a page;
-  - a Visual selection: extending one by holding `j`, and holding `k` after `ggVG` on a long document, feeling immediate;
-  - searching: a match on the rendered text reading as the same highlight as one in the raw rows, in light and dark, and the matches of `/word` and `<CR>` with `'hlsearch'` set highlighted on the rendered text, and still after a typed edit brings a new body;
-  - a search line: on a long document, typing `/` and a pattern feeling immediate, the turn to the window shown whole and back to the page not reading as a jump, and the cursor's line standing where [A search command line](../../../../specs/edit-in-place.md#a-search-command-line) puts it as the line opens;
-  - a `:` line: `:s` on the cursor's line previewing where the line stands, `:%s` turning to the window shown whole and back without reading as a jump, and the slot growing or shrinking by a row as a preview wraps a line, as [A preview's rows](../../../../specs/edit-in-place.md#a-previews-rows) says;
-  - clicking: a click focusing the pane, with keys after it editing the buffer; a click on rendered text, even a shaky one, putting the cursor at or beside the character, the text staying put; in the rows, a double click selecting a word, a drag selecting in Neovim and no page text, even past the slot, and the text pointer; a drag on rendered text selecting for Copy; an `https` link and an anchor followed; and Option-click editing a link, not following it.
+- **The edit-in-place page**, in [the order a person walks it](../../../../notes/crates/wolf-macos/Tests/WolfMacOSTests/the-edit-in-place-walk.md): toggling, typing, a long document of their own, moving through blocks, scrolling a tall block, the scroll commands, a Visual selection, searching, a search line, a `:` line and clicking.
 - **The rest:** the file picker's Finder icons, which the tests resolve through a stand-in; search seeding and the search field's focus, which touch private `SearchView` state; Open Folder's focus, fill and new window; `AppDelegate`'s queue and the controller's raise for an open from outside Wolf; and, after a restart, `TabCore.respawnNeovim`'s hand-off to a real container.

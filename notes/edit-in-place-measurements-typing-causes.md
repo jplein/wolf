@@ -190,7 +190,7 @@ nix develop --command bazel run -c opt //crates/wolf-core:typing_cost -- /path/t
 
 `typing_cost` types in a temp copy of the file and writes nothing else.
 
-On a display, with a long document of their own, a person checks that a typed edit shows at once, as the [GNOME](../crates/wolf-gnome/tests/README.md#deliberate-test-gaps) and [macOS](../crates/wolf-macos/Tests/WolfMacOSTests/README.md#what-only-a-person-checks) test READMEs list.
+On a display, with a long document of their own, a person checks that a typed edit shows at once, as the [GNOME test README](../crates/wolf-gnome/tests/README.md#deliberate-test-gaps) and [the macOS walk of the edit-in-place page](crates/wolf-macos/Tests/WolfMacOSTests/the-edit-in-place-walk.md) list.
 
 ## Unmeasured
 
