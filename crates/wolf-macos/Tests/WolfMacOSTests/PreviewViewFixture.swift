@@ -729,7 +729,8 @@ struct PageScriptError: Error, CustomStringConvertible {
 
 /// Runs `script` in `web`'s loaded page as the body of an async function, in
 /// `PaneContainerView.previewWorld`, with each of `arguments` bound to its key, and answers the
-/// string it returns, or why there is none: it threw, answered anything but a string, or did not
+/// string it returns, or why there is none: it threw, as WebKit says of one that awaits a promise
+/// nothing holds once the page collects that promise, answered anything but a string, or did not
 /// settle within `timeout`. A script that did not is waited on for a further `timeout`, and the
 /// reason is then `PreviewSeam.ScriptWait.report`'s, with `webViewReport(of:)` read at the
 /// bound and at the end of that wait. No render wake runs meanwhile, so no reload replaces the

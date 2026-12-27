@@ -19,6 +19,9 @@ import XCTest
 final class PageScriptReportTests: XCTestCase {
   /// SR1's bound.
   private static let stalledBound: TimeInterval = 1
+  /// How long after SR1 schedules the page's garbage the page makes it: time for SR1's call to
+  /// reach the page first.
+  private static let garbageDelay: TimeInterval = 0.1
   /// SR2's bound: longer than the call's latency measured on a loaded worker, so that a script
   /// that runs a little past it settles within the further wait.
   private static let slowBound: TimeInterval = 5
@@ -29,13 +32,27 @@ final class PageScriptReportTests: XCTestCase {
   /// SR1. A script that awaits a promise nothing resolves is reported as stalled: it did not
   /// settle within its bound nor in the further wait, and the report reads the web view's
   /// content process at the bound and at the end of that wait.
+  ///
+  /// The script holds its promise in a global of its content world: one that nothing holds is
+  /// collected, and WebKit then ends the call with an exception, which `runInPage` reads as the
+  /// script having settled. The page makes garbage while the call waits, so that a script whose
+  /// promise nothing holds is ended within the further wait and fails the test.
   func testAScriptThatNeverSettlesIsReportedAsStalled() {
     guard let fixture = loadedFixture() else { return }
     defer { fixture.shutdown() }
     let bound = Self.stalledBound
+    let garbage = """
+      setTimeout(() => {
+        for (let i = 0; i < 400; i++) { new Array(250000).fill({ i }); }
+      }, delay);
+      return 'scheduled';
+      """
+    guard fixture.evaluateInPage(garbage, arguments: ["delay": Self.garbageDelay * 1000]) != nil
+    else { return }
     let report = Self.failure(
       of: runInPage(
-        "await new Promise(() => {});\nreturn 'settled';", in: fixture.web, timeout: bound))
+        "window.__never = new Promise(() => {});\nawait window.__never;\nreturn 'settled';",
+        in: fixture.web, timeout: bound))
     let head =
       "the script did not settle within \(bound) s. It did not settle in a further \(bound) s"
       + " either. At the bound, "
