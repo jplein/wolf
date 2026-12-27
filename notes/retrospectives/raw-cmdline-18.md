@@ -56,7 +56,7 @@ Step 4's last case held, so there is no proof of a fix: the [entry](../known-fla
 
 ### D18's reading, carried from review 1
 
-Review 1's first retrospective note, since its note to fix took the reading out of the tree. In `coder-1`'s M3, at load 25.93 → 24.43, `PreviewStylesheetDomTests/testPageCallsCostAlikeInALongDocument` (D18) failed 4 of 20 with the [`call_metrics::cost_check` entry](../known-flakes.md#call_metricscost_check-page-calls-near-their-bounds-in-bounds)'s signature, on a tree that changed neither the check nor its script. The calls past their bounds:
+Review 1's first retrospective note, since its note to fix took the reading out of the tree. In `coder-1`'s M3, at load 25.93 → 24.43, `PreviewStylesheetDomTests/testPageCallsCostAlikeInALongDocument` (D18) failed 4 of 20 with the `call_metrics::cost_check` entry's signature, on a tree that changed neither the check nor its script. The calls past their bounds:
 
 - `run_12`: `typed` 5.45 against 5, and `before` 6.27 against 5.5;
 - `run_2`: `before` 5.64 against 5.5;

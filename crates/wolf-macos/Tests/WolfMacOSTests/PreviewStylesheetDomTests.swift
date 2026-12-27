@@ -360,14 +360,14 @@ final class PreviewStylesheetDomTests: XCTestCase {
   /// long document as in the long document of a tenth of its lines: no call but `swap()` does
   /// work in proportion to the document's length.
   func testPageCallsCostAlikeInALongDocument() {
-    assertCallCheck("cost")
+    assertCallCheck("cost", timeout: PreviewViewFixture.callMetricsTimeout)
   }
 
   /// D19. A `swap()` of the long document's body after a hundred `view()` calls, after a `hit()`
   /// and after a paint of thousands of ranges takes at most `SWAP_BOUND` times one before them:
   /// no call leaves a live range behind it.
   func testASwapAfterTheCallsCostsWhatOneBeforeDoes() {
-    assertCallCheck("swap")
+    assertCallCheck("swap", timeout: PreviewViewFixture.callMetricsTimeout)
   }
 
   /// D22. Each edit of wolf-core's `equal` group, with the range in a part the patch replaces,

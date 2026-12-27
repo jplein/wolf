@@ -512,7 +512,9 @@ fn the_call_checks_cross_as_cores() {
     let times = |scale: f64| {
         call_metrics::BOUNDS
             .iter()
-            .map(|&(name, bound)| format!(r#""{name}":{:?}"#, scale * bound))
+            .map(|&(name, bound)| {
+                format!(r#""{name}":{:?}"#, vec![scale * bound; call_metrics::RUNS])
+            })
             .collect::<Vec<_>>()
             .join(",")
     };
@@ -524,8 +526,13 @@ fn the_call_checks_cross_as_cores() {
     };
     let costs = |scale: f64| format!(r#"{{"short":{},"long":{}}}"#, body(1.0), body(scale));
     let swaps = |paint: f64| {
+        let runs = |ms: f64| format!("{:?}", vec![ms; call_metrics::SWAP_RUNS]);
         format!(
-            r#"{{"before":10.0,"views":11.0,"hit":12.0,"paint":{paint:?},"answered":true,"painted":4}}"#
+            r#"{{"before":{},"views":{},"hit":{},"paint":{},"answered":true,"painted":4}}"#,
+            runs(10.0),
+            runs(11.0),
+            runs(12.0),
+            runs(paint)
         )
     };
     type Check = fn(&str) -> Result<String, String>;

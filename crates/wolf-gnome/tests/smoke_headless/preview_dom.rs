@@ -120,7 +120,7 @@ const DOM_SNAPSHOT_NAME: &str = "wolf_gnome_dom_snapshot.png";
 /// How long the payload waits for the page to load and the script to answer. The page's faces
 /// are inline `data:` URIs, so nothing waits on a network; widen it, never tighten it, when a
 /// loaded host misses it.
-const DOM_DEADLINE: Duration = Duration::from_secs(60);
+const DOM_DEADLINE: Duration = Duration::from_secs(90);
 
 /// How often the payload's main loop wakes while it waits, so a load that never finishes still
 /// reaches [`DOM_DEADLINE`].

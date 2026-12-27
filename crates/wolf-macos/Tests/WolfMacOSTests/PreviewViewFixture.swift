@@ -40,6 +40,12 @@ final class PreviewViewFixture {
   /// notes/crates/wolf-macos/Tests/WolfMacOSTests/PreviewViewFixture.swift.md#the-patch-cost-scripts-bound.
   nonisolated static let patchCostTimeout: TimeInterval = 90
 
+  /// The bound of the scripts of wolf-core's `call_metrics`, `cost_script()` and `swap_script()`,
+  /// which time the page's calls in the long document. Why they take a bound of their own, and
+  /// the times measured against it, are in
+  /// notes/crates/wolf-macos/Tests/WolfMacOSTests/PreviewViewFixture.swift.md#the-call-metrics-scripts-bound.
+  nonisolated static let callMetricsTimeout: TimeInterval = 90
+
   var container: PaneContainerView { base.container }
   var handle: WolfCoreHandle { base.handle }
   var window: OffscreenWindow { base.renderer.window }

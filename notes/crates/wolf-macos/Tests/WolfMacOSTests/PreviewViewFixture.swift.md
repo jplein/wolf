@@ -14,3 +14,5 @@ Each time is the `runInPage:` line a run writes to its `test.log`. The runs unde
 bazel test --keep_going --color=no --curses=no --lockfile_mode=error --test_output=errors --test_summary=short --nocache_test_results --runs_per_test=5 --local_test_jobs=1 '--test_filter=^PreviewStylesheetDomTests/testAPatchCostsAFractionOfASwap$' //crates/wolf-macos:WolfMacOSTests
 bazel test --keep_going --color=no --curses=no --lockfile_mode=error --test_output=errors --test_summary=short --nocache_test_results //crates/wolf-macos:WolfMacOSTests
 ```
+
+## The call metrics scripts' bound

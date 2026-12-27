@@ -17,6 +17,11 @@
 //! (specs/preview.md#loading-a-page), and then presents a unit of the newer body both ways, as a
 //! page that comes to edit in place is presented. [`check`] judges too that the rule kept the
 //! key's span and each child of the older body that [`diff`]'s patch keeps or moves.
+//!
+//! The group reads no `cell()`: in a plain preview's page no row is drawn, so `cell()` answers
+//! `null` whatever the rule did, and after the present its box is the slot's, placed by `slot()`
+//! and the scroll, at the cell `present()` measures as `metrics()` does, each of which the group
+//! compares.
 
 use std::ops::Range;
 use std::sync::Arc;

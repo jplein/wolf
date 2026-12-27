@@ -2,7 +2,9 @@
 //! `call_metrics::swap_check` (specs/edit-in-place-page.md#active-range), on hand-written
 //! readings: each call within its bound in `BOUNDS` passes and one past it fails naming it, each
 //! swap within `SWAP_BOUND` times the swap before the calls passes and one past it fails naming
-//! it, and a reading that gives nothing to judge fails saying why.
+//! it, and a reading that gives nothing to judge fails saying why. A reading gives each call's
+//! `RUNS` runs and each swap's `SWAP_RUNS`, and each check judges the least of them wherever it
+//! stands among them.
 //!
 //! It tests the patch checks too (specs/edit-in-place-page.md#the-patch): each group of
 //! `patch_metrics::GROUPS` has a script and no other name does, `patch_metrics::check` passes a
@@ -24,6 +26,10 @@
 //! | CM4 | [`the_swap_check_passes_swaps_at_its_bound`] |
 //! | CM5 | [`the_swap_check_fails_each_swap_past_its_bound`] |
 //! | CM6 | [`the_swap_check_judges_nothing_it_cannot_read`] |
+//! | CM7 | [`the_cost_check_judges_each_call_by_its_least_run_in_the_long_body`] |
+//! | CM8 | [`the_cost_check_judges_each_call_by_its_least_run_in_the_short_body`] |
+//! | CM9 | [`the_swap_check_judges_each_later_swap_by_its_least_run`] |
+//! | CM10 | [`the_swap_check_judges_the_first_swap_by_its_least_run`] |
 //! | PJ1 | [`each_patch_group_has_a_script_and_no_other_name_does`] |
 //! | PJ2 | [`the_patch_check_passes_a_case_the_patch_left_as_the_swap`] |
 //! | PJ3 | [`the_patch_check_fails_each_way_a_patch_can_part_from_the_swap`] |
@@ -36,7 +42,9 @@
 
 use serde_json::{json, Value};
 use wolf_core::markdown::active_range::ACTIVE_RANGE_SCRIPT;
-use wolf_core::markdown::call_metrics::{cost_check, swap_check, BOUNDS, SWAP_BOUND};
+use wolf_core::markdown::call_metrics::{
+    cost_check, swap_check, BOUNDS, RUNS, SWAP_BOUND, SWAP_RUNS,
+};
 use wolf_core::markdown::patch_metrics::{self, FRACTION, GROUPS};
 
 /// What a cost check's failing line holds before the line of every call, which names only the
@@ -46,18 +54,31 @@ const EVERY_CALL: &str = "; every call:";
 /// The swaps `swap_check` judges after the calls, by the names its reading gives them.
 const AFTER: [&str; 3] = ["views", "hit", "paint"];
 
+/// `count` runs that read `least` ms at place `at` and `others` ms at every other place.
+fn runs_of(count: usize, least: f64, at: usize, others: f64) -> Vec<f64> {
+    (0..count)
+        .map(|k| if k == at { least } else { others })
+        .collect()
+}
+
+/// `count` runs whose least, `least` ms, stands in the middle, and whose every other run reads
+/// half as long again.
+fn spread(count: usize, least: f64) -> Vec<f64> {
+    runs_of(count, least, count / 2, 1.5 * least)
+}
+
 /// One body of a cost reading: `children` after the key's span, `parts` among them, the active
-/// `paragraph`'s index and each call's time in ms, the time of `name` given by `time(name)` or
-/// left out for `None`.
+/// `paragraph`'s index and each call's runs in ms, those of `name` given by `runs(name)` or left
+/// out for `None`.
 fn body(
     children: usize,
     parts: usize,
     paragraph: i64,
-    time: impl Fn(&str) -> Option<f64>,
+    runs: impl Fn(&str) -> Option<Vec<f64>>,
 ) -> String {
     let times: Vec<String> = BOUNDS
         .iter()
-        .filter_map(|&(name, _)| time(name).map(|ms| format!(r#""{name}":{ms:?}"#)))
+        .filter_map(|&(name, _)| runs(name).map(|ms| format!(r#""{name}":{}"#, json!(ms))))
         .collect();
     format!(
         r#"{{"children":{children},"parts":{parts},"paragraph":{paragraph},"rows":[8,1,1,1],"times":{{{}}}}}"#,
@@ -65,15 +86,15 @@ fn body(
     )
 }
 
-/// A short body of two parts whose every call reads 1 ms.
+/// A short body of two parts whose every call's least run reads 1 ms, as [`spread`] spreads them.
 fn short() -> String {
-    body(2, 2, 5, |_| Some(1.0))
+    body(2, 2, 5, |_| Some(spread(RUNS, 1.0)))
 }
 
-/// A long body of two parts whose every call reads its bound in ms, so a ratio of its bound
-/// against [`short`].
+/// A long body of two parts whose every call's least run reads its bound in ms, as [`spread`]
+/// spreads them, so a ratio of its bound against [`short`].
 fn long() -> String {
-    body(2, 2, 5, |name| Some(bound(name)))
+    body(2, 2, 5, |name| Some(spread(RUNS, bound(name))))
 }
 
 /// The bound `BOUNDS` gives `name`.
@@ -90,12 +111,22 @@ fn costs(short: &str, long: &str) -> String {
     format!(r#"{{"short":{short},"long":{long}}}"#)
 }
 
-/// The reading `swap_script` returns.
-fn swaps(before: f64, after: [f64; 3], answered: bool, painted: usize) -> String {
+/// The reading `swap_script` returns, with the runs of the swap before the calls and of each
+/// after them given.
+fn swaps_of(before: &[f64], after: [Vec<f64>; 3], answered: bool, painted: usize) -> String {
     let [views, hit, paint] = after;
-    format!(
-        r#"{{"before":{before:?},"views":{views:?},"hit":{hit:?},"paint":{paint:?},"answered":{answered},"painted":{painted}}}"#
-    )
+    json!({
+        "before": before, "views": views, "hit": hit, "paint": paint, "answered": answered,
+        "painted": painted,
+    })
+    .to_string()
+}
+
+/// The reading `swap_script` returns, each swap's least run given and its runs as [`spread`]
+/// spreads them.
+fn swaps(before: f64, after: [f64; 3], answered: bool, painted: usize) -> String {
+    let around = |ms| spread(SWAP_RUNS, ms);
+    swaps_of(&around(before), after.map(around), answered, painted)
 }
 
 /// The line `check` fails `reading` with; panics, naming `what`, when it passes the reading.
@@ -106,16 +137,16 @@ fn failure(check: impl Fn(&str) -> Result<String, String>, reading: &str, what: 
     }
 }
 
-/// CM1. A reading whose every call takes its bound times as long in the long body passes, and
-/// its line names every call.
+/// CM1. A reading whose every call's least run takes its bound times as long in the long body
+/// passes, and its line names every call.
 #[test]
 fn the_cost_check_passes_each_call_at_its_bound() {
     let reading = costs(&short(), &long());
     let line = cost_check(&reading).unwrap_or_else(|line| {
         panic!(
-            "cost_check must pass {reading}, whose every call reads exactly its bound in the long \
-             body against 1 ms in the short: it failed it with {line:?}. A bound is the most a \
-             ratio may be, so a call at its bound is within it"
+            "cost_check must pass {reading}, whose every call's least run reads exactly its bound \
+             in the long body against 1 ms in the short: it failed it with {line:?}. A bound is \
+             the most a ratio may be, so a call at its bound is within it"
         )
     });
     for &(name, _) in BOUNDS {
@@ -127,13 +158,13 @@ fn the_cost_check_passes_each_call_at_its_bound() {
     }
 }
 
-/// CM2. A reading with one call past its bound, at 1.25 times it, and every other at its bound
-/// fails, naming that call and no other among the calls past their bounds.
+/// CM2. A reading with one call's least run past its bound, at 1.25 times it, and every other's
+/// at its bound fails, naming that call and no other among the calls past their bounds.
 #[test]
 fn the_cost_check_fails_each_call_past_its_bound() {
     for &(name, b) in BOUNDS {
         let long = body(2, 2, 5, |n| {
-            Some(if n == name { 1.25 * b } else { bound(n) })
+            Some(spread(RUNS, if n == name { 1.25 * b } else { bound(n) }))
         });
         let reading = costs(&short(), &long);
         let line = failure(
@@ -159,42 +190,69 @@ fn the_cost_check_fails_each_call_past_its_bound() {
 }
 
 /// CM3. A long body whose children are not all parts, a short body of no parts, a body with no
-/// paragraph to time, a call with no time and a call that reads 0 ms in the short body each fail
-/// with a line saying why, and none as a call past its bound.
+/// paragraph to time, a call with no runs, a call with a run fewer than `RUNS` and a call whose
+/// least run reads 0 ms in the short body each fail with a line saying why, and none as a call
+/// past its bound.
 #[test]
 fn the_cost_check_judges_nothing_it_cannot_read() {
     let (last, _) = BOUNDS[BOUNDS.len() - 1];
     let (first, _) = BOUNDS[0];
     let cases = [
         (
-            costs(&short(), &body(4, 3, 5, |name| Some(bound(name)))),
+            costs(
+                &short(),
+                &body(4, 3, 5, |name| Some(spread(RUNS, bound(name)))),
+            ),
             "a long body of 3 parts among 4 children",
             "the long body holds 3 part(s) among its",
         ),
         (
-            costs(&body(0, 0, 5, |_| Some(1.0)), &long()),
+            costs(&body(0, 0, 5, |_| Some(spread(RUNS, 1.0))), &long()),
             "a short body of 0 parts and 0 children",
             "the short body holds 0 part(s) among its",
         ),
         (
-            costs(&body(2, 2, -1, |_| Some(1.0)), &long()),
+            costs(&body(2, 2, -1, |_| Some(spread(RUNS, 1.0))), &long()),
             "a short body whose paragraph is -1",
             "the short body holds no paragraph",
         ),
         (
             costs(
                 &short(),
-                &body(2, 2, 5, |name| (name != last).then(|| bound(name))),
+                &body(2, 2, 5, |name| {
+                    (name != last).then(|| spread(RUNS, bound(name)))
+                }),
             ),
-            "a long body with no time for the last call",
-            "has no time",
+            "a long body with no runs for the last call",
+            "run(s) in the long body, not",
         ),
         (
             costs(
-                &body(2, 2, 5, |name| Some(if name == first { 0.0 } else { 1.0 })),
+                &short(),
+                &body(2, 2, 5, |name| {
+                    let runs = spread(RUNS, bound(name));
+                    Some(if name == first {
+                        runs[1..].to_vec()
+                    } else {
+                        runs
+                    })
+                }),
+            ),
+            "a long body with a run fewer than RUNS for the first call",
+            "run(s) in the long body, not",
+        ),
+        (
+            costs(
+                &body(2, 2, 5, |name| {
+                    Some(if name == first {
+                        runs_of(RUNS, 0.0, RUNS / 2, 1.0)
+                    } else {
+                        spread(RUNS, 1.0)
+                    })
+                }),
                 &long(),
             ),
-            "a short body whose first call reads 0 ms",
+            "a short body whose first call's least run reads 0 ms",
             "no ratio reads",
         ),
     ];
@@ -262,12 +320,17 @@ fn the_swap_check_fails_each_swap_past_its_bound() {
     }
 }
 
-/// CM6. A reading whose swap before the calls reads 0 ms, whose hit answered nothing or whose
-/// paint left no range each fails with a line saying nothing reads, and none as a swap past its
-/// bound.
+/// CM6. A reading whose swap before the calls reads 0 ms, whose hit answered nothing, whose
+/// paint left no range or whose swap after the hit has a run fewer than `SWAP_RUNS` each fails
+/// with a line saying nothing reads, and none as a swap past its bound.
 #[test]
 fn the_swap_check_judges_nothing_it_cannot_read() {
+    let ten = spread(SWAP_RUNS, 10.0);
     for (reading, what) in [
+        (
+            swaps_of(&ten, [ten.clone(), ten[1..].to_vec(), ten.clone()], true, 4),
+            "a swap after the hit with a run fewer than SWAP_RUNS",
+        ),
         (
             swaps(0.0, [10.0; 3], true, 4),
             "a swap before the calls of 0 ms",
@@ -721,5 +784,105 @@ fn the_preview_group_fails_a_rule_that_replaced_the_key_or_a_child() {
     ];
     for (failing, needle) in &cases {
         assert_fails("preview", &sound, failing, needle);
+    }
+}
+
+/// CM7. A reading whose long body reads each call at its bound in one run and at 1.25 times it in
+/// every other passes, wherever that run stands: the check takes each call's least run.
+#[test]
+fn the_cost_check_judges_each_call_by_its_least_run_in_the_long_body() {
+    let short = body(2, 2, 5, |_| Some(vec![1.0; RUNS]));
+    for at in 0..RUNS {
+        let long = body(2, 2, 5, |name| {
+            Some(runs_of(RUNS, bound(name), at, 1.25 * bound(name)))
+        });
+        let reading = costs(&short, &long);
+        if let Err(line) = cost_check(&reading) {
+            panic!(
+                "cost_check must pass {reading}, whose long body reads each call at its bound in \
+                 run {at} and at 1.25 times it in every other, against 1 ms in each run of the \
+                 short: it failed it with {line:?}. A call's time in a body is its least run"
+            );
+        }
+    }
+}
+
+/// CM8. A reading whose short body reads each call at 1 ms in one run and 1.25 ms in every other,
+/// against 1.2 times its bound in each run of the long body, fails naming every call, wherever
+/// that run stands: the short body's least run sets each ratio.
+#[test]
+fn the_cost_check_judges_each_call_by_its_least_run_in_the_short_body() {
+    let long = body(2, 2, 5, |name| Some(vec![1.2 * bound(name); RUNS]));
+    for at in 0..RUNS {
+        let short = body(2, 2, 5, |_| Some(runs_of(RUNS, 1.0, at, 1.25)));
+        let reading = costs(&short, &long);
+        let line = failure(
+            cost_check,
+            &reading,
+            &format!("a short body whose least run is run {at}"),
+        );
+        let past = line.split(EVERY_CALL).next().unwrap_or_default();
+        for &(name, _) in BOUNDS {
+            assert!(
+                line.contains(EVERY_CALL) && past.contains(&format!("`{name}`")),
+                "cost_check's line failing {reading} must name `{name}`, at 1.2 times its bound \
+                 over the short body's least run, run {at}, before {EVERY_CALL:?}: it reads \
+                 {line:?}"
+            );
+        }
+    }
+}
+
+/// CM9. A reading whose every swap after the calls reads its bound in one run and 1.25 times it in
+/// every other passes, wherever that run stands: the check takes each swap's least run.
+#[test]
+fn the_swap_check_judges_each_later_swap_by_its_least_run() {
+    let before = 10.0;
+    let at_bound = SWAP_BOUND * before;
+    for at in 0..SWAP_RUNS {
+        let after = runs_of(SWAP_RUNS, at_bound, at, 1.25 * at_bound);
+        let reading = swaps_of(
+            &[before; SWAP_RUNS],
+            [after.clone(), after.clone(), after],
+            true,
+            4,
+        );
+        if let Err(line) = swap_check(&reading) {
+            panic!(
+                "swap_check must pass {reading}, whose every swap after the calls reads {at_bound} \
+                 ms, SWAP_BOUND {SWAP_BOUND} times the {before} ms before them, in run {at} and \
+                 1.25 times it in every other: it failed it with {line:?}. A swap's time is its \
+                 least run"
+            );
+        }
+    }
+}
+
+/// CM10. A reading whose swap before the calls reads 10 ms in one run and 12.5 ms in every other,
+/// against 1.2 times `SWAP_BOUND` times 10 ms in each run of every later swap, fails naming each
+/// later swap, wherever that run stands: the first swap's least run sets the bound.
+#[test]
+fn the_swap_check_judges_the_first_swap_by_its_least_run() {
+    let after = vec![1.2 * SWAP_BOUND * 10.0; SWAP_RUNS];
+    for at in 0..SWAP_RUNS {
+        let reading = swaps_of(
+            &runs_of(SWAP_RUNS, 10.0, at, 12.5),
+            [after.clone(), after.clone(), after.clone()],
+            true,
+            4,
+        );
+        let line = failure(
+            swap_check,
+            &reading,
+            &format!("a first swap whose least run is run {at}"),
+        );
+        for name in AFTER {
+            assert!(
+                line.contains(&format!("\"{name}\"")),
+                "swap_check's line failing {reading} must name {name:?}, at 1.2 times SWAP_BOUND \
+                 over the first swap's least run, run {at}, among the swaps past the bound: it \
+                 reads {line:?}"
+            );
+        }
     }
 }
