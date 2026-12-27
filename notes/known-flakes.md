@@ -111,7 +111,6 @@ The tests that still fail intermittently, and the timing checks whose worst read
   ```
 
 - Rate on macOS: it failed 0 of 5 whole-suite runs and the sixth, and 1 of 20 under the WebKit command above, with `view` and `paint` past their bounds. In that run the short body's times read several times those of the other runs: `view` 0.625 ms where the first whole-suite run read 0.024 ms.
-- On 2026-12-26 in raw-cmdline task 18, a task that changed neither the check nor its script, it failed 4 of 20 runs of the long-document checks at once, at load 25.93 → 24.43, under the long-document checks' command in [the patch cost entry](#wolfmacostests-a-patch-cost-check-that-a-slow-page-fails). Past their bounds were `typed` at 5.45 against 5 and `before` at 6.27 against 5.5 in one run, `before` at 5.64 against 5.5, `after` at 6.64 against 5.5, and `fewer` at 9.29 against 8.
 - Rate on Linux: it failed 0 of 5 whole-suite runs, 0 of 20 under the WebKitGTK command above, and 0 of 20 alone under `cargo nextest run --locked --workspace --no-fail-fast --stress-count 20 --success-output final -E 'binary_id(wolf-gnome::smoke_headless) & test(=preview_dom::page_calls_cost_alike_in_a_long_document_under_cage)'`, whose worst reading was `typed` at 0.800 of its bound.
 - It failed once on Linux, `fewer` reading 8.78, 1.098 of its bound, in the loop's partial whole-suite run beside `edit_in_place_incsearch`'s first stress run above.
 - Cause: unknown.
