@@ -1,4 +1,5 @@
-// Pure preview reload arithmetic, load admission and journals, and the click-to-focus script.
+// Pure preview reload arithmetic, load admission and journals, the click-to-focus script, and
+// what a page script's wait reports.
 
 import Foundation
 
@@ -200,6 +201,32 @@ public enum PreviewSeam {
     public static func describe(_ error: any Error) -> String {
       let error = error as NSError
       return "\(error.domain) \(error.code): \(error.localizedDescription)"
+    }
+  }
+
+  /// What a test reports of a page script whose answer did not come within its bound. Nothing in
+  /// the app calls it: a test's helper that runs a script in a page does.
+  public enum ScriptWait {
+    /// Why a script called at uptime `start` gave no answer within `bound`, for a failure
+    /// message. It reads `read` at once, which is the bound, then waits through `wait` for a
+    /// further `bound`, which tells a slow script from one that never settles, and reads `read`
+    /// again at the end of that wait. `wait` waits until the answer comes or the time it is given
+    /// passes, and answers whether the answer came; `now` gives the uptime.
+    ///
+    /// The text says that the script did not settle within `bound`, then whether it settled in
+    /// the further wait and how long after its call, and what `read` gave at both moments.
+    public static func report(
+      bound: TimeInterval, start: TimeInterval, now: () -> TimeInterval,
+      wait: (TimeInterval) -> Bool, read: () -> String
+    ) -> String {
+      let atBound = read()
+      let settled = wait(bound)
+      let after =
+        settled
+        ? String(format: "It settled %.3f s after its call", now() - start)
+        : "It did not settle in a further \(bound) s either"
+      return "the script did not settle within \(bound) s. \(after). At the bound, \(atBound)."
+        + " At the end of the further wait, \(read())"
     }
   }
 }

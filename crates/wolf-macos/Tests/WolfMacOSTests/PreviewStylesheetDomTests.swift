@@ -415,7 +415,7 @@ final class PreviewStylesheetDomTests: XCTestCase {
   /// of thousands of ranges painted again, and each takes at most `patch_metrics::FRACTION` of
   /// `swap()` of the same newer body with the same present, paint and layout.
   func testAPatchCostsAFractionOfASwap() {
-    assertCallCheck("patch-cost")
+    assertCallCheck("patch-cost", timeout: PreviewViewFixture.patchCostTimeout)
   }
 
   /// D29. Each edit of wolf-core's `preview` group, brought in by the preview's patch rule and
@@ -664,9 +664,11 @@ final class PreviewStylesheetDomTests: XCTestCase {
   }
 
   /// Runs the script of wolf-core's call check `name` on the `paragraphs` fixture's loaded page,
-  /// prints its reading, and asserts that `wolf_ffi_calls_check` answers no line for it.
+  /// under the bound `timeout`, prints its reading, and asserts that `wolf_ffi_calls_check`
+  /// answers no line for it.
   private func assertCallCheck(
-    _ name: String, file: StaticString = #filePath, line: UInt = #line
+    _ name: String, timeout: TimeInterval = PreviewViewFixture.pageTimeout,
+    file: StaticString = #filePath, line: UInt = #line
   ) {
     let script = wolf_ffi_calls_script(name).toString()
     guard !script.isEmpty else {
@@ -677,7 +679,9 @@ final class PreviewStylesheetDomTests: XCTestCase {
     }
     guard let fixture = loadedFixture("paragraphs", file: file, line: line) else { return }
     defer { fixture.shutdown() }
-    guard let reading = fixture.evaluateInPage(script, file: file, line: line) else { return }
+    guard
+      let reading = fixture.evaluateInPage(script, timeout: timeout, file: file, line: line)
+    else { return }
     let lines = wolf_ffi_calls_check(name, reading).map { $0.as_str().toString() }
     print("PreviewStylesheetDomTests calls \(name) readings: \(reading)")
     XCTAssertTrue(

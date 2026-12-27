@@ -30,9 +30,15 @@ final class PreviewViewFixture {
   nonisolated static let probeSource = "# Probe\n\nA short document to preview.\n"
 
   /// How long `waitForPage()` waits for the page, `waitForBody(after:)` for a body, and
-  /// `evaluateInPage(_:)` for a script's answer. Widen it, never tighten it, when a loaded host
-  /// misses it.
-  static let pageTimeout: TimeInterval = 30
+  /// `evaluateInPage(_:)` and `runInPage(_:in:)` for a script's answer when the test gives the
+  /// script no bound of its own. Widen it, never tighten it, when a loaded host misses it.
+  nonisolated static let pageTimeout: TimeInterval = 30
+
+  /// The bound of the script of wolf-core's `patch_metrics::cost_script()`, which times the
+  /// page's patch against a swap over the long document. Why it takes a bound of its own, and the
+  /// times measured against it, are in
+  /// notes/crates/wolf-macos/Tests/WolfMacOSTests/PreviewViewFixture.swift.md#the-patch-cost-scripts-bound.
+  nonisolated static let patchCostTimeout: TimeInterval = 90
 
   var container: PaneContainerView { base.container }
   var handle: WolfCoreHandle { base.handle }
@@ -181,35 +187,17 @@ final class PreviewViewFixture {
     return given
   }
 
-  /// Runs `script` in the loaded page as the body of an async function, in
-  /// `PaneContainerView.previewWorld`, with each of `arguments` bound to its key, and returns
-  /// the string it answers; `nil`, with the calling test failed, when it throws, answers
-  /// anything but a string, or does not settle within `pageTimeout`. No render wake runs
-  /// meanwhile, so no reload replaces the page.
+  /// Runs `script` in the loaded page as `evaluateInLoadedPage(_:in:file:line:)` runs it, with
+  /// each of `arguments` bound to its key, and returns the string it answers; `nil`, with the
+  /// calling test failed, when it throws, answers anything but a string, or does not settle
+  /// within `timeout`. No render wake runs meanwhile, so no reload replaces the page.
   func evaluateInPage(
-    _ script: String, arguments: [String: Any] = [:], file: StaticString = #filePath,
+    _ script: String, arguments: [String: Any] = [:],
+    timeout: TimeInterval = PreviewViewFixture.pageTimeout, file: StaticString = #filePath,
     line: UInt = #line
   ) -> String? {
-    var answer: Result<Any, Error>?
-    web.callAsyncJavaScript(
-      script, arguments: arguments, in: nil, in: PaneContainerView.previewWorld
-    ) { answer = $0 }
-    LiveCore.spin(timeout: Self.pageTimeout) { answer != nil }
-    switch answer {
-    case .success(let value as String):
-      return value
-    case .success(let value):
-      XCTFail(
-        "premise: the script answered \(String(describing: value)), not a string",
-        file: file, line: line)
-    case .failure(let error):
-      XCTFail("premise: the script failed in the page: \(error)", file: file, line: line)
-    case nil:
-      XCTFail(
-        "premise: the script did not settle within \(Self.pageTimeout) s", file: file,
-        line: line)
-    }
-    return nil
+    evaluateInLoadedPage(
+      script, in: web, arguments: arguments, timeout: timeout, file: file, line: line)
   }
 
   /// Puts the style of the head of the theme the stylesheet fixture `name` names, as
@@ -331,12 +319,17 @@ func pageLoadReport(of win: Int64, in container: PaneContainerView, now: TimeInt
   let core =
     "body version \(String(describing: document?.bodyVersion)) of buffer"
     + " \(String(describing: document?.sourceBufnr)) in theme \(String(describing: theme))"
-  let view = container.previewWebViews[win].map {
-    "loading \($0.isLoading), progress \($0.estimatedProgress), at \(String(describing: $0.url)),"
-      + " hidden \($0.isHidden), in a window \($0.window != nil), \(webKitProcesses(of: $0))"
-  }
+  let view = container.previewWebViews[win].map(webViewReport(of:))
   return "its load journal: \(journal). The app holds \(app). Core holds \(core). Its web view:"
     + " \(view ?? "none")"
+}
+
+/// What `web` holds of its page, for a failure message: whether it is loading, its progress, its
+/// URL, whether it is hidden and in a window, and WebKit's processes for it.
+@MainActor
+func webViewReport(of web: WKWebView) -> String {
+  "loading \(web.isLoading), progress \(web.estimatedProgress), at \(String(describing: web.url)),"
+    + " hidden \(web.isHidden), in a window \(web.window != nil), \(webKitProcesses(of: web))"
 }
 
 /// WebKit's processes for `web`: its content process, the one a provisional navigation runs in,
@@ -386,17 +379,35 @@ struct PageScriptError: Error, CustomStringConvertible {
 }
 
 /// Runs `script` in `web`'s loaded page as the body of an async function, in
-/// `PaneContainerView.previewWorld`, and answers the string it returns, or why there is none:
-/// it threw, answered anything but a string, or did not settle within
-/// `PreviewViewFixture.pageTimeout`. No render wake runs meanwhile, so no reload replaces the
+/// `PaneContainerView.previewWorld`, with each of `arguments` bound to its key, and answers the
+/// string it returns, or why there is none: it threw, answered anything but a string, or did not
+/// settle within `timeout`. A script that did not is waited on for a further `timeout`, and the
+/// reason is then `PreviewSeam.ScriptWait.report`'s, with `webViewReport(of:)` read at the
+/// bound and at the end of that wait. No render wake runs meanwhile, so no reload replaces the
 /// page.
+///
+/// A script that settles past a third of `PreviewViewFixture.pageTimeout` writes its time to
+/// standard error, among the lines XCTest writes for the test, so a passing run's log records how
+/// near its bound it ran.
 @MainActor
-func runInPage(_ script: String, in web: WKWebView) -> Result<String, PageScriptError> {
+func runInPage(
+  _ script: String, in web: WKWebView, arguments: [String: Any] = [:],
+  timeout: TimeInterval = PreviewViewFixture.pageTimeout
+) -> Result<String, PageScriptError> {
   var answer: Result<Any, Error>?
+  let uptime = { ProcessInfo.processInfo.systemUptime }
+  let start = uptime()
   web.callAsyncJavaScript(
-    script, arguments: [:], in: nil, in: PaneContainerView.previewWorld
+    script, arguments: arguments, in: nil, in: PaneContainerView.previewWorld
   ) { answer = $0 }
-  LiveCore.spin(timeout: PreviewViewFixture.pageTimeout) { answer != nil }
+  let settled = LiveCore.spin(timeout: timeout) { answer != nil }
+  let took = uptime() - start
+  if settled, took > PreviewViewFixture.pageTimeout / 3 {
+    let line = String(
+      format: "runInPage: a script settled in %.3f s, past a third of pageTimeout, within its"
+        + " bound of %.1f s\n", took, timeout)
+    FileHandle.standardError.write(Data(line.utf8))
+  }
   switch answer {
   case .success(let value as String):
     return .success(value)
@@ -409,17 +420,21 @@ func runInPage(_ script: String, in web: WKWebView) -> Result<String, PageScript
   case nil:
     return .failure(
       PageScriptError(
-        description: "the script did not settle within \(PreviewViewFixture.pageTimeout) s"))
+        description: PreviewSeam.ScriptWait.report(
+          bound: timeout, start: start, now: uptime,
+          wait: { LiveCore.spin(timeout: $0) { answer != nil } },
+          read: { webViewReport(of: web) })))
   }
 }
 
 /// `runInPage(_:in:)`'s string, or `nil`, with the calling test failed with a `premise:`
 /// message, when the script answered none.
 @MainActor
-func evaluateInLoadedPage(_ script: String, in web: WKWebView, file: StaticString, line: UInt)
-  -> String?
-{
-  switch runInPage(script, in: web) {
+func evaluateInLoadedPage(
+  _ script: String, in web: WKWebView, arguments: [String: Any] = [:],
+  timeout: TimeInterval = PreviewViewFixture.pageTimeout, file: StaticString, line: UInt
+) -> String? {
+  switch runInPage(script, in: web, arguments: arguments, timeout: timeout) {
   case .success(let value):
     return value
   case .failure(let error):
