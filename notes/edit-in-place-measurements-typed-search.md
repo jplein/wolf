@@ -350,7 +350,7 @@ for run in 1 2 3; do
 done
 ```
 
-On Linux it ran through `regina on linux -- sh -c` with the same heredoc. Each key sent one list. Over the three runs, macOS then Linux:
+On Linux it ran through `regina on linux -- sh -c`, with the same script passed as an argument and written by `printf`. Each key sent one list. Over the three runs, macOS then Linux:
 
 | Keys                                            | macOS        | Linux        |
 | ----------------------------------------------- | ------------ | ------------ |
