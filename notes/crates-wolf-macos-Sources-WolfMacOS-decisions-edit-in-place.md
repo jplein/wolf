@@ -16,9 +16,9 @@ A window whose kind changes with the same source buffer and body version, as Edi
 
 ## The keyboard
 
-A click in a `WKWebView` leaves it the window's first responder ([Keys over a preview](crates-wolf-macos-Sources-WolfMacOS-decisions.md#keys-over-a-preview)), which would send an edit pane's keys to the page rather than to Neovim. So for a page whose `Kind.keepsKeyboard` is false, `reclaimKeyboard(fromPageOf:)` makes the container first responder again whenever that page's web view holds it.
+A page of either kind is hosted in a `PreviewWebView`, which no click makes first responder ([Keys over a preview](crates-wolf-macos-Sources-WolfMacOS-decisions.md#keys-over-a-preview)). An explicit `makeFirstResponder(_:)` still can, which would send an edit pane's keys to the page rather than to Neovim. So for a page whose `Kind.keepsKeyboard` is false, `reclaimKeyboard(fromPageOf:)` makes the container first responder again whenever that page's web view holds it.
 
-It runs when the click's focus message arrives, in `focusPreviewPane(win:)`, and at every `syncPreviewWebViews`. Without the click site's call, IP7 in `EditInPlacePageTests.swift` fails its click step, which reads the first responder at once, before any wake. The wake site covers a preview that was clicked and then became an edit-in-place pane through Edit, with its web view still first responder.
+It runs when the click's focus message arrives, in `focusPreviewPane(win:)`, and at every `syncPreviewWebViews`. Without the click site's call, IP7 in `EditInPlacePageTests.swift` fails its click step, which reads the first responder at once, before any wake. The wake site covers a preview whose web view such a call made first responder before Edit turned it into an edit-in-place pane, since Edit keeps the web view.
 
 ## The wheel and the synthetic scrollbar
 

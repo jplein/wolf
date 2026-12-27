@@ -185,3 +185,29 @@ The tests that still fail intermittently, with what is known of each; an entry l
 - Cause: unknown. A slow run's content process works, at full priority on performance cores, and uses more than twice the CPU of the others for the same page logic, so the slow mode is the content process's. A lead, not measured: a collector thread starved while the page's main thread waits on it, which `__XPC_JSC_useConcurrentGC=false` under the first command above would test, and which a process that works rather than waits makes less likely.
 - The call cost check's [slow pages](crates-wolf-core-src-markdown-decisions-active-range-costs.md#a-slow-page) read the short body's calls at several times their usual time, a likeness that no run has tied to this one.
 - A person's check: what a slow run's main thread works on. Under Seatbelt, `/usr/bin/sample <pid> 1 -mayDie` of a content process prints "sample cannot examine process <pid> (com.apple.WebKit.WebContent) because you do not have appropriate privileges to examine it". A person with `sudo`, outside Seatbelt, can run the first command above and `sample` or `spindump` the content process of a run whose script passes 30 s.
+
+## `WolfMacOSTests`: a call cost check just past its bound
+
+- Target: `//crates/wolf-macos:WolfMacOSTests`, macOS: `PreviewStylesheetDomTests/testPageCallsCostAlikeInALongDocument`.
+- Signature: `assertCallCheck("cost")`'s `XCTAssertTrue` fails at `PreviewStylesheetDomTests.swift:363` with "a call past its bound does work in proportion to the document's length", naming one call just past its bound in `call_metrics::BOUNDS`.
+- Rate: it failed once in the coder's first run of the macOS implementation gate in raw-cmdline task 21 on 2026-12-26, a merge of `main` whose change reaches neither the check nor its script. It read `view` at 1.812 ms against 0.406 ms, 4.46 of 4, a slow page by [the slow page](crates-wolf-core-src-markdown-decisions-active-range-costs.md#a-slow-page)'s 0.1 ms. It passed in the gate's next two runs.
+- Alone, in that task, it failed 2 of 20 runs at once under this command, at 1-minute load averages from 2.5 to 16, in `run_7` and `run_10`, each on one call: `typed` at 0.270 ms against 0.053 ms, 5.11 of 5, and `landing` at 2.042 ms against 0.448 ms, 4.56 of 4.5:
+
+  ```sh
+  bazel test --keep_going --color=no --curses=no --lockfile_mode=error --test_output=errors --test_summary=short --nocache_test_results --runs_per_test=20 '--test_filter=^PreviewStylesheetDomTests/testPageCallsCostAlikeInALongDocument$' //crates/wolf-macos:WolfMacOSTests
+  ```
+
+- Earlier: in raw-cmdline task 18 it failed 4 of 20 runs of the long-document checks at once, at load 25.93 → 24.43, under the second command of the patch cost entry above, on a tree that changed neither the check nor its script ([its readings](retrospectives/raw-cmdline-18.md#d18s-reading-carried-from-review-1)).
+- Cause: unknown. A guess, not measured: the bounds leave little room under load, since [Why rounds](crates-wolf-core-src-markdown-decisions-active-range-costs.md#why-rounds) read a worst `typed` at 0.996 of its bound with 20 at once.
+
+## `WolfMacOSTests`: a preview's page that reads as reloaded
+
+- Target: `//crates/wolf-macos:WolfMacOSTests`, macOS: `EditInPlaceActiveRangeTests/testAPreviewOfThePaneHasNothingActive`.
+- Signature: `XCTAssertEqual` fails at `EditInPlaceActiveRangeTests.swift:128` with `("Optional("")") is not equal to ("Optional("1")")` and "premise: the page must not reload when the pane turns preview", the mark reading `Optional("")`. The released assertions above it pass.
+- Rate: it failed once in the coder's second run of the macOS implementation gate in raw-cmdline task 21 on 2026-12-26, a merge of `main` whose change decides nothing of whether a page reloads when its pane turns preview. It passed in the gate's next run, and 20 of 20 alone under this command, each run's log showing it ran:
+
+  ```sh
+  bazel test --keep_going --color=no --curses=no --lockfile_mode=error --test_output=errors --test_summary=short --nocache_test_results --runs_per_test=20 '--test_filter=^EditInPlaceActiveRangeTests/testAPreviewOfThePaneHasNothingActive$' //crates/wolf-macos:WolfMacOSTests
+  ```
+
+- Cause: unknown.
