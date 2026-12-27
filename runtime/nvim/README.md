@@ -62,7 +62,7 @@ A user file that never returns fails the tab's start once core's time limit elap
 
 **`wolf_current_file` skips a notification identical to the last it sent** ([why](../../notes/runtime-nvim-decisions.md#current-file-notifications)).
 
-**A window's rows for its scrollbar are counted in `init.lua` by `nvim_win_text_height`, and no scroll counts the whole document** ([costs](../../notes/wolf-core/scroll-rows.md)). `wolf_scroll_to_row` scrolls by Neovim's own `<C-e>` and `<C-y>`, never by a view restore, as [its entry](../../specs/init-lua-helpers.md#wolf_scroll_to_rowwin-row) gives.
+**A window's rows for its scrollbar are counted in `init.lua` by `nvim_win_text_height`, and no scroll counts the whole document** ([costs](../../notes/wolf-core/scroll-rows.md)).
 
 **No scroll leaves a window past its last screen, but one that shows its edit-in-place page, and no key is mapped for it**: the row tracking scrolls a window back by Neovim's own `<C-y>` before the redraw, as [its entry](../../specs/init-lua-contract.md#wolf_setup_scroll_rowschan) gives ([why](../../notes/runtime-nvim-decisions.md#the-scroll-limit)).
 
@@ -84,7 +84,7 @@ A user file that never returns fails the tab's start once core's time limit elap
 
 **The [remapped scroll commands](../../specs/edit-in-place.md#vims-scroll-commands) are global mappings, defined as `init.lua` loads, that decide by the current window** ([why](../../notes/runtime-nvim-decisions-scroll-commands.md#the-scroll-commands)).
 
-**Each in-place buffer's [search matches](../../specs/edit-in-place.md#search-matches) are checked on `SafeState`** and sent only as [When the matches are sent](../../specs/edit-in-place.md#when-the-matches-are-sent) says ([measurement](../../notes/edit-in-place-measurements-search.md#search-matches)).
+**Each in-place buffer's [search matches](../../specs/edit-in-place.md#search-matches) are checked on `SafeState` and at each change of a `/` or `?` line, whose pattern `init.lua` reads itself**, and sent only as [When the matches are sent](../../specs/edit-in-place.md#when-the-matches-are-sent) says ([measurement](../../notes/edit-in-place-measurements-search.md#search-matches), [why](../../notes/runtime-nvim-decisions-edit-in-place.md#the-typed-pattern)).
 
 **The cursor emit needs both buffer-entry events and the `win_gettype()` guard, and neither is redundant** ([why](../../notes/runtime-nvim-decisions.md#cursor-emit)).
 

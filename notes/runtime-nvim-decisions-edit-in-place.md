@@ -2,7 +2,7 @@
 
 Last verified at commit `81580b08a835de115ca36befff675437b863839c`.
 
-A part of [the decisions of `runtime/nvim/`](runtime-nvim-decisions.md), the rationale behind the decisions of [`runtime/nvim/README.md`](../runtime/nvim/README.md) that concern a window that edits in place: which windows those are, their unit tables, the refit and the acts it counts, the slice, and the window shown whole for a search line, a `:` line among them. Those of its scroll commands are in [another part](runtime-nvim-decisions-scroll-commands.md).
+A part of [the decisions of `runtime/nvim/`](runtime-nvim-decisions.md), the rationale behind the decisions of [`runtime/nvim/README.md`](../runtime/nvim/README.md) that concern a window that edits in place: which windows those are, their unit tables, the refit and the acts it counts, the slice, the window shown whole for a search line, a `:` line among them, and the pattern typed in a `/` or `?` line. Those of its scroll commands are in [another part](runtime-nvim-decisions-scroll-commands.md).
 
 ## In-place windows
 
@@ -130,3 +130,13 @@ The rule reads the lines of the active range that the window shows, not the whol
 A preview's rows are measured in a decoration provider's `on_win`, since a preview's text stands only while Neovim redraws: `CmdlineChanged` reads the buffer's own text, and `on_win` the preview's ([measurement](edit-in-place-measurements-colon.md#a-previews-rows)).
 
 The range's lines come from the last frame sent, since a preview's edits move the unit marks, and its last line moves by the lines the text gained or lost, which lie in the range for a line that has not turned. The follower sends after the line closes too, until a frame says the last refit's rows again, so the rows after `<Esc>` are the buffer's own.
+
+## The typed pattern
+
+While a pattern is typed, `@/` holds the last search's pattern, and Neovim offers no list of the matches it highlights, so `init.lua` reads the pattern from the line's text with a port of Neovim's own reader ([measurement](edit-in-place-measurements-typed-search.md#what-a-line-holds-while-it-is-typed)).
+
+A decoration provider reads the typed pattern as `@/`, but only in the redraw of Neovim's incremental search, which Neovim skips for a key typed while others are pending, so at that key's `CmdlineChanged` it reads the last search's pattern ([measurement](edit-in-place-measurements-typed-search.md#which-pattern-neovim-highlights)).
+
+The pattern is read and sent in `CmdlineChanged`, which at a key that comes with no other pending runs after Neovim's incremental search moved the cursor to the match the line would land on, so a list cut at `MATCH_LIMIT` is cut around that match. A typed list travels as `wolf_search_matches` as the buffer's own does, so core and the pages take it as they take any.
+
+At a key that comes with others, as each key of the pattern in `/alpha<CR>` sent at once does, Neovim has not searched, so a list cut there is cut around the line the cursor stood on before ([measurement](edit-in-place-measurements-typed-search.md#the-cursor-while-keys-are-pending)). The close sends such a list again, found nearest the cursor's line then. A list short of `MATCH_LIMIT` holds every match wherever it is found from, so the close does not send it again, and a `<CR>` whose search sets `@/` to the typed pattern sends nothing for it.
