@@ -1,0 +1,26 @@
+# Retrospective: SR1 holds its promise under page garbage (`raw-cmdline`, task 22)
+
+Last verified at commit `30ca13ea3ae7a247e828e09924da376a1e002947`.
+
+The task fixed SR1, `testAScriptThatNeverSettlesIsReportedAsStalled` in `crates/wolf-macos/Tests/WolfMacOSTests/PageScriptReportTests.swift`, which failed every run on the person's Mac outside a worker. Its script awaited a promise nothing held, and WebKit ends such a call once the page collects the promise. Commit `30ca13ea` holds the promise in `window.__never`, has the page make garbage before the call, and extends `runInPage`'s doc comment in `PreviewViewFixture.swift`.
+
+It cost $7.22 in 5 invocations and about 33 minutes of agent time (measured: each `result` record). `architect-1` took $3.82 in 48 turns, `reviewer-1` $1.40, `test-writer-1` $0.78, `coder-1` $0.74 and `technical-writer-1` $0.48. There was no round trip: every gate passed on its first run on both workers, and review 1 approved with no notes, so no notes pass ran and no check skipped a gate.
+
+## What went well
+
+- **The instructions carried a measured cause and a probe program.** They gave the failure, the `WKErrorDomain` code 4 text and a ready `probe.swift` with three modes. `architect-1` built and ran it in the worker within about 20 tool calls, then varied it into the 10-row table of plan 1 (its transcript). So no agent had to rediscover the cause, and the red that plan 1 predicted held: M1 failed 10 of 10 at line 59 (`test-writer-1`'s report).
+- **The probe explained why only the person's Mac saw it (measured: plan 1's probes, the instructions' table).** With garbage, the worker's page ended an unheld call 0.078 s after it, against 1.090 s outside a worker; idle, both took about 6 s. So SR1 passed every earlier worker gate only because its page collected nothing within 2 s there. Making garbage in the test turned an environment-dependent pass into a red on every run.
+- **The plan diff and exact falsifier lines kept the owners' steps cheap.** `test-writer-1` applied its block with `tools/plan-diff.sh extract … | git apply` in one call, for $0.78. `coder-1` swapped C1a to C1c with `perl -pi` from the plan's quoted lines, for $0.74, and reported "Nothing much" made it harder. Review 1 §1 found the commit identical to the extracted block, the pattern [raw-cmdline-21](raw-cmdline-21.md) and earlier reports record.
+- **The disk cache spared Regina's gate the slow target again.** Regina's implementation run took `WolfMacOSTests` as `(cached) PASSED in 440.6s`, the coder's full run on the same inputs (review 1, section 7). [raw-cmdline-21](raw-cmdline-21.md) records the same.
+
+## What did not go well
+
+- **A test's pass rested on when WebKit's collector ran, and only a person's run found it.** SR1 asserted a stall, but its subject's premise, a call that never ends, held only while the page collected late (measured: plan 1's probes). Worker gate runs of the tasks the instructions name all passed it, and the failure surfaced when the person ran `./gates.sh` outside a worker. Nothing in the repository could have caught it sooner short of a run outside Seatbelt, and no other file holds an unheld `new Promise(() => {})` (the plan's sweep), so this report recommends nothing for it.
+- **The held script's green outside a worker is unmeasured.** It rests on the instructions' two `keptgc` probe runs; nothing ran SR1 itself there (review 1, section 7; `coder-1`'s report). The orchestrator's run of the instructions' command on the person's Mac is what settles it.
+- **The convention reached only doc comments, because the test README is full.** `crates/wolf-macos/Tests/WolfMacOSTests/README.md` stands at 14,972 bytes, 28 under the 15,000 a source-directory README stays under. So the instructions let its `runInPage` bullet gain the rule only by an equal cut, and plan 1 left it out, so a later test that awaits a promise forever learns the rule only if its author reads SR1 or `runInPage`'s doc. This is [raw-cmdline-16](raw-cmdline-16.md) recommendation 5 again.
+- **The architect was 53% of the cost on a task the instructions called small.** `architect-1` ran 14 minutes, most of it the probe table and a load experiment with 16 `yes` loops (its transcript). The instructions asked for the in-page measurement, so part of this was owed; whether the load rows changed the plan is a guess, and they did not. Architects above half the cost come up again from [raw-cmdline-1](raw-cmdline-1.md) and [raw-cmdline-13](raw-cmdline-13.md).
+- **Plan 1 named the wrong `plan-diff.sh` mode.** Its implementation order said to apply the block with `tools/plan-diff.sh apply`, which makes moves and pairs, while the block is a diff for `extract … | git apply`. `test-writer-1` followed its definition instead and said so, at no cost, so this report recommends nothing for it.
+
+## Recommendations
+
+1. **Carry [raw-cmdline-16](raw-cmdline-16.md) recommendation 5, then state the held-promise rule in the test README.** Cut `crates/wolf-macos/Tests/WolfMacOSTests/README.md` well under 15,000 bytes by what fails the two-question test. Then add to its `runInPage` bullet that a script awaiting forever holds its promise in a global, since WebKit ends a call whose promise the page collects. Plan 1 had to leave that rule out for want of 28 bytes' room.
