@@ -141,10 +141,13 @@ impl PaneInner {
 
     /// Reports the focused session changing to the active pane's when `focused`, else to
     /// none: the loss of the session reported last, then the gain. Keeps `focused` for
-    /// [`Self::draw_pane`]'s cursor and redraws the panes when it changes.
+    /// [`Self::draw_pane`]'s cursor and for the focus an edit-in-place page is presented with,
+    /// and when it changes redraws the panes and presents each page's frame again
+    /// ([`Self::present_page_frames`]), since a window's activation brings no wake.
     pub(super) fn sync_terminal_focus(&self, focused: bool) {
         if self.tab_focused.replace(focused) != focused {
             self.queue_redraw();
+            self.present_page_frames();
         }
         let current = if focused {
             self.active_terminal()

@@ -16,7 +16,7 @@
 //! [`send_ex_command`]; the starters [`start_core`] and [`start_attached`], and
 //! [`seed_markdown_cwd`]; the readers [`frame_text`], [`terminal_row_text`],
 //! [`terminal_frame_text`], [`live_windows`], [`live_window_count`], [`ranked_snapshot`],
-//! [`rows_ending_with`] and [`bufnr_for_suffix`]; the polls [`poll_last`], [`poll_until`] and
+//! [`rows_ending_with`], [`bufnr_for_suffix`] and [`in_place_row`]; the polls [`poll_last`], [`poll_until`] and
 //! [`poll`], and the waits built on them, each named `wait_for_…`, with
 //! [`focus_markdown_source`]; [`canonicalize`]; the vendored-tree resolvers, which read their
 //! variables through `wolf_test_support::resolve_test_runfile`; and [`copy_dir_recursive`].
@@ -32,7 +32,7 @@ use std::thread::sleep;
 use std::time::{Duration, Instant};
 
 use wolf_ffi::{
-    wolf_ffi_start, FfiBufferRow, FfiFrame, FfiKeyEvent, FfiPreview, FfiTerminalFrame,
+    wolf_ffi_start, FfiBufferRow, FfiFrame, FfiInPlace, FfiKeyEvent, FfiPreview, FfiTerminalFrame,
     WolfCoreHandle,
 };
 use wolf_test_support::resolve_test_runfile;
@@ -227,6 +227,13 @@ pub fn bufnr_for_suffix(rows: &[FfiBufferRow], suffix: &str) -> Option<i64> {
         .map(FfiBufferRow::bufnr)
 }
 
+/// The `in_place()` row of window `win`, after a `sync_panes`, which advances the in-process
+/// pane model that tells Neovim which windows edit in place.
+pub fn in_place_row(handle: &WolfCoreHandle, win: i64) -> Option<FfiInPlace> {
+    handle.sync_panes();
+    handle.in_place().into_iter().find(|row| row.win() == win)
+}
+
 /// `path` canonicalized, or as given when it does not resolve on disk, for a comparison
 /// robust to macOS `/var` -> `/private/var` symlinking.
 pub fn canonicalize(path: &str) -> PathBuf {
@@ -349,9 +356,9 @@ pub fn wait_for_previews(
     previews
 }
 
-/// Blocks until the `previews()` row of `source_bufnr` announces a pushed body, then until
-/// `preview_body(source_bufnr)` holds `text`, and returns that body. Panics naming `text` on
-/// timeout.
+/// Blocks until the `previews()` row of `source_bufnr` announces a pushed body, then until the
+/// HTML of `pushed_body(source_bufnr)` holds `text`, and returns that HTML. Panics naming `text`
+/// on timeout.
 pub fn wait_for_pushed_body(handle: &WolfCoreHandle, source_bufnr: i64, text: &str) -> String {
     wait_for_previews(
         handle,
@@ -363,7 +370,7 @@ pub fn wait_for_pushed_body(handle: &WolfCoreHandle, source_bufnr: i64, text: &s
     );
     poll_until(
         &format!("source buffer {source_bufnr}'s pushed body to hold {text:?}"),
-        || handle.preview_body(source_bufnr),
+        || handle.pushed_body(source_bufnr).html(),
         |body| body.contains(text),
     )
 }

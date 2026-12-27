@@ -1,5 +1,5 @@
-/* PreviewTheme::Manuscript, over Traditional's sheet: every element in iA Writer Mono S at the
- * editor's font size, on lines of its cell height. See specs/markdown-stylesheet.md#manuscript */
+/* PreviewTheme::Manuscript, over Traditional's sheet: iA Writer Mono S at the editor's font size
+ * but in a script, on lines of its cell height. See specs/markdown-stylesheet.md#manuscript */
 
 body.wolf-markdown {
   --wolf-baseline: var(--wolf-editor-cell-height, 25px);
@@ -43,12 +43,29 @@ body.wolf-markdown p.wolf-follows-p {
   text-indent: var(--wolf-indent);
 }
 
+/* A label's gap is a cell and its strut the editor's line, where base.css's are Traditional's.
+ * See specs/markdown-stylesheet.md#manuscript */
+body.wolf-markdown
+  .footnote-definition
+  > .footnote-definition-label.wolf-beside-p {
+  margin-right: calc(4ch / 3);
+}
+
+body.wolf-markdown .footnote-definition > .footnote-definition-label::before {
+  font-size: calc(4em / 3);
+  line-height: var(--wolf-baseline);
+  vertical-align: -0.2625em;
+}
+
 /* No padding, which would move the text after the code off the editor's columns. */
 body.wolf-markdown code {
   padding: 0;
 }
 
+/* A code block's size, never inherited: the cell's probe stands in a holder of no font size.
+ * See specs/edit-in-place-page.md#the-cell */
 body.wolf-markdown pre {
+  font-size: var(--wolf-editor-font-size, 14px);
   line-height: var(--wolf-baseline);
   padding: var(--wolf-baseline) 2ch;
   margin: 0 0 var(--wolf-baseline);

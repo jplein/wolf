@@ -1,0 +1,98 @@
+# Give an edit-in-place pane its theme in core, and hold the page logic and sheets in each theme
+
+Last verified at commit `ca2d4cce84c3741686affe438181912535c48de3`.
+
+The task `t01-in-place-theme-core` gave a pane that edits in place the theme a preview pane has, in core's pane model, its saved tab and the protocol (version 30). It also brought Manuscript's sheet and the stylesheet checker to each theme, and ran the active range's tests in Modern and Manuscript in both engines. It cost $74.89 over ten invocations, $39.46 of it `architect-1`, with one rejection, by `test-writer-1` before the coder ran. Review 1 approved with two minor notes, and a known flake on the Linux gate lengthened the notes pass.
+
+## What went well
+
+- **The test writer's run over the plan's coder diff caught the plan's error before any code landed (measured: `test-writer-1`'s report and plan 2).** It applied plan 1's coder diff, gzipped to 18,928 bytes of base64, inside `regina on linux` and found that DG1 and DG13 break the Manuscript link rule at every footnote reference. The cost of the fix was `architect-2` and `test-writer-2`, $5.41, not a failed gate or a review rejection. This is [in-place-rest-25](in-place-rest-25.md) recommendation 1 paying off again.
+- **The plan-diff blocks applied in one call each (measured: `coder-1`'s and `technical-writer-1`'s reports).** `coder-1` applied plan 2's pairs and diff with `tools/plan-diff.sh apply` and `extract … | git apply`, both exit 0, and no fixer changed a file. `technical-writer-1` applied plan 1's pairs, exit 0, with sizes "to the byte" of plan 1's figures, and cost $2.63 in 4.7 minutes. Plan 2 carried plan 1's whole coder block with its own edits, so the coder read one block, not two.
+- **The compiler checked the literal sweep again.** The new `Pane::Edit::theme` field needed 53 added `theme: … Traditional` lines in 44 files (measured: `git diff 22cc75f3`), and `test-writer-1` proved the sweep with one `cargo clippy --workspace --all-targets` in a Linux snapshot. No gate found a missed literal.
+- **`tools/page-cost.sh --theme` made the readings one command each.** `coder-1` gave all six readings below with their whole commands, and the gate's `page-cost-test` covers `--theme` from then on.
+
+## What did not go well
+
+- **The plan predicted a checker result it had no way to measure (measured: `test-writer-1`'s report, plan 1 "Measurements", `coder-1`'s F46).** Plan 1's readings came from a hand-written `measure.sh` that read script boxes and labels, so nothing ran `check_links` over a footnote reference, and `links-manuscript.markdown` holds none. F46's red shows the same lines on macOS, so the checker on the architect's worker would have found them. The rejection cost `architect-2` ($4.71, 10.9 minutes) and `test-writer-2` ($0.70, 4.2 minutes).
+- **One of plan 1's premises contradicted a documented helper (measured: `test-writer-1`'s report, departure 1).** Plan 1 started IT1 and IT3 under the setting on, assuming the first pane's window has no `in_place` entry. `common::edit_in`'s doc and `edit_in_place_search.rs`'s module doc both say the startup `Untitled.md` shows in place at once. The test writer departed and plan 2 accepted it, so it cost nothing beyond plan 2, which the rejection needed anyway.
+- **The architect was more than half the cost (measured: `architect-1`'s transcript and `result` record).** It ran 308 turns over 60.7 minutes, and no one of its 307 tool results dominated their 969 KB; the largest was 42 KB. Its context passed 480,000 tokens at its first `tools/plan-diff.sh` call and peaked at 773,000, and 70% of its context tokens came after that call. The breadth is the task's two halves in one plan of 134 KB (a guess), and this is [raw-cmdline-4](raw-cmdline-4.md) recommendation 2, shrink what the architect drafts on, come up again.
+- **Base64 filled the reviewer's prompt again (measured: `reviewer-1`'s system prompt).** Of its 217,081 bytes, nine listed `regina on linux` commands carrying the gzipped coder diff were 179,940. Its context peaked at 476,000 tokens, and it read the 107 KB `coder-1` report in five slices beside the two plans' 217 KB. This is [raw-cmdline-4](raw-cmdline-4.md) recommendation 5 come up again.
+- **Every `Pane::Edit` literal had to gain the field again (measured: `git diff 22cc75f3`).** The 53 lines in 44 files are the same sweep [edit-in-place-4](edit-in-place-4.md) found for `in_place`, and its recommendation 2, a constructor for `Pane::Edit` used by the tests, came up again. The sweep also meant a base tree without the coder's hunks could not compile the smoke binary, so `test-writer-1`'s base run of DG1 had to exclude three files by hand.
+- **The `buffer_picker` flake added two invocations and two gate runs (measured: the Linux log of implementation run 2, `coder-2`'s and `technical-writer-2`'s reports).** Linux implementation run 2 failed only `buffer_picker_lists_switches_and_restores_view`, with the MRU signature of its `notes/known-flakes.md` entry, at 1.231 s. `coder-2` changed nothing and `technical-writer-2` added a `Rate` line, $1.00 in all, with implementation run 3 and documentation run 2 on both workers. This is [link-face-2](link-face-2.md) recommendation 4, make the MRU failure measure its own cause, come up again.
+- **A commit names the wrong owner (measured: `git show --stat c6b5b2a3`).** `test-writer-3`'s two changed test files landed in the commit "coder: Rerun the gate past the known buffer_picker MRU flake", since the commit after the gate takes every dirty file under the message of `coder-2`, which changed none (a guess from `.claude/skills/regina/flow.yaml`'s `commit: all-dirty-files`). A reader of `git log` who looks for the review's notes finds them under that message.
+
+**Review 1's notes to fix.** Both were the test writer's: `assert_fixtures_hold_in` counted failures against the stems and not the runs, which printed "22 of the 21 fixture(s)", and IT4's poll called the tested behavior a "premise". `coder-1` recorded both in its report, at F28 and F9, but owns no test file, so they reached the review. Nothing in the repository invited them beyond hand-written assertion messages, and this report recommends nothing for them.
+
+**The notes pass, owner by owner.** The test writer, `test-writer-3`, fixed both notes for $0.54 in 18 turns. The coder, `coder-2`, had no note and ran only because of the flake, $0.49 in 13 turns. The technical writer, `technical-writer-2`, had no note and recorded the flake, $0.51 in 16 turns, for $1.54 in all; each of `check-implementation-notes-last`, `check-implementation-notes` and `check-documentation-notes` found uncommitted work and ran its gate.
+
+**Review 1's notes for the retrospective,** each a recommendation of that review:
+
+- `coder-1`'s D13 points at "the table under 'Which tests run in each theme' below", which the coder's report does not hold. The table is under "Decisions this task made" below.
+- `notes/crates-wolf-core-src-markdown-decisions.md` is at 35,115 bytes, over `CLAUDE.md`'s guide of about 30 KB, and grew by 88 bytes here. A later task should split it.
+- `applyPreviewTheme`'s doc in `crates/wolf-macos/Sources/WolfMacOS/PaneContainerView+Preview.swift` says the theme change "reloads the page", which D9 leaves false for a pane that edits in place. The task `t02-in-place-theme-panes` must make it true or rewrite it.
+- Six READMEs stand over 15,000 bytes: `crates/wolf-core/src/markdown/README.md` 16,257, `crates/wolf-gnome/tests/smoke_headless/README.md` 16,578, `crates/wolf-core/tests/README.md` 16,652, `crates/wolf-macos/Sources/WolfMacOS/README.md` 15,941, `crates/wolf-macos/Tests/WolfMacOSTests/README.md` 16,786 and `runtime/nvim/README.md` 15,314.
+- `WolfMacOSTests` ran 408.5 s, against the 301.8 s [raw-cmdline-7](raw-cmdline-7.md) gives, and only 19.5 s of that is this task's (AM3 9.5 s, AM4 9.6 s, D32 0.3 s). Nobody has found where the rest comes from.
+- `WindowStateCodec` submits a tab with no live core through `SavedPaneNode`, which carries no theme for any pane, so such a tab loses an in-place pane's theme as it already lost a preview's.
+
+### Decisions this task made
+
+Repeated in full from plan 1 (D1 to D18) and plan 2 (D19), as `coder-1`'s report gives them. The coder made no decision of its own.
+
+- D1. A window shows a page when it is in `Snapshot.previews` or has an entry in `Snapshot.in_place`. `View` gains `in_place`, the windows of that map, read with the rest of the snapshot, and `View::shows_page` is the one test that taking the default and Set Theme apply.
+- D2. A pane keeps its theme whatever its window shows later, a plain grid, a terminal, a page of the other kind or no page; nothing clears it. Set Theme on a pane whose window shows no page does nothing even when the pane has a theme.
+- D3. A split of a pane, a preview pane or one that edits in place, is a new pane, which takes the default at its first page, as a split of a preview pane does.
+- D4. An `edit` pane writes `theme` only when it edits in place and its theme is not Traditional. A plain edit pane writes none, whatever theme it holds, and restores with none, taking the default at its first page.
+- D5. A restored `edit` pane that edits in place takes its saved theme at the rebuild, Traditional when `theme` is missing or names no theme, whatever its window shows. So an in-place pane saved before it ever showed a page, and every in-place pane of a tab saved before edit panes carried `theme`, restores in Traditional, never in the default.
+- D6. A pane restored empty because its file, or a preview's source, is missing takes no saved theme: it keeps its saved mode as now, and takes the default at its first page. The theme is read from the tab as `app_state::restored_tab` rewrites it, which writes such a pane plain and in Traditional.
+- D7. A lone edit pane with no file, which rebuilds nothing, gives the bound pane its saved theme when it edits in place, as it gives its saved mode, replacing any theme the bound pane took.
+- D8. `PROTOCOL_VERSION` rises from 29 to 30, since `RestorePanes` and `state`'s saved tab carry the edit pane's new key. `PaneLayout`'s shape does not change, since `PaneBinding::theme` exists. `specs/sessions.md` changes nowhere: it names no field of a pane.
+- D9. Until the next task, a front-end shows a pane that edits in place the theme label once the pane has a theme, as it does now for a pane that previewed first, and that label's menu sets the pane's theme and the default through the Set Theme core now accepts; the page stays in Traditional, since GNOME's join and macOS's `.editInPlace` load are unchanged.
+- D10. Manuscript declares a code block's size on `pre`, `var(--wolf-editor-font-size, 14px)`, never by inheritance, and the page logic is unchanged. The cell's probe stands in a `wolf-src` holder, whose `font-size` is `0`, so Manuscript's `pre { font-size: inherit }` gave the probe 0 px (M1). A theme's sheet is where the instructions put a fix a theme needs, and the declaration costs nothing at run time; `specs/edit-in-place-page.md` states it as a rule every theme follows.
+- D11. Manuscript's own footnote label rules: the gap `margin-right: calc(4ch / 3)`, one cell at the label's `0.75em`, and the strut `font-size: calc(4em / 3)`, `line-height: var(--wolf-baseline)`, `vertical-align: -0.2625em`, the body's size and line lowered by a reference's `0.35em` shift at `0.75em` (M2). Modern needs none (M2).
+- D12. The stylesheet check's footnote rule wants the label's own line one B of the page's theme tall, `Wants::line`, not `BASELINE_PX`; and the active range's reading measures its reference advance in a holder with no class, so it reads a code block's advance as one among the body's children has it, where the page's probe has a `wolf-src` holder.
+- D13. Which tests run in each theme, test by test, is the table below, plan 1's "Which tests run in each theme".
+- D14. macOS runs a theme by putting that theme's head style into the page the app loaded, through `wolf_ffi_dom_fixture_style` of the `modern` or `manuscript` stylesheet fixture, as its stylesheet tests already do. That is not the edit-in-place pane path the next task changes, so the macOS active-range tests in each theme are this task's.
+- D15. Selector cost: `no_sheet_finds_a_part_by_its_place` (P6) and the swap check already read and time each theme's whole head, the rules of an edit-in-place page included. What they leave out is what a theme's own rules cost the page logic's calls with a range standing, which the call checks time over Traditional's sheets alone.
+  - The task adds a static test that Modern's and Manuscript's own sheets name none of the page logic's elements, so the call checks over Traditional judge every rule those elements take in every theme. No timing check joins the gates, and no falsifier here puts a costly rule into a theme's sheet, so "a red with room" has no reading to give.
+- D16. `webview-probe.sh` takes `--theme NAME`, for `--markdown` alone, and passes it to both programs as a `THEME` argument, `traditional` when absent; a name no theme has exits 2. `page-cost.sh` takes `--theme NAME` and hands it on, and `page-cost.js`'s page line names the body's face. `page_cost_test.sh` runs once, in Manuscript, and checks that face, so the gate covers `--theme`; the Traditional default is the same path with a literal name.
+- D17. The new core tests are a binary of their own, `in_place_theme.rs`, since they write the edit-in-place setting and `preview_theme.rs`'s cases assume it off.
+- D18. The stylesheet fixtures in Modern and Manuscript are copies of `superscripts.markdown` and `footnotes.markdown` with their expectation blocks set for each theme, as the `links-*` fixtures are.
+- D19. In Manuscript a superscript and a subscript keep the `0.75em` of `base.css`, so their text is narrower than the editor's cells. The Manuscript link rule judges only a link in neither: `MEASURE_SCRIPT` reports each link's `script`, whether it has a `sup` or a `sub` ancestor, and `check_links` skips a link whose `script` is true for that rule alone. Such a link's colours, weight and style are still judged.
+  - Rejected: a reference at the editor's size in Manuscript's sheet, and a script's link judged in cells scaled by its size, for the reasons plan 2's "What was decided" gives.
+
+D13's table, from plan 1, with `G` tests GNOME's and the tests after each `/` macOS's:
+
+| Test | In each theme? | Why, when not |
+| --- | --- | --- |
+| AG1, AG2 / AM1, AM2, the active range's fixtures | Yes: AG3, AG4 / AM3, AM4 run every fixture and `cell` full width in Modern and Manuscript |  |
+| DG12 / D20, the cell across a `present()` and a root style | Manuscript: DG17 / D32, with the editor's cells on the root | Modern declares nothing for `pre`, `code` or `--wolf-baseline`, so its cell is Traditional's (M1) |
+| DG1 / D1 and DG13 / D21, the stylesheet fixtures, with and without the probe | Yes, each in its fixture's theme; four new fixtures |  |
+| DG6, DG15, DG16 / D14, D30, D31, the swap check | Yes, already |  |
+| DG7 / D15, the tree check | Traditional | It parses bodies, which no sheet changes |
+| DG8, DG9 / D16, D17, the layout and cost checks of the parts | Traditional | The instructions keep `part_metrics.rs`'s theme; P6 and the new static test keep a theme's own rules off parts and the page logic's elements |
+| DG10, DG11 / D18, D19, the call checks | Traditional | The instructions keep `call_metrics.rs`'s theme; D15 says why that covers every theme |
+| The patch checks of `preview_dom.rs` and D22 to D29 | Traditional | The instructions keep `patch_metrics.rs`'s theme; each compares a patched page with a swapped one in the same sheets |
+| DG14, a painted range's pixels | Traditional | The `::highlight(wolf-search)` rule is `default.css`'s in every head, and the new static test keeps Modern's and Manuscript's own sheets off it |
+
+### The readings in each theme
+
+From `coder-1`'s report, on `tools/page-cost.sh`'s default long document of 21,700 lines, best and median in ms. The commands are `nix develop --command tools/page-cost.sh --theme <theme>` on macOS and `regina on linux -- tools/page-cost.sh --theme <theme>` on Linux, each from the repository root. No theme reads more than twice Traditional's in either engine.
+
+| Engine, theme          | The page's face  | A new body by `patch()` and `present()` | `present()` of a typed character |
+| ---------------------- | ---------------- | --------------------------------------- | -------------------------------- |
+| WKWebView, Traditional | Source Serif 4   | 9.0 10.0                                | 0.1 0.2                          |
+| WKWebView, Modern      | Source Sans 3    | 10.0 10.0                               | 0.1 0.2                          |
+| WKWebView, Manuscript  | iA Writer Mono S | 9.0 9.0                                 | 0.1 0.2                          |
+| WebKitGTK, Traditional | Source Serif 4   | 27.0 27.0                               | 0.5 0.5                          |
+| WebKitGTK, Modern      | Source Sans 3    | 27.0 28.0                               | 0.5 0.5                          |
+| WebKitGTK, Manuscript  | iA Writer Mono S | 27.0 27.0                               | 0.5 0.5                          |
+
+## Recommendations
+
+1. **Let the web-view probe run the stylesheet checker.** Give `tools/webview-probe.sh` a step, or a `tools/` script beside it, that loads a fixture under `crates/wolf-core/tests/testdata/stylesheet/` in a `--theme` and prints what `dom_metrics.rs`'s checks report, as `testEveryFixtureHoldsInThePreview` does. Plan 1 predicted DG1 and DG13 from a reading that never ran `check_links`, and F46 shows the checker would have printed the lines on macOS, which would have saved plan 2, `architect-2` and `test-writer-2`, $5.41 and about 15 minutes.
+2. **Shrink what the architect drafts on.** This is [raw-cmdline-4](raw-cmdline-4.md) recommendation 2 again, here 70% of `architect-1`'s context tokens spent after drafting began at 480,000. A guess, not measured: a task with two halves as separable as the pane model and the sheets in each theme would cost less as two tasks, since neither architect would draft on the other's reading.
+3. **Keep base64 out of the reviewer's prompt.** This is [raw-cmdline-4](raw-cmdline-4.md) recommendation 5 again, here 179,940 of 217,081 bytes.
+4. **Give `Pane::Edit` a constructor and use it in the tests.** This is [edit-in-place-4](edit-in-place-4.md) recommendation 2 again: the `theme` field took 53 lines in 44 files, after `in_place` took 49 sites. A constructor would have kept the sweep to the constructor, and let a base tree compile without the coder's hunks.
+5. **Make the `buffer_picker` MRU failure measure its own cause.** This is [link-face-2](link-face-2.md) recommendation 4 again, the third Linux-gate failure of that signature in `notes/known-flakes.md`. Here it cost `coder-2`, `technical-writer-2` and an implementation and a documentation gate run on both workers.
+6. **Split `notes/crates-wolf-core-src-markdown-decisions.md` and bring the six READMEs under 15,000 bytes.** Review 1's notes for the retrospective name each with its size; the READMEs are [raw-cmdline-11](raw-cmdline-11.md) recommendation 1, come up again for all but `crates/wolf-core/src/README.md`, which this task brought to 14,946.
+7. **Find where `WolfMacOSTests`' time went.** It is 106.7 s past [raw-cmdline-7](raw-cmdline-7.md)'s 301.8 s, and 19.5 s of that is this task's. The target's `timeout = "long"` leaves room, but a growth nobody has placed is the kind that ends in a `TIMEOUT` on a gate run.

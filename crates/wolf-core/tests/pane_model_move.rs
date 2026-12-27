@@ -17,17 +17,13 @@
 mod common;
 
 use std::collections::HashSet;
-use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-use common::{poll_layout, split_by_op, start_panes, start_served_panes, sync_settle, FlushWaiter};
+use common::{poll_layout, split_by_op, start_panes, start_served_panes, sync_settle, Panes};
 use wolf_core::{
     CoreApi, LayoutNode, PaneBinding, PaneEdge, PaneId, PaneLayout, PaneOp, SplitOrientation,
 };
-
-/// A core, its waiter, its cwd and its first pane's layout, as `start_panes` returns them.
-type Panes<C> = (C, FlushWaiter, PathBuf, Arc<PaneLayout>);
 
 /// How long a change that must not happen is given to happen anyway.
 const NEGATIVE_SETTLE: Duration = Duration::from_millis(1500);

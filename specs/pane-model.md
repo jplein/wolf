@@ -1,12 +1,12 @@
 # Pane model
 
-Core keeps each tab's pane model: the tree of editor panes, each pane's binding to a Neovim window, its grid and its terminal session, each pane's preview theme and the default a pane takes, the active pane, the zoom, the terminal drawer and its share, the restore of a saved tab, the rebinding after a Neovim restart, and the panes the other-pane commands and a placed file land in. Wolf, not Neovim, owns the pane layout, and this model is where core holds it. It is one side of [the core↔front-end contract](architecture.md#the-corefront-end-contract).
+Core keeps each tab's pane model: the tree of editor panes, each pane's binding to a Neovim window, its grid and its terminal session, each edit pane's mode, each pane's preview theme and the default a pane takes, the active pane, the zoom, the terminal drawer and its share, the restore of a saved tab, the rebinding after a Neovim restart, and the panes the other-pane commands and a placed file land in. Wolf, not Neovim, owns the pane layout, and this model is where core holds it. It is one side of [the core↔front-end contract](architecture.md#the-corefront-end-contract).
 
 ## What core publishes
 
 `WolfCore::sync_panes` advances the model on the caller's thread: it takes the layout intents and what Neovim reported since the last call, carries out what they cause, and publishes the result. A front-end calls it from each wake and then reads `pane_layout`, a shared, immutable `PaneLayout`. A caller that reads the layout never calls `drain_intents`, because both take the same intents. A call made while one runs returns at once.
 
-`PaneLayout` holds a `version`, `0` before anything is published and one more per published change; the tree as `root`, `None` until the first pane binds and while every tree pane has closed; the drawer's pane and its share; every bound pane's binding to its window, grid and terminal session, and its preview theme once it has previewed, the tree's leaves depth-first and then the drawer; the active pane; the zoomed pane; and the restore's phase.
+`PaneLayout` holds a `version`, `0` before anything is published and one more per published change; the tree as `root`, `None` until the first pane binds and while every tree pane has closed; the drawer's pane and its share; every bound pane's binding to its window, grid and terminal session, with an edit pane's mode as `edit_mode` and a pane's preview theme once it has one, however it took it, the tree's leaves depth-first and then the drawer; the active pane; the zoomed pane; and the restore's phase.
 
 A tree split carries its orientation, one weight per child and its children: a `Vertical` split places its children side by side and divides width, a `Horizontal` one stacks them and divides height.
 
@@ -26,10 +26,10 @@ Both front-ends read the layout, and neither keeps a pane tree of its own.
 - **Move** takes a tree pane out, its neighbours closing up as on a close, and splits another tree pane on one of its edges with it, the two at half of that pane's space each, as [Moving a pane](#moving-a-pane) and [Sizes](#sizes) say. It changes no window in Neovim. It is refused while a pane is zoomed, for the drawer or any pane not in the tree, for a pane moved onto itself, and where it would leave every split's orientation and children as they were.
 - **Focus** makes a pane active at once, unzooming when the zoom hides it, and moves Neovim to its window, as [Focus](#focus) and [Zoom](#zoom) say.
 - **Toggle Zoom** and **Toggle Drawer** are [Zoom Pane](#zoom) and [Toggle Terminal](#the-drawer).
-- **Set Theme** sets a preview pane's theme and makes it the default, as [Preview themes](#preview-themes) says.
+- **Set Theme** sets the theme of a pane that shows a page and makes it the default, as [Preview themes](#preview-themes) says.
 - **Set Area** records the pane area's size in cells, which a resize keeps the smallest pane in.
 
-`place_file` opens a file in the pane [§5.2](cli-and-file-open.md#52-choosing-the-pane) chooses, `other_pane_window` answers the window an other-pane command binds into, and `restore_panes` restores a saved tab. Every operation but Set Area, and every placed file, cancels what a restore still waits for on its reopened drawer, as [Restoring a saved tab](#restoring-a-saved-tab) says.
+`place_file` opens or previews a file in the pane [§5.2](cli-and-file-open.md#52-choosing-the-pane) chooses, `other_pane_window` answers the window an other-pane command binds into, `restore_panes` restores a saved tab, and `toggle_edit_in_place` is [Toggle Edit in Place](#toggle-edit-in-place). Every operation `pane_op` takes but Set Area, and every placed file, cancels what a restore still waits for on its reopened drawer, as [Restoring a saved tab](#restoring-a-saved-tab) says.
 
 ## Panes and their windows
 
@@ -81,6 +81,41 @@ A saved tab records the unzoomed layout and its zoomed pane, as [application-sta
 
 A Neovim restart unzooms, because it rebuilds no saved leaf, as [After a Neovim restart](#after-a-neovim-restart) says. A saved tab still waiting to be rebuilt at the restart is the exception, since it rebuilds the saved leaves and so re-zooms its leaf. Unzooming restores the layout exactly, divider weights and the drawer's share included.
 
+## Edit in place
+
+An edit pane is a tree pane whose window is neither a preview window nor a terminal, whatever file or buffer it shows. Each edit pane has a mode: it edits in place, or it shows the plain character grid. The mode is pane-model state, which the pane's binding carries as `edit_mode`, and Neovim learns only which windows edit in place, through [`wolf_set_in_place`](edit-in-place.md#which-windows-edit-in-place). A preview pane, a terminal pane and the drawer have no mode, and neither does a pane whose window no report has named yet.
+
+A pane takes its mode when the model first finds it an edit pane. A pane made by a split of an edit pane, through the split commands, `<C-w>s`, `<C-w>v`, `:split`, `:vsplit` or `:new`, takes that pane's mode, whatever the setting, unless its window first shows a preview or a terminal. A restored tab's edit leaf takes the mode it was saved in, whatever the setting, as [Restoring a saved tab](#restoring-a-saved-tab) says. Every other pane takes the edit-in-place setting, read from `wolf.sqlite` at that moment ([application-state.md §1](application-state.md#1-storage)):
+
+- a new pane, such as a tab's first pane, the empty pane a restore puts where a saved preview's source is missing, the whole-tab split a placed file makes, or a pane that binds after a Neovim restart;
+- a preview pane that becomes an edit pane, by Edit or by any other route, such as the plain open a front-end or a placed file falls back to when `preview_file` answers `0`;
+- a terminal pane whose window comes to show a buffer that is no terminal.
+
+Edit in Another Pane runs from a preview pane. When it binds into another pane, that pane keeps its mode if it is an edit pane, and takes the setting if it is a preview pane. When it splits, the new pane keeps the preview and the pane it ran from edits, taking the setting as a preview pane that becomes an edit pane, so no pane takes a mode from that split.
+
+A mode, once taken, stays with the pane, unless a restore gives the pane its saved mode. The setting never changes an edit pane's mode, and neither does another file shown in it, Markdown or not. A pane that becomes a preview pane or a terminal pane drops its mode, and takes the setting again when it is next an edit pane.
+
+An edit pane shows the page core publishes for its window in `Snapshot.in_place` ([Edit-in-place pages](preview.md#edit-in-place-pages)) in place of its grid while that entry is there, which is while the pane edits in place and its window shows a named Markdown buffer, and the plain grid otherwise. It moves between the two as the entry comes and goes, with no change of focus. Either way it is an edit pane: its keys go to Neovim, and its command gates, saved view and navigation history are an edit pane's. A pane with no theme takes one at its first page ([Preview themes](#preview-themes)).
+
+On that page the unit under the window's cursor, or in Visual and Select mode every unit from the selection's other end to the cursor, is shown as raw source, the rows of the window's grid drawn in its place, which typing changes, as [Active range](edit-in-place-page.md#active-range) specifies. The page scrolls, selects, searches and takes clicks as [Edit in place](edit-in-place.md) specifies in [The slice](edit-in-place.md#the-slice), [The refit](edit-in-place.md#the-refit), [Search matches](edit-in-place.md#search-matches) and [Clicks](edit-in-place.md#clicks).
+
+### Toggle Edit in Place
+
+The Toggle Edit in Place command runs `toggle_edit_in_place`, whether from `:WolfToggleEditInPlace`, the command palette or the macOS View menu. It flips the active pane's mode when it is an edit pane, and then sets the setting to that pane's mode after the flip. With no edit pane active, as when a preview pane, a terminal pane or the drawer is, or the tab has no pane, it flips the setting. It changes no other pane.
+
+| Setting before | Active edit pane before | Pane after | Setting after |
+| -------------- | ----------------------- | ---------- | ------------- |
+| off            | plain                   | in place   | on            |
+| on             | in place                | plain      | off           |
+| on             | plain                   | in place   | on            |
+| off            | in place                | plain      | off           |
+
+With no edit pane active nothing on screen changes, so the toggle says what the setting became in the tab's message toast, as an ordinary message: `EDIT_IN_PLACE_ON_TOAST`, "Edit in place is on for new edit panes", or `EDIT_IN_PLACE_OFF_TOAST`, "Edit in place is off for new edit panes". The toast goes through Neovim, which every tab runs, an empty tab included ([application-state.md §8](application-state.md#8-one-neovim-per-tab)).
+
+An empty tab starts with one edit pane, under its empty state, so there the toggle flips that pane's mode, sets the setting to it and shows no toast.
+
+`toggle_edit_in_place` answers an `EditInPlaceToggle`: whether it changed a pane, and the setting after it. `is_edit_in_place_active` answers the command's menu checkmark: whether the active pane is an edit pane that edits in place, or, with no edit pane active, whether the setting is on.
+
 ## The drawer
 
 The drawer's pane binds when Neovim reports the drawer open, outside the tree, and becomes active. Toggle Drawer is `WolfCore::toggle_terminal`, which opens, focuses or hides the drawer by [the drawer's cases](terminal-panes.md#the-drawer). Hiding it is a plain window close, which unbinds its pane and forgets the editor pane active last.
@@ -89,11 +124,11 @@ Close on the tab's last tree pane takes `:q`'s path whatever the drawer holds, s
 
 ## Restoring a saved tab
 
-`restore_panes` takes a saved tab, rewritten as [§5](application-state.md#5-restoring-at-launch) restores one, and waits for a sync with exactly one pane bound, the drawer counted; a later request replaces it. With more than one pane bound the restore fails and the panes stay. A tab whose root is empty, or a lone edit pane with no file, rebuilds nothing, and its extras below apply to the bound pane.
+`restore_panes` takes a saved tab as saved, rewrites it as [§5](application-state.md#5-restoring-at-launch) restores one, and waits for a sync with exactly one pane bound, the drawer counted; a later request replaces it. With more than one pane bound the restore fails and the panes stay. A tab whose root is empty, or a lone edit pane with no file, rebuilds nothing, and its extras below apply to the bound pane. Among them, a lone edit pane's saved mode replaces any mode the bound pane has taken.
 
 Any other root is checked before Neovim is asked to make anything: a split with fewer than two children, a weight count other than its child count, a weight that is not finite or is negative, weights summing to zero, more than `MAX_RESTORE_LEAVES` leaves or a nesting deeper than `MAX_RESTORE_DEPTH` fail the restore and keep the pane.
 
-Otherwise core rebuilds the windows through [`wolf_rebuild_layout`](init-lua-contract.md#wolf_rebuild_layoutspec_json), blocking, and the sync ends there. No answer at all, or a count other than the leaf count, fails the restore. Otherwise the saved tree, its weights copied as they are, replaces the pane, and a leaf Neovim could not make leaves the tree as a close does.
+Otherwise core rebuilds the windows through [`wolf_rebuild_layout`](init-lua-contract.md#wolf_rebuild_layoutspec_json), blocking, and the sync ends there. No answer at all, or a count other than the leaf count, fails the restore. Otherwise the saved tree, its weights copied as they are, replaces the pane, and a leaf Neovim could not make leaves the tree as a close does. Each leaf saved as an `edit` pane takes its saved mode, never the setting, once the model first finds it an edit pane.
 
 Then the extras apply. The drawer takes its saved share when it is finite and between 0 and 1. The saved focus becomes active, else the first leaf; a saved zoom wins the focus, and a reference to a leaf the rebuild dropped names nothing. With no drawer saved open, or one whose shell cannot start, a saved leaf zoom applies at once and the restore ends.
 
@@ -105,13 +140,15 @@ The phases are `Waiting` until the rebuild, `AwaitingDrawer` until the reopened 
 
 When the restart generation moves, the model notes the terminal sessions its tree's panes showed, in leaf order, and whether the drawer was bound, then starts over with no pane: no tree, no active pane, no zoom, no drawer and no focus request. A restore waiting on its reopened drawer or on its zoom ends. A saved tab still waiting to be rebuilt, the drawer's share, the pane area and the files waiting to be placed are kept.
 
-Once a pane binds again and no saved tab waits, each noted session still running goes back once, in ascending order, into a new vertical split, and then the drawer reopens if it was bound, starting a new shell when its session ended. Pane topology does not survive a restart.
+Once a pane binds again and no saved tab waits, each noted session still running goes back once, in ascending order, into a new vertical split, and then the drawer reopens if it was bound, starting a new shell when its session ended. Pane topology does not survive a restart, and neither does a pane's mode: each pane that binds after one is a new pane, and an edit pane among them takes the setting, as [Edit in place](#edit-in-place) says. A saved tab still waiting to be rebuilt is the exception, since its rebuilt leaves take their saved modes.
 
 ## Opening a file and the other pane
 
-A placed file waits, in order with the others, until a pane is bound, no saved tab waits to be rebuilt, Neovim is `Alive`, and every tree pane's window has been reported. Placing reads the tree as §5.2 does: a terminal pane is a terminal, a preview window a preview of its source, and any other window an editor pane of its file. A zoom is undone first.
+A placed file waits, in order with the others, until a pane is bound, no saved tab waits to be rebuilt, Neovim is `Alive`, and every tree pane's window has been reported. Placing reads the tree as §5.2 does: a terminal pane is a terminal, a preview window a preview of its source, and any other window an editor pane of its file, in either mode. A zoom is undone first.
 
-A pane already showing the file gets the focus, and the file opens at its line only when one is given. An editor or preview pane chosen to open it gets the focus and the file. Each focus is a focus request, as under [Focus](#focus).
+A pane already showing the file gets the focus, and the file opens at its line only when one is given. An editor or preview pane chosen to open it gets the focus and the file, at its line when one is given. Each focus is a focus request, as under [Focus](#focus).
+
+An active preview pane chosen to preview the file gets the focus, and core previews the file there through `preview_file`, or opens it there as in an editor pane when that answers `0`. A preview drops the line, since it follows a cursor only while an editor pane shows its source ([Cursor position](preview.md#cursor-position)).
 
 The whole-tab split adds a pane left of the whole tree, bound to the window Neovim makes, active. A `wolf --wait` goes to the tab once its file is placed, however it was placed.
 
@@ -119,14 +156,16 @@ The other-pane commands bind into the neighbour on their preferred side of the a
 
 ## Preview themes
 
-Every pane has a preview theme of its own, one of those [the stylesheet](markdown-stylesheet.md) sets out. A pane takes the default in the first sync that finds its window showing a preview, and keeps that theme for as long as it exists: a pane that goes back to its source and previews again, or previews another document by a followed link, a source switch or any other path, renders in the theme it had. A pane that has never previewed has none, and a split of a preview pane is a new pane, which takes the default.
+Every pane has a preview theme of its own, one of those [the stylesheet](markdown-stylesheet.md) sets out, whichever kind of page it shows: a preview, or the page of an edit pane that edits in place, whose window has an entry in `Snapshot.in_place` ([Edit in place](#edit-in-place)). A pane takes the default in the first sync that finds its window showing a page of either kind, and keeps that theme for as long as it exists.
 
-The default is the theme the person chose last, which `wolf.sqlite` keeps ([application-state.md §1](application-state.md#1-storage)). Core reads it when a pane first previews, never from a copy of its own, so a choice made in one tab reaches a pane that starts previewing in another, and changing it changes no pane that has a theme. A restored preview pane takes the theme its saved pane holds instead ([§2](application-state.md#pane)).
+So a pane that goes back to its source and previews again, previews another document by a followed link, a source switch or any other path, or goes from a preview to an edit-in-place page or back, keeps the theme it had. A pane that has shown neither kind of page, and took no theme from a restore, has none: an edit pane that edits in place takes none while its window shows no named Markdown buffer, and a split of a pane is a new pane, which takes the default at its first page.
 
-Set Theme sets a preview pane's theme and makes that theme the default, and does nothing for a pane that is not a preview. The commands Preview Theme: Traditional, Preview Theme: Modern and Preview Theme: Manuscript, `:WolfPreviewThemeTraditional`, `:WolfPreviewThemeModern` and `:WolfPreviewThemeManuscript`, each run Set Theme on the active pane with their theme, so on a pane that is not a preview they do nothing.
+The default is the theme the person chose last, which `wolf.sqlite` keeps ([application-state.md §1](application-state.md#1-storage)). Core reads it when a pane first shows a page, never from a copy of its own, so a choice made in one tab reaches a pane that first shows one in another, and changing it changes no pane that has a theme. A restored preview pane, and a restored edit pane that edits in place, takes the theme its saved pane holds instead ([§2](application-state.md#pane)), unless it restores empty ([§5](application-state.md#5-restoring-at-launch)).
+
+Set Theme sets the theme of a pane that shows a page of either kind and makes that theme the default, and does nothing for a pane that shows neither. The commands Preview Theme: Traditional, Preview Theme: Modern and Preview Theme: Manuscript, `:WolfPreviewThemeTraditional`, `:WolfPreviewThemeModern` and `:WolfPreviewThemeManuscript`, each run Set Theme on the active pane with their theme, so on a pane that shows no page they do nothing.
 
 ## What stays the front-end's
 
 The front-end paints, and turns the weights into each pane's pixel rectangle. It turns a divider drag into a pair fraction, finding the divider under the pointer by its own hit test or its toolkit's. It sizes each grid through `resize_grid` and each session through `resize_terminal` from its pane, and reports the pane area's size in cells with Set Area.
 
-It applies a restored edit pane's saved view again once the pane's grid has settled, and a preview's saved scroll. It loads a preview pane's page only once the layout gives that pane a theme. It owns keyboard focus, which follows the active pane, and which of `shown_terminals` a tab that is not selected shows. Every key typed while a preview pane is active reaches Neovim as it does in an editor pane, whether a click or a chord made it active.
+It applies a restored edit pane's saved view again once the pane's grid has settled, and a preview's saved scroll. It loads a pane's page of either kind, a preview or an edit-in-place page, only once the layout gives that pane a theme. It owns keyboard focus, which follows the active pane, and which of `shown_terminals` a tab that is not selected shows. Every key typed while a preview pane is active reaches Neovim as it does in an editor pane, whether a click or a chord made it active.

@@ -78,10 +78,20 @@ fi
 # A change of Markdown alone since WOLF_GATES_BASE runs only the steps that read Markdown.
 # See notes/gates.sh.md#markdown-only-changes
 markdown_only=0
-if [ -n "${WOLF_GATES_BASE:-}" ] && ./tools/lint/markdown_only.sh "$WOLF_GATES_BASE"; then
-  markdown_only=1
+comments_only=0
+if [ -n "${WOLF_GATES_BASE:-}" ]; then
+  ./tools/lint/markdown_only.sh "$WOLF_GATES_BASE"
+  case $? in
+    0) markdown_only=1 ;;
+    1) ./tools/lint/comments_only.sh "$WOLF_GATES_BASE" && comments_only=1 ;;
+  esac
 fi
 markdown_steps=" prettier prettier-claude regina-sections markdown markdown-size doc-lint "
+# One of comments and Markdown skips only the steps that build, run, package or probe the code.
+# See notes/gates.sh.md#comment-only-changes
+code_steps=" build writeback webview-probe-test test local-hop nvim-probe-test package"
+code_steps="$code_steps package-layout package-smokes package-wolf package-wolf-tests "
+code_steps="$code_steps page-cost-test "
 
 status=0
 failed=""
@@ -96,6 +106,13 @@ run() {
     case "$markdown_steps" in
       *" $name "*) ;;
       *)
+        echo "$name skipped"
+        return 0
+        ;;
+    esac
+  elif [ "$comments_only" = 1 ]; then
+    case "$code_steps" in
+      *" $name "*)
         echo "$name skipped"
         return 0
         ;;
@@ -178,6 +195,18 @@ core_deps_bazel() {
     | ./tools/lint/wolf_core_deps_check.sh
 }
 
+# macOS builds no wolf-gnome, so it names the crate's .rs files to rules_rust's rustfmt, tracked or
+# untracked, but for any deleted from the worktree. See notes/gates.sh.md#macos-gates
+fmt_gnome() {
+  local files=() f
+  while IFS= read -r f; do
+    if [ -f "$f" ]; then
+      files+=("$f")
+    fi
+  done < <(git ls-files --cached --others --exclude-standard -- 'crates/wolf-gnome/*.rs')
+  bazel run "$@" //tools/lint:rustfmt_files.fix -- --check ${files[@]+"${files[@]}"}
+}
+
 # Every doc-lint rule, or all but doc-anchor under WOLF_GATES_DOCS_PENDING=1.
 # See notes/gates.sh.md#doc-anchor
 doc_lint_scope=(--root "$PWD" $(./tools/lint/doc_lint_scope.sh))
@@ -204,6 +233,7 @@ if [ "$platform" = linux ]; then
   run rust-version-check-test ./tools/lint/rust_version_check_test.sh
   run doc-lint-scope-test ./tools/lint/doc_lint_scope_test.sh
   run markdown-only-test ./tools/lint/markdown_only_test.sh
+  run comments-only-test ./tools/lint/comments_only_test.sh
   run wolf-core-deps-check-test ./tools/lint/wolf_core_deps_check_test.sh
   run wolf-gnome-wording ./tools/lint/wolf_gnome_wording_check.sh
   run wolf-gnome-wording-check-test ./tools/lint/wolf_gnome_wording_check_test.sh
@@ -219,6 +249,7 @@ if [ "$platform" = linux ]; then
   run dev-shell-test ./tools/lint/dev_shell_test.sh
   run regina-run-clean-test ./tools/lint/regina_run_clean_test.sh
   run plan-diff-test ./tools/lint/plan_diff_test.sh
+  run lost-sentences-test ./tools/lint/lost_sentences_test.sh
   run nvim-probe-test ./tools/lint/nvim_probe_test.sh
   run clippy-doc-lint cargo clippy --locked --manifest-path tools/doc-lint/Cargo.toml \
     --all-targets -- -D warnings
@@ -233,6 +264,10 @@ if [ "$platform" = linux ]; then
   # Flush the build's output first, or the tests' file operations stall behind its writeback.
   # See notes/gates.sh.md#linux-gates
   run writeback sync
+  # After build, whose output the probe's own build reuses in part.
+  # See notes/gates.sh.md#linux-gates
+  run webview-probe-test ./tools/lint/webview_probe_test.sh
+  run page-cost-test ./tools/lint/page_cost_test.sh
   # nextest runs each test in a process of its own, within .config/nextest.toml's bounds, and runs
   # no doctest, so the doctest step does. See notes/gates.sh.md#linux-gates
   run test cargo nextest run --locked --workspace --no-fail-fast
@@ -265,6 +300,7 @@ else
     run markdown bazel test "${bazel_flags[@]}" "${test_flags[@]}" //tools/lint:markdown
   fi
   run markdown-size ./tools/lint/markdown_size_check.sh
+  run fmt-gnome fmt_gnome "${bazel_flags[@]}"
   run doc-lint bazel run --lockfile_mode=error --color=no --curses=no //tools/doc-lint:doc_lint \
     -- "${doc_lint_scope[@]}"
   run wolf-core-deps core_deps_bazel
@@ -275,9 +311,11 @@ else
   run test bazel test "${bazel_flags[@]}" "${test_flags[@]}" //...
   # See notes/gates.sh.md#local-hop
   run local-hop bazel run "${bazel_flags[@]}" -c opt //crates/wolf-core:local_hop
-  # Last, since the probe's bazel info makes the next Bazel build configure its targets again.
+  # Last, since each probe's bazel info makes the next Bazel build configure its targets again.
   # See notes/gates.sh.md#macos-gates
   run nvim-probe-test ./tools/lint/nvim_probe_test.sh
+  run webview-probe-test ./tools/lint/webview_probe_test.sh
+  run page-cost-test ./tools/lint/page_cost_test.sh
 fi
 
 for entry in $failed; do

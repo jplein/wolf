@@ -8,9 +8,11 @@
 //!
 //! Pure: no Neovim. How Neovim highlights the block is `code_block_highlight.rs`'s, in wolf-ffi.
 //!
-//! A case that renders as its fence compares bodies with their position markers stripped, since
-//! the fence's two extra lines move every marker after them.
+//! A case that renders as its fence compares bodies with their position markers and unit tags
+//! stripped, since the fence's two extra lines move every marker and unit tag after them. It
+//! keeps the bodies' parts, so a document cut into parts otherwise than its fence differs.
 
+use wolf_core::markdown::unit_key;
 use wolf_core::{code_blocks, render_body};
 
 /// The opening of a position marker span.
@@ -33,6 +35,37 @@ fn strip_markers(body: &str) -> String {
     }
     out.push_str(rest);
     out
+}
+
+/// The opening of a unit tag's attribute on a leaf's own element.
+const UNIT_OPEN: &str = " data-wolf-unit=\"";
+
+/// `body` with every ` data-wolf-unit="…"` attribute removed, leaving the elements it tags.
+fn strip_units(body: &str) -> String {
+    let mut out = String::with_capacity(body.len());
+    let mut rest = body;
+    while let Some(at) = rest.find(UNIT_OPEN) {
+        out.push_str(&rest[..at]);
+        let after = &rest[at + UNIT_OPEN.len()..];
+        let close = after
+            .find('"')
+            .unwrap_or_else(|| panic!("a unit tag's attribute must be closed by `\"`: {after}"));
+        rest = &after[close + 1..];
+    }
+    out.push_str(rest);
+    out
+}
+
+/// The first start tag in `body` that opens with `open`, such as `<pre`, through its `>`.
+/// Panics when `body` holds none.
+fn start_tag_of<'a>(body: &'a str, open: &str) -> &'a str {
+    let at = body
+        .find(open)
+        .unwrap_or_else(|| panic!("the body holds no {open:?}: {body}"));
+    let len = body[at..]
+        .find('>')
+        .unwrap_or_else(|| panic!("the {open:?} at {at} is never closed: {body}"));
+    &body[at..=at + len]
 }
 
 /// The document that holds `front` in a fenced block of `lang` and then `rest`: what a document
@@ -70,24 +103,29 @@ fn marker_run_before<'a>(body: &'a str, tag: &str) -> &'a str {
     &body[start..at]
 }
 
-/// Asserts that `source` renders, markers stripped, as [`fence`] of `lang`, `front` and `rest`
-/// does, and that its body holds the `lang` block's start tag. `case` names the fixture.
+/// Asserts that `source` renders, markers and unit tags stripped and parts kept, as [`fence`] of
+/// `lang`, `front` and `rest` does, and that its body holds the `lang` block's start tag. `case`
+/// names the fixture.
 fn assert_renders_as_its_fence(case: &str, source: &str, lang: &str, front: &str, rest: &str) {
     let body = render_body(source, &[]);
     let fenced = render_body(&fence(lang, front, rest), &[]);
     let start_tag = format!("<pre><code class=\"language-{lang}\">");
     assert!(
-        body.contains(&start_tag),
+        strip_units(&body).contains(&start_tag),
         "{case}: the body of {source:?} must hold {start_tag:?}, the front matter's block. A \
          body with no `<pre` read the front matter as Markdown; one with another class gave it \
          another language. Body: {body}"
     );
-    let (body, fenced) = (strip_markers(&body), strip_markers(&fenced));
+    let (body, fenced) = (
+        strip_units(&strip_markers(&body)),
+        strip_units(&strip_markers(&fenced)),
+    );
     assert!(
         body == fenced,
-        "{case}: the body of {source:?}, markers stripped, must equal that of its `{lang}` fence \
-         {:?}. A difference inside the `<pre>` is the block's text or language; one after it is \
-         the rest of the document read otherwise than after the fence.\n front matter: \
+        "{case}: the body of {source:?}, markers and unit tags stripped, must equal that of its \
+         `{lang}` fence {:?}. A difference inside the `<pre>` is the block's text or language; \
+         one after it is the rest of the document read otherwise than after the fence, and one \
+         in the `wolf-part` tags is the document cut into other parts.\n front matter: \
          {body}\n fence:        {fenced}",
         fence(lang, front, rest)
     );
@@ -133,6 +171,10 @@ fn toml_front_matter_renders_as_its_toml_fence() {
     let rest = "\nBody.\n";
     let source = format!("{front}{rest}");
     assert_renders_as_its_fence("TOML", &source, "toml", front, rest);
+    // Read as Markdown, these lines make one paragraph, so their parts would be cut otherwise.
+    let rest = "Body.\n";
+    let source = format!("{front}{rest}");
+    assert_renders_as_its_fence("TOML, no blank line after", &source, "toml", front, rest);
 }
 
 #[test]
@@ -183,7 +225,7 @@ fn a_byte_order_mark_precedes_front_matter() {
 fn front_matter_with_no_closing_line_renders_as_before() {
     let source = "---\ntitle: a\n\nBody.\n";
     assert_no_front_matter("no closing line", source);
-    let body = render_body(source, &[]);
+    let body = strip_units(&render_body(source, &[]));
     assert!(
         body.contains("<hr />"),
         "{source:?}'s opening `---` must render as a thematic break, `<hr />`, as with no front \
@@ -217,13 +259,14 @@ fn a_dash_line_inside_toml_front_matter_does_not_close_it() {
 fn a_document_of_only_front_matter_renders_its_fence() {
     let source = "---\ntitle: a\n---";
     let fenced = "```yaml\n---\ntitle: a\n---\n```";
-    let body = strip_markers(&render_body(source, &[]));
-    let want = strip_markers(&render_body(fenced, &[]));
+    let body = strip_units(&strip_markers(&render_body(source, &[])));
+    let want = strip_units(&strip_markers(&render_body(fenced, &[])));
     assert!(
         body == want,
-        "{source:?}, with no final newline, must render, markers stripped, as {fenced:?}, whose \
-         block's text ends in a newline. A block text ending `---</code>` is the newline left \
-         out; no `<pre` is no front matter found.\n front matter: {body}\n fence:        {want}"
+        "{source:?}, with no final newline, must render, markers and unit tags stripped, as \
+         {fenced:?}, whose block's text ends in a newline. A block text ending `---</code>` is \
+         the newline left out; no `<pre` is no front matter found.\n front matter: {body}\n \
+         fence:        {want}"
     );
 }
 
@@ -243,6 +286,14 @@ fn front_matter_lines_map_to_its_block() {
         "every line of {MAPPED:?}'s front matter, 1 to 4, must put its marker directly before \
          the block's `<pre`; missing {missing:?}. All four missing is the block claiming no \
          line. Run before `<pre`: {run:?}\nBody: {body}"
+    );
+    let unit = format!("data-wolf-unit=\"1-4 {}\"", unit_key());
+    let tag = start_tag_of(&body, "<pre");
+    assert!(
+        tag.contains(&unit),
+        "the front matter's block of {MAPPED:?} must be tagged as the unit of lines 1 to 4, \
+         {unit:?}; its start tag is {tag:?}, where no `data-wolf-unit` is the block left out of \
+         the units and another range is its lines read otherwise. Body: {body}"
     );
 }
 
@@ -265,5 +316,13 @@ fn the_line_after_front_matter_maps_to_what_follows() {
         run.contains(marker),
         "line 5's marker {marker} must sit directly before the heading's `<h1`; the run \
          there is {run:?}. Body: {body}"
+    );
+    let unit = format!("data-wolf-unit=\"5-5 {}\"", unit_key());
+    let tag = start_tag_of(&body, "<h1");
+    assert!(
+        tag.contains(&unit),
+        "line 5 of {MAPPED:?}, `# After`, must be tagged as the unit of line 5 alone, {unit:?}; \
+         its start tag is {tag:?}, where no `data-wolf-unit` is the heading left out of the \
+         units and another range is its line numbered otherwise. Body: {body}"
     );
 }

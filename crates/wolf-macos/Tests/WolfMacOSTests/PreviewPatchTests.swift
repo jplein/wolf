@@ -25,8 +25,12 @@ import XCTest
 /// a web view runs its scripts in order.
 ///
 /// "Equal to core's body" compares `document.body.innerHTML` with the `innerHTML` of a
-/// `DOMParser` parse of `preview_body`, read while core's body version is the one the container
-/// gave the page.
+/// `DOMParser` parse of `pushed_body`'s html, read while core's body version is the one the
+/// container gave the page. The page's is read without the cell's probe, which the page logic
+/// keeps in the key's span (specs/edit-in-place-page.md#the-cell) and core's body does not hold.
+///
+/// The body's children are the key's span and the parts (specs/markdown-stylesheet.md#parts), so
+/// a block's top-level node is the part that holds it.
 ///
 /// A window that is never shown runs no `requestAnimationFrame` callback, so the selection
 /// script's `selectionchange` push never comes here; PP9's selection reaches the container only
@@ -114,7 +118,8 @@ final class PreviewPatchTests: XCTestCase {
         const kids = Array.prototype.slice.call(document.body.children);
         window.__wolfPatchChildren = kids;
         window.__wolfPatchImages = Array.prototype.slice.call(document.images);
-        const edited = kids.findIndex((e) => e.tagName === 'P' && e.textContent.includes(old));
+        const edited = kids.findIndex((e) =>
+          Array.prototype.some.call(e.querySelectorAll('p'), (p) => p.textContent.includes(old)));
         window.__wolfPatchEdited = edited;
         return JSON.stringify({ count: kids.length, edited: edited });
         """, arguments: ["old": Self.editedBefore]),
@@ -368,8 +373,8 @@ final class PreviewPatchTests: XCTestCase {
     guard
       let expected = fixture.evaluateInPage(
         """
-        const p = Array.prototype.slice.call(document.body.children)
-          .find((e) => e.tagName === 'P' && e.textContent.includes(wanted));
+        const p = Array.prototype.slice.call(document.querySelectorAll('p'))
+          .find((e) => e.textContent.includes(wanted));
         if (!p) { return ''; }
         const range = document.createRange();
         range.selectNodeContents(p);
@@ -539,8 +544,8 @@ final class PreviewPatchTests: XCTestCase {
     return true
   }
 
-  /// Asserts that the page's body equals a parse of core's body for the preview, read while
-  /// core's body version is the one the container gave the page.
+  /// Asserts that the page's body, without the cell's probe, equals a parse of core's body for the
+  /// preview, read while core's body version is the one the container gave the page.
   private func assertMatchesCoresBody(
     _ fixture: PreviewViewFixture, file: StaticString = #filePath, line: UInt = #line
   ) {
@@ -548,7 +553,7 @@ final class PreviewPatchTests: XCTestCase {
       XCTFail("premise: the container gave the page no load", file: file, line: line)
       return
     }
-    let body = fixture.handle.preview_body(load.sourceBufnr).toString()
+    let body = fixture.handle.pushed_body(load.sourceBufnr).html().toString()
     let core = fixture.coreBodyVersion
     guard core == load.bodyVersion else {
       XCTFail(
@@ -561,7 +566,14 @@ final class PreviewPatchTests: XCTestCase {
         fixture,
         """
         const next = new DOMParser().parseFromString(h, 'text/html').body.innerHTML;
-        const live = document.body.innerHTML;
+        const mine = document.body.cloneNode(true);
+        const head = mine.firstElementChild;
+        if (head && head === mine.firstChild && head.hasAttribute('data-wolf-key')) {
+          for (const c of Array.from(head.children)) {
+            if (c.querySelector('pre > code')) { head.removeChild(c); }
+          }
+        }
+        const live = mine.innerHTML;
         let at = 0;
         while (at < live.length && at < next.length && live[at] === next[at]) { at++; }
         return JSON.stringify({

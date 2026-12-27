@@ -67,7 +67,7 @@
 //!   restart arrives from a deferred one-shot timer or the crash overlay's Restart
 //!   button, so it is outside every `wake` region and its `pane.wake` samples have
 //!   no parent at all — not a `wake.tabs` and not a `wake`.
-//! - `count(pane.prev)` may exceed `count(pane.wake)`: a theme chosen from a preview's theme
+//! - `count(pane.prev)` may exceed `count(pane.wake)`: a theme chosen from a page's theme
 //!   label, a preview load's finish and the reissue after a refused navigation each refresh a
 //!   preview outside every `wake` region, opening a `pane.prev` of their own with no
 //!   `pane.wake` parent.
@@ -167,9 +167,9 @@ pub enum Bucket {
     /// That draw's read of what it paints, alone; see "`draw.read` copies no cell".
     DrawRead,
     /// The grid canvas's row repaint and blit inside that draw. Skipped, and so not recorded,
-    /// for a preview or a terminal pane.
+    /// for a pane that hosts a page or a terminal pane.
     DrawGrid,
-    /// The statusbar strip inside that draw. Recorded for a preview pane too.
+    /// The statusbar strip inside that draw. Recorded for a pane that hosts a page too.
     DrawStatus,
     /// The command-line strip's whole draw func, a sibling of [`Bucket::DrawPane`].
     DrawCmdline,

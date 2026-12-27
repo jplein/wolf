@@ -1,9 +1,11 @@
 //! Table-driven tests for the per-pane extras' pure seams: how a restored tab's saved views seed
 //! the views of its rebuilt leaves through `wolf_core::saved_tab::restored_views`, which the
 //! GNOME pane view uses, the preview scroll report `wolf_gnome::preview_ui` reads and the
-//! script it applies a saved scroll with (`specs/application-state.md` §2, §4 and §5), and which
-//! load restores a recorded scroll; and that a pane's theme change reloads its page in full,
-//! carrying the page's last reported scroll across (`specs/pane-model.md#preview-themes`).
+//! script it applies a saved scroll with (`specs/application-state.md` §2, §4 and §5), which load
+//! restores a recorded scroll, which load's finish ends a full load in flight, and that a
+//! web-process end ends it, and that only a page that holds a load with no full load in flight is
+//! settled; and that a pane's theme change reloads its page in full, carrying the page's last
+//! reported scroll across (`specs/pane-model.md#preview-themes`).
 //!
 //! Pure: no display, no Neovim and no WebKit. Every expected value is written out by hand, and
 //! pane ids are chosen apart from every index asserted on. Whether the page posts and applies a
@@ -15,8 +17,9 @@ use wolf_core::app_state::{Cursor, Layout, Node, Pane, PaneOrientation};
 use wolf_core::saved_tab::{restored_views, PaneView};
 use wolf_core::{PaneId, PreviewTheme};
 use wolf_gnome::preview_ui::{
-    arrives, changes_theme, document_update, needs_reload, reported_scroll, scroll_to_fraction_js,
-    DocumentUpdate, PreviewLoad, SCROLL_REPORT_HANDLER, SCROLL_REPORT_JS,
+    arrives, changes_theme, document_update, needs_reload, page_settled, reported_scroll,
+    scroll_to_fraction_js, DocumentUpdate, FullLoad, PreviewLoad, SCROLL_REPORT_HANDLER,
+    SCROLL_REPORT_JS,
 };
 
 /// E12a and E12b: only a leaf whose saved fields make a whole view seeds one, keyed by the
@@ -31,6 +34,8 @@ fn restored_views_seed_each_restored_leaf() {
                 path: "/p/a.md".to_owned(),
                 cursor: Some(Cursor { line: 5, col: 1 }),
                 top_line: Some(2),
+                in_place: false,
+                theme: PreviewTheme::Traditional,
             }),
             Node::Pane(Pane::Preview {
                 path: "/p/a.md".to_owned(),
@@ -41,6 +46,8 @@ fn restored_views_seed_each_restored_leaf() {
                 path: "/p/b.md".to_owned(),
                 cursor: Some(Cursor { line: 7, col: 0 }),
                 top_line: None,
+                in_place: false,
+                theme: PreviewTheme::Traditional,
             }),
             Node::Pane(Pane::Terminal {
                 path: "/p".to_owned(),
@@ -311,6 +318,149 @@ fn only_a_theme_change_of_one_source_carries_the_scroll() {
             got, want,
             "row {row}: changes_theme(current {modern:?}, loaded {loaded:?}, fragment_pending \
              {fragment_pending}) is {got}, want {want}: {why}"
+        );
+    }
+}
+
+/// FL3: a full load stays in flight until the `Finished` that follows the last load's `Started`,
+/// over the events WebKitGTK reports for a load another supersedes before it starts and after,
+/// as FL1 and FL2 in `smoke_headless/preview_loads.rs` measure them. A `cancelled` changes
+/// nothing, since the pane connects no `load-failed` handler.
+#[test]
+fn only_the_last_loads_finish_ends_a_full_load() {
+    for (case, events, finishes) in [
+        (
+            "superseded before it starts",
+            &["hand", "hand", "started", "finished"][..],
+            &[true][..],
+        ),
+        (
+            "superseded after it starts",
+            &[
+                "hand",
+                "started",
+                "hand",
+                "cancelled",
+                "finished",
+                "started",
+                "finished",
+            ][..],
+            &[false, true][..],
+        ),
+    ] {
+        let mut load = FullLoad::default();
+        let mut answered = Vec::new();
+        let mut in_flight = Vec::new();
+        for event in events {
+            match *event {
+                "hand" => load.hand(),
+                "started" => load.started(),
+                "cancelled" => {}
+                _ => answered.push(load.finished()),
+            }
+            in_flight.push(load.in_flight());
+        }
+        let mut want_in_flight = vec![true; events.len()];
+        if let Some(last) = want_in_flight.last_mut() {
+            *last = false;
+        }
+        assert_eq!(
+            (answered.as_slice(), in_flight),
+            (finishes, want_in_flight),
+            "a load {case}: over the events {events:?}, each Finished must answer whether it is \
+             the last load's, and a full load must be in flight after every event but the last \
+             load's Finished; left is (the finishes' answers, in flight after each event). A true \
+             for an earlier Finished ends the full load while the last load is in flight; a false \
+             for the last leaves it in flight for good"
+        );
+    }
+}
+
+/// PV1: a page is settled, so that it may be presented, swapped into or asked, only while it
+/// holds a load and no full load is in flight to it: a page whose full load is handed or started
+/// is handed nothing, which would land in the page that load replaces
+/// (`specs/edit-in-place.md#presenting-frames`).
+#[test]
+fn a_page_is_settled_only_with_a_load_and_no_full_load_in_flight() {
+    let load = PreviewLoad {
+        source_bufnr: 7,
+        body_version: 3,
+        theme: PreviewTheme::Traditional,
+    };
+    for (case, loaded, full_load, settled) in [
+        ("no load and none in flight", None, FullLoad::Idle, false),
+        (
+            "a load and none in flight",
+            Some(load),
+            FullLoad::Idle,
+            true,
+        ),
+        (
+            "a load and a full load handed",
+            Some(load),
+            FullLoad::Handed,
+            false,
+        ),
+        (
+            "a load and a full load started",
+            Some(load),
+            FullLoad::Started,
+            false,
+        ),
+        (
+            "no load and a full load started",
+            None,
+            FullLoad::Started,
+            false,
+        ),
+    ] {
+        assert_eq!(
+            page_settled(loaded, full_load),
+            settled,
+            "page_settled for {case}, loaded {loaded:?} and {full_load:?}: left is its answer, \
+             right the page's due one. A true with a full load in flight lets a present land in \
+             the page that load replaces; a false for a load and none in flight presents the page \
+             nothing"
+        );
+    }
+}
+
+/// FL4: the end of a page view's web process ends the full load in flight, whether its `Started`
+/// had come or not, since the ended process reports no `Finished` for it. The page is then settled
+/// with the load it holds, and the next full load handed ends at its own `Finished`.
+#[test]
+fn a_web_process_end_ends_the_full_load_in_flight() {
+    let load = PreviewLoad {
+        source_bufnr: 7,
+        body_version: 3,
+        theme: PreviewTheme::Modern,
+    };
+    for (case, events) in [
+        ("handed", &["hand"][..]),
+        ("handed and started", &["hand", "started"][..]),
+    ] {
+        let mut full_load = FullLoad::default();
+        for event in events {
+            match *event {
+                "hand" => full_load.hand(),
+                _ => full_load.started(),
+            }
+        }
+        full_load.web_process_ended();
+        assert_eq!(
+            (full_load.in_flight(), page_settled(Some(load), full_load)),
+            (false, true),
+            "a full load {case}, then a web-process end: left is (in flight, page_settled with a \
+             load). In flight with the page unsettled means the end left the full load waiting for \
+             a Finished the ended process never sends, so nothing reaches the page again"
+        );
+        full_load.hand();
+        full_load.started();
+        assert!(
+            full_load.finished(),
+            "a full load {case}, a web-process end, then the next load handed and started: its \
+             Finished must answer true, ending the full load; false means the end left a state \
+             that takes the next load's Finished for a superseded one's"
         );
     }
 }

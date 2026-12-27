@@ -1818,6 +1818,11 @@ final class PreviewScrollSeamTests: XCTestCase {
       squeezed.contains("replaceChildren"),
       "the script must not swap the whole body with replaceChildren, which rebuilds every "
         + "node of the page on every keystroke: \(js)")
+    XCTAssertTrue(
+      region.contains("__wolfInPlace.swap("),
+      "__wolfUpdate given a version, as an edit-in-place page's scripts give it, must swap the "
+        + "pushed body in through the page logic's `swap()`, the one parse wolf-gnome's swap and "
+        + "the active-range check share (specs/preview.md#the-key): \(region)")
   }
 
   // MARK: - stateScriptJS: the patch must not spread thousands of nodes into apply()
@@ -1850,6 +1855,24 @@ final class PreviewScrollSeamTests: XCTestCase {
     XCTAssertTrue(
       body.contains("insertBefore("),
       "the fragment goes in with one insertBefore, where the removed nodes were: \(body)")
+  }
+
+  // MARK: - stateScriptJS: the swap must not spread thousands of nodes into apply()
+
+  /// The swap's own loop is the page logic's, which wolf-core's
+  /// `the_page_logics_swap_parses_once_into_one_fragment` reads; this test keeps the seam's own
+  /// script free of the same hazard.
+  func testStateScriptJSInPlaceUpdateDoesNotUseApplyForTheSwap() {
+    let js = PreviewScrollSeam.stateScriptJS()
+    let squeezed = String(js.filter { !$0.isWhitespace })
+    for hazard in ["replaceChildren.apply", ".apply(", "Array.from("] {
+      XCTAssertFalse(
+        squeezed.contains(hazard),
+        "the swap must not go through `\(hazard)`. A long README has thousands of "
+          + "top-level children, and Function.prototype.apply with a very large "
+          + "argument list can throw RangeError — which would fail the update on "
+          + "exactly the documents that flicker worst: \(js)")
+    }
   }
 
   // MARK: - stateScriptJS: the anchor is read BEFORE the patch (the load-bearing order)
@@ -1901,6 +1924,59 @@ final class PreviewScrollSeamTests: XCTestCase {
         + "\(region)")
     XCTAssertTrue(
       afterPatch.contains("scrollAnchorTo(") || afterPatch.contains("moveTo("),
+      "the re-anchor must reach the viewport through scrollAnchorTo/moveTo — the "
+        + "single funnel that arms and clamps __wolfProgrammatic: \(region)")
+  }
+
+  // MARK: - stateScriptJS: the anchor is read BEFORE the swap (the load-bearing order)
+
+  /// The whole flicker fix is this ordering. `beforeTop` must be measured on the OLD
+  /// document with the INCOMING `(line, col)` — not the stale `__wolfLine`/`__wolfCol`
+  /// — so the freshly moved cursor is what stays visually stationary; reading
+  /// `getBoundingClientRect()` there also forces the pending layout, so the value is
+  /// exact. After the swap the anchor is resolved AGAIN in the new DOM and
+  /// `scrollAnchorTo(afterEl, beforeTop)` pins it back to the same viewport offset —
+  /// which is exactly the correction needed when content ABOVE the cursor changed
+  /// height. Measure after the swap and the old offset is gone; re-anchor before it
+  /// and you re-anchor to a node that is about to be discarded.
+  func testStateScriptJSInPlaceUpdateReadsTheAnchorBeforeTheSwap() {
+    let squeezed = String(PreviewScrollSeam.stateScriptJS().filter { !$0.isWhitespace })
+    guard let region = inPlaceUpdateRegion(squeezed) else { return }
+    guard let firstResolve = region.range(of: "resolve("),
+      let measured = region.range(of: "getBoundingClientRect"),
+      let swapped = region.range(of: ".swap(")
+    else {
+      return XCTFail(
+        "__wolfUpdate must resolve the anchor, measure it with getBoundingClientRect "
+          + "and then swap through the page logic's swap(): \(region)")
+    }
+    XCTAssertLessThan(
+      firstResolve.lowerBound, measured.lowerBound,
+      "the anchor must be RESOLVED before it is measured: \(region)")
+    XCTAssertLessThan(
+      measured.lowerBound, swapped.lowerBound,
+      "the measurement must happen BEFORE the swap — after it the old "
+        + "element is detached and its viewport offset is unrecoverable, so the update "
+        + "would have nothing to re-anchor to and the preview would sit wherever the "
+        + "new content put it: \(region)")
+
+    let afterSwap = region[swapped.upperBound...]
+    guard let secondResolve = afterSwap.range(of: "resolve("),
+      let follow = afterSwap.range(of: "__wolfFollow(")
+    else {
+      return XCTFail(
+        "after the swap __wolfUpdate must resolve the anchor AGAIN in the new DOM and "
+          + "then compose __wolfFollow on top: \(region)")
+    }
+    XCTAssertLessThan(
+      secondResolve.lowerBound, follow.lowerBound,
+      "the re-anchor must precede the follow, exactly mirroring __wolfRestore's "
+        + "restore-then-follow composition: the re-anchor satisfies `the edited region "
+        + "stays stationary`, and the follow is then a no-op unless the cursor left "
+        + "the comfort band (and it also post()s, refreshing the Swift cache): "
+        + "\(region)")
+    XCTAssertTrue(
+      afterSwap.contains("scrollAnchorTo(") || afterSwap.contains("moveTo("),
       "the re-anchor must reach the viewport through scrollAnchorTo/moveTo — the "
         + "single funnel that arms and clamps __wolfProgrammatic: \(region)")
   }

@@ -115,6 +115,8 @@ fn edit_pane(path: &str) -> Node {
         path: path.to_owned(),
         cursor: None,
         top_line: None,
+        in_place: false,
+        theme: wolf_core::PreviewTheme::Traditional,
     })
 }
 

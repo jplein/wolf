@@ -3,7 +3,7 @@
 //!
 //! `specs/pane-model.md` is the contract. Each step reads one owned [`View`] of core, with the
 //! report count read before the snapshot, and runs the model with no lock held. No model borrow
-//! is held while an effect runs: a blocking effect's answer goes back into the model. A theme
+//! is held while an effect runs: a blocking effect's answer can go back into the model. A theme
 //! effect reads or writes `wolf.sqlite` on the caller's thread, as a palette activation's
 //! `CommandMru::record` does. After each step that publishes, core captures the pane the focus
 //! left and saves its tab (`crate::api::saved_tab`).
@@ -18,7 +18,9 @@ use crate::input::InputEvent;
 use crate::layout::SplitOrientation;
 use crate::liveness::Liveness;
 use crate::open_channel::OpenWait;
-use crate::pane_model::{FileOpen, OtherSide, PaneEffect, PaneLayout, PaneOp, View, Waiter};
+use crate::pane_model::{
+    EditInPlaceToggle, EditMode, FileOpen, OtherSide, PaneEffect, PaneLayout, PaneOp, View, Waiter,
+};
 use crate::pump::Queued;
 use crate::terminal::TerminalTarget;
 
@@ -30,8 +32,8 @@ impl WolfCore {
     ///
     /// A front-end that reads [`pane_layout`](Self::pane_layout) calls this on each wake, and
     /// never [`drain_intents`](Self::drain_intents): both take the same intents. It may block on
-    /// Neovim while it restores a saved tab or splits the whole tab for a placed file. A call
-    /// made while one runs returns `false` at once.
+    /// Neovim while it restores a saved tab, or splits the whole tab for a placed file or
+    /// previews one. A call made while one runs returns `false` at once.
     pub fn sync_panes(&self) -> bool {
         if self.pane_busy.replace(true) {
             return false;
@@ -46,6 +48,7 @@ impl WolfCore {
         let view = self.pane_view(reports);
         let effects = self.pane_model.borrow_mut().sync(&view, intents);
         self.perform_pane_effects(effects);
+        self.settle_modes(&view);
         let changed = self.publish_panes();
         self.capture_left(before);
         self.save_tab();
@@ -85,8 +88,11 @@ impl WolfCore {
     /// [`sync_panes`](Self::sync_panes) with exactly one pane bound, replacing an earlier request.
     /// The layout's `restore` phase says where it stands.
     ///
-    /// The restored leaves start with the views `content` saved, once the rebuild is done. It
-    /// fires the wake, so the sync that rebuilds comes even when Neovim has nothing to flush.
+    /// The restored leaves start with the views `content` saved, once the rebuild is done, and
+    /// each edit leaf with the mode it was saved in, never the setting. Hand it the tab as saved:
+    /// the rewrite turns a preview whose source is missing into an edit pane, which takes the
+    /// setting. It fires the wake, so the sync that rebuilds comes even when Neovim has nothing
+    /// to flush.
     pub fn restore_panes(&self, content: &TabContent) {
         let started = content
             .terminals
@@ -106,6 +112,9 @@ impl WolfCore {
 
     /// Opens `path`, at `(line, col)` when `at` is given, in the pane
     /// `specs/cli-and-file-open.md` §5.2 chooses, and hands `wait` to the tab once it is placed.
+    /// With no `wait`, an active preview pane previews it through
+    /// [`preview_file`](Self::preview_file), dropping `at`, and when that answers `0` the file
+    /// opens there as in an editor pane.
     ///
     /// Opens are placed in order, now or on a later [`sync_panes`](Self::sync_panes), once a pane
     /// is bound, no saved tab waits to be rebuilt, Neovim is `Alive` and every pane's window has
@@ -139,6 +148,64 @@ impl WolfCore {
         self.pane_model.borrow().other_pane_window(side)
     }
 
+    /// Toggle Edit in Place: flips the active pane's mode when it is an edit pane and sets the
+    /// edit-in-place setting to the mode after the flip, or, with no edit pane active, flips the
+    /// setting and queues its [`EditInPlaceToggle::toast`] as an [`InputEvent::Echo`]. Publishes
+    /// the layout, saves the tab, which holds each edit pane's mode, and answers what it did.
+    ///
+    /// Each pane's mode is settled over a fresh view first, so a pane Neovim has just made an
+    /// edit pane counts as one. `specs/pane-model.md#toggle-edit-in-place` is the contract.
+    pub fn toggle_edit_in_place(&self) -> EditInPlaceToggle {
+        let view = self.pane_view_now();
+        self.pane_model.borrow_mut().check_restart(view.generation);
+        self.settle_modes(&view);
+        let flipped = self.pane_model.borrow_mut().flip_active_mode();
+        let setting = match flipped {
+            Some(mode) => {
+                let on = mode == EditMode::InPlace;
+                self.settings.set_edit_in_place(on);
+                on
+            }
+            None => self.settings.toggle_edit_in_place(),
+        };
+        self.publish_panes();
+        self.save_tab();
+        let toggle = EditInPlaceToggle {
+            pane_changed: flipped.is_some(),
+            setting,
+        };
+        if let Some(toast) = toggle.toast() {
+            self.send_input(InputEvent::Echo {
+                message: toast.to_owned(),
+            });
+        }
+        toggle
+    }
+
+    /// Whether Toggle Edit in Place's menu item is checked: whether the active pane of the
+    /// published layout is an edit pane that edits in place, or, with no edit pane active,
+    /// whether the edit-in-place setting is on, read now.
+    #[must_use]
+    pub fn is_edit_in_place_active(&self) -> bool {
+        let layout = self.pane_layout();
+        match layout
+            .active
+            .and_then(|a| layout.pane(a))
+            .and_then(|p| p.edit_mode)
+        {
+            Some(mode) => mode == EditMode::InPlace,
+            None => self.settings.edit_in_place(),
+        }
+    }
+
+    /// Settles each tree pane's mode over `view`, the setting read only when a pane takes it.
+    fn settle_modes(&self, view: &View) {
+        let settings = &self.settings;
+        self.pane_model
+            .borrow_mut()
+            .settle_modes(view, &mut || settings.edit_in_place());
+    }
+
     /// The view of a step that drains no intent: the report count, then the snapshot.
     fn pane_view_now(&self) -> View {
         let reports = self.intents.lock().reports();
@@ -169,6 +236,7 @@ impl WolfCore {
                 .iter()
                 .map(|(win, preview)| (*win, preview.source_path.clone()))
                 .collect(),
+            in_place: snap.in_place.keys().copied().collect(),
             reports,
             generation,
             alive,
@@ -177,8 +245,8 @@ impl WolfCore {
         }
     }
 
-    /// Carries out `effects` in order. A blocking effect's answer goes back into the model, and
-    /// what that returns runs next, ahead of the rest.
+    /// Carries out `effects` in order. The answer of a rebuild or a whole-tab split goes back
+    /// into the model, and what that returns runs next, ahead of the rest.
     fn perform_pane_effects(&self, effects: Vec<PaneEffect>) {
         let mut queue: VecDeque<PaneEffect> = effects.into();
         while let Some(effect) = queue.pop_front() {
@@ -233,13 +301,24 @@ impl WolfCore {
                 PaneEffect::ReadDefaultTheme => {
                     let theme = self.preview_theme.read_default();
                     let view = self.pane_view_now();
-                    self.pane_model
-                        .borrow_mut()
-                        .theme_new_previews(theme, &view);
+                    self.pane_model.borrow_mut().theme_new_pages(theme, &view);
                     Vec::new()
                 }
                 PaneEffect::WriteDefaultTheme(theme) => {
                     self.preview_theme.write_default(theme);
+                    Vec::new()
+                }
+                PaneEffect::Preview {
+                    win,
+                    path,
+                    fallback,
+                } => {
+                    let previewed = path
+                        .to_str()
+                        .is_some_and(|p| self.preview_file(win, p) != 0);
+                    if !previewed {
+                        self.send_input(fallback);
+                    }
                     Vec::new()
                 }
             };
@@ -258,17 +337,39 @@ impl WolfCore {
         )
     }
 
-    /// Publishes the model's layout when it changed, with the next `version`. Returns whether it
-    /// changed.
+    /// Publishes the model's layout when it changed, with the next `version`, and tells Neovim
+    /// the in-place windows when they changed. Returns whether the layout changed.
     fn publish_panes(&self) -> bool {
-        let mut layout = self.pane_model.borrow().layout();
-        let mut published = self.pane_layout.borrow_mut();
-        layout.version = published.version;
-        if layout == **published {
-            return false;
+        let changed = {
+            let mut layout = self.pane_model.borrow().layout();
+            let mut published = self.pane_layout.borrow_mut();
+            layout.version = published.version;
+            let changed = layout != **published;
+            if changed {
+                layout.version += 1;
+                *published = Arc::new(layout);
+            }
+            changed
+        };
+        self.tell_in_place();
+        changed
+    }
+
+    /// Sends Neovim the windows of the panes that edit in place when they, or the model's restart
+    /// generation, differ from what it last sent. The generation is compared too because a
+    /// restarted Neovim starts with no list and reuses the dead one's window handles, so an
+    /// unchanged list must still reach it.
+    fn tell_in_place(&self) {
+        let told = {
+            let model = self.pane_model.borrow();
+            (model.generation(), model.in_place_wins())
+        };
+        if *self.in_place_told.borrow() == told {
+            return;
         }
-        layout.version += 1;
-        *published = Arc::new(layout);
-        true
+        self.send_input(InputEvent::SetInPlace {
+            wins: told.1.clone(),
+        });
+        *self.in_place_told.borrow_mut() = told;
     }
 }

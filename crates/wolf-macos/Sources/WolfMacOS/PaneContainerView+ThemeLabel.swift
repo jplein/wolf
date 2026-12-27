@@ -1,4 +1,4 @@
-// PaneContainerView's theme label on a preview's title strip, and the menu a press on it opens.
+// PaneContainerView's theme label on a page's title strip, and the menu a press on it opens.
 
 import AppKit
 import WolfFFI
@@ -11,13 +11,13 @@ struct ThemeMenuChoice {
 }
 
 extension PaneContainerView {
-  /// The font of a preview's theme label: the strip's, regular, at the file name's size. The
+  /// The font of a theme label: the strip's, regular, at the file name's size. The
   /// regular and bold system faces share their line metrics, so both lines sit on one baseline.
   var themeLabelFont: NSFont { .systemFont(ofSize: CGFloat(statusbarPrimaryFontSize)) }
 
-  /// The theme label of the preview pane showing `grid` at `paneRect`: the display name of its
+  /// The theme label of the pane showing `grid` at `paneRect`: the display name of its
   /// theme and `PreviewThemeLabel`'s layout of it over the strip's text span; `nil` for a pane
-  /// that is no preview or has no theme yet.
+  /// that shows no page or has no theme yet.
   func previewThemeLabel(grid: UInt64, paneRect: CGRect) -> (
     title: String, layout: PreviewThemeLabel
   )? {
@@ -38,7 +38,7 @@ extension PaneContainerView {
   }
 
   /// The theme label of shown pane `pane`, as its strip paints it; `nil` when the pane is not
-  /// shown, is no preview or has no theme yet.
+  /// shown, shows no page or has no theme yet.
   func previewThemeLabel(ofPane pane: PaneId) -> (title: String, layout: PreviewThemeLabel)? {
     guard let paneRect = paneRects().first(where: { $0.0 == pane })?.1,
       let grid = panes[pane]?.boundGrid
@@ -46,7 +46,7 @@ extension PaneContainerView {
     return previewThemeLabel(grid: grid, paneRect: paneRect)
   }
 
-  /// Opens the theme menu of the shown preview pane whose label or chevron is at `point`, its
+  /// Opens the theme menu of the shown pane whose label or chevron is at `point`, its
   /// top-left at the label's bottom-left, ending a drag whose release never came, as a new
   /// press does; `false` when no label is there, so the press is the strip's.
   func openThemeMenu(at point: CGPoint) -> Bool {
@@ -59,7 +59,7 @@ extension PaneContainerView {
     return true
   }
 
-  /// The theme menu of preview pane `pane`: every theme core lists, by display name and in its
+  /// The theme menu of pane `pane`: every theme core lists, by display name and in its
   /// order, with a check mark beside the pane's, each item choosing its theme for that pane.
   func themeMenu(for pane: PaneId) -> NSMenu {
     let menu = NSMenu(title: "Preview Theme")

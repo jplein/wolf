@@ -3,8 +3,9 @@
 
 use crate::app_state::{self, Node, PaneOrientation, TabContent};
 use crate::layout::SplitOrientation;
+use crate::markdown::PreviewTheme;
 use crate::pane_model::{
-    restore_targets, LayoutNode, PaneEffect, PaneId, PaneModel, PaneTree, RestorePhase,
+    restore_targets, EditMode, LayoutNode, PaneEffect, PaneId, PaneModel, PaneTree, RestorePhase,
     RestoreTarget, View, ZoomEvent, MAX_RESTORE_DEPTH, MAX_RESTORE_LEAVES,
 };
 
@@ -13,13 +14,18 @@ use crate::pane_model::{
 pub(crate) enum Restore {
     /// None was asked for.
     None,
-    /// The saved tab, as `app_state::restored_tab` rewrote it, waits for the first pane.
-    Waiting(TabContent),
+    /// The saved tab, as `app_state::restored_tab` rewrote it, waits for the first pane, with
+    /// [`saved_modes`] of the tab before that rewrite.
+    Waiting {
+        content: TabContent,
+        modes: Vec<Option<EditMode>>,
+    },
     /// The rebuild is in flight; `leaf_ids` are the decoded tree's leaves, depth-first.
     Rebuilding {
         content: TabContent,
         tree: PaneTree,
         leaf_ids: Vec<PaneId>,
+        modes: Vec<Option<EditMode>>,
     },
     /// The reopened drawer has yet to bind; the focus's `FocusWin` went under `ticket`.
     AwaitingDrawer {
@@ -38,7 +44,7 @@ impl Restore {
     pub(crate) fn phase(&self) -> RestorePhase {
         match self {
             Self::None => RestorePhase::None,
-            Self::Waiting(_) | Self::Rebuilding { .. } => RestorePhase::Waiting,
+            Self::Waiting { .. } | Self::Rebuilding { .. } => RestorePhase::Waiting,
             Self::AwaitingDrawer { .. } => RestorePhase::AwaitingDrawer,
             Self::AwaitingZoom(_) => RestorePhase::AwaitingZoom,
             Self::Restored => RestorePhase::Restored,
@@ -49,7 +55,7 @@ impl Restore {
     /// Whether a saved tab waits to be rebuilt, which holds back file opens and the restart's
     /// terminals.
     pub(crate) fn waits(&self) -> bool {
-        matches!(self, Self::Waiting(_) | Self::Rebuilding { .. })
+        matches!(self, Self::Waiting { .. } | Self::Rebuilding { .. })
     }
 
     /// Keeps the ticket of the focus's `FocusWin` while the drawer has yet to bind.
@@ -57,6 +63,39 @@ impl Restore {
         if let Self::AwaitingDrawer { ticket, .. } = self {
             *ticket = Some(sent);
         }
+    }
+}
+
+/// The mode each pane of `content` was saved in, depth-first: an edit pane's by its
+/// `in_place`, and `None` for a preview or a terminal pane. Read from the tab as saved, since
+/// `app_state::restored_tab` turns a preview whose source is missing into an edit pane, which
+/// takes the setting.
+pub(super) fn saved_modes(content: &TabContent) -> Vec<Option<EditMode>> {
+    let Some(root) = content.root.as_ref() else {
+        return Vec::new();
+    };
+    root.panes()
+        .into_iter()
+        .map(|pane| match pane {
+            app_state::Pane::Edit { in_place: true, .. } => Some(EditMode::InPlace),
+            app_state::Pane::Edit { .. } => Some(EditMode::Plain),
+            app_state::Pane::Preview { .. } | app_state::Pane::Terminal { .. } => None,
+        })
+        .collect()
+}
+
+/// The theme a restored leaf takes from its saved `pane`, read from the tab as
+/// `app_state::restored_tab` rewrote it: a preview's, and that of an edit pane that edits in
+/// place. `None` for any other pane, an edit pane restored empty included.
+fn saved_theme(pane: &app_state::Pane) -> Option<PreviewTheme> {
+    match pane {
+        app_state::Pane::Preview { theme, .. }
+        | app_state::Pane::Edit {
+            in_place: true,
+            theme,
+            ..
+        } => Some(*theme),
+        app_state::Pane::Edit { .. } | app_state::Pane::Terminal { .. } => None,
     }
 }
 
@@ -112,13 +151,14 @@ fn to_layout(node: &Node, next: &mut PaneId, ids: &mut Vec<PaneId>) -> LayoutNod
 
 impl PaneModel {
     /// Rule 9's step of a sync: with a saved tab waiting and exactly one pane bound, either
-    /// applies the extras to that pane or asks for the rebuild. Answers whether it asked, which
-    /// ends the sync.
+    /// applies the extras to that pane, a lone edit pane's saved mode and theme among them, or
+    /// asks for the rebuild. Answers whether it asked, which ends the sync.
     pub(super) fn restore_step(&mut self, fx: &mut Vec<PaneEffect>) -> bool {
-        if !matches!(self.restore, Restore::Waiting(_)) || self.bound.is_empty() {
+        if !matches!(self.restore, Restore::Waiting { .. }) || self.bound.is_empty() {
             return false;
         }
-        let Restore::Waiting(content) = std::mem::replace(&mut self.restore, Restore::Failed)
+        let Restore::Waiting { content, modes } =
+            std::mem::replace(&mut self.restore, Restore::Failed)
         else {
             return false;
         };
@@ -138,12 +178,21 @@ impl PaneModel {
                     content,
                     tree,
                     leaf_ids,
+                    modes,
                 };
                 fx.push(PaneEffect::Rebuild { spec });
                 true
             }
             _ => {
                 let leaves: Vec<Option<PaneId>> = self.leaves().into_iter().map(Some).collect();
+                if let (Some(&Some(pane)), Some(&mode)) = (leaves.first(), modes.first()) {
+                    self.give_saved_mode(pane, mode);
+                }
+                if let (Some(&Some(pane)), Some(Node::Pane(saved))) =
+                    (leaves.first(), content.root.as_ref())
+                {
+                    self.give_saved_theme(pane, saved);
+                }
                 self.restore_extras(&content, &leaves, fx);
                 false
             }
@@ -153,13 +202,15 @@ impl PaneModel {
     /// The rebuild's answer: one handle per leaf, `0` for a leaf Neovim could not make, and
     /// `view` read after the call. No handle at all, or a count other than the leaf count,
     /// fails the restore and keeps the panes. Otherwise the decoded tree replaces the panes, a
-    /// `0` leaf removed from it, and the extras apply.
+    /// `0` leaf removed from it, each leaf saved as an edit pane is given its saved mode, each
+    /// leaf whose saved pane holds a theme is given it, and the extras apply.
     pub(crate) fn rebuilt(&mut self, handles: &[i64], view: &View) -> Vec<PaneEffect> {
         let mut fx = Vec::new();
         let Restore::Rebuilding {
             content,
             mut tree,
             leaf_ids,
+            modes,
         } = std::mem::replace(&mut self.restore, Restore::Failed)
         else {
             return fx;
@@ -189,15 +240,36 @@ impl PaneModel {
         }
         // `decode` walked this tree, so its panes are parallel to `leaf_ids`.
         let panes = content.root.as_ref().map(Node::panes).unwrap_or_default();
-        for (id, pane) in leaf_ids.iter().zip(panes) {
-            if let (Some(bound), app_state::Pane::Preview { theme, .. }) =
-                (self.bound.get_mut(id), pane)
-            {
-                bound.theme = Some(*theme);
-            }
+        for (&id, pane) in leaf_ids.iter().zip(panes) {
+            self.give_saved_theme(id, pane);
+        }
+        for (&id, &mode) in leaf_ids.iter().zip(&modes) {
+            self.give_saved_mode(id, mode);
         }
         self.restore_extras(&content, &kept, &mut fx);
         fx
+    }
+
+    /// Gives bound `pane` the mode a restore saved for it, `None` for none: at once when the pane
+    /// has taken a mode, else for it to take when a report first shows it an edit pane, as a
+    /// split's.
+    fn give_saved_mode(&mut self, pane: PaneId, mode: Option<EditMode>) {
+        let (Some(mode), Some(b)) = (mode, self.bound.get_mut(&pane)) else {
+            return;
+        };
+        if b.mode.is_some() {
+            b.mode = Some(mode);
+        } else {
+            b.inherit = Some(mode);
+        }
+    }
+
+    /// Gives bound `pane` the theme its saved pane `saved` holds, by [`saved_theme`], in place of
+    /// any it has taken; nothing when `saved` holds none.
+    fn give_saved_theme(&mut self, pane: PaneId, saved: &app_state::Pane) {
+        if let (Some(theme), Some(b)) = (saved_theme(saved), self.bound.get_mut(&pane)) {
+            b.theme = Some(theme);
+        }
     }
 
     /// The extras of a restore over `leaf_ids`, the restored leaves depth-first with `None` for
@@ -291,6 +363,8 @@ mod tests {
             path: String::new(),
             cursor: None,
             top_line: None,
+            in_place: false,
+            theme: PreviewTheme::Traditional,
         })
     }
 

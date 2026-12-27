@@ -45,7 +45,7 @@
 //! `+ 1` belongs only where a readback is compared, never here.
 //!
 //! Over a PREVIEW pane the row repoints that preview instead, through the blocking
-//! `WolfCore::preview_file`, which is the routing `specs/architecture.md` gives a
+//! `WolfCore::preview_file`, which is the routing `specs/preview.md#pane-mode` gives a
 //! search result. [`activation_route`] decides, and its liveness arms are what keep
 //! that blocking call off a wedged or dead Neovim: the panel sits outside the
 //! opaque crash overlay, so nothing covers its rows.

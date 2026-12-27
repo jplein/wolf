@@ -55,7 +55,7 @@
 //!   and each edit pane's saved view, and [`PaneInner::apply_pending_views`] applies each
 //!   edit pane's view again once the tab's shown grids have settled. Core holds that view
 //!   (`WolfCore::hold_view`) until then, so a capture keeps the seed.
-//! - **Scroll.** A preview's page reports its scroll, which goes to core
+//! - **Scroll.** A page reports its scroll, which goes to core
 //!   (`WolfCore::set_preview_scroll`) unless a restored scroll still waits to apply.
 //!
 //! ## Terminal panes
@@ -107,8 +107,8 @@ use wolf_core::saved_tab::{restored_views, PaneView};
 #[cfg(doc)]
 use wolf_core::WolfCore;
 use wolf_core::{
-    OpenWait, OtherSide, PaneBinding, PaneLayout, PaneOp, PaneStatus, PreviewInfo, PreviewTheme,
-    RestorePhase, TerminalCommand, TerminalId, WindowCursor,
+    OpenWait, OtherSide, PaneBinding, PaneLayout, PaneOp, PaneStatus, PreviewTheme, RestorePhase,
+    TerminalCommand, TerminalId, WindowCursor,
 };
 
 use crate::drawer::DrawerShare;
@@ -118,9 +118,11 @@ use crate::frame_stats::Bucket;
 use crate::grid_canvas::GridCanvas;
 use crate::layout::{self, PaneId};
 use crate::mouse::{PaneScroll, ScrollAccumulator};
+use crate::page_host::{self, HostedPage, PageKind};
+use crate::page_presentation::{CellAnchor, HitAsks, ViewAsks};
 use crate::pane_drag::PaneDrag;
 use crate::preview_theme_label::PreviewThemeLabel;
-use crate::preview_ui::{self, AppLoads, LoadInFlight, PreviewLoad};
+use crate::preview_ui::{self, AppLoads, FullLoad, LoadInFlight, PreviewLoad};
 use crate::ready_seam;
 use crate::refusal;
 use crate::statusbar_layout::{
@@ -159,9 +161,8 @@ const RGB_MAX: f64 = 255.0;
 /// The widgets and pointer state bound to one pane: its Neovim window handle, its
 /// grid (pending until `win_pos` is observed), its host overlay and drawing area
 /// (both reused across rebuilds by id), the per-pane mouse/scroll bookkeeping, the
-/// statusbar text cached on the last wake, and — for a preview pane — its bound
-/// source, its web view, the body that view's document holds and the full load in flight to
-/// it.
+/// statusbar text cached on the last wake, and — for a pane that hosts a page — the
+/// page, its web view, the body that view's document holds and the full load in flight to it.
 ///
 /// Every mutable field is a `Cell` where its type allows, because all access is on
 /// the single GTK main thread and a `Cell` cannot have a borrow accidentally held
@@ -176,7 +177,7 @@ struct PaneWidgets {
     /// The grid id this pane paints, or `None` until resolved via `grid_for_win`.
     grid: Cell<Option<u64>>,
     /// The pane's leaf widget: a `gtk::Overlay` whose main child is `area` and whose
-    /// only overlay child is the preview `web` view, when there is one.
+    /// only overlay child is the page's `web` view, when there is one.
     ///
     /// **This — not `area` — is what the `gtk::Paned` tree parents**, which is what
     /// keeps a web view attached across every split, close and divider drag: a
@@ -230,32 +231,33 @@ struct PaneWidgets {
     /// against the snapshot would re-request the same size on every wake until it
     /// caught up.
     requested_grid: Cell<Option<(u16, u16)>>,
-    /// This pane's [`PreviewInfo`] when it is a preview pane, `None` when it is an
-    /// ordinary editor pane. Filled once per wake by
-    /// [`PaneInner::refresh_pane_state`] from `Snapshot::previews`, keyed by this
-    /// pane's own `win`.
+    /// The page this pane hosts, a preview's or an edit-in-place pane's, or `None` when it
+    /// hosts none. Filled once per wake by [`PaneInner::refresh_pane_state`] through
+    /// [`page_host::hosted_page`] from `Snapshot::previews` and `Snapshot::in_place`, keyed
+    /// by this pane's own `win`.
     ///
-    /// It is the ONE per-pane preview predicate: the statusbar source,
-    /// [`PaneInner::draw_pane`]'s grid skip, the persisted leaf's `preview` flag and
-    /// [`PaneInner::sync_preview_view`]'s create/remove decision all read it, so a
-    /// pane cannot be a preview for one of them and an editor for another.
-    preview: RefCell<Option<PreviewInfo>>,
-    /// This pane's web view, created when it first becomes a preview and dropped
-    /// when it stops being one ([`PaneInner::sync_preview_view`]).
+    /// It is the ONE per-pane page predicate: the statusbar source,
+    /// [`PaneInner::draw_pane`]'s grid skip, [`PaneInner::sync_preview_view`]'s
+    /// create/remove decision, the pointer's forwarding and a clicked link all read it,
+    /// so a pane cannot host a page for one of them and a grid for another.
+    page: RefCell<Option<HostedPage>>,
+    /// This pane's web view, created when it first hosts a page and dropped when it
+    /// stops ([`PaneInner::sync_preview_view`]).
     ///
     /// Lazily rather than eagerly: a `WebView` spawns its own WebProcess, and N of
     /// them at launch would move every existing cage smoke's timing budget.
     web: RefCell<Option<webkit6::WebView>>,
     /// The load, its source, body version and theme, of the body this pane's view's document
-    /// holds, read by [`preview_ui::pushed_body_update`]. It is set when a body is patched in or a
-    /// full load finishes, `None` for a view that holds none, and cleared with the view itself.
+    /// holds, read by [`preview_ui::pushed_body_update`]. It is set when a body is patched or
+    /// swapped in or a full load finishes, `None` for a view that holds none, and cleared with
+    /// the view itself.
     loaded: Cell<Option<PreviewLoad>>,
     /// The full load [`PaneInner::load_preview_document`] handed the view that has not reached
     /// `LoadEvent::Finished` ([`preview_ui::LoadInFlight`]). The view takes no pushed body while
     /// it is pending. It belongs to the view and is cleared with it.
     load_in_flight: Cell<LoadInFlight>,
-    /// The join of `Snapshot::previews` and `Snapshot::preview_bodies` for THIS
-    /// wake, filled beside `preview` by [`PaneInner::refresh_pane_state`] and
+    /// The join of `page` and `Snapshot::preview_bodies` for THIS
+    /// wake, filled beside `page` by [`PaneInner::refresh_pane_state`] and
     /// compared against `loaded` by [`PaneInner::apply_pushed_bodies`]. `None` while
     /// core has pushed no body for the pane's source.
     current_load: Cell<Option<PreviewLoad>>,
@@ -289,6 +291,31 @@ struct PaneWidgets {
     /// load carries across ([`preview_ui::changes_theme`]); `None` until the document the view
     /// holds reports one.
     last_scroll: Cell<Option<f64>>,
+    /// The presentation the view's page was last given ([`PaneInner::present_page_frame`]), so
+    /// what the page holds. It belongs to the view and is cleared with it, at a kind change and
+    /// at a full load ([`PaneWidgets::drop_page_records`]).
+    presented: RefCell<Option<String>>,
+    /// The match string the view's page was last handed for its `paint()`
+    /// ([`PaneInner::present_page_frame`]). It is cleared with `presented`.
+    page_paint: RefCell<Option<String>>,
+    /// The body the view's page holds, as the last swap of a frame's body with its version, or the
+    /// last patch it took, gave it, from which the next frame's body is patched
+    /// ([`PaneInner::present_page_frame`]). It is cleared with `presented`.
+    held_body: RefCell<Option<wolf_core::PreviewBody>>,
+    /// The full loads handed to the view ([`FullLoad`]), in flight from a `load_html` to the
+    /// `LoadEvent::Finished` of the last load handed, during which nothing is presented to its
+    /// page. It belongs to the view and is cleared with it.
+    full_load: Cell<FullLoad>,
+    /// Whether the page was asked its grid ([`crate::page_presentation::ASK_GRID_JS`]) since it
+    /// last became an edit-in-place page or the pane's grid changed. It belongs to the view and is
+    /// cleared with it.
+    grid_asked: Cell<bool>,
+    /// The asks of the page's view and the answer last forwarded to core
+    /// ([`PaneInner::ask_page_view`]). It is cleared with `presented`.
+    view_asks: RefCell<ViewAsks>,
+    /// The asks of the page's `hit()` and the presses, drags and releases that wait for them
+    /// ([`PaneInner::ask_page_hit`]). It belongs to the view and is cleared with it.
+    hit_asks: RefCell<HitAsks>,
     /// A restored edit pane's saved view, waiting for its tab's shown grids to settle
     /// ([`PaneInner::apply_pending_views`]). While it waits, core holds the pane's view
     /// (`WolfCore::hold_view`), so a capture keeps the seed rather than the top line Neovim
@@ -343,7 +370,7 @@ impl PaneWidgets {
             status: RefCell::new(wolf_core::pane_status("", None, None)),
             full_width: Cell::new(false),
             requested_grid: Cell::new(None),
-            preview: RefCell::new(None),
+            page: RefCell::new(None),
             web: RefCell::new(None),
             loaded: Cell::new(None),
             load_in_flight: Cell::new(LoadInFlight::default()),
@@ -353,6 +380,13 @@ impl PaneWidgets {
             pending_fragment: RefCell::new(None),
             pending_scroll: Cell::new(None),
             last_scroll: Cell::new(None),
+            presented: RefCell::new(None),
+            page_paint: RefCell::new(None),
+            held_body: RefCell::new(None),
+            full_load: Cell::new(FullLoad::Idle),
+            grid_asked: Cell::new(false),
+            view_asks: RefCell::new(ViewAsks::default()),
+            hit_asks: RefCell::new(HitAsks::default()),
             pending_view: Cell::new(None),
             terminal: Cell::new(None),
             canvas: RefCell::new(None),
@@ -361,6 +395,17 @@ impl PaneWidgets {
             theme_label: Cell::new(None),
             drag_terminal: Cell::new(None),
         }
+    }
+
+    /// Drops what the pane records as handed to its page: the presentation, the match string, the
+    /// body it holds and the asks of its view with the view last forwarded. The view's teardown, a
+    /// kind change and a full load call it, so a page that comes back is handed both strings and
+    /// forwards its view again (`specs/edit-in-place.md#presenting-frames`).
+    fn drop_page_records(&self) {
+        *self.presented.borrow_mut() = None;
+        *self.page_paint.borrow_mut() = None;
+        *self.held_body.borrow_mut() = None;
+        *self.view_asks.borrow_mut() = ViewAsks::default();
     }
 }
 
@@ -373,12 +418,13 @@ struct PaneJoin {
     /// Its bound grid, for `WolfCore::pane_status`.
     grid: u64,
     /// Its bound Neovim window, for `WolfCore::full_width_for_win` and as the key
-    /// `Snapshot::previews` was looked up under.
+    /// `Snapshot::previews` and `Snapshot::in_place` were looked up under.
     win: i64,
-    /// Its `Snapshot::previews` entry, or `None` for an editor pane.
-    preview: Option<PreviewInfo>,
-    /// `previews` joined to `preview_bodies` on `source_bufnr`, `None` for an editor
-    /// pane and before core pushed a body.
+    /// The page it hosts, from its `Snapshot::previews` or `Snapshot::in_place` entry, or
+    /// `None` for a pane that hosts none.
+    page: Option<HostedPage>,
+    /// `page` joined to `preview_bodies` on `source_bufnr`, `None` for a pane that hosts no
+    /// page and before core pushed a body.
     load: Option<PreviewLoad>,
     /// The session `Snapshot::win_buffers` binds to `win`, `None` for an editor pane.
     terminal: Option<TerminalId>,
@@ -388,23 +434,23 @@ struct PaneJoin {
 /// read phase to its write-back phase.
 ///
 /// One value rather than a five-tuple, because two of its fields are `Option`s of
-/// unrelated types and a positional tuple of that shape is exactly where a preview's
-/// info and a preview's load get swapped.
+/// unrelated types and a positional tuple of that shape is exactly where a page and
+/// its load get swapped.
 struct PaneState {
     /// The pane this state belongs to.
     id: PaneId,
     /// Its statusbar strings, from `WolfCore::pane_status` or
     /// [`preview_ui::preview_status`].
     status: PaneStatus,
-    /// Its column-cap flag, from `WolfCore::full_width_for_win` or
-    /// [`PreviewInfo::source_full_width`].
+    /// Its column-cap flag, from `WolfCore::full_width_for_win` or its page's
+    /// [`HostedPage::full_width`].
     full_width: bool,
-    /// Its bound preview source, or `None` for an editor pane.
-    preview: Option<PreviewInfo>,
-    /// The `(source_bufnr, body_version, theme)` join for this wake, `None` for an editor
-    /// pane, before core pushed a body, and for a preview pane with no theme yet.
+    /// The page it hosts, or `None` for a pane that hosts none.
+    page: Option<HostedPage>,
+    /// The `(source_bufnr, body_version, theme)` join for this wake, `None` for a pane that
+    /// hosts no page, before core pushed a body, and for a pane with no theme yet.
     load: Option<PreviewLoad>,
-    /// Its terminal session, or `None` for an editor or preview pane.
+    /// Its terminal session, or `None` for an editor pane or a pane that hosts a page.
     terminal: Option<TerminalId>,
 }
 
@@ -466,6 +512,14 @@ struct PaneInner {
     /// Whether the previous wake's toast was an unanswered `confirm` prompt, for
     /// [`crate::cmdline_ui::prompt_answered`].
     toast_was_prompt: Cell<bool>,
+    /// The completion popup's anchor to a cell of an edit-in-place page's grid and the page's
+    /// answers for it ([`crate::page_presentation::CellAnchor`]), anchored nowhere while the
+    /// popup is hidden or placed by the grid's own cells or the command line.
+    cell_anchor: Cell<CellAnchor>,
+    /// The last answer taken for the popup's cell with the active-range log on, the JSON
+    /// [`crate::page_presentation::cell_reading_js`] answers, which the menu log writes; a failed
+    /// ask's is `None`.
+    menu_page: RefCell<Option<String>>,
     /// Shared cell metrics (measured once in `app.rs`).
     metrics: Rc<CellMetrics>,
     /// The per-pane statusbar strip's vertical layout, in device pixels.
@@ -492,9 +546,9 @@ struct PaneInner {
     /// The drawer's divider and its guard, while both an editor widget and a drawer are shown;
     /// set by [`Self::rebuild_pane_area`] and read by [`Self::apply_drawer_frame`].
     drawer_divider: RefCell<Option<(gtk::Paned, Rc<DividerGuard>)>>,
-    /// The saved root of the restore [`PaneHandle::request_layout_rebuild`] handed core, kept
-    /// until the restore leaves `Waiting` and its views are seeded
-    /// ([`Self::seed_restored_views`]).
+    /// The root of the restore [`PaneHandle::request_layout_rebuild`] handed core, as
+    /// `wolf_core::app_state::restored_tab` rewrites it, kept until the restore leaves `Waiting`
+    /// and its views are seeded ([`Self::seed_restored_views`]).
     restored_views: RefCell<Option<Node>>,
     /// Per terminal session, the pane that sized it last, for
     /// [`crate::terminal::geometry::sizer`].
@@ -560,7 +614,7 @@ impl PaneInner {
         let state_start = frame_metrics::begin();
         self.refresh_pane_state();
         frame_metrics::end(Bucket::PaneState, state_start);
-        // After `refresh_pane_state`, which fills `preview` and `current_load`, and before
+        // After `refresh_pane_state`, which fills `page` and `current_load`, and before
         // `sync_pane_grids`, so a web view attaches or goes before any resize against its frame.
         let prev_start = frame_metrics::begin();
         self.refresh_previews();
@@ -682,6 +736,7 @@ impl PaneInner {
                 if let Some(p) = panes.get(&binding.id) {
                     if p.grid.replace(binding.grid) != binding.grid {
                         p.requested_grid.set(None);
+                        p.grid_asked.set(false);
                     }
                 }
             }
@@ -771,7 +826,7 @@ impl PaneInner {
     }
 
     /// Reads every bound pane's statusbar strings, its column-cap flag and — for a
-    /// preview pane — its bound source and that source's `changedtick`, and caches
+    /// pane that hosts a page — the page and the version of its pushed body, and caches
     /// all of them on the pane.
     ///
     /// **This is the only place `WolfCore::pane_status`, `full_width_for_win` and
@@ -780,27 +835,29 @@ impl PaneInner {
     /// [`Self::read_pane`] holds a snapshot read guard while all
     /// three take `read_snapshot()` or `live_cwd()` again internally, and
     /// `shell.rs`'s borrow-discipline section records that a re-entrant read can
-    /// deadlock behind a queued writer. All of them are RPC-free, and they cost
-    /// exactly two per bound pane per wake.
+    /// deadlock behind a queued writer. All of them are RPC-free, and they cost at
+    /// most two per bound pane per wake.
     ///
     /// An EDITOR pane takes `pane_status` + `full_width_for_win`. A PREVIEW pane
     /// takes `display_path` + [`preview_ui::preview_status`] and its cap from
-    /// [`PreviewInfo::source_full_width`], and **`pane_status` is not called for it
-    /// at all**: preview windows are omitted from `win_buffers` entirely, so core
+    /// [`wolf_core::PreviewInfo::source_full_width`], and **`pane_status` is not called
+    /// for it at all**: preview windows are omitted from `win_buffers` entirely, so core
     /// answers `[No Name]` for one. `full_width_for_win` is skipped for the same
     /// reason — its entry for a preview window describes the scratch buffer, not the
-    /// source the pane is showing.
+    /// source the pane is showing. An EDIT-IN-PLACE pane takes `pane_status`, as the edit
+    /// pane it is, and its cap from [`wolf_core::InPlaceInfo::source_full_width`], the
+    /// page's own flag.
     ///
     /// The full-width flag is per WINDOW and never per application, because
     /// `b:wolf_full_width` is a BUFFER variable reported per window: two panes side
     /// by side can legitimately differ, and one window's flag must never reframe
     /// another's.
     ///
-    /// Two-phase: the `panes` borrow that collects
-    /// the targets is dropped before the core borrow is taken, the ONE snapshot
-    /// guard that joins `Snapshot::previews` to `Snapshot::preview_bodies` is bound
-    /// to a local and dropped before any core call, and the core borrow is dropped
-    /// before the results are written back.
+    /// Two-phase: the `panes` borrow that collects the targets is dropped before the core
+    /// borrow is taken, the ONE snapshot guard that joins `Snapshot::previews` and
+    /// `Snapshot::in_place` to `Snapshot::preview_bodies` is bound to a local and dropped
+    /// before any core call, and the core borrow is dropped before the results are written
+    /// back.
     ///
     /// **The terminal drawer takes this path with NO branch of its own**, because it
     /// iterates `panes` and the drawer is an ordinary entry in it. That is how the
@@ -831,18 +888,21 @@ impl PaneInner {
                 return;
             };
             // Phase one: the snapshot join, under a guard dropped before the core calls below; `previews`
-            // is keyed by `PaneWidgets::win`, so this is a lookup per pane.
+            // and `in_place` are keyed by `PaneWidgets::win`, so this is a lookup per pane.
             let joined: Vec<PaneJoin> = {
                 let snap = core.read_snapshot();
                 targets
                     .into_iter()
                     .map(|(id, grid, win)| {
-                        let preview = snap.previews.get(&win).cloned();
-                        // A pane with no theme yet has no load, so its page waits for one.
-                        let load = preview.as_ref().and_then(|info| {
-                            let body = snap.preview_bodies.get(&info.source_bufnr)?;
+                        let page = page_host::hosted_page(
+                            snap.previews.get(&win),
+                            snap.in_place.get(&win),
+                        );
+                        // A pane with no theme has no load yet, so its page waits for one.
+                        let load = page.as_ref().and_then(|page| {
+                            let body = snap.preview_bodies.get(&page.source_bufnr)?;
                             Some(PreviewLoad {
-                                source_bufnr: info.source_bufnr,
+                                source_bufnr: page.source_bufnr,
                                 body_version: body.version,
                                 theme: *themes.get(&id)?,
                             })
@@ -851,7 +911,7 @@ impl PaneInner {
                             id,
                             grid,
                             win,
-                            preview,
+                            page,
                             load,
                             terminal: snap.win_buffers.get(&win).and_then(|b| b.terminal),
                         }
@@ -861,27 +921,27 @@ impl PaneInner {
             // Phase two: the core calls, with no guard held.
             joined
                 .into_iter()
-                .map(|j| match j.preview {
-                    Some(info) => {
-                        let source = info.source_path.to_string_lossy().into_owned();
-                        let display = core.display_path(&source);
-                        PaneState {
-                            id: j.id,
-                            status: preview_ui::preview_status(&source, &display),
-                            full_width: info.source_full_width,
-                            preview: Some(info),
-                            load: j.load,
-                            terminal: j.terminal,
+                .map(|j| {
+                    let (status, full_width) = match &j.page {
+                        Some(page) if page.kind == PageKind::Preview => {
+                            let source = page.source_path.to_string_lossy().into_owned();
+                            let display = core.display_path(&source);
+                            (
+                                preview_ui::preview_status(&source, &display),
+                                page.full_width,
+                            )
                         }
-                    }
-                    None => PaneState {
+                        Some(page) => (core.pane_status(j.grid), page.full_width),
+                        None => (core.pane_status(j.grid), core.full_width_for_win(j.win)),
+                    };
+                    PaneState {
                         id: j.id,
-                        status: core.pane_status(j.grid),
-                        full_width: core.full_width_for_win(j.win),
-                        preview: None,
-                        load: None,
+                        status,
+                        full_width,
+                        page: j.page,
+                        load: j.load,
                         terminal: j.terminal,
-                    },
+                    }
                 })
                 .collect()
         };
@@ -891,7 +951,7 @@ impl PaneInner {
                 if let Some(p) = panes.get(&state.id) {
                     *p.status.borrow_mut() = state.status;
                     p.full_width.set(state.full_width);
-                    *p.preview.borrow_mut() = state.preview;
+                    *p.page.borrow_mut() = state.page;
                     p.current_load.set(state.load);
                     if p.terminal.replace(state.terminal) != state.terminal {
                         p.canvas.borrow_mut().take();
@@ -1059,7 +1119,8 @@ impl PaneInner {
     }
 
     /// The `(grid, cols, rows)` pane `pane_id` owes Neovim, or `None` when the size
-    /// it last asked for is still current.
+    /// it last asked for is still current or the pane shows an edit-in-place page, whose grid
+    /// takes the page's answer instead ([`PaneInner::on_page_grid`]).
     ///
     /// **It RECORDS the returned size as requested**, so a caller that drops the
     /// answer cannot cause the same request to be produced again on the next wake.
@@ -1074,6 +1135,9 @@ impl PaneInner {
         let panes = self.panes.borrow();
         let p = panes.get(&pane_id)?;
         let grid = p.grid.get()?;
+        if p.page.borrow().as_ref().map(|page| page.kind) == Some(PageKind::EditInPlace) {
+            return None;
+        }
         let size = self.pane_grid_size(width, height, self.pane_cap(p.full_width.get()));
         if p.requested_grid.get() == Some(size) {
             return None;
@@ -1082,7 +1146,8 @@ impl PaneInner {
         Some((grid, size.0, size.1))
     }
 
-    /// Re-requests every bound pane's grid size.
+    /// Re-requests every bound pane's grid size, but that of a pane showing an edit-in-place
+    /// page, which [`Self::pending_resize`] leaves to the page's answer.
     ///
     /// **This is what makes the full-width toggle take effect.** Lifting the cap
     /// changes a pane's COLUMN COUNT while its widget allocation holds still, so
@@ -1246,7 +1311,7 @@ impl PaneInner {
         area
     }
 
-    /// Handles a pane area resize: resize the pane's own grid, re-frame a preview's
+    /// Handles a pane area resize: resize the pane's own grid, re-frame a page's
     /// web view, then resize the global grid.
     fn on_pane_resize(&self, pane_id: PaneId, width: i32, height: i32) {
         if let Some((grid, cols, rows)) = self.pending_resize(pane_id, width, height) {
@@ -1307,7 +1372,7 @@ impl PaneInner {
     /// strip.
     ///
     /// Reached from an area's primary press ([`Self::press_pane`]) and from a press in
-    /// a preview's page, through the web view's click gesture that
+    /// a page, a preview's or an edit-in-place pane's, through the web view's click gesture that
     /// [`Self::sync_preview_view`] connects.
     ///
     /// The GTK focus target is deliberately the cmdline strip and NOT the pane's own
@@ -1356,7 +1421,7 @@ impl PaneInner {
         *self.drawer_divider.borrow_mut() = None;
 
         // Detach every pane host for reinsertion. The host, not the area: unparenting the area leaves a
-        // preview's web view on a host no longer in the tree.
+        // page's web view on a host no longer in the tree.
         {
             let panes = self.panes.borrow();
             for p in panes.values() {
@@ -1541,17 +1606,15 @@ impl PaneHandle {
         }
     }
 
-    /// Hands a saved tab, as `wolf_core::app_state::restored_tab` rewrote it, to core's pane
-    /// model (`WolfCore::restore_panes`), which rebuilds it on the first sync with one pane
-    /// bound, and keeps its root for [`PaneInner::seed_restored_views`].
+    /// Keeps the root saved tab `saved` restores as, for [`PaneInner::seed_restored_views`], and
+    /// hands the tab to core's pane model through [`restore_saved_tab`], which rebuilds it on the
+    /// first sync with one pane bound.
     ///
     /// Called from `tab_view::TabsHandle::open_tab` before `present()`, with the
     /// tab carried on that tab's `state_seam::TabPlan`.
-    pub fn request_layout_rebuild(&self, restored: TabContent) {
-        *self.inner.restored_views.borrow_mut() = restored.root.clone();
-        if let Some(core) = self.inner.core.borrow().as_ref() {
-            core.restore_panes(&restored);
-        }
+    pub fn request_layout_rebuild(&self, saved: &TabContent) {
+        *self.inner.restored_views.borrow_mut() = wolf_core::app_state::restored_tab(saved).root;
+        restore_saved_tab(&self.inner.core, saved);
     }
 
     /// This tab's input readiness for the test-only readiness file (see
@@ -1580,6 +1643,7 @@ impl PaneHandle {
     /// Reports terminal focus through `terminal_focus`: the active pane's session holds it
     /// while `focused`, and a change reports the loss before the gain. The same focus picks
     /// which terminal pane paints its cursor in the frame's style; every other one is hollow.
+    /// It also decides whether an edit-in-place page is presented as focused.
     pub fn sync_terminal_focus(&self, focused: bool) {
         self.inner.sync_terminal_focus(focused);
     }
@@ -1640,7 +1704,7 @@ impl PaneHandle {
     }
 
     /// Sets the active pane's preview theme to `theme` and makes it the default: core's
-    /// `PaneOp::SetTheme`, which does nothing for a pane that is not a preview.
+    /// `PaneOp::SetTheme`, which does nothing for a pane that shows no page.
     pub fn set_preview_theme(&self, theme: PreviewTheme) {
         if let Some(pane) = self.inner.active_pane() {
             self.inner.pane_op(PaneOp::SetTheme { pane, theme });
@@ -1651,6 +1715,20 @@ impl PaneHandle {
     /// the drawer.
     pub fn toggle_terminal(&self) {
         self.inner.pane_op(PaneOp::ToggleDrawer);
+    }
+
+    /// Runs `script` in the page of this tab's active pane and writes its answer to stderr, for the
+    /// test-only [`crate::coordinator::SMOKE_PAGE_SCRIPT_ACTION`]
+    /// ([`PaneInner::run_smoke_page_script`]).
+    pub fn run_smoke_page_script(&self, script: &str) {
+        self.inner.run_smoke_page_script(script);
+    }
+
+    /// Toggle Edit in Place on this tab's core, as the free `toggle_edit_in_place` runs it, then
+    /// reads the layout core published.
+    pub fn toggle_edit_in_place(&self) {
+        toggle_edit_in_place(&self.inner.core);
+        self.inner.apply_layout();
     }
 
     /// Hands `path`, a file opened from outside Wolf, to this tab's core
@@ -1760,6 +1838,8 @@ pub fn build(core: &CoreCell, metrics: &Rc<CellMetrics>) -> PaneHandle {
         toast_scroll_acc: Cell::new(ScrollAccumulator::new()),
         toast_lines: Cell::new(0),
         toast_was_prompt: Cell::new(false),
+        cell_anchor: Cell::new(CellAnchor::default()),
+        menu_page: RefCell::new(None),
         statusbar,
         statusbar_primary: strip_font(&metrics.font, ui_family.as_deref(), primary_px, false),
         statusbar_primary_bold: strip_font(&metrics.font, ui_family.as_deref(), primary_px, true),
@@ -1857,6 +1937,25 @@ pub fn build(core: &CoreCell, metrics: &Rc<CellMetrics>) -> PaneHandle {
     PaneHandle { inner }
 }
 
+/// Toggle Edit in Place on the tab whose core `core` holds, through its `toggle_edit_in_place`:
+/// core flips the active edit pane's mode, or the edit-in-place setting with a toast of what it
+/// became (`specs/pane-model.md#toggle-edit-in-place`). Does nothing once the core is gone.
+pub fn toggle_edit_in_place(core: &CoreCell) {
+    if let Some(core) = core.borrow().as_ref() {
+        core.toggle_edit_in_place();
+    }
+}
+
+/// Hands saved tab `saved` to the core `core` holds through its `restore_panes`, as saved and
+/// never as `wolf_core::app_state::restored_tab` rewrites it, since core reads each edit pane's
+/// saved mode before it rewrites the tab itself (`specs/pane-model.md#restoring-a-saved-tab`).
+/// Does nothing once the core is gone.
+pub fn restore_saved_tab(core: &CoreCell, saved: &TabContent) {
+    if let Some(core) = core.borrow().as_ref() {
+        core.restore_panes(saved);
+    }
+}
+
 /// Ceils a pane dimension (px) to at least one pixel, as a content-size floor under
 /// a non-shrinking paned child. Fed from [`editor_inset::min_pane_size`], so the
 /// floor covers the statusbar strip and the padding gutters as well as the cell.
@@ -1876,7 +1975,7 @@ fn cell_floor(cell_px: f64) -> i32 {
 /// [`crate::refusal::refuse`].
 ///
 /// [`PaneInner::on_preview_link`] hands it an `http`, `https` or `mailto` link a user
-/// clicked inside a preview (`wolf_core::preview::link::PreviewLink::OpenExternally`).
+/// clicked inside a page (`wolf_core::preview::link::PreviewLink::OpenExternally`).
 ///
 /// `what` names the action in the reported line. The launch is ASYNCHRONOUS: `launch` returns as soon as
 /// the request is made, and the callback carries the portal's answer, so nothing on

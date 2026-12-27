@@ -10,7 +10,7 @@ The testing posture follows from [the pure seam](crates-wolf-macos-decisions.md#
 
 **Key-window routing, the delivery of an event AppKit routes, menu validation and dispatch and real clicks are compile-verified and manual-smoke only**, and XCUITest is unavailable. A key event a test hands to a never-shown window's `sendEvent(_:)` does reach its first responder, which the clicked preview's tests type through, while that window drops a mouse event.
 
-A preview's page does load in a never-shown window, which the stylesheet's DOM tests measure and the patch tests edit. A wheel handed to its web view's `scrollWheel(with:)` scrolls the page in the first web view the suite's process makes, though not always at the first wheel, and in no later one, while every web view of a scratch program scrolls. So the wheel's scroll is a person's check, and the clicked preview's tests read the hit test under the pointer, where AppKit sends a wheel.
+A preview's page does load in a never-shown window, which the stylesheet's DOM tests measure and the typing path's tests edit. A wheel handed to its web view's `scrollWheel(with:)` scrolls the page in the first web view the suite's process makes, though not always at the first wheel, and in no later one, while every web view of a scratch program scrolls. So the wheel's scroll is a person's check, and the clicked preview's tests read the hit test under the pointer, where AppKit sends a wheel.
 
 ## Cases kept in step with wolf-gnome
 

@@ -1,6 +1,6 @@
 # wolf-gnome
 
-The GTK 4 and libadwaita front-end: a runnable multi-window Linux application that consumes [`wolf-core`](../wolf-core/README.md) as an ordinary Rust crate dependency and paints the Neovim grid with Cairo and Pango. Each tab carries a captive Neovim of its own. A Markdown preview pane is the one surface it does not paint — those pixels come from a `webkit6::WebView`, which is why the devShell supplies WebKitGTK.
+The GTK 4 and libadwaita front-end: a runnable multi-window Linux application that consumes [`wolf-core`](../wolf-core/README.md) as an ordinary Rust crate dependency and paints the Neovim grid with Cairo and Pango. Each tab carries a captive Neovim of its own. A rendered Markdown page, a preview pane's or that of an edit pane that edits in place, is the one surface it does not paint — those pixels come from a `webkit6::WebView`, which is why the devShell supplies WebKitGTK.
 
 The rationale for this directory's decisions is in [wolf-gnome's decisions](../../notes/crates-wolf-gnome-decisions.md). What this front-end does not do, and why each gap stays, is in [Present limitations](../../notes/wolf-gnome/present-limitations.md).
 
@@ -15,17 +15,18 @@ The rationale for this directory's decisions is in [wolf-gnome's decisions](../.
 
 ## Layout
 
-| Directory                                                 | Contents                                                                              |
-| --------------------------------------------------------- | ------------------------------------------------------------------------------------- |
-| [`src/`](src/README.md)                                   | The application and its pure seams.                                                   |
-| [`src/overlays/`](src/overlays/README.md)                 | The file picker, command palette, buffer picker, terminal pickers and session picker. |
-| [`src/pane_view/`](src/pane_view/README.md)               | The pane view's child modules.                                                        |
-| [`src/preview/`](src/preview/README.md)                   | The Markdown preview's widget-free rulebooks.                                         |
-| [`src/sidebar/`](src/sidebar/README.md)                   | The sidebar, its file tree and its search panel.                                      |
-| [`src/terminal/`](src/terminal/README.md)                 | The terminal pane's seams and its painter.                                            |
-| [`tests/`](tests/README.md)                               | Integration tests.                                                                    |
-| [`tests/smoke_headless/`](tests/smoke_headless/README.md) | The `cage` smokes and their harness.                                                  |
-| `testdata/`                                               | `fonts.conf`; see [Pinned fonts](#pinned-fonts).                                      |
+| Directory                                                 | Contents                                                                                                         |
+| --------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
+| [`src/`](src/README.md)                                   | The application and its pure seams.                                                                              |
+| [`src/overlays/`](src/overlays/README.md)                 | The file picker, command palette, buffer picker, terminal pickers and session picker.                            |
+| [`src/pane_view/`](src/pane_view/README.md)               | The pane view's child modules.                                                                                   |
+| [`src/preview/`](src/preview/README.md)                   | The widget-free rulebooks of a rendered Markdown page.                                                           |
+| [`src/sidebar/`](src/sidebar/README.md)                   | The sidebar, its file tree and its search panel.                                                                 |
+| [`src/terminal/`](src/terminal/README.md)                 | The terminal pane's seams and its painter.                                                                       |
+| `examples/`                                               | `webview_probe`, the program [`tools/webview-probe.sh`](../../tools/README.md#the-web-view-probe) runs on Linux. |
+| [`tests/`](tests/README.md)                               | Integration tests.                                                                                               |
+| [`tests/smoke_headless/`](tests/smoke_headless/README.md) | The `cage` smokes and their harness.                                                                             |
+| `testdata/`                                               | `fonts.conf`; see [Pinned fonts](#pinned-fonts).                                                                 |
 
 ## Entry point
 
@@ -44,6 +45,8 @@ While the selected tab's terminal drawer is its active pane, the picker, the sid
 The app attaches each folder tab to a [session](../../specs/sessions.md) server, which it starts from the `wolf` beside its executable as `wolf internal-server`, when that `wolf` is executable and a server would find a captive `init.lua`: `WOLF_INIT_LUA`, or the package's installed one.
 
 Every other tab's core, an empty tab's and every tab's of a build that cannot start a server, runs in a session server inside the app ([application-state §8](../../specs/application-state.md#8-one-neovim-per-tab), [why](../../notes/crates-wolf-gnome-src-decisions-sessions.md#modes)). `src/` has [the rules](src/README.md#sessions).
+
+Each tab's core has a wake closure of its own, so its wakes need no routing to their tab.
 
 A folder of another machine, from Open Remote Folder… in the primary menu, attaches to its session there through `ssh` and that machine's `wolf`, whatever the app's mode ([Remote](../../specs/sessions.md#remote)).
 
@@ -66,7 +69,7 @@ Running needs a Wayland or X11 session, or the headless compositor the smoke tes
 
 `WOLF_TERMINFO_DIR` names the compiled terminfo directory terminal panes take `xterm-ghostty` from; the package wrapper defaults it, and without it a pane's shell gets `xterm-256color` ([Terminal sessions](../../specs/terminal-panes.md#terminal-sessions)).
 
-`WOLF_READY_FILE`, `WOLF_SMOKE_TERMINAL` and `WOLF_SMOKE_TAB_MOVE` belong to the smoke harness. The binary writes its pid to the first once its launch windows accept input ([why](../../notes/crates-wolf-gnome-src-decisions.md#the-readiness-file)), opens a terminal session running the program the second names in each window's first pane ([Terminal panes](../../notes/wolf-gnome/terminal-panes.md)), and, with the third set, installs the `app.` action the tab-move smoke moves tabs through ([`coordinator.rs`](src/coordinator.rs)).
+The smoke harness's variables are test-only hooks, which [Test hooks and packaging](src/README.md#test-hooks-and-packaging) lists.
 
 `WOLF_GEOMETRY_LOG=1` is a diagnostic that makes each window print its header bar's, tab bar's and overlay's bounds to stderr as they change ([`window.rs`](src/window.rs)).
 

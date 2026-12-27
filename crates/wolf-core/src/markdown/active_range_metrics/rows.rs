@@ -1,0 +1,1091 @@
+//! The present steps of the active range's check: their grammar, the presentation each composes
+//! from sample rows, and the rules of specs/edit-in-place-page.md#the-rows and
+//! specs/edit-in-place-page.md#the-cell that `check` judges against it.
+
+use serde::Deserialize;
+
+use super::{eq, Judge, Premise, Reading, Rect, Rule, TOLERANCE_PX};
+use crate::markdown::active_range::OVERSCAN_ROWS;
+use crate::markdown::presentation::{Presentation, PresentedCursor, PresentedFrame, Run};
+use crate::render::{CursorShape, PageClick, PageLand, PageScroll, RowAt};
+
+/// How far apart a run's x position or width, or any edge of the cursor's box, may read from the
+/// cell's multiple and still be equal: the cell's width and a bar's share of it are fractional,
+/// and a box is laid out in WebKit's 1/64 px units.
+const RUN_TOLERANCE_PX: f64 = 0.1;
+
+/// A present step's options, in the order a step must give them.
+const OPTIONS: [&str; 11] = [
+    "anchor",
+    "lines",
+    "cursor",
+    "unfocused",
+    "scrolled",
+    "change",
+    "commands",
+    "click",
+    "land",
+    "whole",
+    "version",
+];
+
+/// The share of the cell a bar cursor takes when a step gives none, in percent.
+const DEFAULT_PERCENT: u32 = 25;
+
+/// The sample rows' text colour.
+const TEXT: &str = "#d4d4d4";
+
+/// The cursor's fill in every present step.
+const CURSOR_FILL: &str = "#ffcc00";
+
+/// The cursor's text colour in every present step.
+const CURSOR_GLYPH: &str = "#1b1b1b";
+
+/// What a computed background reads where nothing paints one.
+const TRANSPARENT: &str = "rgba(0, 0, 0, 0)";
+
+/// A present step's parsed words: the presentation it composes, whose `act` the caller sets, the
+/// line its `change` alters, whether it answers a scroll, and its premise.
+pub(super) struct Present {
+    pub(super) presentation: Presentation,
+    pub(super) change: Option<usize>,
+    pub(super) scrolled: bool,
+    pub(super) premise: Option<Premise>,
+}
+
+/// Parses the words of a `present` or `swap-present` step after its range: `<rows> [anchor <a>]
+/// [lines <n>] [cursor <row> <col> <shape> [<percent>]] [unfocused] [scrolled] [change <k>]
+/// [commands <seq> <cells> [<align> <to>]] [click <seq>] [land <seq> [hold <row>]] [whole] [version
+/// <v>] [<premise>]`, the options in that order. `click` sets the frame's click count, whose `top`
+/// the scenario sets, `land` its landing count and `hold` the landing's row, and `whole` says the
+/// window is shown whole.
+/// `line` is the step's whole text, which an error quotes.
+pub(super) fn parse_present(
+    first: u32,
+    last: u32,
+    words: &[&str],
+    line: &str,
+) -> Result<Present, String> {
+    let Some((rows, mut rest)) = words.split_first() else {
+        return Err(format!("`{line}` gives no rows"));
+    };
+    let rows: u32 = match rows.parse() {
+        Ok(rows) if rows >= 1 => rows,
+        _ => {
+            return Err(format!(
+                "the rows `{rows}` of `{line}` are not a whole number of at least 1"
+            ))
+        }
+    };
+    let mut next = 0;
+    let mut anchor = 0;
+    let mut lines: Option<u32> = None;
+    let mut cursor: Option<(usize, usize, CursorShape, u32)> = None;
+    let mut focused = true;
+    let mut scrolled = false;
+    let mut change: Option<u32> = None;
+    let mut scroll = PageScroll::default();
+    let mut click = PageClick::default();
+    let mut land = PageLand::default();
+    let mut shown_whole = false;
+    let mut version: u64 = 1;
+    let mut premise: Option<Premise> = None;
+    while let Some((&word, after)) = rest.split_first() {
+        rest = after;
+        if premise.is_some() {
+            return Err(format!("the word `{word}` after the premise of `{line}`"));
+        }
+        let Some(at) = OPTIONS.iter().position(|&option| option == word) else {
+            premise =
+                Some(Premise::parse(word).ok_or_else(|| {
+                    format!("the unknown option or premise `{word}` in `{line}`")
+                })?);
+            continue;
+        };
+        if at < next {
+            return Err(format!(
+                "the option `{word}` out of order in `{line}`, which takes them as {OPTIONS:?}"
+            ));
+        }
+        next = at + 1;
+        match word {
+            "anchor" => anchor = whole(&mut rest, word, line)?,
+            "lines" => lines = Some(whole(&mut rest, word, line)?),
+            "cursor" => {
+                let row = whole(&mut rest, word, line)?;
+                let col = whole(&mut rest, word, line)?;
+                let shape = match rest.split_first() {
+                    Some((&"block", after)) => (CursorShape::Block, after),
+                    Some((&"vertical", after)) => (CursorShape::Vertical, after),
+                    Some((&"horizontal", after)) => (CursorShape::Horizontal, after),
+                    _ => {
+                        return Err(format!(
+                            "the cursor of `{line}` gives no shape `block`, `vertical` or \
+                             `horizontal`"
+                        ))
+                    }
+                };
+                rest = shape.1;
+                let mut percent = DEFAULT_PERCENT;
+                if let Some((word, after)) = rest.split_first() {
+                    if let Ok(read) = word.parse::<u32>() {
+                        if !(1..=100).contains(&read) {
+                            return Err(format!(
+                                "the cursor's percentage `{word}` of `{line}` is not 1 to 100"
+                            ));
+                        }
+                        percent = read;
+                        rest = after;
+                    }
+                }
+                cursor = Some((row as usize, col as usize, shape.0, percent));
+            }
+            "unfocused" => focused = false,
+            "scrolled" => scrolled = true,
+            "change" => change = Some(whole(&mut rest, word, line)?),
+            "click" => click.seq = u64::from(whole(&mut rest, word, line)?),
+            "land" => {
+                land.seq = u64::from(whole(&mut rest, word, line)?);
+                if let Some((&"hold", after)) = rest.split_first() {
+                    rest = after;
+                    land.row = Some(whole(&mut rest, "hold", line)?);
+                }
+            }
+            "whole" => shown_whole = true,
+            "version" => version = u64::from(whole(&mut rest, word, line)?),
+            _ => scroll = commands(&mut rest, line)?,
+        }
+    }
+    if anchor >= rows {
+        return Err(format!(
+            "the anchor {anchor} of `{line}` is not below its rows, {rows}"
+        ));
+    }
+    let lines = lines.unwrap_or(rows - anchor);
+    if lines > rows - anchor {
+        return Err(format!(
+            "the lines {lines} of `{line}` are more than its rows below the anchor, {}",
+            rows - anchor
+        ));
+    }
+    if let Some((row, ..)) = cursor {
+        if row >= lines as usize {
+            return Err(format!(
+                "the cursor's row {row} of `{line}` is not below its lines, {lines}"
+            ));
+        }
+    }
+    if let Some(k) = change {
+        if k >= lines {
+            return Err(format!(
+                "the change {k} of `{line}` is not below its lines, {lines}"
+            ));
+        }
+    }
+    if premise == Some(Premise::Moved) && click.seq == 0 {
+        return Err(format!(
+            "the premise `moved` of `{line}` is about a click, and it gives no `click`"
+        ));
+    }
+    if premise.is_some_and(Premise::is_row) && cursor.is_none() {
+        return Err(format!(
+            "the premise of `{line}` is about the cursor's row, and it gives no cursor"
+        ));
+    }
+    let change = change.map(|k| k as usize);
+    let lines: Vec<Vec<Run>> = (0..lines as usize)
+        .map(|k| sample_row(k % 3, change == Some(k)))
+        .collect();
+    let cursor = cursor.map(|(row, col, shape, percentage)| {
+        let (text, bold, italic) = cell_at(&lines[row], col);
+        PresentedCursor {
+            row,
+            col,
+            shape,
+            percentage,
+            text,
+            bold,
+            italic,
+            fill: Some(CURSOR_FILL.to_owned()),
+            glyph: Some(CURSOR_GLYPH.to_owned()),
+        }
+    });
+    Ok(Present {
+        presentation: Presentation {
+            frame: PresentedFrame {
+                version,
+                first,
+                last,
+                rows,
+                anchor,
+                act: 0,
+                scroll,
+                click,
+                whole: shown_whole,
+                land,
+            },
+            lines,
+            cursor,
+            focused,
+        },
+        change,
+        scrolled,
+        premise,
+    })
+}
+
+/// Takes the words of the option `commands` from `rest`: `<seq> <cells>`, then `<align> <to>`
+/// when the next word is a whole number, `<cells>` signed and `<to>` `top`, `middle` or
+/// `bottom`.
+fn commands(rest: &mut &[&str], line: &str) -> Result<PageScroll, String> {
+    let seq = whole(rest, "commands", line)?;
+    let Some((word, after)) = rest.split_first() else {
+        return Err(format!("the option `commands` of `{line}` gives no cells"));
+    };
+    let cells: i64 = word
+        .parse()
+        .map_err(|_| format!("the cells `{word}` of `{line}` are not a whole number"))?;
+    *rest = after;
+    let mut scroll = PageScroll {
+        seq: u64::from(seq),
+        cells,
+        align: 0,
+        to: None,
+    };
+    if let Some(align) = rest.first().and_then(|word| word.parse::<u32>().ok()) {
+        *rest = &rest[1..];
+        let to = match rest.split_first() {
+            Some((&"top", after)) => (RowAt::Top, after),
+            Some((&"middle", after)) => (RowAt::Middle, after),
+            Some((&"bottom", after)) => (RowAt::Bottom, after),
+            _ => {
+                return Err(format!(
+                    "the alignment of `{line}` gives no `top`, `middle` or `bottom`"
+                ))
+            }
+        };
+        *rest = to.1;
+        scroll.align = u64::from(align);
+        scroll.to = Some(to.0);
+    }
+    Ok(scroll)
+}
+
+/// Takes the whole number that follows the option `option` from `rest`.
+fn whole(rest: &mut &[&str], option: &str, line: &str) -> Result<u32, String> {
+    let Some((word, after)) = rest.split_first() else {
+        return Err(format!("the option `{option}` of `{line}` gives no number"));
+    };
+    let read = word.parse().map_err(|_| {
+        format!("the option `{option}` of `{line}` gives `{word}`, not a whole number")
+    })?;
+    *rest = after;
+    Ok(read)
+}
+
+/// The canonical text of a present step's words after its range, as [`parse_present`] takes
+/// them, every option written out but `commands` and `click` with a `seq` of `0`, `land` with a
+/// `seq` of `0` and no `hold`, `whole` while unset, and `version` `1`.
+pub(super) fn present_text(
+    p: &Presentation,
+    change: Option<usize>,
+    scrolled: bool,
+    premise: Option<Premise>,
+) -> String {
+    let mut text = format!(
+        "{} anchor {} lines {}",
+        p.frame.rows,
+        p.frame.anchor,
+        p.lines.len()
+    );
+    if let Some(c) = &p.cursor {
+        let shape = match c.shape {
+            CursorShape::Block => "block",
+            CursorShape::Vertical => "vertical",
+            CursorShape::Horizontal => "horizontal",
+        };
+        text.push_str(&format!(
+            " cursor {} {} {shape} {}",
+            c.row, c.col, c.percentage
+        ));
+    }
+    if !p.focused {
+        text.push_str(" unfocused");
+    }
+    if scrolled {
+        text.push_str(" scrolled");
+    }
+    if let Some(k) = change {
+        text.push_str(&format!(" change {k}"));
+    }
+    let scroll = &p.frame.scroll;
+    if scroll.seq > 0 {
+        text.push_str(&format!(" commands {} {}", scroll.seq, scroll.cells));
+        if let Some(to) = scroll.to {
+            let to = match to {
+                RowAt::Top => "top",
+                RowAt::Middle => "middle",
+                RowAt::Bottom => "bottom",
+            };
+            text.push_str(&format!(" {} {to}", scroll.align));
+        }
+    }
+    if p.frame.click.seq > 0 {
+        text.push_str(&format!(" click {}", p.frame.click.seq));
+    }
+    let land = &p.frame.land;
+    if land.seq > 0 || land.row.is_some() {
+        text.push_str(&format!(" land {}", land.seq));
+    }
+    if let Some(row) = land.row {
+        text.push_str(&format!(" hold {row}"));
+    }
+    if p.frame.whole {
+        text.push_str(" whole");
+    }
+    if p.frame.version != 1 {
+        text.push_str(&format!(" version {}", p.frame.version));
+    }
+    if let Some(premise) = premise {
+        text.push(' ');
+        text.push_str(premise.word());
+    }
+    text
+}
+
+/// A sample run of `text` from column `col` in the foreground `fg`, a cell per character and no
+/// attribute.
+fn sample(col: usize, text: &str, fg: Option<&str>) -> Run {
+    Run {
+        col,
+        cells: text.chars().count(),
+        text: text.to_owned(),
+        fg: fg.map(str::to_owned),
+        bg: None,
+        sp: None,
+        bold: false,
+        italic: false,
+        underline: false,
+        undercurl: false,
+        strikethrough: false,
+    }
+}
+
+/// Sample row form `form`, `0` to `2`, or with `changed` its variant whose first run's text is
+/// upper-cased. Form 1 holds a wide character, one the code face lacks and a tab's spaces.
+fn sample_row(form: usize, changed: bool) -> Vec<Run> {
+    let mut row = match form {
+        0 => vec![
+            sample(0, "plain ", Some(TEXT)),
+            Run {
+                bold: true,
+                ..sample(6, "bold", Some("#e06c75"))
+            },
+            sample(10, " ", Some(TEXT)),
+            Run {
+                italic: true,
+                ..sample(11, "italic", Some("#98c379"))
+            },
+            sample(17, " ", Some(TEXT)),
+            Run {
+                underline: true,
+                sp: Some("#c678dd".to_owned()),
+                ..sample(18, "under", Some("#61afef"))
+            },
+            sample(23, " none", None),
+        ],
+        1 => vec![
+            sample(0, "wide ", Some(TEXT)),
+            Run {
+                cells: 2,
+                ..sample(5, "漢", Some(TEXT))
+            },
+            sample(7, " lacks ", Some(TEXT)),
+            sample(14, "ა", Some(TEXT)),
+            sample(15, "        tab", Some(TEXT)),
+        ],
+        _ => vec![
+            Run {
+                undercurl: true,
+                sp: Some("#ff0000".to_owned()),
+                ..sample(0, "curl", Some("#e5c07b"))
+            },
+            sample(4, " ", Some(TEXT)),
+            Run {
+                strikethrough: true,
+                ..sample(5, "struck", Some("#56b6c2"))
+            },
+            sample(11, " ", Some(TEXT)),
+            Run {
+                bg: Some("#abb2bf".to_owned()),
+                ..sample(12, "on bg", Some("#1b1b1b"))
+            },
+        ],
+    };
+    if changed {
+        row[0].text = row[0].text.to_uppercase();
+    }
+    row
+}
+
+/// The text, bold and italic of the cell at `col` of a row of runs, a space and neither where no
+/// run covers it or it is a wide character's second.
+fn cell_at(runs: &[Run], col: usize) -> (String, bool, bool) {
+    let found = runs
+        .iter()
+        .find(|run| run.col <= col && col < run.col + run.cells);
+    let Some(run) = found else {
+        return (" ".to_owned(), false, false);
+    };
+    let at = col - run.col;
+    let text = if run.text.chars().count() == run.cells {
+        run.text.chars().nth(at).map(String::from)
+    } else {
+        (at == 0).then(|| run.text.clone())
+    };
+    (text.unwrap_or_else(|| " ".to_owned()), run.bold, run.italic)
+}
+
+/// What `metrics()` answers.
+#[derive(Clone, Copy, Debug, Deserialize)]
+pub(super) struct Cell {
+    width: f64,
+    height: f64,
+    columns: f64,
+    rows: f64,
+}
+
+/// A cell the scenario asked `cell()` for, and what it answered.
+#[derive(Deserialize)]
+pub(super) struct Asked {
+    row: usize,
+    col: usize,
+    #[serde(rename = "box", deserialize_with = "Option::deserialize")]
+    answer: Option<CellBox>,
+}
+
+/// What `cell()` answers for a cell.
+#[derive(Clone, Copy, Debug, Deserialize)]
+struct CellBox {
+    left: f64,
+    top: f64,
+    width: f64,
+    height: f64,
+}
+
+/// A code block's computed face, as the scenario's probe reads it.
+#[derive(Debug, Deserialize)]
+pub(super) struct Face {
+    family: String,
+    size: String,
+}
+
+/// The rows' container, as the scenario reads it.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct Rows {
+    family: String,
+    size: String,
+    line_height: String,
+    ligatures: String,
+    kerning: String,
+    white_space: String,
+    user_select: String,
+    lines: Vec<Line>,
+    #[serde(deserialize_with = "Option::deserialize")]
+    cursor: Option<CursorReading>,
+}
+
+#[derive(Deserialize)]
+struct Line {
+    row: f64,
+    rect: Rect,
+    runs: Vec<RunReading>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RunReading {
+    rect: Rect,
+    text: String,
+    color: String,
+    background: String,
+    weight: String,
+    style: String,
+    decoration: String,
+    decoration_style: String,
+    decoration_color: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CursorReading {
+    rect: Rect,
+    background: String,
+    border_color: String,
+    border_width: String,
+    text: String,
+    color: String,
+}
+
+/// `#rrggbb` as a computed colour reads, `rgb(r, g, b)`, or `None` when it is no such colour.
+fn css_rgb(hex: &str) -> Option<String> {
+    let digits = hex.strip_prefix('#').filter(|d| d.len() == 6)?;
+    let channel = |at: usize| u8::from_str_radix(digits.get(at..at + 2)?, 16).ok();
+    Some(format!(
+        "rgb({}, {}, {})",
+        channel(0)?,
+        channel(2)?,
+        channel(4)?
+    ))
+}
+
+/// A colour of the presentation as it reads computed, or `fallback` for `None`.
+fn colour(hex: Option<&str>, fallback: &str) -> String {
+    hex.and_then(css_rgb).unwrap_or_else(|| fallback.to_owned())
+}
+
+fn near(a: f64, b: f64) -> bool {
+    (a - b).abs() <= RUN_TOLERANCE_PX
+}
+
+/// `Cell`, at every reading: `metrics()` answers a cell one baseline unit tall, as wide as a
+/// code block's advance, the whole cells the content column holds and the rows that cover the
+/// viewport plus [`OVERSCAN_ROWS`].
+pub(super) fn check_cell(judge: &mut Judge, reading: &Reading) {
+    let rule = Rule::Cell;
+    let Some(cell) = reading.cell else {
+        judge.fail(
+            rule,
+            "metrics() reads null, wants the cell once the code face's load has settled"
+                .to_string(),
+        );
+        return;
+    };
+    if !eq(cell.height, reading.baseline) {
+        judge.fail(
+            rule,
+            format!(
+                "the cell's height reads {}, wants the baseline unit, {}",
+                cell.height, reading.baseline
+            ),
+        );
+    }
+    if !eq(cell.width, reading.advance) {
+        judge.fail(
+            rule,
+            format!(
+                "the cell's width reads {}, wants a code block's advance, {}",
+                cell.width, reading.advance
+            ),
+        );
+    }
+    let column = reading.column.right - reading.column.left;
+    if !(cell.columns * cell.width <= column + TOLERANCE_PX
+        && (cell.columns + 1.0) * cell.width > column - TOLERANCE_PX)
+    {
+        judge.fail(
+            rule,
+            format!(
+                "the columns read {}, wants the whole cells {} px wide in the content column's \
+                 {column} px",
+                cell.columns, cell.width
+            ),
+        );
+    }
+    if cell.height > 0.0 {
+        let rows = (reading.inner_height / cell.height).ceil() + f64::from(OVERSCAN_ROWS);
+        if cell.rows != rows {
+            judge.fail(
+                rule,
+                format!(
+                    "the rows read {}, wants the {} px viewport's rows of {} px plus \
+                     {OVERSCAN_ROWS}, {rows}",
+                    cell.rows, reading.inner_height, cell.height
+                ),
+            );
+        }
+    }
+}
+
+/// `Cell`, at every reading: the reading asked `cell()` for the cells of `asked`, and each
+/// answer, moved into the document's coordinates, is the box of the cell in the run element
+/// drawn there while `presented` draws its row, and `null` everywhere else.
+pub(super) fn check_cells(
+    judge: &mut Judge,
+    reading: &Reading,
+    presented: Option<&Presentation>,
+    asked: &[(usize, usize)],
+) {
+    let rule = Rule::Cell;
+    let read: Vec<(usize, usize)> = reading.cells.iter().map(|c| (c.row, c.col)).collect();
+    if read != asked {
+        judge.fail(
+            rule,
+            format!("the reading asked cell() for {read:?}, wants {asked:?}"),
+        );
+    }
+    for cell in &reading.cells {
+        let (row, col) = (cell.row, cell.col);
+        let runs = presented.and_then(|p| p.lines.get(row));
+        let answer = cell.answer.map(|b| Rect {
+            top: b.top - reading.origin.top,
+            bottom: b.top + b.height - reading.origin.top,
+            left: b.left - reading.origin.left,
+            right: b.left + b.width - reading.origin.left,
+        });
+        let Some(runs) = runs else {
+            if let Some(answer) = answer {
+                judge.fail(
+                    rule,
+                    format!(
+                        "cell({row}, {col}) reads {answer:?}, wants null, as the page draws no \
+                         row {row}"
+                    ),
+                );
+            }
+            continue;
+        };
+        let Some(want) = drawn_cell(reading, runs, row, col) else {
+            judge.fail(
+                rule,
+                format!(
+                    "cell({row}, {col}) reads {answer:?}, and the page drew no run element \
+                     covering it to compare"
+                ),
+            );
+            continue;
+        };
+        let same = answer.is_some_and(|a| {
+            near(a.top, want.top)
+                && near(a.bottom, want.bottom)
+                && near(a.left, want.left)
+                && near(a.right, want.right)
+        });
+        if !same {
+            judge.fail(
+                rule,
+                format!(
+                    "cell({row}, {col}) reads {answer:?} in the document, wants the box of its \
+                     cell in the run drawn there, {want:?}"
+                ),
+            );
+        }
+    }
+}
+
+/// The box, in the document's coordinates, of the cell at `col` of row `row` as the page drew
+/// it: the run element covering it, cut to that cell, with its row element's top and height.
+fn drawn_cell(reading: &Reading, runs: &[Run], row: usize, col: usize) -> Option<Rect> {
+    let index = runs
+        .iter()
+        .position(|run| run.col <= col && col < run.col + run.cells)?;
+    let run = &runs[index];
+    let line = reading
+        .rows
+        .as_ref()?
+        .lines
+        .iter()
+        .find(|line| line.row == row as f64)?;
+    let element = line.runs.get(index)?.rect;
+    let width = (element.right - element.left) / run.cells as f64;
+    let left = element.left + (col - run.col) as f64 * width;
+    Some(Rect {
+        top: line.rect.top,
+        bottom: line.rect.bottom,
+        left,
+        right: left + width,
+    })
+}
+
+/// `Slot`, after a present step: every displayed element or item whose top is at or below the
+/// slot's bottom sits on the baseline grid.
+pub(super) fn check_grid_below(judge: &mut Judge, reading: &Reading, slot: Rect) {
+    let base = reading.baseline;
+    if base <= 0.0 {
+        return;
+    }
+    for tag in &reading.units {
+        let Some(rect) = tag.rect else { continue };
+        if !tag.displayed || !(tag.kind == "element" || tag.kind == "item") {
+            continue;
+        }
+        if rect.top < slot.bottom - TOLERANCE_PX {
+            continue;
+        }
+        let off = (rect.top - reading.body_top).rem_euclid(base);
+        if off > TOLERANCE_PX && base - off > TOLERANCE_PX {
+            judge.fail(
+                Rule::Slot,
+                format!(
+                    "{} below the slot reads its top {}, {off} px off the {base} px grid from the \
+                     body's top {}",
+                    tag.name(),
+                    rect.top,
+                    reading.body_top
+                ),
+            );
+        }
+    }
+}
+
+/// `Rows`, while a presentation is in force: the rows' container, a row per line at its cell,
+/// each run at its column in its colours and attributes, and the cursor at its cell. With
+/// `change`, a present step's changed line, every mutation it made is that row's.
+pub(super) fn check_rows(
+    judge: &mut Judge,
+    reading: &Reading,
+    p: &Presentation,
+    change: Option<usize>,
+) {
+    let rule = Rule::Rows;
+    let Some(rows) = &reading.rows else {
+        judge.fail(
+            rule,
+            "the page reads no rows container, wants the presentation's rows".to_string(),
+        );
+        return;
+    };
+    let base = reading.baseline;
+    let line_height = format!("{base}px");
+    for (what, read, want) in [
+        (
+            "font-family",
+            rows.family.as_str(),
+            reading.code_face.family.as_str(),
+        ),
+        ("font-size", &rows.size, &reading.code_face.size),
+        ("line-height", &rows.line_height, &line_height),
+        ("font-variant-ligatures", &rows.ligatures, "none"),
+        ("font-kerning", &rows.kerning, "none"),
+        ("white-space", &rows.white_space, "pre"),
+        ("user-select", &rows.user_select, "none"),
+    ] {
+        if read != want {
+            judge.fail(
+                rule,
+                format!("the rows' {what} reads {read:?}, wants {want:?}"),
+            );
+        }
+    }
+    let [slot] = reading.slots.as_slice() else {
+        judge.fail(
+            rule,
+            format!(
+                "{} slot(s) read, wants one to place the rows in",
+                reading.slots.len()
+            ),
+        );
+        return;
+    };
+    let slot = slot.rect;
+    let width = reading.cell.map_or(reading.advance, |cell| cell.width);
+    let anchor = f64::from(p.frame.anchor);
+    if rows.lines.len() != p.lines.len() {
+        judge.fail(
+            rule,
+            format!(
+                "{} row(s) read, wants one per line of the presentation, {}",
+                rows.lines.len(),
+                p.lines.len()
+            ),
+        );
+    }
+    let place = Place {
+        slot,
+        width,
+        anchor,
+    };
+    for (k, (line, runs)) in rows.lines.iter().zip(&p.lines).enumerate() {
+        check_line(judge, reading, place, k, line, runs);
+    }
+    if let Some(cursor) = &p.cursor {
+        match &rows.cursor {
+            None => judge.fail(
+                rule,
+                "the page reads no cursor, wants the presentation's".to_string(),
+            ),
+            Some(read) => {
+                let cell = Rect {
+                    top: slot.top + (anchor + cursor.row as f64) * base,
+                    bottom: slot.top + (anchor + cursor.row as f64 + 1.0) * base,
+                    left: slot.left + cursor.col as f64 * width,
+                    right: slot.left + (cursor.col as f64 + 1.0) * width,
+                };
+                check_cursor(judge, reading, cursor, p.focused, cell, read);
+            }
+        }
+    } else if rows.cursor.is_some() {
+        judge.fail(
+            rule,
+            "the page reads a cursor, wants none, as the presentation has none".to_string(),
+        );
+    }
+    if let Some(k) = change {
+        let want = format!("row {k}");
+        if reading.mutated.is_empty() || reading.mutated.iter().any(|m| *m != want) {
+            judge.fail(
+                rule,
+                format!(
+                    "presenting the range again with line {k} changed mutated {:?}, wants only \
+                     and at least once {want:?}",
+                    reading.mutated
+                ),
+            );
+        }
+    }
+}
+
+/// `Rows` and `Cell` while the window is shown whole by `p`: the slot fixed over the viewport
+/// draws a row per line of `p`, line `k` `k` cells below the viewport's top at the content
+/// column's left edge, its text the line's runs' text, and each cell the reading asked of a drawn
+/// row answers the box `col` cells right of that edge and `row` cells below the viewport's top.
+pub(super) fn check_whole_rows(judge: &mut Judge, reading: &Reading, p: &Presentation) {
+    // `check_whole` fails a reading with no fixed slot.
+    let Some(whole) = &reading.whole else {
+        return;
+    };
+    let base = reading.baseline;
+    let left = reading.column.left + reading.origin.left;
+    if whole.rows.len() != p.lines.len() {
+        judge.fail(
+            Rule::Rows,
+            format!(
+                "{} row(s) read in the fixed slot, wants one per line of the presentation, {}",
+                whole.rows.len(),
+                p.lines.len()
+            ),
+        );
+    }
+    for (k, (row, runs)) in whole.rows.iter().zip(&p.lines).enumerate() {
+        let text: String = runs.iter().map(|run| run.text.as_str()).collect();
+        let top = k as f64 * base;
+        if row.row != k as f64 || !near(row.top, top) || !near(row.left, left) || row.text != text {
+            judge.fail(
+                Rule::Rows,
+                format!(
+                    "the fixed slot's row #{k} reads data-row {} at ({}, {}) in the viewport with \
+                     the text {:?}, wants row {k} at ({left}, {top}) with {text:?}",
+                    row.row, row.left, row.top, row.text
+                ),
+            );
+        }
+    }
+    let width = reading.cell.map_or(reading.advance, |cell| cell.width);
+    for cell in reading.cells.iter().filter(|cell| cell.row < p.lines.len()) {
+        let want = (left + cell.col as f64 * width, cell.row as f64 * base);
+        let same = cell
+            .answer
+            .is_some_and(|b| near(b.left, want.0) && near(b.top, want.1));
+        if !same {
+            judge.fail(
+                Rule::Cell,
+                format!(
+                    "cell({}, {}) reads {:?} while the window is shown whole, wants the left and \
+                     top {want:?} in the viewport",
+                    cell.row, cell.col, cell.answer
+                ),
+            );
+        }
+    }
+}
+
+/// Where a presentation's rows stand: the slot's box, the cell's width and the frame's anchor.
+#[derive(Clone, Copy)]
+struct Place {
+    slot: Rect,
+    width: f64,
+    anchor: f64,
+}
+
+/// `Rows` for line `k`: its row at its cell and its runs at their columns as the presentation
+/// draws them.
+fn check_line(
+    judge: &mut Judge,
+    reading: &Reading,
+    place: Place,
+    k: usize,
+    line: &Line,
+    runs: &[Run],
+) {
+    let rule = Rule::Rows;
+    let Place {
+        slot,
+        width,
+        anchor,
+    } = place;
+    let base = reading.baseline;
+    let top = slot.top + (anchor + k as f64) * base;
+    if line.row != k as f64
+        || !eq(line.rect.top, top)
+        || !eq(line.rect.bottom - line.rect.top, base)
+    {
+        judge.fail(
+            rule,
+            format!(
+                "row #{k} reads data-row {} from {} to {}, wants row {k} from {top}, {base} px \
+                 tall",
+                line.row, line.rect.top, line.rect.bottom
+            ),
+        );
+    }
+    if line.runs.len() != runs.len() {
+        judge.fail(
+            rule,
+            format!(
+                "row {k} reads {} run(s), wants the presentation's {}",
+                line.runs.len(),
+                runs.len()
+            ),
+        );
+    }
+    for (read, run) in line.runs.iter().zip(runs) {
+        let name = format!("row {k}'s run {:?} at column {}", run.text, run.col);
+        let left = slot.left + run.col as f64 * width;
+        let span = run.cells as f64 * width;
+        let mut wrong: Vec<String> = Vec::new();
+        if read.text != run.text {
+            wrong.push(format!("text {:?}, wants {:?}", read.text, run.text));
+        }
+        if !near(read.rect.left, left) {
+            wrong.push(format!("left {}, wants {left}", read.rect.left));
+        }
+        if !near(read.rect.right - read.rect.left, span) {
+            wrong.push(format!(
+                "width {}, wants {span}",
+                read.rect.right - read.rect.left
+            ));
+        }
+        let color = colour(run.fg.as_deref(), &reading.body_color);
+        let background = colour(run.bg.as_deref(), TRANSPARENT);
+        let weight = if run.bold { "700" } else { "400" };
+        let style = if run.italic { "italic" } else { "normal" };
+        for (what, got, want) in [
+            ("colour", &read.color, color.as_str()),
+            ("background", &read.background, background.as_str()),
+            ("weight", &read.weight, weight),
+            ("style", &read.style, style),
+        ] {
+            if got != want {
+                wrong.push(format!("{what} {got:?}, wants {want:?}"));
+            }
+        }
+        let decorations: Vec<&str> = read.decoration.split_whitespace().collect();
+        let underlined = run.underline || run.undercurl;
+        if decorations.contains(&"underline") != underlined
+            || decorations.contains(&"line-through") != run.strikethrough
+        {
+            wrong.push(format!(
+                "decoration {:?}, wants underline {underlined} and line-through {}",
+                read.decoration, run.strikethrough
+            ));
+        }
+        if (read.decoration_style == "wavy") != run.undercurl {
+            wrong.push(format!(
+                "decoration style {:?}, wants wavy {}",
+                read.decoration_style, run.undercurl
+            ));
+        }
+        let decoration_color = match (&run.sp, underlined) {
+            (Some(sp), true) => colour(Some(sp), &read.color),
+            _ => read.color.clone(),
+        };
+        if read.decoration_color != decoration_color {
+            wrong.push(format!(
+                "decoration colour {:?}, wants {decoration_color:?}",
+                read.decoration_color
+            ));
+        }
+        if !wrong.is_empty() {
+            judge.fail(rule, format!("{name} reads {}", wrong.join("; ")));
+        }
+    }
+}
+
+/// `Rows` for the cursor: its box against `cell`, the box of its cell, by its shape and the
+/// pane's focus, and its colours and text.
+fn check_cursor(
+    judge: &mut Judge,
+    reading: &Reading,
+    cursor: &PresentedCursor,
+    focused: bool,
+    cell: Rect,
+    read: &CursorReading,
+) {
+    let fill = colour(cursor.fill.as_deref(), &reading.body_color);
+    let glyph = colour(cursor.glyph.as_deref(), &reading.background);
+    let (cell_w, cell_h) = (cell.right - cell.left, cell.bottom - cell.top);
+    let share = f64::from(cursor.percentage) / 100.0;
+    // A focused cursor draws no border, so its border colour is not judged.
+    let (want, background, border, width, text, color) = if focused {
+        match cursor.shape {
+            CursorShape::Block => (
+                cell,
+                fill.as_str(),
+                None,
+                "0px",
+                cursor.text.as_str(),
+                Some(glyph.as_str()),
+            ),
+            CursorShape::Vertical => (
+                Rect {
+                    right: cell.left + cell_w * share,
+                    ..cell
+                },
+                fill.as_str(),
+                None,
+                "0px",
+                "",
+                None,
+            ),
+            CursorShape::Horizontal => (
+                Rect {
+                    top: cell.bottom - cell_h * share,
+                    ..cell
+                },
+                fill.as_str(),
+                None,
+                "0px",
+                "",
+                None,
+            ),
+        }
+    } else {
+        (cell, TRANSPARENT, Some(fill.as_str()), "1px", "", None)
+    };
+    let mut wrong: Vec<String> = Vec::new();
+    let r = read.rect;
+    if !near(r.left, want.left)
+        || !near(r.right - r.left, want.right - want.left)
+        || !near(r.top, want.top)
+        || !near(r.bottom - r.top, want.bottom - want.top)
+    {
+        wrong.push(format!(
+            "the box {r:?}, wants {want:?}, of its cell {cell:?} by its shape"
+        ));
+    }
+    for (what, got, wanted) in [
+        ("background", read.background.as_str(), Some(background)),
+        ("border colour", &read.border_color, border),
+        ("border width", &read.border_width, Some(width)),
+        ("text", &read.text, Some(text)),
+        ("colour", &read.color, color),
+    ] {
+        if let Some(wanted) = wanted.filter(|&wanted| got != wanted) {
+            wrong.push(format!("{what} {got:?}, wants {wanted:?}"));
+        }
+    }
+    if !wrong.is_empty() {
+        judge.fail(
+            Rule::Rows,
+            format!(
+                "the {:?} cursor at row {}, column {}, {} reads {}",
+                cursor.shape,
+                cursor.row,
+                cursor.col,
+                if focused { "focused" } else { "unfocused" },
+                wrong.join("; ")
+            ),
+        );
+    }
+}

@@ -1,8 +1,8 @@
 # A window's rows for its scrollbar
 
-Last verified at commit `88b10801c5e5adba6d663162fc4095e5c8cb8bcb`.
+Last verified at commit `e039e7cd4174b688dffc89951892aece6043ded8`.
 
-`wolf_setup_scroll_rows` in `runtime/nvim/init.lua` counts each window's document in screen rows for its scrollbar and stops every scroll at the window's last screen, and `wolf_scroll_to_row` scrolls a window to one of its rows; [the `init.lua` contract](../../specs/init-lua-contract.md#wolf_setup_scroll_rowschan) says what each does. This note holds what was measured on the pinned Neovim 0.12.6 when they were designed, on 2026-12-22, and the stop on 2026-12-23.
+`wolf_setup_scroll_rows` in `runtime/nvim/init.lua` counts each window's document in screen rows for its scrollbar and stops every scroll at the last screen of a window that does not show its edit-in-place page, and `wolf_scroll_to_row` scrolls a window to one of its rows; [the `init.lua` contract](../../specs/init-lua-contract.md#wolf_setup_scroll_rowschan) says what each does. This note holds what was measured on the pinned Neovim 0.12.6 when they were designed, on 2026-12-22, and the stop on 2026-12-23.
 
 ## What a count costs
 

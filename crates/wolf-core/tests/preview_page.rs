@@ -23,11 +23,18 @@
 
 use std::io::Write as _;
 
+use wolf_core::markdown::parts::without_parts;
 use wolf_core::markdown::{
-    editor_cell_properties, preview_colour_properties, preview_head, preview_page, render_body,
-    render_html, theme_css, PreviewTheme,
+    editor_cell_properties, preview_colour_properties, preview_head, preview_page, render_html,
+    theme_css, BlockHighlight, PreviewTheme,
 };
 use wolf_core::{LinkFace, PaneLayout, PreviewColours, Rgb, UnderlineStyle, FONT_LICENSE_NOTICES};
+
+/// [`wolf_core::markdown::render_body`] with the parts taken out: no test here is of the parts,
+/// which `markdown_parts.rs` covers.
+fn render_body(source: &str, code_highlights: &[Option<BlockHighlight>]) -> String {
+    without_parts(&wolf_core::markdown::render_body(source, code_highlights))
+}
 
 /// The tag a page's body opens with.
 const BODY_TAG: &str = "<body class=\"wolf-markdown\">";
@@ -67,6 +74,8 @@ const COLOURS: PreviewColours = PreviewColours {
     quote: rgb(0x0a, 0xb0, 0x05),
     rule: rgb(0x0a, 0xc0, 0x06),
     header_background: rgb(0x0a, 0xd0, 0x07),
+    search_text: rgb(0x0a, 0xe0, 0x08),
+    search_background: rgb(0x0a, 0xe1, 0x09),
     dark: true,
 };
 
@@ -78,7 +87,8 @@ const COLOURS_PROPERTIES: &str = "--wolf-normal-fg:#01020a;--wolf-normal-bg:#0b0
      --wolf-link-decoration-line:underline;--wolf-link-decoration-style:solid;\
      --wolf-link-decoration-color:#0a750e;--wolf-code-fg:#0a8002;--wolf-code-bg:#0a9003;\
      --wolf-pre-bg:#0aa004;--wolf-quote:#0ab005;--wolf-rule:#0ac006;\
-     --wolf-th-bg:#0ad007;--wolf-color-scheme:dark";
+     --wolf-th-bg:#0ad007;--wolf-search-fg:#0ae008;--wolf-search-bg:#0ae109;\
+     --wolf-color-scheme:dark";
 
 /// An [`Rgb`] of three channels.
 const fn rgb(r: u8, g: u8, b: u8) -> Rgb {

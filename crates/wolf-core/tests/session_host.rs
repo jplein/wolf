@@ -51,8 +51,8 @@ use wolf_core::session::protocol::PROTOCOL_VERSION;
 use wolf_core::session::{end_session, list_sessions, registry, SessionListing, SessionStore};
 use wolf_core::state::swap_dir_name;
 use wolf_core::{
-    ClientOptions, OpenListener, OpenRequest, Queued, SessionClient, SessionId, TabId,
-    TakenCommand, WakeFn, WindowCommand, WindowId, WOLF_SESSION_ID_ENV,
+    ClientOptions, OpenListener, OpenRequest, PreviewTheme, Queued, SessionClient, SessionId,
+    TabId, TakenCommand, WakeFn, WindowCommand, WindowId, WOLF_SESSION_ID_ENV,
 };
 use wolf_test_support::ssh_stand_in;
 
@@ -458,6 +458,8 @@ fn saved_session(machine: &Machine, dir: &Path) -> SessionId {
                 path: text(&file),
                 cursor: None,
                 top_line: None,
+                in_place: false,
+                theme: PreviewTheme::Traditional,
             })),
             ..TabContent::default()
         },

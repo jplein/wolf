@@ -2,8 +2,9 @@
 //! or a server sends survives `encode`, `wire::write_frame`, `wire::read_frame` and `decode`
 //! unchanged; an unattached connection's messages carry their contract names; the frozen messages,
 //! the broker's hello among them, are the bytes the contract spells out; a frame's length is
-//! checked before its body is read; a preview image's reply carries its bytes as a binary; and a
-//! message of an unknown name is an error.
+//! checked before its body is read; a preview image's reply carries its bytes as a binary; a
+//! preview body's parts table survives a round trip and reads as none from a map without it; and
+//! a message of an unknown name is an error.
 //!
 //! No Neovim and no server run: each case builds its messages and reads them back from bytes in
 //! memory. The values are chosen where a conversion would lose them: a non-ASCII key and path,
@@ -28,6 +29,7 @@ use wolf_core::app_state::{
     TabContent, TabTerminals, TerminalLabel,
 };
 use wolf_core::files::ListChange;
+use wolf_core::markdown::{render_body_with_projection, Unit};
 use wolf_core::preview::asset::PreviewAsset;
 use wolf_core::redraw::{Event, WindowReport, WindowShows};
 use wolf_core::render::ToastDismissal;
@@ -39,14 +41,16 @@ use wolf_core::session::protocol::{
 };
 use wolf_core::session::wire;
 use wolf_core::{
-    Cell, Cmdline, CmdlineChunk, Command, FileEntry, Grid, GridFrame, HlAttr, InputEvent, Key,
-    KeyEvent, LayoutNode, Liveness, Message, MouseAction, MouseButton, MouseEvent, MruRanks,
-    NavHistory, NavTarget, OtherSide, PaneBinding, PaneLayout, PaneOp, PreviewBody, PreviewInfo,
-    PreviewTheme, Pum, PumItem, RestorePhase, Rgb, ScrollDirection, ScrollEvent, ScrollRows,
-    SearchMatch, SearchOptions, SessionId, Snapshot, SplitOrientation, TabFiles, TabId,
-    TerminalCell, TerminalCellWidth, TerminalCommand, TerminalCursor, TerminalCursorStyle,
-    TerminalId, TerminalMouseEvent, TerminalMouseKind, TerminalScrollEvent, TerminalScrollbar,
-    TerminalTarget, Toast, ToastChunk, WinBuffer, WinInfo, WindowCursor, DRAWER_SHARE,
+    Cell, Cmdline, CmdlineChunk, Command, EditMode, FileEntry, Grid, GridFrame, HlAttr,
+    InPlaceBodies, InPlaceFrame, InPlaceInfo, InputEvent, Key, KeyEvent, LayoutNode, Liveness,
+    MarkdownCursor, Message, MouseAction, MouseButton, MouseEvent, MruRanks, NavHistory, NavTarget,
+    OtherSide, PageClick, PageLand, PageScroll, PaneBinding, PaneLayout, PaneOp, PreviewBody,
+    PreviewInfo, PreviewTheme, Pum, PumItem, RestorePhase, Rgb, RowAt, ScrollDirection,
+    ScrollEvent, ScrollRows, SearchMatch, SearchOptions, SessionId, Snapshot, SplitOrientation,
+    TabFiles, TabId, TerminalCell, TerminalCellWidth, TerminalCommand, TerminalCursor,
+    TerminalCursorStyle, TerminalId, TerminalMouseEvent, TerminalMouseKind, TerminalScrollEvent,
+    TerminalScrollbar, TerminalTarget, Toast, ToastChunk, WinBuffer, WinInfo, WindowCursor,
+    DRAWER_SHARE,
 };
 
 /// A path with a space and non-ASCII letters.
@@ -116,6 +120,8 @@ fn split_content() -> TabContent {
                     path: ODD_PATH.to_owned(),
                     cursor: Some(PaneCursor { line: 7, col: 3 }),
                     top_line: Some(2),
+                    in_place: true,
+                    theme: PreviewTheme::Manuscript,
                 }),
                 Node::Pane(Pane::Preview {
                     path: ODD_PATH.to_owned(),
@@ -171,6 +177,18 @@ fn every_call() -> Vec<Call> {
     vec![
         Call::SendInput {
             event: InputEvent::Key(key),
+        },
+        Call::SendInput {
+            event: InputEvent::PageMouse {
+                win: i64::MIN,
+                hit: r#"{"frame":{"version":1,"first":2,"last":3},"text":{"first":2,"last":3,"offset":4,"top":-0.5,"link":true}} 狼"#.to_owned(),
+                button: MouseButton::Right,
+                action: MouseAction::Release,
+                clicks: u32::MAX,
+                ctrl: true,
+                shift: false,
+                alt: true,
+            },
         },
         Call::SendInputPinned {
             generation: u64::MAX,
@@ -395,6 +413,8 @@ fn every_call() -> Vec<Call> {
         Call::OtherPaneWindow {
             side: OtherSide::Right,
         },
+        Call::ToggleEditInPlace,
+        Call::IsEditInPlaceActive,
         Call::SaveTabTo {
             id: TabId::random(),
         },
@@ -494,6 +514,8 @@ fn call_name(call: &Call) -> &'static str {
         Call::RestorePanes { .. } => "RestorePanes",
         Call::PlaceFile { .. } => "PlaceFile",
         Call::OtherPaneWindow { .. } => "OtherPaneWindow",
+        Call::ToggleEditInPlace => "ToggleEditInPlace",
+        Call::IsEditInPlaceActive => "IsEditInPlaceActive",
         Call::SaveTabTo { .. } => "SaveTabTo",
         Call::SeedTab { .. } => "SeedTab",
         Call::SetHasFolder { .. } => "SetHasFolder",
@@ -572,6 +594,8 @@ const CALL_NAMES: &[&str] = &[
     "RestorePanes",
     "PlaceFile",
     "OtherPaneWindow",
+    "ToggleEditInPlace",
+    "IsEditInPlaceActive",
     "SaveTabTo",
     "SeedTab",
     "SetHasFolder",
@@ -584,26 +608,88 @@ const CALL_NAMES: &[&str] = &[
     "PreviewAsset",
 ];
 
-/// A preview body, built through `wire::from_value` because its highlight epoch is core's own.
+/// The unit table [`preview_body`] gives every body: two units, the second ending on the last
+/// line a `u32` holds.
+const PREVIEW_UNITS: [Unit; 2] = [
+    Unit {
+        first_line: 1,
+        last_line: 2,
+    },
+    Unit {
+        first_line: 3,
+        last_line: u32::MAX,
+    },
+];
+
+/// A unit's field map, as a preview body's `units` holds it.
+fn unit_value(unit: Unit) -> Value {
+    Value::Map(vec![
+        (Value::from("first_line"), Value::from(unit.first_line)),
+        (Value::from("last_line"), Value::from(unit.last_line)),
+    ])
+}
+
+/// A preview body holding [`PREVIEW_UNITS`], built through `wire::from_value` because its
+/// highlight epoch is core's own.
 fn preview_body(version: u64, html: &str) -> PreviewBody {
     let fields = Value::Map(vec![
         (Value::from("version"), Value::from(version)),
         (Value::from("tick"), Value::from(4)),
         (Value::from("body"), Value::from(html)),
         (Value::from("epoch"), Value::from(2)),
+        (
+            Value::from("units"),
+            Value::Array(PREVIEW_UNITS.into_iter().map(unit_value).collect()),
+        ),
     ]);
     let body: PreviewBody = wire::from_value(fields)
         .unwrap_or_else(|e| panic!("a preview body's field map did not convert: {e:?}"));
     assert!(
-        body.version == version && &*body.body == html,
-        "premise: wire::from_value builds the preview body its field map names; got {body:?}"
+        body.version == version && &*body.body == html && *body.units == PREVIEW_UNITS,
+        "premise: wire::from_value builds the preview body its field map names, units \
+         {PREVIEW_UNITS:?} included; got {body:?}. Empty units are the field not read from the \
+         map"
     );
     body
 }
 
+/// An in-place frame of buffer 8 holding `u64::MAX` and `u32::MAX` among its values.
+fn extreme_frame() -> InPlaceFrame {
+    InPlaceFrame {
+        source_bufnr: 8,
+        tick: u64::MAX,
+        table_first: 1,
+        table_last: u32::MAX,
+        first_line: 2,
+        last_line: u32::MAX,
+        rows: u32::MAX,
+        anchor: 3,
+        top_line: u32::MAX,
+        skipcol: u32::MAX,
+        cut: true,
+        act: u64::MAX,
+        body_version: u64::MAX,
+        scroll: PageScroll {
+            seq: u64::MAX,
+            cells: i64::MIN,
+            align: u64::MAX,
+            to: Some(RowAt::Bottom),
+        },
+        click: PageClick {
+            seq: u64::MAX,
+            top: -0.015625,
+        },
+        whole: true,
+        land: PageLand {
+            seq: u64::MAX,
+            row: Some(u32::MAX),
+        },
+    }
+}
+
 /// A snapshot holding something in every field a front-end reads: the outer grid and grid 1000
 /// with a wide and a highlighted cell, a window, a highlight, a toast, an active command line, a
-/// visible menu, facets keyed by negative numbers and a preview body.
+/// visible menu, facets keyed by negative numbers, a preview body and the bodies held for frames.
 fn rich_snapshot() -> Snapshot {
     let mut snap = Snapshot::new(80, 24);
     let mut grid = Grid::new(4, 2);
@@ -666,6 +752,19 @@ fn rich_snapshot() -> Snapshot {
             source_full_width: true,
         },
     );
+    snap.in_place.insert(
+        -7,
+        InPlaceInfo {
+            source_bufnr: 8,
+            source_path: odd_path(),
+            source_full_width: true,
+            cursor: MarkdownCursor {
+                line: u32::MAX,
+                col: u32::MAX,
+            },
+        },
+    );
+    snap.in_place_frames.insert(-7, extreme_frame());
     snap.markdown_ticks.insert(-4, 9);
     snap.scroll_rows.insert(
         -10,
@@ -675,8 +774,15 @@ fn rich_snapshot() -> Snapshot {
             height: u64::MAX,
         },
     );
-    snap.preview_bodies
-        .insert(8, preview_body(3, "<h1>狼</h1>"));
+    let body = preview_body(3, "<h1>狼</h1>");
+    snap.in_place_bodies.insert(
+        8,
+        InPlaceBodies {
+            marks: 3,
+            bodies: vec![body.clone()],
+        },
+    );
+    snap.preview_bodies.insert(8, body);
     snap.tab_cwd = Some(PathBuf::from("/w/ünïcode"));
     snap.open_files = Some(TabFiles {
         active: Some(odd_path()),
@@ -737,6 +843,7 @@ fn two_panes() -> PaneLayout {
                 grid: Some(4),
                 terminal: None,
                 theme: Some(PreviewTheme::Manuscript),
+                edit_mode: Some(EditMode::InPlace),
             },
             PaneBinding {
                 id: 2,
@@ -744,6 +851,7 @@ fn two_panes() -> PaneLayout {
                 grid: None,
                 terminal: Some(TerminalId(3)),
                 theme: None,
+                edit_mode: None,
             },
         ],
         active: Some(2),
@@ -922,9 +1030,13 @@ fn every_server_message_round_trips() {
     };
     assert!(
         attach.published.preview_bodies.contains_key(&8)
+            && attach.published.in_place_bodies.contains_key(&8)
+            && attach.published.in_place.contains_key(&-7)
+            && attach.published.in_place_frames.contains_key(&-7)
             && attach.published.grids.contains_key(&1)
             && attach.published.grids.contains_key(&1000),
-        "premise: the attach's snapshot holds grids 1 and 1000 and a preview body"
+        "premise: the attach's snapshot holds grids 1 and 1000, an in-place entry, its frame, a \
+         preview body and the bodies held for frames"
     );
     let raw = EditorRecord {
         event: RecordedEvent::Redraw(raw_redraw_args()),
@@ -943,6 +1055,11 @@ fn every_server_message_round_trips() {
                     is_drawer: false,
                     terminal: None,
                 }),
+                filetype: "markdown".into(),
+                in_place: Some(MarkdownCursor {
+                    line: u32::MAX,
+                    col: 0,
+                }),
             },
             WindowReport {
                 win: -1,
@@ -952,11 +1069,22 @@ fn every_server_message_round_trips() {
                     source_path: odd_path(),
                     source_full_width: false,
                 }),
+                filetype: String::new(),
+                in_place: None,
             },
         ])),
         reset_before: true,
         dismissal_before: Some(ToastDismissal::Hidden),
         dismissal_at_publish: Some(ToastDismissal::Cleared),
+    };
+    let refit = EditorRecord {
+        event: RecordedEvent::Decoded(Event::Refit {
+            win: i64::MIN,
+            frame: extreme_frame(),
+        }),
+        reset_before: false,
+        dismissal_before: None,
+        dismissal_at_publish: None,
     };
     let messages = vec![
         ServerMessage::Hello(HelloReply {
@@ -979,6 +1107,7 @@ fn every_server_message_round_trips() {
         ServerMessage::Resync(Box::new(attach)),
         ServerMessage::Editor(raw),
         ServerMessage::Editor(decoded),
+        ServerMessage::Editor(refit),
         ServerMessage::Published(Published::Dismissal(ToastDismissal::Hidden)),
         ServerMessage::Published(Published::Dismissal(ToastDismissal::Cleared)),
         ServerMessage::Published(Published::Reset),
@@ -986,6 +1115,10 @@ fn every_server_message_round_trips() {
             source_bufnr: -8,
             body: preview_body(u64::MAX, "<p>ünï</p>"),
             kept: vec![-8, 8],
+        }),
+        ServerMessage::Published(Published::UnitTable {
+            source_bufnr: -8,
+            version: u64::MAX,
         }),
         ServerMessage::State(Box::new(session_state())),
         ServerMessage::Frame(frame_delta()),
@@ -1293,7 +1426,7 @@ fn frozen_messages_are_the_contracts_bytes() {
     .concat();
 
     assert_eq!(
-        PROTOCOL_VERSION, 17,
+        PROTOCOL_VERSION, 31,
         "the frozen bytes below are unchanged since protocol 1; another PROTOCOL_VERSION needs no \
          change to them, only to this check"
     );
@@ -1387,6 +1520,49 @@ fn read_frame_refuses_an_oversized_length_and_a_short_frame() {
         ErrorKind::UnexpectedEof,
         "a frame whose body is cut short must fail with UnexpectedEof; got {err} ({:?})",
         err.kind()
+    );
+}
+
+/// SP1. A preview body whose field map holds a render's parts table reads with that table and
+/// comes back from a server's round trip as it was sent, and one whose map has no `parts` reads
+/// as a body with no table.
+#[test]
+fn a_preview_bodys_parts_table_round_trips_and_reads_none_without_it() {
+    let rendered = render_body_with_projection("# T\n\nOne.\n", &[]);
+    let table = wire::to_value(&rendered.parts)
+        .unwrap_or_else(|e| panic!("a parts table did not convert to a value: {e:?}"));
+    let fields = Value::Map(vec![
+        (Value::from("version"), Value::from(3)),
+        (Value::from("tick"), Value::from(4)),
+        (Value::from("body"), Value::from(rendered.body.as_str())),
+        (Value::from("epoch"), Value::from(2)),
+        (Value::from("units"), Value::Array(Vec::new())),
+        (Value::from("parts"), table),
+    ]);
+    let body: PreviewBody = wire::from_value(fields)
+        .unwrap_or_else(|e| panic!("a preview body's field map with parts did not convert: {e:?}"));
+    assert_eq!(
+        body.parts.as_ref().as_ref(),
+        Some(&rendered.parts),
+        "a body read from a field map holding a render's parts table, left, must carry that \
+         table, right; None is the field not read"
+    );
+    let message = ServerMessage::Published(Published::PreviewBody {
+        source_bufnr: 8,
+        body,
+        kept: vec![8],
+    });
+    let back = server_round_trip(&message);
+    assert_eq!(
+        &back, &message,
+        "a published body with a parts table must come back from encode, a frame and decode as \
+         it was sent; the left is what came back, the right what was sent"
+    );
+    let bare = preview_body(1, "<p>x</p>");
+    assert!(
+        bare.parts.is_none(),
+        "a body read from a field map with no parts must carry no table; it carries {:?}",
+        bare.parts
     );
 }
 

@@ -859,6 +859,12 @@ final class WolfWindowController: NSObject, NSWindowDelegate, HistoryNavigating,
     paneContainer?.toggleZoom()
   }
 
+  /// Toggle Edit in Place: flips this window's active edit pane's mode, or the edit-in-place
+  /// setting with a toast of what it became, through `PaneContainerView.toggleEditInPlace()`.
+  func toggleEditInPlace() {
+    paneContainer?.toggleEditInPlace()
+  }
+
   /// Toggles the active buffer's content width between the `PaneContainerView.maxGridCols`
   /// cap and full pane width (`:WolfFullWidth`). Core flips `b:wolf_full_width` on the
   /// effective buffer (the SOURCE buffer for a preview scratch) and re-emits
@@ -1053,8 +1059,8 @@ final class WolfWindowController: NSObject, NSWindowDelegate, HistoryNavigating,
   /// NEOVIM source of Edit > Copy.
   var isVisualMode: Bool { handle?.is_visual_mode() ?? false }
 
-  /// The selection this window's ACTIVE pane's preview page last pushed, or `nil`
-  /// when the active pane is not a preview or reported no selection. The other input
+  /// The selection this window's ACTIVE pane's page last pushed, or `nil`
+  /// when the active pane hosts no page or reported no selection. The other input
   /// to `canCopy`, and one dictionary read (see
   /// `PaneContainerView.activePaneSelection` for why it keys on the per-view active
   /// pane).
@@ -1165,7 +1171,7 @@ final class WolfWindowController: NSObject, NSWindowDelegate, HistoryNavigating,
   /// Returns the active preview pane to its source in place: `PaneContainerView.editSource()`.
   func editSource() { paneContainer?.editSource() }
 
-  /// Sets the active preview pane's theme to Preview Theme command `kind`'s:
+  /// Sets the active pane's theme to Preview Theme command `kind`'s:
   /// `PaneContainerView.applyPreviewTheme(_:)`.
   func applyPreviewTheme(_ kind: CommandKind) { paneContainer?.applyPreviewTheme(kind) }
 
@@ -1264,9 +1270,9 @@ final class WolfWindowController: NSObject, NSWindowDelegate, HistoryNavigating,
     teardown()
   }
 
-  /// This view became key: the active terminal pane's focus report goes out, on every key change.
+  /// This view became key, which its container hears through `windowKeyChanged()`.
   func windowDidBecomeKey(_ notification: Notification) {
-    paneContainer?.syncTerminalFocus()
+    paneContainer?.windowKeyChanged()
   }
 
   /// This view's window became main, so its tab may have gained focus: the coordinator
@@ -1285,10 +1291,10 @@ final class WolfWindowController: NSObject, NSWindowDelegate, HistoryNavigating,
     coordinator?.windowMinimizedChanged(self, minimized: false)
   }
 
-  /// This view stopped being key, which app deactivation also causes: the active
-  /// terminal pane's session hears that it lost focus.
+  /// This view stopped being key, which app deactivation also causes, and which its container
+  /// hears through `windowKeyChanged()`.
   func windowDidResignKey(_ notification: Notification) {
-    paneContainer?.syncTerminalFocus()
+    paneContainer?.windowKeyChanged()
   }
 
   /// Tears this VIEW down. It decides its close commit (`AppDelegate.closeCommit(for:)`)

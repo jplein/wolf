@@ -10,7 +10,7 @@ A Bazel test action cannot run git on the checkout, write into the source tree, 
 
 - `markdown_size_check.sh` runs git ([more](gates.sh.md#gate-order)). Its base size is `git cat-file -s`'s blob size, which equals `wc -c` of the checked-out file, as `big-file` and `big-readme` measure it, only while no `.gitattributes` filter rewrites the file.
 - `bazelignore_check.sh` writes a probe package under `.worktrees/` of the checkout and runs `bazel query` over `//...`.
-- On macOS, `nvim_probe_test.sh`'s probe builds and queries the pinned Neovim through Bazel.
+- On macOS, `nvim_probe_test.sh`'s probe builds and queries the pinned Neovim through Bazel, and `webview_probe_test.sh`'s and `page_cost_test.sh`'s subjects build and locate their programs through Bazel.
 - `wolf_core_deps_check.sh` reads the listing `gates.sh` pipes in from a `bazel query` of the workspace, or on Linux from `cargo tree`.
 - `regina_sections_check.sh`, `rust_version_check.sh` and `prettier_claude.sh` have none for the reasons [the macOS gates](gates.sh.md#macos-gates) give, and `rustdoc_links.sh` and its test run on Linux alone, for the reason [the Linux gates](gates.sh.md#linux-gates) give.
 
@@ -22,6 +22,8 @@ A Bazel test action cannot run git on the checkout, write into the source tree, 
 
 Hand-run greps miss sites: [retro-fixes-5](retrospectives/retro-fixes-5.md) records a sweep of wolf-gnome's macOS mentions in which they missed two, so the rule is a gate. `crates/wolf-gnome/tests/` is out of its scope because no sweep has reviewed the mentions there.
 
+The `NS` pattern is `\bNS[A-Z]` written so BSD and GNU grep agree: `NSOutlineView` is a hit and `DNSServer` is not.
+
 An allowlist entry is keyed by its line's trimmed text. A line number would break on any edit above the site, and the bare match would excuse every later `macOS` in the same file, while an edit to the listed line itself fails, which is the point.
 
 ## Empty trees
@@ -29,6 +31,8 @@ An allowlist entry is keyed by its line's trimmed text. A line number would brea
 Under Bazel a checker's sources arrive only through `data`, so a broken data list would hand it an empty tree, which would pass. That is why the wording check and the test-source checks exit 2 when the tree holds none of a kind of file they read.
 
 ## The test-source checks
+
+`nvim_test_macro` reads only a file directly under `tests/`, because one in a subdirectory is a module of a test, and keeps its names per crate, because a wolf-ffi target stages nothing for a wolf-core file.
 
 `falsifier_text`'s header rule reads only header rows, because a body cell may read `edit`, and only tests, because a `src/` table may have a real `edit` column. Its record rule matches labels, never the word, because test-design prose names falsifiers too.
 

@@ -1,6 +1,6 @@
 # wolf-test-support decisions
 
-Last verified at commit `9c1c4c067d3a24f0b3c9346eaeb093fcc4e1c547`.
+Last verified at commit `a8f203f8f152b0bde6dc446e215af21921ed9bf9`.
 
 The rationale behind the decisions of [`crates/wolf-test-support/README.md`](../crates/wolf-test-support/README.md).
 
@@ -68,6 +68,24 @@ A hard link straight to the build output fails on the worker with `CrossesDevice
 
 After the change, on the same day and worker, peak `Dirty` was 0.38–0.41 GB in each nextest run of [the measured cost](#the-measured-cost), the sampler never stalled over 2 s, and no test failed. `TMPDIR` then held one copy of the built `wolf`, and a second keyed by that copy, which `wolf_command.rs`'s Linux-only cases link from their binary's first link.
 
-A link is the copy itself, so each link made to it or removed from it moves the change time that every link reports. On 2026-12-24, on the macOS worker, an `ln` and an `rm` of a link to a file each moved the file's `ctime`, and a `cp -c` clone of the file kept an inode and a `ctime` of its own through both. `session_server.rs`'s bundled case compares its bundle's fingerprint, which reads each entry's change time, across two servers' starts, so its bundle's `wolf` is a `clonefile` clone of a link, which shares the copy's blocks and writes none of its bytes.
+### A clone where a test reads the metadata
 
-That case's flake was measured for flakes-and-followups task 3 on the macOS worker, logging each fingerprint's walk. Under a run of wolf-core's targets with 20 runs each of `session_server` and `session_daemon`, it failed 16 of 20, and every bundled start reported the dev shell's `TMPDIR`, so every wolf-core run linked one shared copy. With its two starts held at least 15 s apart it failed 20 of 20, each pair of walks differing in `bin/wolf`'s link count and change time alone. With the clone, those runs failed 0 of 20, each pair finding `bin/wolf` at one link and one change time.
+Hard links share one inode, and with it its metadata: each link any process makes or removes moves the change time every link reports, while the size, inode and modification time stay. On the macOS worker, `printf x > a && stat -f %Fc a && ln a b && stat -f %Fc a && ln a c && stat -f %Fc b && rm c && stat -f %Fc b` printed a later time at each step.
+
+wolf-core's per-version copy is named for the change time of each entry of a bundle's resources, among other fields ([the per-version copy](../specs/sessions.md#the-per-version-copy)). So a bundle whose `wolf` is a link to the shared copy names a second copy whenever a process sharing its temp dir links or unlinks that copy between two starts from the bundle, which is how `session_server.rs`'s bundled case met two copies under `versions/`.
+
+Under Bazel on macOS, every test action of one `bazel test` takes the client's `TMPDIR`, so every wolf-core target that links the built `wolf` shares the copy: after 20 runs of `session_server` it held 61 links, the copy's own and one per run of each case that links it.
+
+Measured on the macOS worker on 2026-12-20, each command with `--nocache_test_results --test_arg=--skip --test_arg=a_link_made_to_the_shared_wolf_between_two_bundled_starts_leaves_one_copy`:
+
+- `bazel test //crates/wolf-core:session_server --runs_per_test=20` failed the bundled case in 9 of 20 runs with the bundle's `wolf` linked, and in 0 of 20 with it cloned.
+- `bazel test //crates/wolf-core/... --runs_per_test=//crates/wolf-core:session_server@10`, a gate's load, failed it in 5 of 10 runs linked and in 0 of 10 cloned.
+- Each failure listed `bin/wolf` alone as changed, with its change time moved and its size, inode and modification time the same.
+
+The case's flake was also measured for flakes-and-followups task 3 on the macOS worker, logging each fingerprint's walk. Under a run of wolf-core's targets with 20 runs each of `session_server` and `session_daemon`, it failed 16 of 20, and every bundled start reported the dev shell's `TMPDIR`, so every wolf-core run linked one shared copy. With its two starts held at least 15 s apart it failed 20 of 20, each pair of walks differing in `bin/wolf`'s link count and change time alone. With the clone, those runs failed 0 of 20, each pair finding `bin/wolf` at one link and one change time.
+
+Not the cause: a binary's first exec. A fresh ad-hoc-signed binary's change time and extended attributes, `com.apple.provenance` alone from its creation, were the same before its first exec and after it, and the cloned runs above, each of whose first start is its clone's first exec, held no failure. Nor does the clone touch its source: a `clonefile` of a resources tree left every entry's `stat` unchanged.
+
+`clone_executable` clones with `cp -c` rather than copying, because a clone writes no bytes on a filesystem that can clone, as the Mac's can, and the bundled case writes its bundle twice. Where the filesystem cannot clone, `cp` falls back to a copy. GNU `cp -c` means something else, so the helper is macOS-only, as the bundle is.
+
+The fingerprint keeps the change time: the spec names a copy for the state of every file of the resources, and a real bundle's files have no links elsewhere, so a change of metadata alone costs a spare clone ([why](crates-wolf-core-src-decisions.md#the-per-version-copy)).

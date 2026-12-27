@@ -54,10 +54,10 @@ use wolf_gnome::coordinator::{
 };
 
 /// The app's `GApplication` id, `app.rs`'s `APP_ID`, which is its name on the session bus.
-const TM_APP_ID: &str = "org.wolf.Wolf";
+pub(crate) const TM_APP_ID: &str = "org.wolf.Wolf";
 
 /// The object path GIO exports the app's actions at, derived from [`TM_APP_ID`].
-const TM_APP_PATH: &str = "/org/wolf/Wolf";
+pub(crate) const TM_APP_PATH: &str = "/org/wolf/Wolf";
 
 /// Window F's first tab's directory, F0's, a directory under `HOME`.
 const TM_F0_DIR: &str = "tmalder";
@@ -534,6 +534,8 @@ fn a_tab_moves_between_windows_with_its_neovim_under_cage() {
                 path: doc.clone(),
                 cursor: None,
                 top_line: None,
+                in_place: false,
+                theme: wolf_core::PreviewTheme::Traditional,
             }),
             Node::Pane(Pane::Preview {
                 path: doc.clone(),
@@ -547,6 +549,8 @@ fn a_tab_moves_between_windows_with_its_neovim_under_cage() {
             path: path.to_owned(),
             cursor: None,
             top_line: None,
+            in_place: false,
+            theme: wolf_core::PreviewTheme::Traditional,
         })
     };
     let planted = WindowState {

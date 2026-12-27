@@ -18,13 +18,13 @@ extension PaneContainerView {
   var scrollbarHeld: Bool { scrollbarHovered || scrollbarDrag != nil }
 
   /// Pane `id`'s scrollbar at `paneRect` and what it scrolls; `nil` where none draws: a pane
-  /// with no grid, a preview pane, whose web view scrolls itself, or a document that fits. An
-  /// editor pane's bar is measured in its window's screen rows, a terminal pane's in its
+  /// with no grid, a pane hosting a page, whose web view scrolls itself, or a document that fits.
+  /// An editor pane's bar is measured in its window's screen rows, a terminal pane's in its
   /// session's scrollback rows.
   func scrollbar(of id: PaneId, at paneRect: CGRect) -> (
     bar: ScrollbarGeometry, target: ScrollbarTarget
   )? {
-    guard let binding = panes[id], let grid = binding.boundGrid, previewNamesByGrid[grid] == nil
+    guard let binding = panes[id], binding.boundGrid != nil, pageKinds[binding.win] == nil
     else { return nil }
     let rows: (total: UInt64, above: UInt64, height: UInt64)
     let target: ScrollbarTarget

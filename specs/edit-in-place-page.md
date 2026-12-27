@@ -1,0 +1,241 @@
+# Edit-in-place page
+
+This spec owns the page logic of an edit pane that edits in place, core's [`ACTIVE_RANGE_SCRIPT`](../crates/wolf-core/src/markdown/active_range.rs), and what core builds for it to draw: the [active range](#active-range) the page shows as raw source, the slot that stands in its place and the rows drawn there, the page's cell, its view, what lies under a point and its scrolling, the [patch](#the-patch) that turns a body into a later one, and the [projection](#the-projection) of ranges of the source onto its rendered text. A difference between this file and the code is a bug in one of the two.
+
+It links what it does not own. The unit tags the page finds a unit's nodes by are in [Unit tags](preview.md#unit-tags), and the colours it paints ranges in are in [Colours](markdown-stylesheet.md#colours). What passes between `init.lua`, core and a front-end for such a pane, the frames the page presents included, is in [Edit in place](edit-in-place.md).
+
+## Active range
+
+The page of an edit pane that edits in place shows the active range, the units under the cursor or under a selection ([The refit](edit-in-place.md#the-refit)), as raw source in a slot that stands in their place, and the rest of the document rendered. The page logic is core's [`ACTIVE_RANGE_SCRIPT`](../crates/wolf-core/src/markdown/active_range.rs), one source that each front-end evaluates in the page as it does its own page functions. It defines `window.__wolfInPlace` with these functions:
+
+- `activate(first, last, height)` makes the units that share a line with the 1-based source lines `first` to `last` the active range, behind one slot `height` CSS pixels tall. It releases the range active before, and given the active range again it changes only the slot's height and drops any rows drawn in it.
+- `deactivate()` releases the active range.
+- `swap(html, version)` replaces the body's children with those of `html` parsed as a document's body, in their order, as the body of version `version`, and answers whether it did. A front-end swaps a pushed body into an edit-in-place page through it when it does not patch the page ([Presenting frames](edit-in-place.md#presenting-frames)), and a preview's page takes one by the preview's patch rule ([Loading a page](preview.md#loading-a-page)).
+- `patch(p)` turns the body the page holds into a later one by a [patch](#the-patch) `p` that core answers, and answers whether it did. It refuses, and changes nothing, a patch for any other body.
+- `reapply(y)` applies the active range to the body as it stands and holds the scroll position `y`, or `window.scrollY` when `y` is no number. A front-end that swaps or patches a pushed body into an edit-in-place page calls it, or `present()` when it presents a frame on that body, with the `window.scrollY` it read before, in the same JavaScript task, so no frame shows the new body with nothing active. The position is read first because the body without its slot can leave the page too short for it, and the engine then clamps the scroll.
+- `present(presentation, y)` makes the range of a [presentation](#the-presentation) active behind a slot of its rows, as `activate` does, and draws the rows in the slot, as [The rows](#the-rows) says, in one JavaScript task. It also runs the scroll commands its frame counts, as [Page rules](#page-rules) says. Given the active range again, it changes only what differs, and while its frame says the window is shown whole it draws the window whole instead. It holds `y` as `reapply` does, so a front-end that brings a pushed body in before it presents passes the position it read first.
+- `metrics()` answers [the cell](#the-cell) and the grid that fits the page.
+- `slot()` answers the slot's box in the document's coordinates, as `{top, left, width, height}`, or `null` when no slot stands.
+- `cell(row, col)` answers the box of a cell of the presented grid in the viewport's coordinates, as [The cell](#the-cell) says.
+- `view()` answers where the page is scrolled against the presented slot, and what it shows at each row around the viewport, as [The view](#the-view) says.
+- `hit(x, y)` answers what the page draws at a point in the viewport's coordinates, a cell of the presented grid or a position in a unit's rendered text, as one string, as [What is under a point](#what-is-under-a-point) says.
+- `paint(s)` paints core's ranges of the source on the rendered text, as [Painting](#painting) says.
+
+A caller passes whole units, as the [unit table](preview.md#unit-tags) gives them. A range that shares a line with no unit hides nothing, places no slot and draws nothing.
+
+No function but `swap()` does work in proportion to the document's length, nor `patch()` but for the kept parts whose lines it moves and for its index of the parts, an array and a map it builds anew without reading a node. The body's children after the [key](preview.md#the-key)'s span are [parts](markdown-stylesheet.md#parts) in source order, and each function reads only the parts its range, the viewport or its point reaches.
+
+It finds a range's parts by halves over the first line of each part's first tag, the viewport's by halves over each part's box, and a point's as the part that holds the engine's caret position. It takes for a part only a child of the body that carries the key, and a part's line only from a tag, never from a position marker ([why](../notes/crates-wolf-core-src-markdown-decisions-active-range.md#reading-through-the-parts)).
+
+The page reads the body's children, to learn whether all of them are parts, once after each change to them: `swap()` reads those it swaps in, `patch()` the parts it puts in, and the first function called after a page loads, or after another script, such as the preview's patch rule, changes them, reads those, by the observer of the body's children the page keeps.
+
+Every function reads whole a body whose children are not all parts, as when a document's own end tag of a part leaves blocks among them, so such a body costs its length. `swap()` replaces every child and reads each once, so it costs the body's length, and the rest of it costs what `reapply()` costs.
+
+How each front-end presents a window's frames to its page, and when it deactivates the range, is in [Presenting frames](edit-in-place.md#presenting-frames).
+
+### Hidden units
+
+Every unit outside the range stays rendered, and every node of an active unit lays out no box, but for the nodes of unbalanced markup below. A leaf with an element of its own is not displayed. The nodes after a tight item's start span or a raw-markup block's opening comment move into a holder that is not displayed, and move back when the range is released: those up to its end span or closing comment, a node that is or holds another unit's tag, its `data-wolf-unit` attribute or opening comment, or the end of their parent, whichever comes first. An active table is hidden whole.
+
+Markup that leaves an element open, or closes one it did not open, can move a unit's end span or closing comment off the level of its opening one, as [Unit tags](preview.md#unit-tags) says of the comments, and the nodes of other units then follow the opening one at its level. The holder stops before the first of them, so they stay rendered, and so do the active unit's nodes past it. A `<details>` opened in one raw-markup block and closed in a later one, which share a [part](markdown-stylesheet.md#parts), therefore stays rendered, with every unit it holds, while the first is active.
+
+A list item is never hidden, so its nested lists and its siblings stay rendered. Each list item whose first unit tag in document order belongs to an active unit shows no bullet or number, through `list-style-type: none`. That is the whole rendered form of an empty item, and it hides the outer item's bullet of `- - a` too, whose line belongs to the inner item's unit.
+
+Each footnote definition whose first unit tag in document order belongs to an active unit shows no label, through `display: none` on the label, since the raw rows hold the label's own `[^1]:`. So the label neither moves nor narrows the slot, and `cell(0, 0)` answers a box at the content column's left edge, as for any slot. While a later unit of the note is active and its first is not, the label stays where [Footnote labels](markdown-stylesheet.md#footnote-labels) places it.
+
+Releasing a range restores every node and style it changed, so after `deactivate()` every unit is displayed and the page is laid out exactly as if nothing had ever been activated.
+
+### The slot
+
+While a range is active one slot stands in its place: a `div` of the class `wolf-slot`, before the first tag of the range's first unit, or inside the empty item when that unit is one. Its height is the caller's, or a presentation's `rows` times [the cell](#the-cell)'s height, and it has no margin above or below, so the blocks around it keep their own.
+
+A slot that `activate()` made stays empty. One that `present()` made holds the presentation's rows, which `reapply()` keeps in the slot it places, and `activate()`, `deactivate()` and a `present()` that places no slot drop. While the window is shown whole, a second slot stands inside it ([Page rules](#page-rules)). A presented slot is a whole number of baseline units tall, so every block below it stays on the [baseline grid](markdown-stylesheet.md#baseline-grid).
+
+Its left edge and width are the content column's, the body's content box, whatever containers hold the unit, through negative side margins. The raw source it holds starts at the source's first column, so the slot is never indented like the unit's siblings. The theme paints it in the body's background colour, so it shows the page's background inside any container.
+
+### The patch
+
+Core's [`markdown::patch::patch`](../crates/wolf-core/src/markdown/patch.rs) answers the patch from an older body of a source to a newer one: the runs of the older body's [parts](markdown-stylesheet.md#parts) that go, with the HTML that takes their place, and the runs of its kept parts whose lines moved. It answers one JSON string, which a front-end writes into its script as an argument unchanged, as it does a presentation. It assumes nothing of how many bodies lie between the two. The object holds:
+
+- `from` and `to`, the versions of the older body and the newer, and `parts`, the count of the older body's parts, so that a page that holds another body can refuse the patch.
+- `replace`: each run of the older body's parts that goes, as `{at, count, html}`, the index of its first part, how many parts it holds and the HTML of the newer body's parts that take its place. A `count` of `0` puts `html` before part `at`, or after the last part when `at` is `parts`, and an `html` of `""` takes the run away.
+- `moves`: each run of the older body's kept parts whose lines moved, as `{at, count, by}`, the index of its first part, how many parts it holds and how far every line in them moved, never `0`.
+
+Each list is in the older body's order, no part stands in two runs, and a part in neither is kept as it stands.
+
+A part is kept only when its text in the newer body is its text in the older with every line core wrote in it moved by one amount: the line in each position marker's `id` and its `data-line`, the marker being `<span class="wolf-src" id="wl-L-C" data-line="L" data-col="C"></span>` to the character, and both lines of each [unit tag](preview.md#unit-tags) that carries the body's key.
+
+The text decides, never a digest of it, so a part whose start tag gains or loses the class `wolf-first-part` or `wolf-last-part`, as the last part does when a block is added after it, is replaced ([why](../notes/crates-wolf-core-src-markdown-decisions-parts.md#the-patch)).
+
+Applying a patch to the older body's text gives the newer body's byte for byte: the key's span before the first part stays, each run of `replace` gives way to its `html`, the lines of each part of a run of `moves` move by its `by`, and every other part stays.
+
+Core answers none when either body carries no parts table or one whose starts do not fit its body, when the bodies' [keys](preview.md#the-key) differ, as those of two processes do, and when the HTML of `replace` would be more than `SHARE` of the newer body's, since replacing that much of a page costs about what a swap of the whole body does.
+
+The page knows the version of the body it holds: `swap(html, version)` sets it to `version`, or to none when `version` is no number, `patch()` to the patch's `to`, and nothing else sets it, so a page loaded anew knows none. The preview's patch rule leaves it as it stands, and no front-end reads it in a preview's page, since none hands that page a patch. `patch(p)` refuses, and changes nothing, a patch whose `from` is not that version, as a patch applied twice is, or that a body it does not know follows ([why](../notes/crates-wolf-core-src-markdown-decisions-parts.md#the-pages-patch)).
+
+It refuses too, changing nothing, when the page has no body, when `parts` is not the count of the body's parts or a run falls outside them or out of order, and when a child of the body after the key's span is not a [part](markdown-stylesheet.md#parts) that carries the key, or a node a run's `html` parses to is not one, as when a document's markup nests a part.
+
+Otherwise it releases the active range, moves the lines of each part of a run of `moves`, and puts in place of each run of `replace` the nodes its `html` parses to, as [The key](preview.md#the-key) says, before part `at` or after the last part. A marker whose lines it moves is a `span` with no child and the attributes `class`, `id`, `data-line` and `data-col`, in that order, of the form above.
+
+The key's span, with the [cell](#the-cell)'s probe in it, and every part in no run of `replace` stay the same nodes. As `swap()` does, it forgets the body version the page shows and paints the kept string again ([Painting](#painting)), so `patch(p)` and then `present()` or `reapply()` leave the page as `swap()` of the newer body and the same call do, the body equal by `isEqualNode`.
+
+It reads and writes only the parts its runs name and the nodes of the kept parts whose lines move, so a patch that replaces one paragraph costs the page that paragraph, whatever the document's length ([measurement](../notes/crates-wolf-core-src-markdown-decisions-parts.md#the-pages-patch)).
+
+### The presentation
+
+Core's [`markdown::presentation::build`](../crates/wolf-core/src/markdown/presentation.rs) builds what `present()` takes from one snapshot, an edit-in-place window and whether its pane is focused, which the caller gives. It answers one JSON string, which a front-end writes into its script as the argument unchanged, since JSON is a JavaScript expression, and reads no cell itself. A window with no frame or no grid has none. The object holds:
+
+- `frame`: the window's frame ([The frame](edit-in-place.md#the-frame)) as `version`, the version of the body it names, `first` and `last`, the range's first and last line in that body's table, `rows`, the range's rows, `anchor`, how many of them lie above the window's first row, `act`, the frame's count of the user's acts ([The refit](edit-in-place.md#the-refit)), and `scroll`, its running counts of the remapped scroll commands as `{seq, cells, align, to}` ([The page commands](edit-in-place.md#the-page-commands)), `to` `null` before any alignment.
+
+  Its `click` is `{seq, top}`, the frame's count of [clicks](edit-in-place.md#clicks) on the page's rendered text and the top, in the viewport's coordinates, of the unit the last one landed on, as the page answered it.
+
+  Its `whole` is whether the window is shown whole for a [search command line](edit-in-place.md#a-search-command-line), and its `land` is `{seq, row}`, the frame's count of such lines that ended and the window row the cursor stood on after the last one ran, `null` when it stood where it stood as that line opened.
+
+- `lines`: row `k` of the window's grid for each `k` from `0` while `anchor + k` is below `rows` and the grid holds row `k`, so no row below the range. A row is a list of runs, each with `col`, the column it starts at, `cells`, the cells it covers, its `text`, its colours `fg`, `bg` and `sp`, and its `bold`, `italic`, `underline`, `undercurl` and `strikethrough`.
+
+  A row has no runs only where Neovim put a marker ([measurement](../notes/crates-wolf-core-src-markdown-decisions-active-range.md#the-marker-rows)): row `0` while the window's frame has a `skipcol` above `0`, since Neovim then draws `<<<` in its first three cells, and the last row while rows of the range lie below the window and the frame's `cut` is set, since Neovim then ends it with `@@@`.
+
+  The cursor's row is always drawn. Neovim puts the cursor in a row it marks `<<<` only past those three cells, and that row then holds the runs from column `3`. It never puts the cursor in a row it ends with `@@@`, since it scrolls a cut line the cursor moves onto into view.
+
+  A frame whose window is shown whole has every row as the grid holds it, the rows Neovim marks and those below the buffer's last line included, since no refit reports where they lie while a pattern is typed.
+
+- `cursor`: while `Snapshot.cursor` is on the window's grid and on a row of `lines`, its `row` and `col`, its `shape`, `Block`, `Vertical` or `Horizontal`, the `percentage` of the cell a bar takes, the cell's `text`, `bold` and `italic`, and the `fill` and `glyph` colours a front-end's own cursor takes there; `null` otherwise.
+- `focused`, as the caller gives it.
+
+A run is cells of one highlight, and its colours are that highlight's as `HighlightTable::resolve` gives them, each `#rrggbb`, or `null` where the editor's defaults leave a colour unknown. `bg` is `null` for the default background too. A cell whose grapheme is not printable ASCII is a run of its own, which also covers the cell after it when that cell is empty, as a wide character's second is, so the page never counts characters to place a run.
+
+A presentation carries every row of its range that the grid holds, never only the rows that changed, so the rows a page draws never depend on a presentation it missed.
+
+### The rows
+
+The rows are set in the face and at the size of a code block's text in the page's theme, with no ligatures and no kerning and with white space kept, and each row is one unit of the theme's baseline grid, `--wolf-baseline`, tall. The page's own text selection does not select them, and a press on them starts none, since a selection in raw source is Neovim's Visual mode. The pointer over them is the text cursor.
+
+In Traditional and Modern the rows are in Source Code Pro at the size `base.css` sets on `pre`, and in Manuscript in iA Writer Mono S at the editor's font size, on lines of its cell height ([Manuscript](markdown-stylesheet.md#manuscript)).
+
+The slot holds one `div.wolf-rows`, and it holds a `div.wolf-row` for each row of `lines`, row `k` at `anchor + k` cells below the slot's top, with a `span` for each run. A row of the range that `lines` does not hold, as when the range is taller than the window, is left empty, and so is each row above `anchor`.
+
+Each run is pinned to its column, `col` times the cell's width from the slot's left edge, and is `cells` cells wide, so a glyph from a fallback font, or a wide character, moves nothing after it. Its colours are the presentation's, verbatim: a run with no `bg` paints none, so the slot's own background shows, and one with no `fg` takes the body's text colour.
+
+A run is bold or italic as the presentation says, underlined for `underline`, underlined with a wave for `undercurl`, which wins over a plain underline, and struck through for `strikethrough`. Its decorations are drawn in its `sp` colour when it is underlined and has one, and in its text colour otherwise.
+
+A `div.wolf-cursor` among the rows draws the cursor at its cell: a block one cell wide, filled with `fill`, with the cell's text in `glyph`; a `Vertical` bar `percentage` of the cell wide at its left edge; or a `Horizontal` bar `percentage` of the cell tall at its bottom. In a pane that is not focused it is a hollow block, a border in `fill` around the cell. A `fill` that is `null` is the body's text colour, and a `glyph` that is `null` its background colour.
+
+### The cell
+
+The cell is the page's own: its width is the advance of one character of the rows' face, measured in the page and possibly fractional, and its height is `--wolf-baseline`, which Manuscript takes from the editor's cell height on the page's root. No front-end's native cell size enters it, but for that height in Manuscript.
+
+`metrics()` answers `{width, height, columns, rows}`: the cell's size in CSS pixels, the whole cells that fit the content column, and the rows of cells that cover `window.innerHeight` plus core's `OVERSCAN_ROWS`. It answers `null` while the code face's load has not settled, since the cell would then measure a fallback face, and asking starts the load, so a caller asks again once `document.fonts.ready` settles.
+
+The code face is the family a code block's `font-family` names first in the page's theme, Source Code Pro in Traditional and Modern and iA Writer Mono S in Manuscript, and its load has settled once every upright face of that family has.
+
+A code face whose load failed has settled, and the cell is then that of the face the engine draws the rows in. Since an engine may report `error` for a face that still loads, a face reading `error` counts as failed only while `document.fonts.status` reads `loaded`. `present()` measures the cell as `metrics()` does, for a presentation drawn whole too.
+
+The page measures the cell in a probe it keeps in the key's span: a code block's `pre > code` holding a hundred characters, in a holder positioned out of flow, of no size and clipping what it holds, so the probe lays out nothing and adds no node among the body's children. The holder is a `wolf-src` element, of font size 0, so every theme sets a code block's size on `pre` itself, never by inheritance.
+
+The page places it the first time it measures a body, and in each body `swap()` swaps in, and the preview's patch rule keeps the key's span, and the probe in it, when the new body declares the same key, so no later measurement changes a node of the document, and each reads the cell as the page stands ([why](../notes/crates-wolf-core-src-markdown-decisions-active-range.md#measuring-the-cell)). A body with no key's span keeps no probe: a measurement there adds one and removes it.
+
+`cell(row, col)` answers where the page draws the cell at row `row` and column `col` of the window's grid, as `{left, top, width, height}` in CSS pixels: one cell wide and tall, `col` cells right of the slot's left edge and `anchor + row` cells below its top, as [The rows](#the-rows) places a run. Its coordinates are the viewport's, so a cell scrolled out of the viewport answers a box outside it. It answers `null` when no slot stands or the page drew no row `row`, as for every row after `activate()` and for a row below the last of `lines`.
+
+While the window is shown whole, `cell()` answers the cell `col` cells right of the content column's left edge and `row` cells below the viewport's top.
+
+### The view
+
+`view()` answers where the page is scrolled against the slot of the presentation it drew, and what it shows around the viewport, as one JSON string of `{frame: {version, first, last}, top, height, shows, grown}`. `frame` is that presentation's `version`, `first` and `last`; `top` is the scroll position less the slot's top, both in the document's coordinates, in cells of the page; and `height` is `window.innerHeight` in cells. It answers `null` while no slot that `present()` made stands, and while the window is shown whole.
+
+`shows` names what the page draws at each of `3n` heights, `n` the viewport's whole cells and at least 1: entry `i` at the height `scrollY + (i - n + 0.5)` cells in the document's coordinates, so the middle `n` are the viewport's rows. An entry is `null` above the document's top or at or below `document.documentElement.scrollHeight`. Otherwise it names, among the slot and the box of each unit outside the range that lays out one, the box whose top is least among those whose bottom lies below the height, which is the box holding the height when one does, or else the box whose top is greatest.
+
+A unit's box is the union of its tags' boxes: a displayed element leaf's element or empty item's `li`, and the non-empty client rects of the nodes between a run's spans or a raw-markup block's comments, as [Hidden units](#hidden-units) bounds them. A unit is named `{line: f}`, `f` its first line in the body's unit table, and the slot `{row: r}`, `r` the range row it draws at the height, its first row above it and its last below it.
+
+`grown` is how many cells taller the slot stands than the range's rendered form, negative when it is shorter, which is how much lower every unit below the slot stands than it would with the range rendered. The page measures it when it places the slot, as the change the slot made to the body's height, since a hidden form lays out no box, and a later change of the slot's height changes it by as much.
+
+It names the range and not its anchor or `act`, so it answers the same string while the scroll position, the viewport, the presented range and the page's layout stand, and a caller can drop a repeat without reading it. A reader ignores a member it does not know, so members can be added. What core does with it is in [The slice](edit-in-place.md#the-slice) and [What Neovim holds of the viewport](edit-in-place.md#what-neovim-holds-of-the-viewport).
+
+### What is under a point
+
+`hit(x, y)` answers what the page draws at the point `x`, `y` in the viewport's coordinates, as one JSON string, or `null` when it has drawn no presentation since the last `activate()` or `deactivate()`, and while the window is shown whole. It first moves `x` into the content column, the body's content box, so a point beside the column is taken at the column's nearer edge ([measurement](../notes/edit-in-place-measurements.md#clicks)).
+
+A point in the slot answers `{frame, cell: {row, col}}`, the row and column of the window's grid whose box [`cell(row, col)`](#the-cell) answers holds it, `col` at most the last cell a run of the row covers when it has runs. A point in the slot on a row the page drew none for is on nothing, and answers `null`.
+
+Any other point answers `{frame, text: {first, last, offset, top, link}}` for the caret position nearest it, as `document.caretPositionFromPoint` answers it, or `document.caretRangeFromPoint` where that is missing. `first` and `last` name the unit whose rendered form holds the position, `offset` is its offset in that unit's [rendered text](#a-units-rendered-text), `top` is the top of the unit's box, as [The view](#the-view) bounds it, in the viewport's coordinates, and `link` is whether it lies inside an `a` element with an `href`.
+
+A position that no unit's form holds, as between two blocks, is the first of the next unit with rendered text, or the last of the one before when none follows, so a point below the document's end answers its last position. `frame` is the drawn presentation's `version`, `first` and `last`, as `view()` names it, and what core does with the answer is in [Clicks](edit-in-place.md#clicks).
+
+### Page rules
+
+Each function that changes the page holds the scroll position across its change, scrolling back to it when the engine's scroll anchoring or clamping moved it. So the change scrolls nothing: everything above the range it changes, on a retarget above the upper of the range left and the range entered, keeps its place on screen, and a slot whose height changes grows or shrinks downward. Going down, a retarget's new slot therefore stands lower or higher than its rendered form stood, by the difference between the left range's rendered height and its slot's height.
+
+`activate()`, and `present()` given a cursor in a presentation that says the user acted, then scroll only when the slot is not wholly inside the viewport, `window.innerHeight` tall, and by the least whole number of pixels that shows it, with its top and bottom in the document's coordinates: to `ceil(bottom - innerHeight)` when it is below, and to `floor(top)` when it is above. Scrolling never changes the active range, and a slot scrolled out of view keeps its height.
+
+A slot that no whole scroll position shows whole, as one taller than the viewport, is scrolled by the least whole number of pixels that shows the cursor's row whole, and not at all while that row is in view; for `activate()`, which has no cursor, that row is the slot's first, one cell tall. A presentation with no cursor, which is a pane the user is not typing in, scrolls nothing, whatever the slot's size, so an edit in another pane never moves this pane's page.
+
+A presentation says the user acted when its frame's `act` differs from that of the presentation `present()` drew before, or when it drew none since the last `activate()` or `deactivate()`. One that answers a scroll, a click on rendered text, a body rendered again, a change of focus, a late highlight or an edit in another pane carries the `act` of the one before, so it scrolls nothing, as one with no cursor does.
+
+A presentation whose frame's `click.seq` is above that of the presentation `present()` drew before, or below it and above `0`, as a restarted Neovim's count is, follows a click on rendered text, and `present()` first scrolls so the slot's top stands at the click's `top` in the viewport: to `round(slotTop - top)`, with `slotTop` in the document's coordinates, clamped to `[0, max(0, scrollHeight - innerHeight)]`. So the clicked unit's top edge stays under the pointer, where a retarget by keyboard holds the scroll position. The scroll commands and the cursor-follow rule apply from that position.
+
+A presentation whose frame says the window is shown whole ([A search command line](edit-in-place.md#a-search-command-line)) draws in a second slot, a `div.wolf-slot` fixed over the viewport and covering it, which stands inside the active range's slot, so no node joins the body's children.
+
+It draws every row the presentation holds, row `k` `k` cells below the viewport's top and each at the content column's left edge, and shows no rendered unit at any point of the viewport. The active range, its slot's height and every unit stay as they stand and the page scrolls nothing, so the rendered units keep their layout under the second slot and the turn lays out none of the document ([measurement](../notes/edit-in-place-measurements-search.md#a-search-line-shown-whole)).
+
+Before it first draws the window whole, the page records the scroll position. When no slot of the active range stands, as after a `swap()` or a `patch()`, `present()` first applies the range as `reapply()` does, and with no slot even then it draws nothing. `reapply()` keeps the window shown whole, and `activate()`, `deactivate()` and a presentation whose frame does not say the window is shown whole end it, removing the second slot and forgetting the position.
+
+A presentation whose frame's `land.seq` is above that of the presentation `present()` drew before, or below it and above `0`, follows a search line's landing, and the page draws it as it draws any.
+
+With a `land.row` of `null` it scrolls back to the position the page recorded, exactly, or holds its position when the window was not shown whole as the landing came. With a row, it scrolls so the cursor's row stands `land.row` cells below the viewport's top: to `round(rowTop - row × cell)`, with `rowTop` the row's top in the document's coordinates, clamped to `[0, max(0, scrollHeight - innerHeight)]`, unless the presentation has no cursor.
+
+The scroll commands apply from the landing's position, and the cursor-follow rule then for the cursor's row alone, as for a slot no whole position shows whole, whether or not the presentation says the user acted.
+
+`present()` runs the scroll commands its frame counts ([The page commands](edit-in-place.md#the-page-commands)) before it follows the cursor. They run nothing when it drew no presentation since the last `activate()` or `deactivate()`, or when the frame's `seq` equals that presentation's. A frame whose `seq` is below it, as a restarted Neovim's counts are, runs them as if that presentation's counts were `0`.
+
+Otherwise, when `align` rose, the page first scrolls the cursor's row, `rowTop` in the document's coordinates, to the top, `floor(rowTop)`, the middle, `round(rowTop + cell / 2 - innerHeight / 2)`, or the bottom, `ceil(rowTop + cell - innerHeight)`, unless the presentation has no cursor, and then by the frame's `cells`; when it did not, the page scrolls by the frame's `cells` less that presentation's.
+
+A scroll by `c` cells is from `y` to `round(y + c × cell)`, and each step is clamped to `[0, max(0, scrollHeight - innerHeight)]`. The cursor-follow rule then applies from that position, but not after an alignment, which has placed the row, and the whole runs in one task and ends in one `scrollTo`. The page keeps no margin of rows around the cursor when it follows, as `scrolloff` is `0` in the window.
+
+Every scroll the page makes is `window.scrollTo` with a whole number of CSS pixels, never `window.scrollBy` and never a fraction. After a fractional scroll, WebKitGTK's compositor paints at an offset that keeps the fraction while `window.scrollY` drops it, as the presentation prototype measured from captured frames. The difference adds up over calls, 2 px after six retargets, and lasts until the next wheel scroll, so a grid placed from `slot()` would sit that far off the slot.
+
+A position in the document's coordinates is measured from the corner of the root's margin box. Each front-end's root style, [`root_style`](../crates/wolf-gnome/src/preview/preview_width.rs) and [`PreviewWidthSeam.rootStyle`](../crates/wolf-macos/Sources/WolfKeyMap/PreviewWidthSeam.swift), may give `html` padding and auto side margins, so `documentElement`'s box is not the document's origin.
+
+The page logic makes no live `Range` but one it keeps and sets anew at each use, and paints static ranges ([Painting](#painting)), so no call leaves a live range behind it. Every live range in a document makes each change to the body's children dearer, so one that outlived its call would make each later `swap()` cost more ([measurement](../notes/crates-wolf-core-src-markdown-decisions-projection.md#the-pages-ranges)).
+
+## The projection
+
+The page paints ranges of the source, such as search matches, on the rendered text that shows them, while the active range's rows show Neovim's own highlights. Core maps each range to that text, and the page logic paints it with the CSS Custom Highlight API, which adds no element and changes no style, so no box moves ([why](../notes/crates-wolf-core-src-markdown-decisions.md#the-projection)).
+
+### A unit's rendered text
+
+A unit's rendered text is the text of the text nodes of its tags' rendered forms, in document order: the subtree of a leaf's own element, and the nodes between a run's spans as [Hidden units](#hidden-units) bounds them. A raw-markup block and an empty item have none. A text node under a `math` element or the slot does not count, nor does a child of a `table`, `thead`, `tbody`, `tfoot` or `tr` element, which holds only the line ends pulldown-cmark writes between rows.
+
+Text the stylesheet generates, such as a list's bullets, is in no text node. An offset into the rendered text counts its UTF-8 bytes.
+
+### Mapping
+
+Each body carries its projection, which the render that builds the body and its unit table builds from the same events. Rendered text that is its source's bytes maps byte for byte: text, inline code's content, a code block's text whether Neovim highlighted it or not, and a soft break's line end when it is one line feed. Other rendered text maps as a whole from the bytes that render it, so a range over any of them covers all of it: a character reference such as `&amp;`, a hard break's line end, a footnote reference's number, and inline code whose content is not its source's bytes.
+
+Text that renders from no byte, such as the line end pulldown-cmark writes after a task list's checkbox, sits at a point of the source, and a range covers it only when it runs across that point. Math, an image's alt text and a checkbox render no text, so a range in them maps to nothing, as does one over markup alone, such as `**` or a link's address.
+
+[`markdown::projection`](../crates/wolf-core/src/markdown/projection.rs) maps a list of source ranges against one body. A source range is a 1-based line and a start and an end byte offset from that line's first byte, the end past the line's end for a range that runs on into later lines. It maps to a page range for each unit whose rendered text it covers, in order: the unit's first and last line, as its tags name them, and the offsets of the first byte it covers and past the last.
+
+It maps a unit and an offset back to a 1-based line and a 0-based byte column, as a range's start to the byte of the character after the offset, and as a range's end to the byte past the character before it, text that maps as a whole to its first byte and past its last. A byte maps to the last line that starts at or before it, and its offset from that line's first byte.
+
+### Painting
+
+`paint(s)` takes the JSON string [`projection::paint_string`](../crates/wolf-core/src/markdown/projection.rs) builds, `{"version":v,"sets":[{"name":n,"ranges":[[first,last,start,end],…]},…]}`, and paints each set's page ranges under the highlight name `n`, each a `StaticRange`, with the set's index as its priority, so a later set paints over an earlier one. It finds a unit's rendered form by its keyed tags, as `activate()` does, in the parts that hold the units the string names, so its cost grows with them and not with the document.
+
+The page shows body `v` from a `present()` whose frame names `v` until `swap()` or `patch()` brings another body in. A string for a body the page does not show paints nothing until the page shows that body, and the page keeps the latest string it was given, so a page loaded anew holds none. An empty string, or one with no range, clears every set.
+
+A range in a unit that shares a line with the active range is not painted, since that unit's rendered form is hidden, nor is one whose unit the page lacks or that runs past its unit's text. In the task of each `swap()`, `patch()`, `activate()`, `deactivate()`, `reapply()` and `present()`, the page paints the kept string again on the nodes it shows, so a released unit is painted with no new string and no frame shows a swapped body without its ranges.
+
+Core names one set, `wolf-search`, the search matches. The theme's `::highlight()` rule for it sets `color` and `background-color` alone, which both engines apply in such a rule, from the [colours](markdown-stylesheet.md#colours) of `Search` ([why](../notes/crates-wolf-core-src-markdown-decisions.md#the-projection)). Which string core answers for an `in_place` window's page, and when a front-end hands it over, is in [Search matches](edit-in-place.md#search-matches).
+
+## Tests
+
+The [active range](#active-range)'s tests run its page logic in each front-end's preview web view, as the [stylesheet's tests](markdown-stylesheet.md#tests) do. For a fixture of `crates/wolf-core/tests/testdata/active-range/`, `scenario_script` in [`active_range_metrics.rs`](../crates/wolf-core/src/markdown/active_range_metrics.rs) composes one script that installs `ACTIVE_RANGE_SCRIPT`, runs the fixture's steps and reads the page after each, and `check` there judges the readings against this spec's rules, each violation naming its section.
+
+It judges the units each step hides, whether each word its fixture watches shows, the slot, its height and the grid below a presented one, the rows, their runs and the cursor against the presentation, which rows a presentation of one changed row touched, the cell and the grid `metrics()` answers at every reading, and the scroll each step leaves, with the scroll a presentation's commands leave. It also judges the box `cell()` answers for the first cell of each run and for a row the page did not draw, and `metrics()` during and after a step that makes the code face's load fail.
+
+It judges each entry of `view()`'s `shows`, and its `grown` against how far the first unit below the slot moved since the latest reading with no slot.
+
+At every reading it judges the ranges `CSS.highlights` holds against those the latest paint step's string paints by [Painting](#painting), each by its unit, its text against the fixture's and its set's priority, and that each lies on the body's nodes. After a paint step it judges that no node of the body changed and that every unit's box stands where it stood.
+
+wolf-gnome's [`preview_active_range.rs`](../crates/wolf-gnome/tests/smoke_headless/preview_active_range.rs) and wolf-macos's [`PreviewActiveRangeDomTests.swift`](../crates/wolf-macos/Tests/WolfMacOSTests/PreviewActiveRangeDomTests.swift) run every such fixture in each theme on a capped root, and `cell.markdown` in each theme on a full-width root too. The [stylesheet's DOM tests](markdown-stylesheet.md#tests) measure each of their pages with the page logic installed and nothing active.
+
+wolf-macos puts the theme's style into the page the app loaded, as its stylesheet's DOM tests do. Both front-ends' stylesheet tests read `metrics()` across a `present()` and a root style in Traditional, and in Manuscript with the editor's cells on the root too.

@@ -33,7 +33,7 @@ use crate::CellMetrics;
 
 use super::PaneInner;
 
-/// The stroke width of a preview's theme chevron, in device pixels.
+/// The stroke width of a theme label's chevron, in device pixels.
 const THEME_CHEVRON_LINE_WIDTH: f64 = 1.25;
 
 /// What one pane's draw reads, which a wake compares with the sample of the pane's last draw.
@@ -47,8 +47,8 @@ pub(super) struct PaneSample {
     active: bool,
     /// Whether the grid rectangle is uncapped.
     full_width: bool,
-    /// The theme a preview's strip names in its label; `None` for any other pane, and for a
-    /// preview with no theme yet.
+    /// The theme the strip of a pane that hosts a page names in its label; `None` for any other
+    /// pane, and for one with no theme yet.
     theme: Option<PreviewTheme>,
     /// What paints below the strip.
     body: PaneBody,
@@ -57,8 +57,8 @@ pub(super) struct PaneSample {
 /// What a pane paints below its strip, as its sample holds it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum PaneBody {
-    /// A preview, whose web view covers the grid.
-    Preview,
+    /// A page, a preview's or an edit-in-place pane's, whose web view covers the grid.
+    Page,
     /// A session's frame by its version, and whether its cursor takes the frame's style.
     Terminal { version: u64, focused: bool },
     /// A grid frame by its id and stamp, its window's scrollbar rows, and the cursor when it is
@@ -112,7 +112,7 @@ impl PaneInner {
     /// scripted Neovim terminal's grid paints as an editor grid does.
     pub(super) fn read_pane(&self, core: &dyn CoreApi, pane_id: PaneId) -> PanePaint {
         // One borrow, one statement: paint rect, click rect, strip and grid agree within a frame.
-        let (win, grid_id, status, full_width, is_preview, session) = {
+        let (win, grid_id, status, full_width, hosts_page, session) = {
             let panes = self.panes.borrow();
             panes.get(&pane_id).map_or_else(
                 || {
@@ -131,14 +131,14 @@ impl PaneInner {
                         p.grid.get(),
                         p.status.borrow().clone(),
                         p.full_width.get(),
-                        p.preview.borrow().is_some(),
+                        p.page.borrow().is_some(),
                         p.terminal.get(),
                     )
                 },
             )
         };
         let active = self.active_pane() == Some(pane_id);
-        let theme = if is_preview {
+        let theme = if hosts_page {
             self.published.borrow().pane(pane_id).and_then(|b| b.theme)
         } else {
             None
@@ -158,8 +158,8 @@ impl PaneInner {
                 version: frame.version,
                 focused,
             }
-        } else if is_preview {
-            PaneBody::Preview
+        } else if hosts_page {
+            PaneBody::Page
         } else {
             // An unbound pane, or one whose grid is gone, paints the active grid.
             let id = grid_id
@@ -265,7 +265,7 @@ impl PaneInner {
     }
 
     /// Paints the whole of pane `pane_id` from [`Self::read_pane`]: the editor background across
-    /// the entire allocation, the statusbar strip's two lines of text and a preview's theme
+    /// the entire allocation, the statusbar strip's two lines of text and a page's theme
     /// label, then its grid through its [`GridCanvas`] plus the cursor iff this pane owns the
     /// cursor's grid. It records the sample it paints for [`Self::queue_damaged`], and the theme
     /// label it lays out for a press on the strip to hit.
@@ -369,15 +369,15 @@ impl PaneInner {
             return;
         }
 
-        // A preview skips exactly the grid and the thumb; background and strip paint as for an editor.
-        // The web view scrolls itself. See notes/wolf-gnome/window-structure.md
+        // A page skips exactly the grid, its cursor and the thumb; background and strip paint as for an
+        // editor. The web view scrolls itself. See notes/wolf-gnome/window-structure.md
         let (PaneBody::Grid { grid, cursor, .. }, Some(grid_paint)) = (body, &paint.grid) else {
             return;
         };
         cr.save().expect("cairo save failed before the grid");
         cr.rectangle(rect.x, rect.y, rect.w, rect.h);
         cr.clip();
-        // The canvas's repaint and blit alone, never recorded for a preview or a terminal pane.
+        // The canvas's repaint and blit alone, never recorded for a page or a terminal pane.
         let grid_start = frame_metrics::begin();
         if let Some(p) = self.panes.borrow().get(&pane_id) {
             let mut canvas = p.grid_canvas.borrow_mut();
@@ -445,7 +445,7 @@ impl PaneInner {
 
     /// Draws a pane's statusbar strip, `width` wide along the top of `cr` and clipped to it:
     /// `status`'s lines in `text`'s colours and weight, from `rect.x`, the grid's text origin,
-    /// and for a preview's `theme` its label at the end of `rect`'s span
+    /// and for a page's `theme` its label at the end of `rect`'s span
     /// ([`draw_primary_line`]). Answers the label's layout, `None` with no `theme`.
     fn draw_strip(
         &self,
@@ -503,7 +503,7 @@ struct PrimaryLine<'a> {
 }
 
 /// Draws a strip's primary line on `line`: `filename` from `rect.x` in `text`'s primary colour
-/// and weight, and for a preview's `theme` its label and chevron at the end of `rect`'s span,
+/// and weight, and for a page's `theme` its label and chevron at the end of `rect`'s span,
 /// where [`PreviewThemeLabel`] lays them out. Answers that layout, `None` with no `theme`.
 ///
 /// The label is in the regular font, on the file name's baseline, in `text`'s secondary colour,
@@ -601,7 +601,7 @@ fn fill_thumb(cr: &cairo::Context, thumb: GridRect, bg: Rgb, alpha: f64) {
     cr.fill().expect("cairo scrollbar thumb fill failed");
 }
 
-/// Strokes a preview's theme chevron in `fg`: a "v" drawn from code across `chevron`'s width,
+/// Strokes a theme label's chevron in `fg`: a "v" drawn from code across `chevron`'s width,
 /// its arms ending a quarter of that width above `middle` and its point a quarter below.
 fn draw_theme_chevron(cr: &cairo::Context, chevron: GridRect, middle: f64, fg: Rgb) {
     let quarter = chevron.w / 4.0;

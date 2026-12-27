@@ -17,7 +17,7 @@ use std::time::Duration;
 use rusqlite::Connection;
 use wolf_core::app_state::{Frame, Node, Pane, ProjectState, Tab, TabContent, Window, WindowEntry};
 use wolf_core::session::SessionStore;
-use wolf_core::{AppStateStore, SessionId, TabId, WindowId, PROJECT_STATE_LIMIT};
+use wolf_core::{AppStateStore, PreviewTheme, SessionId, TabId, WindowId, PROJECT_STATE_LIMIT};
 
 /// The shared database's file name, from §1.
 const DB_NAME: &str = "wolf.sqlite";
@@ -43,6 +43,8 @@ fn tab(directory: &str, marker: &str) -> Tab {
                 path: format!("{directory}/{marker}.md"),
                 cursor: None,
                 top_line: None,
+                in_place: false,
+                theme: PreviewTheme::Traditional,
             })),
             ..TabContent::default()
         },

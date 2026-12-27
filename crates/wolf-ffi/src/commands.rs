@@ -60,6 +60,7 @@ impl FfiCommand {
             Command::PreviewThemeTraditional => command_kind::PREVIEW_THEME_TRADITIONAL,
             Command::PreviewThemeModern => command_kind::PREVIEW_THEME_MODERN,
             Command::PreviewThemeManuscript => command_kind::PREVIEW_THEME_MANUSCRIPT,
+            Command::ToggleEditInPlace => command_kind::TOGGLE_EDIT_IN_PLACE,
         };
         Self { kind }
     }

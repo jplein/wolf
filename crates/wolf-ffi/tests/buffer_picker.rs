@@ -21,9 +21,6 @@
 
 mod common;
 
-use std::thread::sleep;
-use std::time::Duration;
-
 use common::{
     bufnr_for_suffix, char_key, poll_until, rows_ending_with, send_ex_command, start_attached,
     wait_for_previews, wait_for_ranked, wait_for_window_count,
@@ -101,13 +98,11 @@ fn buffer_picker_lists_switches_and_restores_view() {
     // --- 1. Start and attach -----------------------------------------------
     let handle = start_attached(tmp.path());
 
-    // --- 2. Visit A then B, `:badd` C unshown, show Z then unlist it. `lastused` has one-second
-    // resolution, so A and B must become current in different seconds or they tie.
+    // --- 2. Visit A then B, `:badd` C unshown, show Z then unlist it.
     send_ex_command(&handle, &format!(":e {path_a}"));
-    wait_for_active_filename(&handle, "buffer_a.md"); // A is current at t0, BEFORE the gap
-    sleep(Duration::from_millis(1100));
+    wait_for_active_filename(&handle, "buffer_a.md");
     send_ex_command(&handle, &format!(":e {path_b}"));
-    wait_for_active_filename(&handle, "buffer_b.md"); // B enters in the later second
+    wait_for_active_filename(&handle, "buffer_b.md");
     send_ex_command(&handle, &format!(":badd {path_c}"));
     send_ex_command(&handle, &format!(":e {path_z}"));
     send_ex_command(&handle, ":setlocal nobuflisted");
@@ -128,7 +123,7 @@ fn buffer_picker_lists_switches_and_restores_view() {
     let bufnr_b = bufnr_for_suffix(&rows, "buffer_b.md").expect("buffer_b.md must have a bufnr");
     let bufnr_c = bufnr_for_suffix(&rows, "buffer_c.md").expect("buffer_c.md must have a bufnr");
 
-    // --- 4. lastused MRU ordering: B (visited last) first, then A ahead of never-visited C.
+    // --- 4. Use-stamp ordering: B (visited last) first, then A ahead of never-visited C.
     assert!(
         rows.first()
             .is_some_and(|r| r.display().ends_with("buffer_b.md")),

@@ -18,7 +18,14 @@ body.wolf-markdown {
   --wolf-theme-quote: #a8a8a8;
   --wolf-theme-rule: #3a3a3a;
   --wolf-theme-th-bg: #262626;
+  --wolf-theme-search-bg: #4e3317;
   color: var(--wolf-normal-fg, var(--wolf-theme-fg));
+  background-color: var(--wolf-normal-bg, var(--wolf-theme-bg));
+}
+
+/* An active range's slot paints the body's colour itself, so no container's background shows.
+ * See specs/edit-in-place-page.md#the-slot */
+body.wolf-markdown .wolf-slot {
   background-color: var(--wolf-normal-bg, var(--wolf-theme-bg));
 }
 
@@ -84,6 +91,13 @@ body.wolf-markdown hr {
   border-top-color: var(--wolf-rule, var(--wolf-theme-rule));
 }
 
+/* The search highlight sets only the two properties both engines apply in a `::highlight()` rule.
+ * See specs/edit-in-place-page.md#painting */
+body.wolf-markdown ::highlight(wolf-search) {
+  color: var(--wolf-search-fg, var(--wolf-theme-fg));
+  background-color: var(--wolf-search-bg, var(--wolf-theme-search-bg));
+}
+
 @media (prefers-color-scheme: light) {
   body.wolf-markdown {
     --wolf-theme-fg: #1f1f1f;
@@ -96,5 +110,6 @@ body.wolf-markdown hr {
     --wolf-theme-quote: #656565;
     --wolf-theme-rule: #d0d0d0;
     --wolf-theme-th-bg: #eaeaea;
+    --wolf-theme-search-bg: #f9f3c3;
   }
 }

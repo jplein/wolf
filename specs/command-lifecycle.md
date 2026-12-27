@@ -84,12 +84,12 @@ WolfCoreHandle::<method>            (crates/wolf-ffi/src/core_handle.rs)
   → WolfCore::<wrapper>             (crates/wolf-core/src/api.rs)
     → send_input(InputEvent::…)     (the ordered input channel)
       → input.rs::apply arm         (crates/wolf-core/src/input.rs)
-        → nvim_command / nvim_exec_lua
+        → nvim_command / nvim_exec_lua / nvim_echo
 ```
 
 The input channel is ordered, so an editor-affecting command never races pending keystrokes. A blocking query that reads or changes editor state takes its place in the same channel: `WolfCore` queues a turn and sends the query only once the pump reaches it, so Copy yanks the selection the last key made and Preview acts on the window the last focus move chose. `rebuild_layout`, `open_terminal` and `bind_terminal` are the exceptions, and reach Neovim ahead of queued input ([`api.rs`](../crates/wolf-core/src/api.rs)).
 
-`NewBuffer`'s and `ClosePane`'s handle methods call `WolfCore::send_input` themselves, with no wrapper of their own. A pane operation takes its wrapper through the pane model: `WolfCore::pane_op` hands the operation to core's pane model, and the `InputEvent`s it queues reach `send_input` ([`pane-model.md`](pane-model.md#layout-operations)).
+`NewBuffer`'s and `ClosePane`'s handle methods call `WolfCore::send_input` themselves, with no wrapper of their own. A pane operation takes its wrapper through the pane model: `WolfCore::pane_op` hands the operation to core's pane model, and the `InputEvent`s it queues reach `send_input` ([`pane-model.md`](pane-model.md#layout-operations)). Toggle Edit in Place's wrapper, `WolfCore::toggle_edit_in_place`, changes the pane model and the setting itself, and queues only its toast, an `InputEvent::Echo` ([`pane-model.md`](pane-model.md#toggle-edit-in-place)).
 
 An `apply` arm's RPC can wait on the user. Neovim answers a request only when its handler returns, and a prompt raised inside one holds it open: `:write` asks before overwriting a file that changed on disk, and `nvim_ui_set_focus` runs the `FocusGained` file check, whose W12 asks about a buffer changed on both sides. A request can also wait in Neovim's queue behind a half-typed chord such as `<C-w>`.
 
@@ -99,7 +99,7 @@ Only those pass the call, one per answer and in their order. State events keep t
 
 A blocking query queued behind a call that waits on the user answers at once as waiting and is never sent, as when Neovim already waits on the user as it is asked.
 
-The `apply` arm is either a plain Ex-command or a call into a `wolf_*` Lua helper, whose behavior is defined in [the `init.lua` contract](init-lua-contract.md) rather than in Rust. Core calls a helper through the `nvim_exec_lua` code its `LuaHelper` variant builds ([`lua_helper.rs`](../crates/wolf-core/src/lua_helper.rs)), so a chain ends at the helper and its arguments rather than at that code. Four worked chains span the range:
+The `apply` arm is a plain Ex-command, an echo into the message history, or a call into a `wolf_*` Lua helper, whose behavior is defined in [the `init.lua` contract](init-lua-contract.md) rather than in Rust. Core calls a helper through the `nvim_exec_lua` code its `LuaHelper` variant builds ([`lua_helper.rs`](../crates/wolf-core/src/lua_helper.rs)), so a chain ends at the helper and its arguments rather than at that code. Four worked chains span the range:
 
 - **`SplitHorizontal`** — macOS's `WolfCoreHandle::pane_split` and GNOME's dispatch both reach `WolfCore::pane_op(PaneOp::Split(Horizontal))`, whose pane model queues a focus of the active pane's window first, → `InputEvent::SplitPane { orientation }` → `wolf_split_pane` with `"h"`.
 - **`SwitchBuffer`** — `WolfCoreHandle::switch_buffer(bufnr)`, which resolves the active window live, → `WolfCore::switch_buffer(win, bufnr)` → `InputEvent::SwitchBuffer { win, bufnr }` → `wolf_switch_buffer` with `win` and `bufnr`.
@@ -109,7 +109,7 @@ The `apply` arm is either a plain Ex-command or a call into a `wolf_*` Lua helpe
 
 - **`FullWidth`** — `WolfCoreHandle::toggle_full_width` → `WolfCore::toggle_full_width` → `InputEvent::ToggleFullWidth` → `wolf_toggle_full_width` with no arguments. Lifting the cap changes a pane's column count while its widget allocation holds still, so each front-end re-requests the grid size itself on the next wake: macOS through `paneContainer?.onRenderWake()`, GTK through `wolf_gnome::pane_view::PaneInner::sync_pane_grids`.
 
-  The macOS View item is always enabled; only its checkmark tracks `is_full_width_active()`. GTK has no menu item and no chord, so it has no checkmark either: its surfaces are `:WolfFullWidth` and the command palette row, which appears automatically because the palette filters on `command_action::ui_action_for` — see [Present limitations](../notes/wolf-gnome/present-limitations.md).
+  The macOS View item is always enabled; only its checkmark tracks `is_full_width_active()`, as Toggle Edit in Place's tracks `is_edit_in_place_active()`. GTK gives neither command a menu item or a chord, so neither has a checkmark there: their surfaces are `:WolfFullWidth`, `:WolfToggleEditInPlace` and their command palette rows, which appear automatically because the palette filters on `command_action::ui_action_for` — see [Present limitations](../notes/wolf-gnome/present-limitations.md).
 
 ## 8. Checklist: adding a new command
 
@@ -124,11 +124,11 @@ The action lives entirely in AppKit and nvim is never touched, as with `Minimize
 
 ### (b) Editor-affecting
 
-Everything in (a), plus the round trip of §7, as `Terminal` and the split commands take:
+Everything in (a), plus the round trip of §7, as `Terminal`, the split commands and Toggle Edit in Place take:
 
 1. Add a `WolfCoreHandle` method — the bridge `extern "Rust"` declaration in `crates/wolf-ffi/src/lib.rs` and its body in `crates/wolf-ffi/src/core_handle.rs` — that calls the step-2 wrapper.
 2. Add that public `WolfCore` wrapper in `api.rs`, which sends the `InputEvent` through `send_input`.
-3. Add the `InputEvent` variant and its `apply` arm in `input.rs`: a plain `nvim_command`, or an `nvim_exec_lua` call into a new `wolf_*` helper in `runtime/nvim/init.lua` when the logic is non-trivial.
+3. Add the `InputEvent` variant and its `apply` arm in `input.rs`: a plain `nvim_command` or `nvim_echo`, or an `nvim_exec_lua` call into a new `wolf_*` helper in `runtime/nvim/init.lua` when the logic is non-trivial.
 4. Point the dispatcher arm at the controller method that calls the handle.
 5. **Regenerate the swift-bridge bindings** with `bazel run //crates/wolf-ffi:gen_bindings`, and commit `crates/wolf-ffi/generated/`.
 
@@ -149,5 +149,6 @@ Everything in (a); the dispatcher arm opens a Swift overlay or a dialog, as Comm
 
 - Give the command its row in the `CASES` table of `crates/wolf-gnome/src/command_action.rs`'s tests, which pins its classification. `ui_action_table` requires one row per `COMMAND_SPECS` row, and `every_registered_command_maps` requires each command in exactly one row.
 - If the command needs a tagged menu item, add an `AppMenu` `Tag` value and the item itself, with any accelerator. To enable it only in some states, add a case to `AppDelegate.validateMenuItem` backed by a `Snapshot` predicate bridged onto `WolfCoreHandle` — the `is_visual_mode` / `is_markdown_active` / `is_preview_active` precedent. A case may also fold in view-local state the core cannot see, as Copy's does with a preview pane's cached selection. A command with no such case, `Terminal` among them, is always enabled.
+- A checkmark the snapshot answers is set in the item's `validateMenuItem` case, as Use full width for content's is from `is_full_width_active()`. One that a session client answers with a request to its server, as Toggle Edit in Place's `is_edit_in_place_active()` is, is set in `AppDelegate.menuNeedsUpdate` as its menu opens, because AppKit validates every item of a menu at each ⌃ or ⌘ chord.
 - A `validateMenuItem` case gates the menu item alone. The palette row and the Ex-command reach the same dispatcher arm in every state, so where a case disables the item, the arm does nothing or refuses saying why, as Copy's and Preview's do.
 - Update the affected directory READMEs and this document, then run `prettier --write` on every edited Markdown file.

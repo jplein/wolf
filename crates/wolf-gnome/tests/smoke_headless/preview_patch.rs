@@ -158,6 +158,10 @@ return JSON.stringify({
 /// and that image's `complete` and `naturalWidth`, whether the body's html equals `expected`
 /// parsed as a document's, the offset at once and after `settle` milliseconds, and the height
 /// of the child whose text starts with `afterLocator` (`null` for none).
+///
+/// The comparison reads the body without the cell's probe, which the page logic keeps in the
+/// key's span (specs/edit-in-place-page.md#the-cell) and core's body does not hold: it drops each
+/// child of the body's first node that holds a `pre > code`, when that node declares the key.
 const READ_SCRIPT: &str = "var kids = window.patchMarkedChildren;
 var imgs = window.patchMarkedImages;
 var live = document.body;
@@ -172,7 +176,14 @@ var images = imgs.map(function (im, k) {
   };
 });
 var parsed = new DOMParser().parseFromString(expected, 'text/html').body;
-var equal = live.innerHTML === parsed.innerHTML;
+var mine = live.cloneNode(true);
+var head = mine.firstElementChild;
+if (head && head === mine.firstChild && head.hasAttribute('data-wolf-key')) {
+  Array.prototype.slice.call(head.children).forEach(function (c) {
+    if (c.querySelector('pre > code')) { head.removeChild(c); }
+  });
+}
+var equal = mine.innerHTML === parsed.innerHTML;
 var scrollAfter = window.scrollY;
 var found = afterLocator === '' ? null : Array.prototype.find.call(live.children, function (c) {
   return c.textContent.trimStart().startsWith(afterLocator);

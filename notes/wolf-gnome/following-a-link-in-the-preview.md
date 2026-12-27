@@ -1,10 +1,12 @@
 # Following a link in the preview
 
-Last verified at commit `0ca8c66433bb2cd381aa2ac0305a49b21e0b87a6`.
+Last verified at commit `e039e7cd4174b688dffc89951892aece6043ded8`.
 
 A part of [the decisions of wolf-gnome's `src/preview/`](../crates-wolf-gnome-src-preview-decisions.md).
 
 Every link a user clicks inside a preview is cancelled, and so is every other navigation the pane did not issue ([Preview trust](../../specs/preview-trust.md#3-navigation)). The `decide-policy` handler answers a click with `ignore()`, acts out of band — repointing the pane through core, scrolling to an anchor, handing an `http`, `https` or `mailto` link a user gesture caused to the platform launcher, or refusing it with its reason in the message toast — and returns `true`.
+
+An edit-in-place page acts on no link clicked with Alt held, whose press went to core ([why](../crates-wolf-gnome-src-preview-decisions.md#a-press-on-an-edit-in-place-page)).
 
 The decision is answered before anything else runs, because `preview_file` is a blocking RPC and holding WebKit's signal emission open for a whole timeout budget would freeze the frame.
 
@@ -36,4 +38,4 @@ The same rule forces a full load whenever a cross-file fragment is waiting, and 
 
 **A body pushed while a full load is in flight waits for that load's `Finished`.** macOS answers such a body with a second load and waits for its window's latest navigation by identity ([why](../crates-wolf-macos-Sources-WolfMacOS-decisions.md#how-a-preview-reaches-its-web-view)). GNOME cannot tell loads apart: WebKitGTK sends a superseded load no callback and its `load-changed` names no navigation, so the pane never issues a second load ([measured](../preview-typing-path.md#gnome)). A navigation the pane refuses before its own load has started cancels that load, and the pane issues it again.
 
-A cross-file link clicked during a load therefore loads its file at that load's finish, and scrolls to its fragment at the next.
+A cross-file link clicked during a load therefore loads its file at that load's finish, and scrolls to its fragment at the next. GNOME acts on the last full load's finish alone, by `preview_ui::FullLoad`, so a waiting fragment is applied to the page it waits for.

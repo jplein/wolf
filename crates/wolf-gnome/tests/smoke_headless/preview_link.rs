@@ -111,7 +111,7 @@ const LINK_BLUE_MIN_MARGIN: u16 = 60;
 /// Neovim's built-in colorscheme sets no link foreground, so a link there is drawn in `Normal`'s
 /// `#e0e2ea`, whose blue clears red by 10, short of [`LINK_BLUE_MIN_MARGIN`]. Seeded through
 /// [`seed_smoke_highlights`], it gives the page the blue [`is_link_blue`] finds.
-const LINK_GROUP_FG: u32 = 0x004e_a1ff;
+pub(crate) const LINK_GROUP_FG: u32 = 0x004e_a1ff;
 
 /// How far inside the preview pane's LEFT and RIGHT edges the link search starts.
 ///
@@ -186,7 +186,7 @@ const LINK_CLICK_Y: i64 = 171;
 /// hundred px wide, while any pane-spanning blue would produce something near the search
 /// rectangle's own ~484 px. 400 sits far above the one and below the other, so the two
 /// readings are never ambiguous.
-const LINK_CLUSTER_MAX_W_PX: usize = 400;
+pub(crate) const LINK_CLUSTER_MAX_W_PX: usize = 400;
 
 /// The tallest the located link cluster may be, in pixels.
 ///
@@ -194,7 +194,7 @@ const LINK_CLUSTER_MAX_W_PX: usize = 400;
 /// line of 16 px body text and measured about a dozen rows tall, while anything spanning
 /// the pane's height would be hundreds. 48 is several times the measurement and an order of
 /// magnitude below the alternative.
-const LINK_CLUSTER_MAX_H_PX: usize = 48;
+pub(crate) const LINK_CLUSTER_MAX_H_PX: usize = 48;
 
 /// Body of [`preview_link_click_repoints_the_pane_under_cage`], appended to
 /// [`POINTER_PREAMBLE`].
@@ -775,27 +775,27 @@ fn is_link_blue(pixel: Rgb8) -> bool {
 ///
 /// The bounds are INCLUSIVE on both axes, matching how the measurement recorded them
 /// (`x [left, right]`), so [`Self::width`] and [`Self::height`] add one.
-struct LinkCluster {
+pub(crate) struct LinkCluster {
     /// Leftmost column carrying link ink.
-    x0: usize,
+    pub(crate) x0: usize,
     /// Rightmost column carrying link ink.
-    x1: usize,
+    pub(crate) x1: usize,
     /// Topmost row carrying link ink.
-    y0: usize,
+    pub(crate) y0: usize,
     /// Bottommost row carrying link ink.
-    y1: usize,
+    pub(crate) y1: usize,
     /// How many pixels inside the search rectangle satisfied [`is_link_blue`].
-    count: usize,
+    pub(crate) count: usize,
 }
 
 impl LinkCluster {
     /// The bounding box's width in pixels.
-    fn width(&self) -> usize {
+    pub(crate) fn width(&self) -> usize {
         self.x1 - self.x0 + 1
     }
 
     /// The bounding box's height in pixels.
-    fn height(&self) -> usize {
+    pub(crate) fn height(&self) -> usize {
         self.y1 - self.y0 + 1
     }
 
@@ -804,7 +804,7 @@ impl LinkCluster {
     /// Takes `i64` because that is what the injector's grammar and
     /// [`assert_inside_extents`] use; a negative coordinate is outside by definition
     /// and is answered without a cast.
-    fn contains(&self, x: i64, y: i64) -> bool {
+    pub(crate) fn contains(&self, x: i64, y: i64) -> bool {
         let Ok(x) = usize::try_from(x) else {
             return false;
         };
@@ -824,7 +824,7 @@ impl LinkCluster {
 /// which one the click belongs on. The box over all of them is exactly the region the
 /// click point has to fall inside, and the caller's width and height ceilings are what
 /// make "one line of link text" a checked property rather than an assumption.
-fn find_link_cluster(capture: &Capture, rect: SampleRect) -> Option<LinkCluster> {
+pub(crate) fn find_link_cluster(capture: &Capture, rect: SampleRect) -> Option<LinkCluster> {
     let mut found: Option<LinkCluster> = None;
     for y in rect.y0..rect.y1 {
         for x in rect.x0..rect.x1 {
@@ -865,7 +865,7 @@ fn find_link_cluster(capture: &Capture, rect: SampleRect) -> Option<LinkCluster>
 ///
 /// Derived at the pinned output size: `x 776..1270`, `y 87..600`. The MEASURED link
 /// cluster sits inside it with room on every side.
-fn link_search_rect() -> SampleRect {
+pub(crate) fn link_search_rect() -> SampleRect {
     let (area_x, area_y, area_w, _) = preview_theme_pane_area();
     let output_w = exact_f64(CAGE_OUTPUT_W_EXPECTED, "CAGE_OUTPUT_W_EXPECTED");
     let output_h = exact_f64(CAGE_OUTPUT_H_EXPECTED, "CAGE_OUTPUT_H_EXPECTED");

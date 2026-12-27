@@ -39,7 +39,7 @@ use wolf_core::app_state::{
     restored_tab, tab_rebuild_spec, Cursor, Layout, Node, Pane, PaneOrientation, PaneRef,
     TabContent,
 };
-use wolf_core::{WindowCursor, WolfCore};
+use wolf_core::{PreviewTheme, WindowCursor, WolfCore};
 
 /// The name of the anonymous startup buffer an empty-path leaf inherits.
 const UNTITLED_STARTUP: &str = "Untitled.md";
@@ -76,6 +76,8 @@ fn edit(path: &str, cursor: Option<Cursor>, top_line: Option<u32>) -> Node {
         path: path.to_owned(),
         cursor,
         top_line,
+        in_place: false,
+        theme: PreviewTheme::Traditional,
     })
 }
 

@@ -50,8 +50,8 @@ use wolf_core::app_state::{Node, Pane, Tab, TabContent};
 use wolf_core::session::protocol::PROTOCOL_VERSION;
 use wolf_core::session::{end_session, registry, SessionStore};
 use wolf_core::{
-    ClientOptions, CoreApi, OpenListener, Queued, SessionClient, SessionId, TabId, TerminalTarget,
-    WakeFn, WindowCommand, WindowId,
+    ClientOptions, CoreApi, OpenListener, PreviewTheme, Queued, SessionClient, SessionId, TabId,
+    TerminalTarget, WakeFn, WindowCommand, WindowId,
 };
 
 /// How long one `wolf` run may take before it is killed and the case fails: past a server's
@@ -337,6 +337,8 @@ fn saved_session(state: &Path, dir: &Path) -> SessionId {
                 path: file.to_string_lossy().into_owned(),
                 cursor: None,
                 top_line: None,
+                in_place: false,
+                theme: PreviewTheme::Traditional,
             })),
             ..TabContent::default()
         },

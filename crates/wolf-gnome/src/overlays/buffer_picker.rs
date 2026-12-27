@@ -118,7 +118,7 @@ pub fn open_decision(liveness: Option<Liveness>) -> OpenDecision {
 /// **This is the one selection rule the overlays do NOT share.** The file
 /// picker and the command palette preselect row 0, because their top row is their
 /// best match. Here row 0 is the buffer the user is ALREADY in — `rank_buffers`
-/// sorts by `lastused` DESC — so preselecting it would make a bare `Enter` on the
+/// sorts by use stamp DESC — so preselecting it would make a bare `Enter` on the
 /// empty-query open appear to do nothing. Row 1 is the most-recently-used OTHER
 /// buffer, which is what makes Ctrl+Shift+E ⏎ a telescope-style "switch back".
 ///
@@ -622,7 +622,7 @@ mod tests {
                 initial_selection(n_rows),
                 Some(0),
                 "initial_selection({n_rows}) preselected row 0. Row 0 is the buffer the user is \
-                 ALREADY in (rank_buffers sorts by lastused DESC), so a bare Enter would switch \
+                 ALREADY in (rank_buffers sorts by use stamp DESC), so a bare Enter would switch \
                  to the current buffer and the chord would appear to do nothing at all. Whenever \
                  there are two or more rows the preselection must be row 1."
             );
@@ -829,12 +829,9 @@ mod tests {
     /// The four buffers the smoke's captive Neovim holds when the chord fires, in
     /// the order the scenario `:e`s them.
     ///
-    /// `lastused` is a WHOLE-SECOND unix timestamp, so the fixture gives the four
-    /// buffers distinct, increasing seconds. That is what the scenario's `MRU_GAP`
-    /// sleep buys: three `:e`s inside one second would all tie, `rank_buffers`
-    /// would fall back to `bufnr` ASC, and the order would INVERT — which is
-    /// exactly what the smoke's readback premise exists to catch at run time and
-    /// what this fixture models here.
+    /// Each `:e` takes a use stamp greater than the one before, so the fixture's
+    /// stamps increase in that order, as the smoke's readback premise checks at run
+    /// time.
     fn smoke_buffers() -> Vec<BufInfo> {
         [
             (1_i64, SMOKE_STARTUP, 1_000_i64),
@@ -843,10 +840,10 @@ mod tests {
             (4, SMOKE_CURRENT, 1_006),
         ]
         .into_iter()
-        .map(|(bufnr, name, lastused)| BufInfo {
+        .map(|(bufnr, name, last_use)| BufInfo {
             bufnr,
             name: format!("{SMOKE_CWD}/{name}"),
-            lastused,
+            last_use,
             modified: false,
         })
         .collect()
@@ -906,8 +903,8 @@ mod tests {
             displays.first().copied(),
             Some(SMOKE_CURRENT),
             "row 0 of the empty-query list is {:?}, not the CURRENT file {SMOKE_CURRENT:?}. \
-             `rank_buffers` sorts by lastused DESC, so the buffer opened last must be row 0. If \
-             this fails, the sort order changed (or the fixture's timestamps stopped increasing in \
+             `rank_buffers` sorts by use stamp DESC, so the buffer opened last must be row 0. If \
+             this fails, the sort order changed (or the fixture's stamps stopped increasing in \
              scenario order) and the smoke's readback premise would fail under cage for the same \
              reason. Rows were: {displays:?}",
             displays.first()

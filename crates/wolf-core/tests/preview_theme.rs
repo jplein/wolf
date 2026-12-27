@@ -2,7 +2,9 @@
 //! (`specs/pane-model.md#preview-themes`): a pane takes the default when it first previews, keeps
 //! its theme across a link, a source switch and a return to its source, and a restored preview
 //! pane takes and saves the theme its saved pane holds; Set Theme and the Preview Theme commands
-//! set a preview pane's theme and the default, and change nothing on a pane that is no preview.
+//! set a preview pane's theme and the default, and change nothing on a plain editor pane, which
+//! shows no page. No case writes the edit-in-place setting, which is off unless written, so their
+//! editor panes are plain.
 //!
 //! Every case seeds the default in the binary's hermetic `wolf.sqlite` through
 //! [`PreviewThemeStore`] before its core starts, and reads it back the same way, so each holds
@@ -743,6 +745,8 @@ fn a_restored_preview_pane_takes_its_saved_theme_and_saves_it_case<C: CoreApi>(
                 path: c.to_str().expect("a UTF-8 temp path").to_owned(),
                 cursor: None,
                 top_line: None,
+                in_place: false,
+                theme: PreviewTheme::Traditional,
             }),
         ],
     });

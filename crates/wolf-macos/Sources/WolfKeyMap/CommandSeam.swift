@@ -101,12 +101,16 @@ public enum CommandKind: CaseIterable {
   /// Rename the focused pane's terminal, the drawer's included, or open the terminal picker to
   /// rename one of the tab's terminals when the focused pane is no terminal.
   case renameTerminal
-  /// Set the active preview pane's theme to Traditional and make it the default.
+  /// Set the active pane's theme to Traditional and make it the default.
   case previewThemeTraditional
-  /// Set the active preview pane's theme to Modern and make it the default.
+  /// Set the active pane's theme to Modern and make it the default.
   case previewThemeModern
-  /// Set the active preview pane's theme to Manuscript and make it the default.
+  /// Set the active pane's theme to Manuscript and make it the default.
   case previewThemeManuscript
+  /// Toggle Edit in Place: flip the active edit pane's mode and set the edit-in-place setting to
+  /// it, or, with no edit pane active, flip the setting and say in the toast what it became
+  /// (`specs/pane-model.md#toggle-edit-in-place`).
+  case toggleEditInPlace
 
   /// Maps an FFI command-kind discriminant to its case, or `nil` for any value no case
   /// holds, a retired one included, which is reported, so no command runs. Guards the
@@ -154,6 +158,7 @@ public enum CommandKind: CaseIterable {
     case 39: self = .previewThemeTraditional
     case 40: self = .previewThemeModern
     case 41: self = .previewThemeManuscript
+    case 42: self = .toggleEditInPlace
     default:
       UnknownDiscriminant.report(UInt64(ffi), table: "command_kind")
       return nil
@@ -205,6 +210,7 @@ public enum CommandKind: CaseIterable {
     case .previewThemeTraditional: 39
     case .previewThemeModern: 40
     case .previewThemeManuscript: 41
+    case .toggleEditInPlace: 42
     }
   }
 }

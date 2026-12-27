@@ -1,17 +1,14 @@
-//! Integration test for the `wolf-ffi` MARKDOWN-PREVIEW bridge surface: the "is
-//! the active buffer markdown" gate, the IN-PLACE `open_preview()` mechanism (the
-//! pane-mode model: the active pane's buffer is replaced by the preview scratch —
-//! no new pane, no pane-hunting heuristic), the `previews()` snapshot of
-//! `FfiPreview` rows, the body core pushes for a previewed source (announced by a row's
-//! `body_version()`, read through `preview_body` and composed into a page by `preview_page`),
-//! a row's `wolf-preview:` base URI, the image call and the link classification, marker stride
-//! and patch rule that cross the bridge, the `preview_file(win, path)` /
-//! `preview_buffer(win, bufnr)` binds, and
-//! the buffer
-//! picker's per-file union listing (the preview scratch is UNLISTED, so no
-//! `Preview: <rel>` rows appear; a previewed source is made buflisted, so every
-//! source file gets exactly ONE picker row whether it is edited, previewed, or
-//! both).
+//! Integration test for the `wolf-ffi` MARKDOWN-PREVIEW bridge surface: the "is the active buffer
+//! markdown" gate, the IN-PLACE `open_preview()` mechanism (the pane-mode model: the active pane's
+//! buffer is replaced by the preview scratch — no new pane, no pane-hunting heuristic), the
+//! `previews()` snapshot of `FfiPreview` rows, the body core pushes for a previewed source
+//! (announced by a row's `body_version()` and read whole, its HTML and its page, through
+//! `pushed_body`), a row's `wolf-preview:` base URI, the image call, the link classification,
+//! the marker stride and the patch rule that cross the bridge, the `preview_file(win, path)` /
+//! `preview_buffer(win, bufnr)` binds, and the
+//! buffer picker's per-file union listing (the preview scratch is UNLISTED, so no `Preview: <rel>`
+//! rows appear; a previewed source is made buflisted, so every source file gets exactly ONE picker
+//! row whether it is edited, previewed, or both).
 //!
 //! It ALSO covers the scroll-sync CURSOR join: `WolfCoreHandle::previews()` hands each
 //! row the cursor `wolf_core::Snapshot::followed_cursor` answers for its `source_bufnr`,
@@ -325,16 +322,6 @@ fn preview_opens_in_place_and_round_trips_with_edit() {
         handle.previews().is_empty(),
         "after shutdown previews() must be the neutral empty vec"
     );
-    assert!(
-        handle.preview_body(alpha_bufnr).is_empty(),
-        "after shutdown preview_body() must be the neutral empty string"
-    );
-    assert!(
-        handle
-            .preview_page(alpha_bufnr, "traditional".to_owned(), String::new())
-            .is_empty(),
-        "after shutdown preview_page() must be the neutral empty string"
-    );
     assert_eq!(
         handle.open_preview(),
         0,
@@ -565,34 +552,104 @@ fn the_pushed_body_carries_math_and_the_page_the_fonts() {
         html.contains("display=\"block\""),
         "the pushed body must render the display `$$...$$` math as `display=\"block\"`: {html}"
     );
-    let page = handle.preview_page(math_bufnr, "traditional".to_owned(), String::new());
+    let page = handle
+        .pushed_body(math_bufnr)
+        .page("traditional".to_owned(), String::new());
     assert!(
         page.contains(&html),
-        "preview_page must hold the pushed body verbatim; the page is {} bytes and the body {}",
+        "the pushed body's page must hold the pushed body verbatim; the page is {} bytes and the \
+         body {}",
         page.len(),
         html.len()
     );
     assert!(
         page.contains("@font-face"),
-        "preview_page must inline an @font-face rule; the page is {} bytes, the empty page \
-         meaning no body was composed",
+        "the pushed body's page must inline an @font-face rule; the page is {} bytes, the empty \
+         page meaning no body was composed",
         page.len()
     );
     // On the rule's quoted family: a quote never occurs in base64, so no payload can match it.
     for family in ["Source Serif 4", "Source Sans 3", "Source Code Pro"] {
         assert!(
             page.contains(&format!("font-family:'{family}'")),
-            "preview_page must inline an `@font-face` rule for the `{family}` text face; the \
-             page is {} bytes and holds no `font-family:'{family}'`",
+            "the pushed body's page must inline an `@font-face` rule for the `{family}` text \
+             face; the page is {} bytes and holds no `font-family:'{family}'`",
             page.len()
         );
     }
     assert!(
         page.contains("Latin Modern Math"),
-        "preview_page must bundle + pin the `Latin Modern Math` font"
+        "the pushed body's page must bundle + pin the `Latin Modern Math` font"
     );
 
     handle.shutdown();
+    drop(tmp);
+}
+
+/// `pushed_body(source_bufnr)` reads one pushed body whole: its HTML and its page.
+#[test]
+fn the_pushed_body_carries_its_page() {
+    if common::nvim_bin_or_skip().is_none() {
+        return;
+    }
+
+    let tmp = tempfile::tempdir().expect("failed to create temp cwd directory");
+    std::fs::write(
+        tmp.path().join("units.md"),
+        "# Alpha heading\n\nBravo one\nbravo two\n\n\nCharlie\n",
+    )
+    .expect("failed to write units.md");
+
+    let handle = start_attached(tmp.path());
+    send_ex_command(&handle, ":e units.md");
+    wait_for_markdown_active(&handle, true, "after :e units.md");
+    wait_for_current_file(&handle, "units.md");
+    assert!(
+        handle.open_preview() > 0,
+        "premise: open_preview() on units.md must return a preview bufnr"
+    );
+    let previews = wait_for_previews(&handle, "one units.md preview", |p| {
+        p.iter().any(|row| row.source_name() == "units.md")
+    });
+    let bufnr = previews
+        .iter()
+        .find(|row| row.source_name() == "units.md")
+        .expect("a preview row for units.md must exist")
+        .source_bufnr();
+    wait_for_pushed_body(&handle, bufnr, "Charlie");
+
+    let pushed = handle.pushed_body(bufnr);
+    let html = pushed.html();
+    assert!(
+        html.contains("Charlie"),
+        "pushed_body's html must be the pushed body, which holds `Charlie`; it reads {html:?}, \
+         empty meaning no body was read"
+    );
+    let page = pushed.page("traditional".to_owned(), String::new());
+    assert!(
+        page.contains(&html),
+        "the pushed body's page must hold its html verbatim; the page is {} bytes and the html {}, \
+         an empty page meaning no page was composed",
+        page.len(),
+        html.len()
+    );
+    assert!(
+        page.contains("@font-face"),
+        "the pushed body's page must inline an @font-face rule; the page is {} bytes",
+        page.len()
+    );
+    let none = handle.pushed_body(999_999).html();
+    assert!(
+        none.is_empty(),
+        "a buffer core pushed no body for must read an empty html; it reads {none:?}"
+    );
+    handle.shutdown();
+    let after = handle.pushed_body(bufnr).html();
+    assert!(
+        after.is_empty(),
+        "after shutdown pushed_body must read an empty html; it reads {} bytes",
+        after.len()
+    );
     drop(tmp);
 }
 

@@ -16,6 +16,7 @@ mod range;
 mod readmes;
 mod refs;
 mod rules;
+mod sentences;
 mod strip;
 mod walk;
 mod workflow;
@@ -28,6 +29,7 @@ use std::path::{Path, PathBuf};
 pub use cli::run;
 pub use coverage::missing_coverage;
 pub use markdown::heading_slug;
+pub use sentences::{lost_sentences, sentence_units, SentenceChange};
 pub use strip::strip_comments;
 
 /// The most physical lines a non-doc comment block may span.

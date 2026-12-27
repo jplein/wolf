@@ -142,7 +142,7 @@ fn prove_watcher_live(
 ) {
     let sentinel = cwd.join("sentinel.md");
     write_file(&sentinel, "s");
-    surface(core, written(&sentinel));
+    surface(core, file_made(&sentinel));
     poll_search_until(
         search,
         wakes,
@@ -323,7 +323,7 @@ fn event_of(kind: EventKind, path: &Path) -> notify::Event {
 }
 
 /// The events of a file a case creates with contents: a create, then a data change.
-fn written(path: &Path) -> Vec<notify::Event> {
+fn file_made(path: &Path) -> Vec<notify::Event> {
     vec![
         event_of(EventKind::Create(CreateKind::File), path),
         event_of(
@@ -936,7 +936,7 @@ fn external_create_appears() {
 
     let fresh = cwd.join("fresh.md");
     write_file(&fresh, "f");
-    surface(&core, written(&fresh));
+    surface(&core, file_made(&fresh));
 
     let entries = poll_search_until(
         &search,
@@ -1067,12 +1067,12 @@ fn ignored_churn_leaves_version_unchanged() {
     for i in 0..CHURN_ROUNDS {
         let obj = build.join(format!("churn{i}.o"));
         fs::write(&obj, "a").expect("failed to create a churn object");
-        events.extend(written(&obj));
+        events.extend(file_made(&obj));
         append_to(&obj, "b");
         events.extend(modified(&obj));
         let deep = sub.join(format!("deep{i}.o"));
         fs::write(&deep, "d").expect("failed to write build/sub");
-        events.extend(written(&deep));
+        events.extend(file_made(&deep));
         if i > 0 {
             let prev = build.join(format!("churn{}.o", i - 1));
             fs::remove_file(&prev).expect("failed to remove a churn object");
@@ -1080,7 +1080,7 @@ fn ignored_churn_leaves_version_unchanged() {
         }
         append_to(&log, "line\n");
         events.extend(if i == 0 {
-            written(&log)
+            file_made(&log)
         } else {
             modified(&log)
         });

@@ -39,6 +39,10 @@ const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(5);
 /// than replying, so this normally elapses or errors — both are fine).
 const QUIT_GRACE: Duration = Duration::from_secs(2);
 
+/// The buffer variable `init.lua` keeps each buffer's use stamp in, which
+/// [`NvimProcess::list_buffers`] reads.
+const LAST_USE_VAR: &str = "wolf_last_use";
+
 /// How long [`launch`] lets Neovim's attach and setup chain run, unless
 /// `WOLF_START_TIMEOUT_MS` overrides it.
 ///
@@ -335,11 +339,12 @@ impl NvimProcess {
     /// Calls `nvim_call_function("getbufinfo", [ {buflisted=1} ])` — the single
     /// argument is an array holding ONE map `{"buflisted": 1}`, so only
     /// `buflisted` buffers are returned (regardless of whether they are loaded,
-    /// e.g. a `:badd` buffer appears with `lastused` possibly 0). The result is an
-    /// array of maps; each is decoded into a [`BufInfo`] by reading `bufnr` (i64),
-    /// `name` (str), `lastused` (i64), and `changed` (i64 → `modified = changed !=
-    /// 0`). Malformed entries (missing `bufnr`) are skipped defensively. The caller
-    /// MRU-orders + ranks these via [`crate::buffer_picker::rank_buffers`].
+    /// e.g. a `:badd` buffer appears with no use stamp). The result is an array of
+    /// maps; each is decoded into a [`BufInfo`] by reading `bufnr` (i64), `name`
+    /// (str), the use stamp `init.lua` keeps in `variables` as `wolf_last_use` (i64,
+    /// `0` when absent), and `changed` (i64 → `modified = changed != 0`). Malformed
+    /// entries (missing `bufnr`) are skipped defensively. The caller MRU-orders +
+    /// ranks these via [`crate::buffer_picker::rank_buffers`].
     pub fn list_buffers(
         &self,
     ) -> impl std::future::Future<Output = Result<Vec<BufInfo>, NvimError>> + Send + 'static {
@@ -366,7 +371,7 @@ impl NvimProcess {
                 let Value::Map(fields) = entry else { continue };
                 let mut bufnr: Option<i64> = None;
                 let mut name = String::new();
-                let mut lastused: i64 = 0;
+                let mut last_use: i64 = 0;
                 let mut changed: i64 = 0;
                 for (k, v) in fields {
                     let Some(key) = k.as_str() else { continue };
@@ -377,9 +382,13 @@ impl NvimProcess {
                                 name = s.to_string();
                             }
                         }
-                        "lastused" => {
-                            if let Some(n) = v.as_i64() {
-                                lastused = n;
+                        "variables" => {
+                            if let Value::Map(vars) = v {
+                                last_use = vars
+                                    .iter()
+                                    .find(|(var, _)| var.as_str() == Some(LAST_USE_VAR))
+                                    .and_then(|(_, n)| n.as_i64())
+                                    .unwrap_or(0);
                             }
                         }
                         "changed" => {
@@ -394,7 +403,7 @@ impl NvimProcess {
                 buffers.push(BufInfo {
                     bufnr,
                     name,
-                    lastused,
+                    last_use,
                     modified: changed != 0,
                 });
             }
@@ -725,18 +734,26 @@ impl NvimProcess {
     /// the `WolfPreview` augroup: `TextChanged`/`TextChangedI`/`BufWritePost`
     /// autocmds that `rpcnotify` `wolf_markdown_dirty` with `[source_bufnr, changedtick]`,
     /// plus `CursorMoved`/`CursorMovedI`/`BufEnter`/`BufWinEnter` autocmds that
-    /// `rpcnotify` `wolf_markdown_cursor` with the three FLAT scalars
-    /// `[source_bufnr, line, char_col]` — a 1-based LINE and a 0-based
-    /// CHARACTER column (NOT a byte column), which core UPSERTS into
-    /// [`crate::render::Snapshot::markdown_cursors`].
+    /// `rpcnotify` `wolf_markdown_cursor` with the FLAT scalars
+    /// `[source_bufnr, line, char_col, win]` — a 1-based LINE and a 0-based
+    /// CHARACTER column (NOT a byte column), read from window `win`, which core UPSERTS into
+    /// [`crate::render::Snapshot::markdown_cursors`] and gives to `win`'s
+    /// [`crate::render::Snapshot::in_place`] entry.
     ///
-    /// Both Markdown notifications are gated on the buffer being PREVIEWED: a window on
-    /// any tabpage shows its preview scratch, as a sweep of the windows at that event
-    /// finds. Nothing else reads them, and each costs core a write lock and a wake.
-    /// The window scan of [`setup_window_tracking`](Self::setup_window_tracking) decides what
-    /// is previewed: when it finds a preview of a source that the scan before it did not, it
-    /// sends that source's dirty tick, and its cursor read from a normal window showing it,
-    /// before the `wolf_windows` that reports the preview, so the preview starts current.
+    /// The helper also sets up the refit, which sends `wolf_refit` for each window
+    /// `_G.wolf_set_in_place` lists whose buffer took a unit table
+    /// (`specs/edit-in-place.md#the-refit`). It also sends `wolf_search_matches` for each buffer
+    /// an in-place window shows, when what its matches are found from changes
+    /// (`specs/edit-in-place.md#search-matches`).
+    ///
+    /// Both Markdown notifications are gated on a page showing the buffer: a window on any
+    /// tabpage shows its preview scratch, or a window `_G.wolf_set_in_place` last listed shows
+    /// it, named and Markdown, as a sweep of the windows at that event finds. Nothing else reads
+    /// them, and each costs core a write lock and a wake. The window scan of
+    /// [`setup_window_tracking`](Self::setup_window_tracking) decides what a page shows: when it
+    /// finds a buffer on a page that the scan before it did not, it sends that buffer's dirty
+    /// tick, and its cursor read from a normal window showing it, before the `wolf_windows` that
+    /// reports the page, so the page starts current.
     /// `_G.wolf_emit_markdown_cursor` sends ungated, for a buffer a preview is about to
     /// show: `_G.wolf_open_preview` sends the cursor before binding a preview scratch
     /// into a window, while that window still shows the source. A front-end follows it only
@@ -1169,8 +1186,9 @@ impl NvimProcess {
     /// `_G.wolf_setup_window_tracking` helper (defined in `runtime/nvim/init.lua`)
     /// over `nvim_exec_lua`, passing the channel id as a Lua vararg. The helper
     /// installs the `WolfWindows` augroup, whose `BufEnter`/`BufWinEnter`/`BufFilePost`/
-    /// `WinEnter`/`WinNew`/`WinClosed`/`BufWinLeave` autocmds schedule one `wolf_windows`
-    /// notification reporting what every window shows, and emits once at setup.
+    /// `FileType`/`WinEnter`/`WinNew`/`WinClosed`/`BufWinLeave` autocmds schedule one
+    /// `wolf_windows` notification reporting what every window shows, its buffer's filetype and,
+    /// for a window `_G.wolf_set_in_place` last listed, its cursor, and emits once at setup.
     pub async fn setup_window_tracking(&self) -> Result<(), NvimError> {
         let info = self
             .nvim
@@ -1510,14 +1528,37 @@ pub(crate) async fn terminal_close(nvim: Nvim, win: i64) -> Result<(), NvimError
     Ok(())
 }
 
-/// Renders the Markdown SOURCE buffer `source_bufnr` to a preview body
-/// ([`crate::markdown::render_body`]) over the RPC handle `nvim`.
+/// The `nvim_exec_lua` code that reads the `changedtick` and every line of the buffer its one
+/// argument names, as `{ tick, lines }`, in one request, so that no edit lands between the two.
+const BUFFER_TEXT_LUA: &str = "\
+    local buf = ...\n\
+    local tick = vim.api.nvim_buf_get_changedtick(buf)\n\
+    return { tick, vim.api.nvim_buf_get_lines(buf, 0, -1, false) }";
+
+/// A source buffer's body as [`render_source_body`] renders it.
+pub(crate) struct RenderedSource {
+    /// The buffer's `changedtick`, read in the request that read the lines the body renders.
+    pub(crate) tick: u64,
+    /// The body's HTML.
+    pub(crate) body: String,
+    /// The unit table of those lines, whose units the body's tags name.
+    pub(crate) units: Vec<crate::markdown::Unit>,
+    /// The body's projection.
+    pub(crate) projection: crate::markdown::projection::Projection,
+    /// Where each of the body's parts starts.
+    pub(crate) parts: crate::markdown::parts::PartTable,
+}
+
+/// Renders the Markdown SOURCE buffer `source_bufnr` to a preview body, its unit table and its
+/// projection ([`crate::markdown::render_body_with_projection`]) over the RPC handle `nvim`, with the
+/// `changedtick` of the text it renders.
 ///
-/// Reads the whole buffer with `nvim_buf_get_lines(source_bufnr, 0, -1, false)`, joins
-/// the lines with `\n`, enumerates its code blocks ([`crate::markdown::code_blocks`]),
-/// takes their highlights from `highlights` ([`HighlightCache::highlights`]), which asks
-/// the captive Neovim only for the blocks it does not hold, and renders the body on the
-/// runtime's blocking pool, so a long document holds no async worker.
+/// Reads the whole buffer and its `changedtick` in one request, [`BUFFER_TEXT_LUA`], so the
+/// tick is the text's own, ends every line, the last included, with `\n`, enumerates its code
+/// blocks ([`crate::markdown::code_blocks`]), takes their highlights from `highlights`
+/// ([`HighlightCache::highlights`]), which asks the captive Neovim only for the blocks it
+/// does not hold, and renders the body on the runtime's blocking pool, so a long document
+/// holds no async worker.
 /// The highlight pass degrades gracefully and PER BLOCK: any block Neovim cannot
 /// highlight (no language on the fence, or no parser AND `highlights` query for it
 /// on the runtimepath) renders as plain `<pre><code>`. This is NOT a per-platform
@@ -1538,40 +1579,87 @@ pub(crate) async fn render_source_body(
     nvim: &Neovim<Compat<ChildStdin>>,
     source_bufnr: i64,
     highlights: &HighlightCache,
-) -> Result<String, NvimError> {
+) -> Result<RenderedSource, NvimError> {
     let value = nvim
         .call(
-            "nvim_buf_get_lines",
+            "nvim_exec_lua",
             vec![
-                Value::from(source_bufnr),
-                Value::from(0),
-                Value::from(-1),
-                Value::from(false),
+                Value::from(BUFFER_TEXT_LUA),
+                Value::Array(vec![Value::from(source_bufnr)]),
             ],
         )
         .await
         .map_err(|e| NvimError::Rpc(e.to_string()))?
         .map_err(|e| NvimError::Rpc(format!("{e:?}")))?;
 
-    let Some(lines) = value.as_array() else {
+    let text = value.as_array();
+    let tick = text.and_then(|t| t.first()).and_then(Value::as_u64);
+    let lines = text.and_then(|t| t.get(1)).and_then(Value::as_array);
+    let (Some(tick), Some(lines)) = (tick, lines) else {
         return Err(NvimError::Rpc(format!(
-            "nvim_buf_get_lines did not return an array: {value:?}"
+            "the buffer's text did not come back as {{ tick, lines }}: {value:?}"
         )));
     };
-    let source = lines
+    // The last line ends with a newline too: `unit_table` counts lines as Neovim counts a
+    // file's, so a buffer whose last line is empty would otherwise count one line short.
+    let source: String = lines
         .iter()
-        .map(|l| l.as_str().unwrap_or(""))
-        .collect::<Vec<_>>()
-        .join("\n");
+        .flat_map(|l| [l.as_str().unwrap_or(""), "\n"])
+        .collect();
 
     // Any failure (RPC error, or no parser and `highlights` query for that language) degrades
     // that block to `None`, the plain render; the gate is per language, not per platform.
     let blocks = crate::markdown::code_blocks(&source);
     let highlights = highlights.highlights(nvim, &blocks).await;
 
-    tokio::task::spawn_blocking(move || crate::markdown::render_body(&source, &highlights))
+    let rendered = tokio::task::spawn_blocking(move || {
+        crate::markdown::render_body_with_projection(&source, &highlights)
+    })
+    .await
+    .map_err(|e| NvimError::Rpc(format!("the preview render did not finish: {e}")))?;
+    Ok(RenderedSource {
+        tick,
+        body: rendered.body,
+        units: rendered.units,
+        projection: rendered.projection,
+        parts: rendered.parts,
+    })
+}
+
+/// Offers `init.lua`'s `wolf_set_unit_table` buffer `bufnr`'s unit table `units`, computed from
+/// its text at `changedtick` `tick`, and answers whether Neovim took it, which it does only at
+/// the buffer's own tick (specs/edit-in-place.md#the-unit-marks).
+pub(crate) async fn offer_unit_table(
+    nvim: &Nvim,
+    bufnr: i64,
+    tick: u64,
+    units: &[crate::markdown::Unit],
+) -> Result<bool, NvimError> {
+    let table = units
+        .iter()
+        .map(|unit| {
+            Value::Array(vec![
+                Value::from(unit.first_line),
+                Value::from(unit.last_line),
+            ])
+        })
+        .collect();
+    let taken = nvim
+        .call(
+            "nvim_exec_lua",
+            vec![
+                Value::from(LuaHelper::SetUnitTable.call_returning()),
+                Value::Array(vec![
+                    Value::from(bufnr),
+                    Value::from(tick),
+                    Value::Array(table),
+                ]),
+            ],
+        )
         .await
-        .map_err(|e| NvimError::Rpc(format!("the preview render did not finish: {e}")))
+        .map_err(|e| NvimError::Rpc(e.to_string()))?
+        .map_err(|e| NvimError::Rpc(format!("{e:?}")))?;
+    Ok(taken.as_bool() == Some(true))
 }
 
 /// Asks the captive Neovim to treesitter-highlight a BATCH of code blocks in one

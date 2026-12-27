@@ -1,24 +1,24 @@
 # Preview trust
 
-A previewed document is untrusted input. Its Markdown may carry raw HTML, which pulldown-cmark passes through, and its math may carry markup through `\text{…}`. This spec states what such a document is allowed to do, as the contract core and both front-ends keep in the in-app preview on macOS and GNOME.
+A previewed document is untrusted input. Its Markdown may carry raw HTML, which pulldown-cmark passes through, and its math may carry markup through `\text{…}`. This spec states what such a document is allowed to do, as the contract core and both front-ends keep in the in-app preview on macOS and GNOME. The page of an edit pane that edits in place ([Edit in place](pane-model.md#edit-in-place)) is hosted as a preview's is, so every rule here holds for its web view, except where [section 4](#4-following-a-clicked-link) says otherwise.
 
 ## 1. The content security policy
 
 Every page core composes for a preview carries `PREVIEW_CSP` as a `<meta http-equiv="Content-Security-Policy">`, first in the head [`preview_head`](../crates/wolf-core/src/markdown.rs) builds, after the charset. Its directives, each with its reason:
 
-| Directive                   | Why                                                                                                              |
-| --------------------------- | ---------------------------------------------------------------------------------------------------------------- |
-| `script-src 'none'`         | No document script runs, inline or by file.                                                                      |
-| `object-src 'none'`         | An `<object>` or `<embed>` loads a document of its own, as a frame does.                                         |
-| `frame-src 'none'`          | No frame loads another page into the preview.                                                                    |
-| `form-action 'none'`        | No form submission navigates.                                                                                    |
-| `base-uri 'none'`           | A `<base href>` cannot redirect a clicked relative link. Neither front-end's base URI is a `<base>` element.     |
-| `style-src 'unsafe-inline'` | The inlined stylesheet and the highlight spans' `style` attributes apply, and a linked stylesheet file does not. |
-| `font-src data:`            | The inlined `data:` faces load, and no other font does.                                                          |
+| Directive                   | Why                                                                                                                                                                                                                                    |
+| --------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `script-src 'none'`         | No document script runs, inline or by file.                                                                                                                                                                                            |
+| `object-src 'none'`         | An `<object>` or `<embed>` loads a document of its own, as a frame does.                                                                                                                                                               |
+| `frame-src 'none'`          | No frame loads another page into the preview.                                                                                                                                                                                          |
+| `form-action 'none'`        | No form submission navigates.                                                                                                                                                                                                          |
+| `base-uri 'none'`           | A `<base href>` cannot redirect a clicked relative link. Neither front-end's base URI is a `<base>` element.                                                                                                                           |
+| `style-src 'unsafe-inline'` | The theme's inlined stylesheets, the highlight spans' `style` attributes and the root element's style a front-end sets, which carries the colours, the link face and the editor's cells, apply, and a linked stylesheet file does not. |
+| `font-src data:`            | The inlined `data:` faces load, and no other font does.                                                                                                                                                                                |
 
 The policy sets no `default-src`, so images and media are unrestricted. A relative `![](img.png)` resolves through the image URL scheme of [section 5](#5-the-image-url-scheme). The cost is that a document can load a remote image and so learn that it was previewed.
 
-The policy is part of the head core builds once, which every page of a theme shares, as [Output: preview](architecture.md#output-preview-core--front-end) requires. A browser enforces every policy a page carries, so a policy a document adds in its body can only narrow this one, never loosen it.
+The policy is part of the head core builds once, which every page of a theme shares, as [Loading a page](preview.md#loading-a-page) requires. A browser enforces every policy a page carries, so a policy a document adds in its body can only narrow this one, never loosen it.
 
 ## 2. Page script is off
 
@@ -46,11 +46,15 @@ A link clicked in an in-app preview is classified by core's [`wolf_core::preview
 
 A link refused for its scheme, its host or a missing gesture says why in the message toast, through core's `echo_error`.
 
+In the page of an edit pane that edits in place, a clicked local file is never previewed, since previewing it would make the pane a preview pane. It takes the fate this section gives a file core declines to preview, so on macOS a text file, a Markdown file among them, opens in that pane, which keeps its mode.
+
 ## 5. The image URL scheme
 
 A preview page's base is `wolf-preview://` followed by the percent-encoded absolute path of its source, with an empty authority, as `wolf-preview:///home/u/proj/alpha.md`. A relative link or image in the page resolves against it, so a previewed document reaches no `file://` URL through its base and has no `file:` origin. A source with no absolute path has no base.
 
-Each front-end registers a handler for the `wolf-preview` scheme on its preview web views, and the handler asks core for each request, as [`WolfCore::preview_asset`](../crates/wolf-core/src/api.rs) for the requesting preview window. Core serves a file only from the preview's root, the source's repository root: the nearest directory at or above the source's directory holding a `.git`, a directory or, in a linked worktree or a submodule, a file. A source in no repository has its own directory as its root, and a source with no absolute path has no root and gets nothing. Core refuses:
+Each front-end registers a handler for the `wolf-preview` scheme on its preview web views, and the handler asks core for each request, as [`WolfCore::preview_asset`](../crates/wolf-core/src/api.rs) for the requesting window, a preview's or that of an edit pane that edits in place ([Edit-in-place pages](preview.md#edit-in-place-pages)).
+
+Core serves a file only from the preview's root, the source's repository root: the nearest directory at or above the source's directory holding a `.git`, a directory or, in a linked worktree or a submodule, a file. A source in no repository has its own directory as its root, and a source with no absolute path has no root and gets nothing. Core refuses:
 
 - a request that is not a `wolf-preview` URI with an empty authority, or whose path is outside the root;
 - an absolute request path, once made relative to the root, and any `..` component;

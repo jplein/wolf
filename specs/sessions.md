@@ -63,7 +63,7 @@ The server also sends `commands`, the commands its core queues, to the driver al
 
 At attach the server sends `attach`: its fold's state and its published snapshot, taken between two notifications, with the fold's size, Neovim's tracked working directory and the session state. From then on it sends an `editor` record of each notification its fold applies: a `redraw` notification's arguments as Neovim sent them, so a scroll stays one `grid_scroll`, and any other notification as core decoded it, its paths already canonical. A record also carries what the fold took from outside it: a respawn reset and a toast dismissal before the event, and the dismissal its publish took.
 
-A change made to the published snapshot outside the fold, a toast dismissal, a respawn reset or a pushed preview body, is sent as `published` under the lock that makes it, so the stream holds the published snapshot's changes in the order they were made. The client folds each record with the same pure fold and publishes with the same code, so its replica's fold state and published snapshot are the server's, `generation` aside.
+A change made to the published snapshot outside the fold, a toast dismissal, a respawn reset, a body pushed for a page or a unit table Neovim took, is sent as `published` under the lock that makes it, so the stream holds the published snapshot's changes in the order they were made. The client folds each record with the same pure fold and publishes with the same code, so its replica's fold state and published snapshot are the server's, `generation` aside: the `in_place` entries the fold takes from `wolf_windows`, the bodies a publish drops and the body each frame names included.
 
 Editor events cannot be skipped. When the records and published changes queued for a client pass the server's backlog bound, `ServerOptions::backlog`, it drops them and sends a `resync`, `attach`'s body taken anew, ahead of everything else still queued for that client but the answer to its hello and its `attach`, which a resync never precedes. The attach and the resync are one procedure. A client that sends `resync` is sent one the same way, and no other client is.
 
@@ -79,7 +79,7 @@ The server keeps the version of each terminal's frame it last sent each client. 
 
 ### Session state
 
-The pane layout, the liveness and restart generation, the drawer's terminal, the running terminals and their names, every pane's navigation history and the saved tab are sent whole as `state` whenever they differ from what was last sent. The client answers its accessors of each from the last state it took, and its layout as [the layout echo](#the-layout-echo) says.
+The pane layout with each edit pane's mode, the liveness and restart generation, the drawer's terminal, the running terminals and their names, every pane's navigation history and the saved tab are sent whole as `state` whenever they differ from what was last sent. The client answers its accessors of each from the last state it took, and its layout as [the layout echo](#the-layout-echo) says.
 
 ### Operations
 
@@ -92,6 +92,8 @@ The server keeps each attached client's last `set_terminal_shown` of each termin
 ### Requests
 
 A `request` is a call that answers, or one that must be applied before its caller goes on, such as a `pane_op` other than `SetArea`. The server runs the `WolfCore` method of its name, with that method's own budget and fallback, so a wedged Neovim or one waiting on the user answers as it does in process. It then sends the session state if it changed, then the terminal frames newer than those sent, then the `reply`; every record tapped before the call returned precedes the reply.
+
+`toggle_edit_in_place` and `is_edit_in_place_active` are requests, which the server's core answers from its pane model and the edit-in-place setting of the machine it runs on ([application-state.md §1](application-state.md#1-storage)).
 
 The client blocks the calling thread for the reply up to `ClientOptions::request_timeout`, but for a resize it echoes ([The layout echo](#the-layout-echo)). A timeout, a lost connection or a value that does not decode answers the fallback the `WolfCore` method gives on an error, and a late reply is dropped. A method that returns nothing returns once the server applied it, but for a resize, which returns at once, and `restart_nvim`'s error is `SessionError::Remote`.
 
@@ -109,11 +111,13 @@ The client applies each update in order, so its list equals the server's after e
 
 ### The driver
 
-The driver is the attached client that last attached, sent `drive` or sent input, and when it detaches, the remaining client that did one of these last becomes the driver. Input is a key, text, a paste, or a mouse or scroll event, for Neovim or a terminal. The server makes the sender of input the driver before it applies the input, so a command it raises, such as the file picker's, reaches the client that typed it. An `end` claims nothing, and neither does a connection whose hello attached nothing.
+The driver is the attached client that last attached, sent `drive` or sent input, and when it detaches, the remaining client that did one of these last becomes the driver. Input is a key, text, a paste, or a mouse or scroll event, for Neovim, a terminal or a page that edits in place. The server makes the sender of input the driver before it applies the input, so a command it raises, such as the file picker's, reaches the client that typed it. An `end` claims nothing, and neither does a connection whose hello attached nothing.
 
 The server sends `driver` with `true` to a client that becomes the driver and with `false` to one that stops being it, and a client reads itself the driver until told otherwise.
 
 The session takes its sizes and appearance from the driver: the server drops those another client sends, by `resize`, `resize_grid`, `resize_terminal`, `set_background`, a `pane_op` of `SetArea` or the matching `send_input` event. A client keeps the last of each its front-end gave it, sends each while it drives, and sends them again as it becomes the driver, those of closed grids and ended terminals aside, before it reads itself the driver.
+
+The server drops a page's view, the `send_input` of a `PageView`, from a client that does not drive too, since a page sends its view with no act of the user's, which must not take the drive. A client keeps no view to send again as it becomes the driver, so Neovim holds the view the last driver's page sent until the new driver's page sends one ([The slice](edit-in-place.md#the-slice)).
 
 A tab whose client does not drive paints the session at the driver's sizes, clipped or padded, and its client sends `drive` when the tab gains focus, its window main in the active application on macOS and active on GNOME.
 
@@ -285,7 +289,8 @@ A tab of another machine's session has, through its server and that machine's di
 
 - its panes, terminals and Neovim;
 - the file tree, the file picker with that machine's recent files, and content search;
-- the preview with its images;
+- the preview, and the page of an edit pane that edits in place, with their images;
+- the edit-in-place setting of that machine's `wolf.sqlite`, which a new pane there takes and Toggle Edit in Place flips ([Edit in place](pane-model.md#edit-in-place));
 - a file `wolf FILE` opens from one of its terminals ([cli-and-file-open.md §5](cli-and-file-open.md#5-opening-a-file));
 - a title naming the machine, and an Open File, and on GNOME a Save As, that take a typed path.
 

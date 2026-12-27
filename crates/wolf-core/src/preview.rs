@@ -2,16 +2,20 @@
 //! classification of a link clicked in a preview ([`link`]), and the guard on the images a
 //! preview page loads through [`PREVIEW_SCHEME`] ([`asset`]).
 //!
-//! Core renders each previewed source's body whenever the source's text or the code highlights'
-//! colours change, on the cadence [`coalescer`] keeps, and publishes it as
-//! [`Snapshot::preview_bodies`]. A front-end swaps a pushed body into its loaded page, and for a
-//! full load asks [`crate::WolfCore::preview_page`] for the page around it.
+//! Core renders the body of each buffer a page shows, a preview's source or an edit-in-place
+//! window's own buffer, whenever its text or the code highlights' colours change, on the cadence
+//! [`coalescer`] keeps, and publishes it as [`Snapshot::preview_bodies`]. A front-end swaps a
+//! pushed body into its loaded page, and for a full load loads the page
+//! [`crate::markdown::preview_page`] composes around it. Core offers `init.lua` the unit table of
+//! each body of a buffer an edit-in-place window shows, but one rendered again at the tick of the
+//! table Neovim holds, and Neovim holds it as extmarks (specs/edit-in-place.md#the-unit-marks).
+//! A table Neovim took is recorded in [`Snapshot::in_place_bodies`].
 
 pub mod asset;
 pub mod coalescer;
 pub mod link;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
@@ -20,9 +24,9 @@ use parking_lot::{Mutex, RwLock};
 use tokio::runtime::Handle;
 
 use crate::highlight_cache::HighlightCache;
-use crate::nvim::render_source_body;
+use crate::nvim::{offer_unit_table, render_source_body, RenderedSource};
 use crate::pump::PumpTarget;
-use crate::render::{PreviewBody, SharedSnapshot, Snapshot};
+use crate::render::{InPlaceInfo, PreviewBody, SharedSnapshot, Snapshot};
 use crate::session::protocol::Published;
 use crate::shared::WakeFn;
 use coalescer::{PreviewCoalescer, RenderDecision};
@@ -35,7 +39,7 @@ pub const PREVIEW_SCHEME: &str = "wolf-preview";
 /// and highlight epoch before core stops trying until one of them changes.
 pub(crate) const PREVIEW_RENDER_ATTEMPTS: u32 = 3;
 
-/// Renders every previewed source that is due and publishes its body into the snapshot.
+/// Renders every source a page shows that is due and publishes its body into the snapshot.
 ///
 /// The redraw handler's effects call [`request`](Self::request) after a notification that may
 /// make a source due. A pass runs on core's runtime, never on a caller's thread: its RPCs are
@@ -70,9 +74,26 @@ struct Inner {
     attempts: Mutex<RenderAttempts>,
     /// The last [`PreviewBody::version`] published.
     version: AtomicU64,
+    /// What core offered the unit marks of each buffer an edit-in-place window shows. Taken
+    /// before a snapshot read and never while a snapshot guard is held, so that a pass reads the
+    /// windows and records its offers with no [`PreviewRenderer::windows_reported`] between.
+    unit_offers: Mutex<HashMap<i64, UnitOffer>>,
 }
 
-/// A source due for a render, and the `changedtick` the render will carry.
+/// What core offered the unit marks of one buffer an edit-in-place window shows.
+#[derive(Default)]
+struct UnitOffer {
+    /// The [`PreviewBody::version`] of the body whose unit table core last offered.
+    offered: u64,
+    /// The version of the body whose table the marks came from, while Neovim holds one. With
+    /// [`InPlaceBodies::marks`](crate::render::InPlaceBodies::marks), it decides that a body
+    /// rendered again at the marks' tick is not offered; it goes with the offer at the windows
+    /// report that forgets the buffer, so a take recorded in the snapshot after it never does.
+    held: Option<u64>,
+}
+
+/// A source due for a render, and the `changedtick` the snapshot reports for it, which keys its
+/// failed renders.
 struct DueSource {
     bufnr: i64,
     tick: u64,
@@ -101,6 +122,7 @@ impl PreviewRenderer {
                 pass: tokio::sync::Mutex::new(()),
                 attempts: Mutex::new(RenderAttempts::default()),
                 version: AtomicU64::new(0),
+                unit_offers: Mutex::new(HashMap::new()),
             }),
         }
     }
@@ -112,13 +134,13 @@ impl PreviewRenderer {
         self.request();
     }
 
-    /// Renders the due sources, at once or on an armed sleep as the coalescer decides, and does
-    /// nothing when none is due.
+    /// Renders the due sources and offers the unit tables Neovim is due, at once or on an armed
+    /// sleep as the coalescer decides, and does nothing when neither is due.
     pub(crate) fn request(&self) {
         let Some(generation) = self.target().map(|(_, generation)| generation) else {
             return;
         };
-        if self.due(generation).is_empty() {
+        if self.due(generation).is_empty() && !self.offers_due() {
             return;
         }
         let decision = self.inner.coalescer.lock().request(Instant::now());
@@ -156,8 +178,27 @@ impl PreviewRenderer {
         due_sources(&snap, &attempts, generation, epoch)
     }
 
-    /// Renders each due source and publishes each success, then requests again for whatever an
-    /// edit during the pass or a failure left due.
+    /// Forgets the offers of each buffer no window of `in_place` shows, since `init.lua` cleared
+    /// its marks at the window scan that `in_place`'s report carried, so a buffer that comes back
+    /// is offered its table again. The redraw handler calls it after it publishes each report.
+    pub(crate) fn windows_reported(&self, in_place: &HashMap<i64, InPlaceInfo>) {
+        let shown: HashSet<i64> = in_place.values().map(|entry| entry.source_bufnr).collect();
+        self.inner
+            .unit_offers
+            .lock()
+            .retain(|bufnr, _| shown.contains(bufnr));
+    }
+
+    /// Whether a buffer an edit-in-place window shows has a body whose unit table core has not
+    /// offered Neovim.
+    fn offers_due(&self) -> bool {
+        let offers = self.inner.unit_offers.lock();
+        let snap = self.inner.snapshot.read();
+        !due_offers(&snap, &offers).is_empty()
+    }
+
+    /// Renders each due source and publishes each success, offers Neovim the unit tables it is
+    /// due, then requests again for whatever an edit during the pass or a failure left due.
     async fn pass(&self) {
         let guard = self.inner.pass.lock().await;
         if let Some((nvim, generation)) = self.target() {
@@ -166,9 +207,9 @@ impl PreviewRenderer {
                 let render = render_source_body(&nvim, source.bufnr, &self.inner.highlights);
                 let key = (generation, source.tick, epoch);
                 match tokio::time::timeout(self.inner.rpc_timeout, render).await {
-                    Ok(Ok(body)) => {
+                    Ok(Ok(rendered)) => {
                         self.inner.attempts.lock().succeeded(source.bufnr);
-                        self.publish(generation, source, epoch, body).await;
+                        self.publish(generation, source, epoch, rendered).await;
                     }
                     Ok(Err(e)) => {
                         tracing::warn!("preview render of buffer {} failed: {e}", source.bufnr);
@@ -180,35 +221,116 @@ impl PreviewRenderer {
                     }
                 }
             }
+            self.offer_tables(&nvim, generation).await;
         }
         self.inner.coalescer.lock().rendered(Instant::now());
         drop(guard);
         self.request();
     }
 
-    /// Publishes `body`, rendered for `source` under restart `generation` at highlight `epoch`,
-    /// unless a restart has happened since or no preview shows the source any more, then wakes
-    /// the front-end.
-    async fn publish(&self, generation: u64, source: DueSource, epoch: u64, body: String) {
+    /// Offers `nvim` the unit table of each body [`due_offers`] names, recording each offer before
+    /// it is sent and, once Neovim takes a table, the body its marks came from, in the renderer and,
+    /// unless a restart has happened since restart `generation`, in the snapshot, where the take is
+    /// tapped as [`Published::UnitTable`].
+    async fn offer_tables(&self, nvim: &crate::input::Nvim, generation: u64) {
+        let due = {
+            let mut offers = self.inner.unit_offers.lock();
+            let snap = self.inner.snapshot.read();
+            let due = due_offers(&snap, &offers);
+            for (bufnr, body) in &due {
+                offers.entry(*bufnr).or_default().offered = body.version;
+            }
+            due
+        };
+        for (bufnr, body) in due {
+            let offer = offer_unit_table(nvim, bufnr, body.tick, &body.units);
+            let taken = match tokio::time::timeout(self.inner.rpc_timeout, offer).await {
+                Ok(Ok(taken)) => taken,
+                Ok(Err(e)) => {
+                    tracing::warn!("offering buffer {bufnr}'s unit table failed: {e}");
+                    false
+                }
+                Err(_) => {
+                    tracing::warn!("offering buffer {bufnr}'s unit table timed out");
+                    false
+                }
+            };
+            {
+                let mut offers = self.inner.unit_offers.lock();
+                let Some(offer) = offers
+                    .get_mut(&bufnr)
+                    .filter(|offer| offer.offered == body.version)
+                else {
+                    continue;
+                };
+                if !taken {
+                    tracing::debug!(
+                        "Neovim dropped buffer {bufnr}'s unit table of body {}, keeping the marks \
+                         of body {:?}",
+                        body.version,
+                        offer.held
+                    );
+                    continue;
+                }
+                offer.held = Some(body.version);
+            }
+            self.record_take(generation, bufnr, body.version).await;
+        }
+    }
+
+    /// Records in the snapshot that Neovim took the unit table of `bufnr`'s body `version`, and
+    /// taps it, unless a restart has happened since restart `generation` or the take would change
+    /// nothing. It fires no wake: a take changes no frame, and the refits it causes bring their own
+    /// flush.
+    async fn record_take(&self, generation: u64, bufnr: i64, version: u64) {
+        if self.target().map(|(_, current)| current) != Some(generation)
+            || !self.inner.snapshot.read().takes_unit_table(bufnr, version)
+        {
+            return;
+        }
+        let mut snap = self.inner.snapshot.write_async().await;
+        if !snap.takes_unit_table(bufnr, version) {
+            return;
+        }
+        snap.take_unit_table(bufnr, version);
+        self.inner.snapshot.tap_published(|| Published::UnitTable {
+            source_bufnr: bufnr,
+            version,
+        });
+    }
+
+    /// Publishes `rendered`, the body rendered for `source` under restart `generation` at
+    /// highlight `epoch`, with its unit table and the tick of its text, unless a restart has
+    /// happened since or no page, a preview's or an edit-in-place window's, shows the source any
+    /// more, then wakes the front-end.
+    async fn publish(
+        &self,
+        generation: u64,
+        source: DueSource,
+        epoch: u64,
+        rendered: RenderedSource,
+    ) {
         if self.target().map(|(_, current)| current) != Some(generation) {
             return;
         }
         {
             let mut snap = self.inner.snapshot.write_async().await;
             let source_bufnr = source.bufnr;
-            let shown: Vec<i64> = snap.previews.values().map(|p| p.source_bufnr).collect();
+            let shown = snap.page_sources();
             if !shown.contains(&source_bufnr) {
                 return;
             }
             let version = self.inner.version.fetch_add(1, Ordering::SeqCst) + 1;
             let body = PreviewBody {
                 version,
-                tick: source.tick,
-                body: Arc::from(body),
+                tick: rendered.tick,
+                body: Arc::from(rendered.body),
                 epoch,
+                units: Arc::new(rendered.units),
+                projection: Arc::new(rendered.projection),
+                parts: Arc::new(Some(rendered.parts)),
             };
-            snap.preview_bodies.insert(source_bufnr, body.clone());
-            snap.preview_bodies.retain(|bufnr, _| shown.contains(bufnr));
+            snap.push_body(source_bufnr, body.clone(), &shown);
             self.inner
                 .snapshot
                 .tap_published(|| Published::PreviewBody {
@@ -221,9 +343,14 @@ impl PreviewRenderer {
     }
 }
 
-/// The sources of `snap`'s previews that are due: no body is published for one, or its body
-/// renders another `changedtick` or highlight `epoch`, and [`RenderAttempts`] still allows a
-/// render under restart `generation`.
+/// The sources of `snap`'s pages that are due: no body is published for one, or its body
+/// renders an older `changedtick` than the snapshot reports or another highlight `epoch`, and
+/// [`RenderAttempts`] still allows a render under restart `generation`.
+///
+/// A body's tick is its text's own, which runs ahead of the report when an edit lands in a
+/// buffer that is not current, since Neovim reports the edit only once the buffer is current.
+/// A tick only rises, so such a body is current, and a body due whenever its tick differs from
+/// the report's would render again on every pass.
 fn due_sources(
     snap: &Snapshot,
     attempts: &RenderAttempts,
@@ -231,21 +358,48 @@ fn due_sources(
     epoch: u64,
 ) -> Vec<DueSource> {
     let mut due: Vec<DueSource> = Vec::new();
-    for info in snap.previews.values() {
-        let bufnr = info.source_bufnr;
-        if bufnr <= 0 || due.iter().any(|d| d.bufnr == bufnr) {
+    for bufnr in snap.page_sources() {
+        if bufnr <= 0 {
             continue;
         }
         let tick = snap.markdown_ticks.get(&bufnr).copied().unwrap_or(0);
         let stale = match snap.preview_bodies.get(&bufnr) {
             None => true,
-            Some(body) => body.tick != tick || body.epoch != epoch,
+            Some(body) => body.tick < tick || body.epoch != epoch,
         };
         if stale && attempts.allows(bufnr, (generation, tick, epoch)) {
             due.push(DueSource { bufnr, tick });
         }
     }
     due
+}
+
+/// The bodies whose unit table Neovim is due: the body of each buffer an edit-in-place window of
+/// `snap` shows, once and in buffer order, whose version `offers` does not record as offered.
+///
+/// A body whose version is the buffer's [`InPlaceBodies::marks`](crate::render::InPlaceBodies)
+/// while `offers` records a take is left out: [`Snapshot::push_body`] moved the marks to it, so
+/// it was rendered again at the tick of the table Neovim holds, and has that table.
+fn due_offers(snap: &Snapshot, offers: &HashMap<i64, UnitOffer>) -> Vec<(i64, PreviewBody)> {
+    let mut shown: Vec<i64> = snap
+        .in_place
+        .values()
+        .map(|entry| entry.source_bufnr)
+        .collect();
+    shown.sort_unstable();
+    shown.dedup();
+    shown
+        .into_iter()
+        .filter_map(|bufnr| {
+            let body = snap.preview_bodies.get(&bufnr)?;
+            let offer = offers.get(&bufnr);
+            let offered = offer.map(|offer| offer.offered);
+            let marks = snap.in_place_bodies.get(&bufnr).map(|held| held.marks);
+            let held = offer.is_some_and(|offer| offer.held.is_some());
+            let has_table = held && marks == Some(body.version);
+            (offered != Some(body.version) && !has_table).then(|| (bufnr, body.clone()))
+        })
+        .collect()
 }
 
 /// What one source's failed renders are counted against: the restart generation, the

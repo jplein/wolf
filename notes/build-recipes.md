@@ -15,6 +15,30 @@ nix develop --command sh -c 'echo "$(bazel info --lockfile_mode=error output_bas
 
 Run either binary through `nix develop --command` with `--edition 2021`, the edition `MODULE.bazel` sets: `rustc` compiles the file, and `clippy-driver` compiles it with clippy's lints.
 
+## Running a script in a web view
+
+[The web-view probe](../tools/README.md#the-web-view-probe) answers a question about how `WKWebView` or WebKitGTK lays out a page, with no scratch program. On the macOS worker, from the repository root, this prints `[480,360]` and `"Wolf"`, one to a line:
+
+```sh
+nix develop --command tools/webview-probe.sh --size 480x360 --markdown README.md --js 'return [window.innerWidth, window.innerHeight]' --js "return document.querySelector('h1').textContent"
+```
+
+On the Linux worker, through `regina on linux`, this prints `null`, the first step's answer, then `100`:
+
+```sh
+nix develop --command tools/webview-probe.sh --markdown README.md --js "window.scrollTo(0, 100)" --js "return window.scrollY"
+```
+
+## Whether a bundled face has a glyph
+
+On the Linux worker, `fc-query` prints the code points fontconfig counts a face file as covering, as hexadecimal ranges. `--index 0` reads the first face, where a variable face otherwise prints a line per named instance. The Darwin shell has no fontconfig.
+
+```sh
+nix develop --command fc-query --index 0 --format '%{charset}\n' crates/wolf-core/src/markdown/assets/source-code-pro-upright.woff2
+```
+
+Its line starts `20-7e a0-180`, so the face has U+00E9.
+
 ## Measuring frame times
 
 [Frame-time instrumentation](../build.md#frame-time-instrumentation) has the variables both front-ends read.

@@ -333,6 +333,8 @@ fn file_tab(project: &str, name: &str) -> Tab {
                 path: Path::new(project).join(name).to_string_lossy().into_owned(),
                 cursor: None,
                 top_line: None,
+                in_place: false,
+                theme: wolf_core::PreviewTheme::Traditional,
             })),
             ..TabContent::default()
         },

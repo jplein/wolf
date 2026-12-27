@@ -2,7 +2,7 @@
 
 Last verified at commit `88b10801c5e5adba6d663162fc4095e5c8cb8bcb`.
 
-The rationale for the decisions in [`runtime/nvim/README.md`](../runtime/nvim/README.md). The measurements behind the options are in [the captive Neovim's options](captive-nvim-options.md), those behind the command-line routing in [its own note](captive-nvim-command-line.md), and the mechanisms in [the `init.lua` mirror](runtime/nvim/init.lua.md).
+The rationale for the decisions in [`runtime/nvim/README.md`](../runtime/nvim/README.md). The measurements behind the options are in [the captive Neovim's options](captive-nvim-options.md), those behind the command-line routing in [its own note](captive-nvim-command-line.md), and the mechanisms in [the `init.lua` mirror](runtime/nvim/init.lua.md). Those that concern a window that edits in place are in [a part of their own](runtime-nvim-decisions-edit-in-place.md), and those of its scroll commands in [another](runtime-nvim-decisions-scroll-commands.md).
 
 ## Sibling first
 
@@ -34,7 +34,9 @@ The file lands through a `stdpath("data")/site/spell` link because that data dir
 
 ## Command-line routing
 
-Each alternative fails ([measurements](captive-nvim-command-line.md#measurements)). An abbreviation matches one spelling, `QuitPre` cannot refuse a quit, and a `<CR>` map stops the remaining abbreviations from expanding. A `WinNew` reporter cannot refuse a quit either, and would fire for the windows Wolf already reports on its own paths. `:WolfEx` takes no `bar`, so the rest of the line reaches it whole.
+Each alternative fails ([measurements](captive-nvim-command-line.md#measurements)). A routed split drops `:tab`, since a tab's Neovim holds one tabpage, and a routed quit or close drops its modifiers, so `:confirm q` refuses as `:q` does rather than asking.
+
+An abbreviation matches one spelling, `QuitPre` cannot refuse a quit, and a `<CR>` map stops the remaining abbreviations from expanding. A `WinNew` reporter cannot refuse a quit either, and would fire for the windows Wolf already reports on its own paths. `:WolfEx` takes no `bar`, so the rest of the line reaches it whole.
 
 ## Quit
 
@@ -44,7 +46,9 @@ In a session server's Neovim the tab's close detaches it and the session keeps e
 
 ## `:bd` and `:bw`
 
-Neovim keeps a window showing the deleted buffer only when it is the tabpage's last non-floating window, which the drawer stops a pane from being. So when a deletion would empty every window but the drawer, and the drawer is not current, the current window first shows the buffer Neovim would pick there, or a new empty one, and Neovim's own command then runs, so a `wolf --wait` on the buffer still ends with `0`. That buffer is the one a port of Neovim 0.12's `do_buffer_ext` picks. An error echoes as its `E…` message because a Lua user command would print a traceback.
+Neovim keeps a window showing the deleted buffer only when it is the tabpage's last non-floating window, which the drawer stops a pane from being. So when a deletion would empty every window but the drawer, and the drawer is not current, the current window first shows the buffer Neovim would pick there, or a new empty one, and Neovim's own command then runs, so a `wolf --wait` on the buffer still ends with `0`. That buffer is the one a port of Neovim 0.12's `do_buffer_ext` picks.
+
+A target counts as deleted only with `!` or when unmodified, so a refused `:bd` of a modified buffer switches nothing. An error echoes as its `E…` message because a Lua user command would print a traceback.
 
 ## Buffer emits
 
@@ -54,7 +58,7 @@ What every window shows, its full width and its preview source travel in one `wo
 
 ## Background binds
 
-`wolf_emit_windows`'s `nvim_list_wins()` sweep reads no current window, so its re-emit after a background bind only makes the update independent of autocmd ordering.
+The bind's autocommands run with the target window current, so the current-file emit they drive describes the background pane, which `wolf_emit_current_file` after the bind corrects. `wolf_emit_windows`'s `nvim_list_wins()` sweep reads no current window, so its re-emit after a background bind only makes the update independent of autocmd ordering.
 
 ## Current-file notifications
 
@@ -68,9 +72,11 @@ Neovim has no option that stops a scroll at a window's last screen: near the end
 
 No key is mapped to stop at the limit, since with the check no flushed frame of `<C-e>`, `<ScrollWheelDown>`, `<C-d>` or `<C-f>` shows past it, and a user's own mapping of a key stays the user's. A pane grown taller waits for the count, since a grid resize fires no event and `wolf_recount_scroll_rows` schedules the count.
 
+A window that shows its edit-in-place page is never scrolled back. The refit puts its active range at its top, which near the document's end shows rows past it, and while the window is shown whole only Neovim's own search sets its view. A scroll back would move the window off the rows its frame names, so the page would read other lines in the range's rows. The window stays counted, so its rows still reach `Snapshot.scroll_rows`.
+
 ## Markdown notifications
 
-Nothing but a preview reads the Markdown cursor and dirty notifications, and each would cost core a write lock and a wake per keystroke. The opening sends so that a preview starts from the current tick and cursor, not ones that went stale while nothing was sent.
+Nothing but a page, a preview's or an edit-in-place pane's, reads the Markdown cursor and dirty notifications, and each would cost core a write lock and a wake per keystroke. The opening sends so that either page starts from the current tick and cursor, not ones that went stale while nothing was sent.
 
 ## Cursor emit
 

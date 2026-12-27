@@ -12,7 +12,7 @@ extension PaneContainerView {
   private static let scrollbarThumbAlpha: CGFloat = 0.45
   /// Repaint cadence while an `.overlay` scrollbar is fading (s).
   private static let scrollbarOverlayFadeTick: TimeInterval = 1.0 / 30.0
-  /// The stroke width of a preview's theme chevron (pt).
+  /// The stroke width of a theme label's chevron (pt).
   private static let themeChevronLineWidth: CGFloat = 1.25
 
   // MARK: - Painting
@@ -67,7 +67,7 @@ extension PaneContainerView {
   /// filename on the active pane, regular-weight + dimmed on an inactive one).
   ///
   /// `paintsGrid == false` means the grid rect is fully occluded by an opaque
-  /// preview web view: the statusbar still paints (it sits OUTSIDE the grid rect
+  /// page's web view: the statusbar still paints (it sits OUTSIDE the grid rect
   /// and is never covered), but the grid is skipped entirely.
   ///
   /// Sub-buckets recorded here: `pane.status` (the statusbar strip, when it needs drawing,
@@ -149,7 +149,7 @@ extension PaneContainerView {
     ctx.restoreGState()
   }
 
-  /// Whether a loaded preview web view fully covers the grid of the pane at `paneRect`, so
+  /// Whether a loaded page's web view fully covers the grid of the pane at `paneRect`, so
   /// `draw` skips the grid with its frame read; see `PaneOcclusion`.
   func isGridOccluded(paneRect: CGRect, grid: UInt64, win: Int64) -> Bool {
     let geo = geometry(for: gridRect(ofPane: paneRect), fullWidth: fullWidth(forGrid: grid))
@@ -166,7 +166,7 @@ extension PaneContainerView {
   }
 
   /// Paints the per-pane statusbar strip: the background, the pane's base filename
-  /// (primary line), its display path (secondary line) and, on a preview, its theme label
+  /// (primary line), its display path (secondary line) and, on a page, its theme label
   /// at the primary line's right end, where `previewThemeLabel(grid:paneRect:)` places it.
   ///
   /// The fill and the text take `fg` and `bg`, the editor defaults (`Normal`) that
@@ -176,7 +176,7 @@ extension PaneContainerView {
   ///
   /// - Not the titlebar colour: a set `WolfTitlebar` colours the titlebar and never
   ///   the grid, and the strip must match the grid it sits on.
-  /// - Not the pane's own frame: an occluded preview and a terminal pane never read
+  /// - Not the pane's own frame: an occluded page and a terminal pane never read
   ///   theirs, and their strips must still follow the theme.
   ///
   /// The text span comes from `WolfKeyMap.StatusbarTextSpan`, which aligns the text
@@ -193,7 +193,7 @@ extension PaneContainerView {
   ///   `geometry(…, fullWidth:)` cap and must change together.
   ///
   /// The kind comes from `previewNamesByGrid` (looked up ONCE, and reused for the
-  /// filename/path override below) — the same predicate `drawScrollbars` uses.
+  /// filename/path override below).
   /// Text is truncated with a tail ellipsis; an unnamed buffer shows `[No Name]`
   /// with no path line.
   private func paintStatusbar(
@@ -242,7 +242,7 @@ extension PaneContainerView {
       ? .boldSystemFont(ofSize: CGFloat(statusbarPrimaryFontSize))
       : .systemFont(ofSize: CGFloat(statusbarPrimaryFontSize))
 
-    // A preview's theme label takes the line's right end, and the file name what it leaves.
+    // A theme label takes the line's right end, and the file name what it leaves.
     let theme = previewThemeLabel(grid: grid, paneRect: paneRect)
     let primaryRect = CGRect(
       x: textLeft, y: strip.minY + CGFloat(layout.primaryLineTop),
@@ -267,7 +267,7 @@ extension PaneContainerView {
     ctx.restoreGState()
   }
 
-  /// Paints a preview's theme label `title` where `label` places it, in the strip's font at the
+  /// Paints a theme label `title` where `label` places it, in the strip's font at the
   /// file name's size and in `color`, and the chevron after it, a "v" stroked from code across
   /// the chevron's box, centred on the label's x-height.
   private func paintThemeLabel(

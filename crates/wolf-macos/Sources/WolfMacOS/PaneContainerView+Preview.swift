@@ -1,4 +1,4 @@
-// PaneContainerView's Markdown previews: the hosted web views, their loads and link handling.
+// PaneContainerView's pages, a preview's or an edit-in-place pane's: web views, loads and links.
 
 import AppKit
 import CoreText
@@ -17,20 +17,43 @@ extension PaneContainerView {
   }
 
   /// Loads core's `html` into preview window `win`'s `web`, recording the load first so that
-  /// `admitPreviewNavigation` lets WebKit's navigation for it through, once, and returns the
-  /// navigation `loadHTMLString` started.
+  /// `admitPreviewNavigation` lets WebKit's navigation for it through, once, and journaling it,
+  /// and returns the navigation `loadHTMLString` started.
   @discardableResult
   func loadPreviewDocument(_ html: String, into web: WKWebView, win: Int64, baseURL: URL?)
     -> WKNavigation?
   {
     previewAppLoads[win, default: PreviewSeam.AppLoads()].issue(baseURL: baseURL)
+    recordPreviewLoad(.issued(baseURL?.absoluteString), win: win)
     return web.loadHTMLString(html, baseURL: baseURL)
   }
 
   /// Whether a main-frame navigation of preview window `win` to `url` answers a load
-  /// `loadPreviewDocument` issued, consuming it; `isOther` is whether its type is `.other`.
+  /// `loadPreviewDocument` issued, consuming it; `isOther` is whether its type is `.other`. The
+  /// window's load journal records the answer.
   func admitPreviewNavigation(win: Int64, url: URL?, isOther: Bool) -> Bool {
-    previewAppLoads[win]?.admit(url: url, isOther: isOther) ?? false
+    let admitted = previewAppLoads[win]?.admit(url: url, isOther: isOther) ?? false
+    recordPreviewLoad(
+      .policy(admitted: admitted, url: url?.absoluteString, isOther: isOther), win: win)
+    return admitted
+  }
+
+  /// Records `event` in window `win`'s load journal at the current uptime, while the window has
+  /// a web view, so a late callback for a removed one leaves no journal behind.
+  func recordPreviewLoad(_ event: PreviewSeam.LoadJournal.Event, win: Int64) {
+    guard previewWebViews[win] != nil else { return }
+    previewLoadJournals[win, default: PreviewSeam.LoadJournal()].record(
+      event, at: ProcessInfo.processInfo.systemUptime)
+  }
+
+  /// Which of window `win`'s navigations `navigation` is, by the identity that
+  /// `previewLoadSettled(win:navigation:succeeded:)` compares: the latest,
+  /// `previewNavigations[win]`, one it superseded, or one arriving while the window awaits none.
+  func previewNavigationKind(win: Int64, _ navigation: WKNavigation?)
+    -> PreviewSeam.LoadJournal.Navigation
+  {
+    guard let latest = previewNavigations[win] else { return .unawaited }
+    return latest === navigation ? .latest : .superseded
   }
 
   /// The root style preview window `win`'s page carries or has last been sent, or `nil` when
@@ -76,9 +99,8 @@ extension PaneContainerView {
     return nil
   }
 
-  /// The copyable selection the ACTIVE pane's preview page last pushed, or `nil` when
-  /// the active pane is not a preview (no entry exists for a non-preview window) or
-  /// its page reported no selection.
+  /// The copyable selection the ACTIVE pane's page last pushed, or `nil` when the active
+  /// pane hosts no page (no entry exists for its window) or its page reported no selection.
   ///
   /// Identity is `activeWin`, the pane this view shows as active, and never
   /// `handle.active_win()`. Unlike `WolfWindowController.historyWin` there is NO
@@ -90,18 +112,45 @@ extension PaneContainerView {
     return previewSelections[win]
   }
 
-  /// Reconciles the hosted Markdown-preview `WKWebView`s with the core's current
-  /// `previews()` snapshot.
+  /// The page each window hosts, from core's `previews()` and `in_place()` rows joined by
+  /// `PageHostSeam.pages`.
+  func hostedPages() -> [Int64: PageHostSeam.Page] {
+    // Both calls yield borrowed refs valid only in the loop body, so copy each row out inside it.
+    var previews: [Int64: PageHostSeam.PreviewRow] = [:]
+    for preview in handle.previews() {
+      let document = PageHostSeam.Document(
+        sourceBufnr: preview.source_bufnr(), bodyVersion: preview.body_version(),
+        sourcePath: preview.source_path().toString(), baseURI: preview.base_uri().toString(),
+        fullWidth: preview.source_full_width(),
+        cursor: PreviewScrollSeam.CursorPos(
+          line: preview.source_cursor_line(), col: preview.source_cursor_col()))
+      previews[preview.win()] = PageHostSeam.PreviewRow(
+        document: document, name: preview.source_name().toString(),
+        displayPath: preview.source_display_path().toString(),
+        historyScroll: preview.has_history_scroll() ? preview.history_scroll() : nil)
+    }
+    var inPlace: [Int64: PageHostSeam.Document] = [:]
+    for row in handle.in_place() {
+      inPlace[row.win()] = PageHostSeam.Document(
+        sourceBufnr: row.source_bufnr(), bodyVersion: row.body_version(),
+        sourcePath: row.source_path().toString(), baseURI: row.base_uri().toString(),
+        fullWidth: row.source_full_width(),
+        cursor: PreviewScrollSeam.CursorPos(line: row.cursor_line(), col: row.cursor_col()))
+    }
+    return PageHostSeam.pages(previews: previews, inPlace: inPlace)
+  }
+
+  /// Reconciles the hosted `WKWebView`s with `hostedPages()`, every page a preview's or an
+  /// edit-in-place pane's.
   ///
-  /// For every pane bound to a preview WINDOW (a window showing a
-  /// `b:wolf_preview_source` scratch buffer), ensure a `WKWebView` spanning the pane
-  /// below its statusbar strip, and reload it with the body core pushed for its source
-  /// whenever `body_version()` moves or its pane's theme changes (the live-on-change gate;
-  /// core renders a keystroke burst on its own cadence). The pane's grid is
-  /// recorded in `previewNamesByGrid` so `paintStatusbar` shows `Preview: <name>`
-  /// and `scrollbar(of:at:)` gives the pane no scrollbar, and its theme's display name in
-  /// `previewThemeTitlesByGrid` for the strip's theme label. Web views for
-  /// windows that are no longer previews (or closed) are removed.
+  /// For every pane bound to a window that hosts a page, ensure a `WKWebView` spanning the
+  /// pane below its statusbar strip, and reload it with the body core pushed for its document
+  /// whenever its body version moves or its pane's theme changes (the live-on-change gate; core
+  /// renders a keystroke burst on its own cadence). Every such window is recorded in `pageKinds`,
+  /// so `scrollbar(of:at:)` gives the pane no scrollbar, and a preview's grid in
+  /// `previewNamesByGrid`, so `paintStatusbar` shows `Preview: <name>`, and each page's grid with
+  /// its pane's theme's display name in `previewThemeTitlesByGrid`, for the strip's theme label.
+  /// Web views for windows that no longer host a page (or closed) are removed.
   ///
   /// A preview whose pane zoom hides stays live: its web view is kept, or created,
   /// with `isHidden` set, and it keeps reloading. A removed one would reload and lose
@@ -122,10 +171,10 @@ extension PaneContainerView {
   /// `underPageBackgroundColor` takes `Normal`'s background, `default_bg()`, and the window's
   /// `PreviewCurtainView` covers the web view in it until the page first finishes loading.
   ///
-  /// ATOMICITY, LOAD-BEARING: this one function both rebuilds `previewNamesByGrid`
-  /// (cleared and repopulated below) and sets the webview frames, in the SAME pass,
-  /// and it runs BEFORE `invalidateDamage()`, the wake's last step, which samples
-  /// `previewNamesByGrid` into each pane's `PanePaintKey` and invalidates — AppKit's
+  /// ATOMICITY, LOAD-BEARING: this one function both rebuilds `previewNamesByGrid` and
+  /// `pageKinds` (cleared and repopulated below) and sets the webview frames, in the SAME
+  /// pass, and it runs BEFORE `invalidateDamage()`, the wake's last step, which samples
+  /// both maps into each pane's `PanePaintKey` and invalidates — AppKit's
   /// `draw(_:)` runs later in the run loop, never synchronously inside the wake. So every
   /// painted frame sees a map and a webview SET written together: a pane can never
   /// be drawn with `.preview` alignment while it has no webview. Do NOT move the map
@@ -141,7 +190,15 @@ extension PaneContainerView {
   /// wake via `syncGridSizes` → `handle.resize`. `applyMetrics` calls this function, since a
   /// font-size change moves `cellWidth` (hence the style's `max-width`), `statusbarHeight`
   /// (hence the frame's top) and the editor's cells a Manuscript page sets its text on.
+  ///
+  /// Each edit-in-place page is then presented its window's frame (`presentPageFrames(_:)`), and
+  /// asked its grid when its shape changed (`askPageGrid(win:)`). A window whose page stops being
+  /// an edit-in-place page drops its grid record, and the pass then ends with `syncGridSizes()`,
+  /// so its pane takes the native cells' size in the same wake, and forgets what it recorded as
+  /// handed to the page (`forgetPageRecords(win:)`).
   func syncPreviewWebViews() {
+    let wasInPlace = Set(pageKinds.filter { $0.value == .editInPlace }.keys)
+    pageKinds.removeAll(keepingCapacity: true)
     previewNamesByGrid.removeAll(keepingCapacity: true)
     previewDisplayPathsByGrid.removeAll(keepingCapacity: true)
     previewFullWidthByGrid.removeAll(keepingCapacity: true)
@@ -155,29 +212,38 @@ extension PaneContainerView {
     let background: UInt32? = normal.set ? normal.rgb : nil
     let colours = handle.preview_colour_properties().toString()
 
-    // `previews()` yields borrowed refs valid only in the loop body, so consume each one inside its
-    // own iteration, copying scalars and strings out.
-    for preview in handle.previews() {
-      let win = preview.win()
+    let pages = hostedPages()
+    for (win, page) in pages {
       guard let pane = paneForWin(win), let grid = panes[pane]?.boundGrid else { continue }
       liveWins.insert(win)
-      previewNamesByGrid[grid] = preview.source_name().toString()
-      previewDisplayPathsByGrid[grid] = preview.source_display_path().toString()
-      let sourceFullWidth = preview.source_full_width()
+      pageKinds[win] = page.kind
+      // A page that comes back sends its answer again, though it equals the size last sent.
+      if page.kind != .editInPlace {
+        pageGridSizes.removeValue(forKey: win)
+        pageShapesAsked[win] = nil
+        forgetPageRecords(win: win)
+      }
+      if let name = page.statusbarName {
+        previewNamesByGrid[grid] = name
+      }
+      if let path = page.statusbarPath {
+        previewDisplayPathsByGrid[grid] = path
+      }
+      let document = page.document
+      let sourceFullWidth = document.fullWidth
       previewFullWidthByGrid[grid] = sourceFullWidth
       let paneTheme = published.paneThemes[pane]
       previewThemeTitlesByGrid[grid] = published.themes.first { $0.name == paneTheme }?.title
 
       // `PreviewLoad` keeps the cursor out, so a cursor-only change cannot arm the reload. Version 0
       // is no body yet, and a pane with no theme yet has no load either.
-      if preview.body_version() > 0, let theme = published.paneThemes[pane] {
+      if document.bodyVersion > 0, let theme = paneTheme {
         current[win] = PreviewSeam.PreviewLoad(
-          sourceBufnr: preview.source_bufnr(), bodyVersion: preview.body_version(), theme: theme)
+          sourceBufnr: document.sourceBufnr, bodyVersion: document.bodyVersion, theme: theme)
       }
       // The PARALLEL cursor map, feeding the independent (cheap, JS-only) scroll
       // gate below.
-      currentCursors[win] = PreviewScrollSeam.CursorPos(
-        line: preview.source_cursor_line(), col: preview.source_cursor_col())
+      currentCursors[win] = document.cursor
 
       let web = ensurePreviewWebView(for: win)
       let curtain = previewCurtains[win]
@@ -214,7 +280,11 @@ extension PaneContainerView {
         curtain.layer?.backgroundColor = background.map { WolfColor.cgColor(packed: $0) }
         curtain.isHidden = background == nil || previewLoadedWins.contains(win)
       }
+      if page.kind == .editInPlace {
+        askPageGrid(win: win)
+      }
     }
+    presentPageFrames(pages)
 
     // Only cheap layout runs per wake; the reload is debounced. `lastPreviewLoads` updates
     // in the coalesced `perform`, not here, so the gate survives the debounce.
@@ -233,16 +303,31 @@ extension PaneContainerView {
     for win in Array(previewWebViews.keys) where !liveWins.contains(win) {
       removePreviewWebView(win)
     }
+    if !wasInPlace.subtracting(pageKinds.filter { $0.value == .editInPlace }.keys).isEmpty {
+      syncGridSizes()
+    }
+
+    // A preview's web view that a call made first responder stays so when Edit turns it in place.
+    for win in liveWins {
+      reclaimKeyboard(fromPageOf: win)
+    }
   }
 
   /// The coalesced preview-reload pass (the `previewReloadCoalescer`'s `perform`,
-  /// run once per debounce window on the main thread). Re-reads the core's
-  /// `previews()` into a win → `PreviewLoad` map, then for each window whose bound
+  /// run once per debounce window on the main thread). Re-reads the hosted pages
+  /// (`hostedPages()`) into a win → `PreviewLoad` map, then for each window whose bound
   /// source BUFFER or pane's theme changed or whose `bodyVersion` moved past
   /// `lastPreviewLoads` (via `winsNeedingReload`) and whose hosted web view still exists, reads
-  /// the pushed body (`preview_body`) and patches it in, or loads core's page around it in its
-  /// pane's theme (`preview_page`). The per-window bufnr, version or theme gate here is the
-  /// redundant-reload guard; the coalescer bounds the rate.
+  /// the pushed body (`pushed_body`) and patches it into a preview's page or swaps it into an
+  /// edit-in-place one, or loads its page in its theme. The per-window bufnr, version or theme
+  /// gate here is the redundant-reload guard; the coalescer bounds the rate.
+  ///
+  /// Once a window has a frame, no body is swapped into its edit-in-place page here: the page
+  /// takes only a body a frame names, in the script that presents that frame
+  /// (`presentPageFrames(_:)`), and `lastPreviewLoads` keeps the load the page holds. The pass
+  /// decides so before it reads the body, so it reads none for such a page and keeps the selection
+  /// cached for it. Before its first frame the page takes the newest body with nothing active
+  /// (`PagePresentationSeam.swapJS`). A full load records no frame, and its finish presents one.
   func reloadDirtyPreviews() {
     let reloadStart = FrameMetrics.begin()
     defer { FrameMetrics.end(.previewReload, reloadStart) }
@@ -250,24 +335,25 @@ extension PaneContainerView {
     var current: [Int64: PreviewSeam.PreviewLoad] = [:]
     var currentCursors: [Int64: PreviewScrollSeam.CursorPos] = [:]
     var historyScrolls: [Int64: Double] = [:]
-    for preview in handle.previews() {
-      let win = preview.win()
+    var kinds: [Int64: PageHostSeam.Kind] = [:]
+    for (win, page) in hostedPages() {
+      let document = page.document
+      kinds[win] = page.kind
+      let theme = paneForWin(win).flatMap { published.paneThemes[$0] }
       // CRITICAL INVARIANT (see `syncPreviewWebViews`): `PreviewLoad` keeps the cursor out, so a
       // cursor-only change can never arm a reload.
-      let theme = paneForWin(win).flatMap { published.paneThemes[$0] }
-      if preview.body_version() > 0, let theme {
+      if document.bodyVersion > 0, let theme {
         current[win] = PreviewSeam.PreviewLoad(
-          sourceBufnr: preview.source_bufnr(), bodyVersion: preview.body_version(), theme: theme)
+          sourceBufnr: document.sourceBufnr, bodyVersion: document.bodyVersion, theme: theme)
       }
-      currentCursors[win] = PreviewScrollSeam.CursorPos(
-        line: preview.source_cursor_line(), col: preview.source_cursor_col())
-      if preview.has_history_scroll() {
-        historyScrolls[win] = preview.history_scroll()
+      currentCursors[win] = document.cursor
+      if let scroll = page.historyScroll {
+        historyScrolls[win] = scroll
       }
       // The source path classifies a clicked link same-vs-cross file (PreviewLinkSeam); the base
       // resolves relative links and images.
-      previewSourcePaths[win] = preview.source_path().toString()
-      previewBaseURIs[win] = preview.base_uri().toString()
+      previewSourcePaths[win] = document.sourcePath
+      previewBaseURIs[win] = document.baseURI
     }
     var needing = PreviewSeam.winsNeedingReload(current: current, loaded: lastPreviewLoads)
     // Windows re-armed by a failed in-place update (see `previewForcedReloads`): their load is
@@ -278,6 +364,17 @@ extension PaneContainerView {
       // map, so the next sync re-requests once the web view exists.
       guard let web = previewWebViews[win], let load = current[win] else { continue }
       previewForcedReloads.remove(win)
+      let liveDocument = previewLiveDocuments[win]
+      // The latest navigation alone, since WebKit can send a superseded one no callback.
+      let loadInFlight = previewNavigations[win] != nil
+      let hasPendingFragment = pendingPreviewFragments[win] != nil
+      let swaps = PreviewScrollSeam.swapsInPlace(
+        currentLoad: load, liveDocument: liveDocument, loadInFlight: loadInFlight,
+        hasPendingFragment: hasPendingFragment)
+      // A framed page takes only the body a frame names, so it keeps its load and its selection.
+      if swaps, kinds[win] == .editInPlace, handle.in_place_frame(win, false).body_version() > 0 {
+        continue
+      }
       // Ordering hazard: read the previous load before reassigning it, since the capture decision
       // needs it to see a switch to another source file.
       let previousLoad = lastPreviewLoads[win]
@@ -285,7 +382,9 @@ extension PaneContainerView {
       // One sample per preview (explicit start/stop, not `defer`). Deliberately
       // includes the `.toString()` bridge copy — part of the read's cost.
       let renderStart = FrameMetrics.begin()
-      let body = handle.preview_body(load.sourceBufnr).toString()
+      let pushed = handle.pushed_body(load.sourceBufnr)
+      pushedBodyReads += 1
+      let body = pushed.html().toString()
       FrameMetrics.end(.previewRender, renderStart)
       // The `wolf-preview:` base lets relative links and #fragments resolve against the file and
       // relative images reach `PreviewAssetHandler`; with no source path it is nil.
@@ -294,14 +393,13 @@ extension PaneContainerView {
       // See notes/crates-wolf-macos-Sources-WolfMacOS-decisions.md#how-a-preview-reaches-its-web-view
       previewSelections[win] = nil
       switch PreviewScrollSeam.updateStrategy(
-        body: body,
-        currentLoad: load,
-        liveDocument: previewLiveDocuments[win],
-        // The latest navigation alone, since WebKit can send a superseded one no callback.
-        loadInFlight: previewNavigations[win] != nil,
-        hasPendingFragment: pendingPreviewFragments[win] != nil)
+        body: body, currentLoad: load, liveDocument: liveDocument, loadInFlight: loadInFlight,
+        hasPendingFragment: hasPendingFragment)
       {
       case .inPlace(let body):
+        pageBodyVersions[win] = load.bodyVersion
+        // Neither update records a version, so the page takes no patch from the body it brings in.
+        pageBodies[win] = nil
         let cursor = currentCursors[win] ?? PreviewScrollSeam.CursorPos(line: 0, col: 0)
         // `__wolfUpdate` ends with `__wolfFollow`, so record the cursor as applied, as
         // `previewDidFinishLoad`'s restore branch does, to avoid a redundant `followJS`.
@@ -309,31 +407,25 @@ extension PaneContainerView {
         // Touches none of the capture/restore state: strategy rule 2 makes an in-place update and a
         // pending restore mutually exclusive. Timed in `prev.html`, like the full-load dispatch.
         let updateStart = FrameMetrics.begin()
-        web.callAsyncJavaScript(
-          PreviewScrollSeam.inPlaceUpdateJS(),
-          arguments: [
-            PreviewScrollSeam.inPlaceUpdateArgumentNames.html: body,
-            PreviewScrollSeam.inPlaceUpdateArgumentNames.line: Int(cursor.line),
-            PreviewScrollSeam.inPlaceUpdateArgumentNames.col: Int(cursor.col),
-          ],
-          in: nil,
-          // Must be `previewWorld`, where `addUserScript` put `__wolfUpdate`. Another world
-          // returns the 0 sentinel every call and silently pins every window on full reloads.
-          in: Self.previewWorld,
-          completionHandler: { [weak self] result in
-            guard let self else { return }
-            switch result {
-            case .failure:
-              // A JS exception, an invalid frame, or a web-process crash.
-              self.previewInPlaceUpdateFailed(win: win)
-            case .success(let value):
-              // `__wolfUpdate` returns 1 on success and 0 on refusal; anything not bridging to
-              // a non-zero number, such as NSNull or undefined, is a refusal too.
-              if ((value as? NSNumber)?.intValue ?? 0) == 0 {
-                self.previewInPlaceUpdateFailed(win: win)
-              }
-            }
-          })
+        let settled = inPlaceUpdateSettled(win: win)
+        if kinds[win] == .editInPlace {
+          web.callAsyncJavaScript(
+            PagePresentationSeam.swapJS, arguments: [PagePresentationSeam.htmlArgumentName: body],
+            in: nil, in: Self.previewWorld, completionHandler: settled)
+        } else {
+          web.callAsyncJavaScript(
+            PreviewScrollSeam.inPlaceUpdateJS(),
+            arguments: [
+              PreviewScrollSeam.inPlaceUpdateArgumentNames.html: body,
+              PreviewScrollSeam.inPlaceUpdateArgumentNames.line: Int(cursor.line),
+              PreviewScrollSeam.inPlaceUpdateArgumentNames.col: Int(cursor.col),
+            ],
+            in: nil,
+            // Must be `previewWorld`, where `addUserScript` put `__wolfUpdate`. Another world
+            // returns the 0 sentinel every call and silently pins every window on full reloads.
+            in: Self.previewWorld,
+            completionHandler: settled)
+        }
         FrameMetrics.end(.previewLoadHTML, updateStart)
         continue
       case .fullLoad:
@@ -374,10 +466,13 @@ extension PaneContainerView {
       }
       pendingPreviewDocuments[win] = PreviewScrollSeam.LiveDocument(
         sourceBufnr: load.sourceBufnr, theme: load.theme)
+      // The load's finish presents the window's frame afresh, on the body loaded here.
+      pageBodyVersions[win] = load.bodyVersion
+      presentedFrames[win] = nil
+      forgetPageRecords(win: win)
       let htmlStart = FrameMetrics.begin()
       // Core's page carries the root style on its `<html>` tag, so the load never paints uncapped.
-      let style = previewRootStyles[win] ?? ""
-      let page = handle.preview_page(load.sourceBufnr, load.theme, style).toString()
+      let page = pushed.page(load.theme, previewRootStyles[win] ?? "").toString()
       // It supersedes any navigation still in flight, so only its own callback settles the window.
       previewNavigations[win] = loadPreviewDocument(page, into: web, win: win, baseURL: base)
       FrameMetrics.end(.previewLoadHTML, htmlStart)
@@ -395,6 +490,9 @@ extension PaneContainerView {
     // A previewed document's own script never runs; the app's runs in `previewWorld`.
     // See specs/preview-trust.md
     config.defaultWebpagePreferences.allowsContentJavaScript = false
+    // A persistent store can leave an admitted load unstarted while other processes load pages.
+    // See notes/crates/wolf-macos/Sources/WolfMacOS/PaneContainerView+Preview.swift.md#a-pages-data-store
+    config.websiteDataStore = .nonPersistent()
     let proxy = PreviewClickFocusHandler(win: win, container: self)
     previewFocusHandlers[win] = proxy
     config.userContentController.add(
@@ -406,7 +504,7 @@ extension PaneContainerView {
         forMainFrameOnly: true, in: Self.previewWorld))
 
     // The scroll-state channel, on the same content controller under its own name; its cache is
-    // the race-free source for the pre-reload capture. `removePreviewWebView` removes all three.
+    // the race-free source for the pre-reload capture. `removePreviewWebView` removes them all.
     let scrollProxy = PreviewScrollStateHandler(win: win, container: self)
     previewScrollHandlers[win] = scrollProxy
     config.userContentController.add(
@@ -417,7 +515,7 @@ extension PaneContainerView {
         injectionTime: .atDocumentStart,
         forMainFrameOnly: true, in: Self.previewWorld))
 
-    // The selection channel, the third on this controller under its own name. A push, because
+    // The selection channel, on this controller under its own name. A push, because
     // `validateMenuItem` is synchronous and cannot await `evaluateJavaScript`.
     let selectionProxy = PreviewSelectionHandler(win: win, container: self)
     previewSelectionHandlers[win] = selectionProxy
@@ -429,6 +527,36 @@ extension PaneContainerView {
         injectionTime: .atDocumentStart,
         forMainFrameOnly: true, in: Self.previewWorld))
 
+    // The page's scroll, posted at once, which asks an edit-in-place page its view and a
+    // preview's nothing (`askPageView(win:)`).
+    config.userContentController.add(
+      PageScrollHandler(win: win, container: self), contentWorld: Self.previewWorld,
+      name: PagePresentationSeam.scrollHandlerName)
+    config.userContentController.addUserScript(
+      WKUserScript(
+        source: PagePresentationSeam.scrollScriptJS,
+        injectionTime: .atDocumentStart,
+        forMainFrameOnly: true, in: Self.previewWorld))
+
+    // The page's presses, drags and releases, posted at once, which an edit-in-place page asks
+    // `hit()` about and a preview's ignores (`pageMouse(win:_:)`).
+    config.userContentController.add(
+      PageMouseHandler(win: win, container: self), contentWorld: Self.previewWorld,
+      name: PagePresentationSeam.mouseHandlerName)
+    config.userContentController.addUserScript(
+      WKUserScript(
+        source: PagePresentationSeam.mouseScriptJS,
+        injectionTime: .atDocumentStart,
+        forMainFrameOnly: true, in: Self.previewWorld))
+
+    // Core's page logic, on every page since Edit and Preview keep the web view; only an
+    // edit-in-place page is presented a frame (`presentPageFrames(_:)`).
+    config.userContentController.addUserScript(
+      WKUserScript(
+        source: wolf_ffi_active_range_script().toString(),
+        injectionTime: .atDocumentStart,
+        forMainFrameOnly: true, in: Self.previewWorld))
+
     // Relative images reach core's guarded asset server through the page's `wolf-preview:` base.
     config.setURLSchemeHandler(
       PreviewAssetHandler(win: win, container: self),
@@ -437,6 +565,7 @@ extension PaneContainerView {
     let web = PreviewWebView(frame: .zero, configuration: config)
     web.container = self
     previewWebViews[win] = web
+    recordPreviewLoad(.created, win: win)
     // The web view holds `navigationDelegate` weakly, so retain it here; it holds `self` weakly.
     let delegate = PreviewNavigationDelegate(win: win, container: self)
     web.navigationDelegate = delegate
@@ -451,29 +580,46 @@ extension PaneContainerView {
     return web
   }
 
-  /// Focuses the preview pane bound to window `win` (invoked by that pane's
-  /// `PreviewClickFocusHandler` when the user clicks anywhere in the preview web
+  /// Focuses the pane whose page is hosted in window `win` (invoked by that pane's
+  /// `PreviewClickFocusHandler` when the user clicks anywhere in the page's web
   /// view, which swallows AppKit clicks so the container's `mouseDown` never
   /// fires there). Mirrors `pressPane`'s focus path, `focusClickedPane`, WITHOUT synthesizing a
-  /// mouse event.
+  /// mouse event, then takes the keyboard back from a page that does not keep it
+  /// (`reclaimKeyboard(fromPageOf:)`).
   func focusPreviewPane(win: Int64) {
     guard let id = paneForWin(win) else { return }
     focusClickedPane(id)
+    reclaimKeyboard(fromPageOf: win)
     needsDisplay = true
+  }
+
+  /// Makes the container first responder when window `win`'s page is of a kind that does not
+  /// keep the keyboard (`PageHostSeam.Kind.keepsKeyboard`) and its web view is first responder.
+  /// No click makes a page's `PreviewWebView` first responder, but an explicit call can, which
+  /// would send the keys of an edit pane to the page rather than to Neovim.
+  func reclaimKeyboard(fromPageOf win: Int64) {
+    guard let kind = pageKinds[win], !kind.keepsKeyboard, let web = previewWebViews[win],
+      let window, window.firstResponder === web
+    else { return }
+    window.makeFirstResponder(self)
   }
 
   /// Caches the scroll state a preview page pushed out (invoked by that pane's
   /// `PreviewScrollStateHandler` on every cursor follow, every rAF-throttled user
-  /// scroll, and once at document start), and reports its scroll fraction to core, which the
-  /// saved tab's next capture of the pane takes (`set_preview_scroll`).
+  /// scroll, and once at document start), and reports its scroll fraction to core
+  /// (`set_preview_scroll`), which the saved tab's next capture takes for a preview pane only;
+  /// an edit-in-place pane's capture is its cursor and top line.
   ///
-  /// Deliberately does NOTHING else — no repaint, no wake, no reload. It is a cache write
+  /// Deliberately does NOTHING else — no repaint, no wake, no reload — but ask the page again
+  /// for the completion popup's cell when the popup is anchored in `win`
+  /// (`askMenuCellAgain(win:)`). It is a cache write
   /// on the main thread, at most once per animation frame per preview, read by the
   /// synchronous capture in `reloadDirtyPreviews`. Nothing is reported before the page has
   /// loaded or while its saved scroll still waits to apply, since the page then shows a scroll
   /// the user never chose. A late message for an already-removed window writes a dead entry,
   /// which the next `syncPreviewWebViews` prune drops; that is benign.
   func recordPreviewScrollState(win: Int64, state: PreviewScrollSeam.ScrollState) {
+    askMenuCellAgain(win: win)
     previewScrollStates[win] = state
     if previewLoadedWins.contains(win), pendingSavedScrolls[win] == nil {
       handle.set_preview_scroll(win, PreviewScrollSeam.scrollFraction(state))
@@ -502,17 +648,17 @@ extension PaneContainerView {
 
   /// The coalesced cursor-follow pass (the `previewScrollCoalescer`'s `perform`, run
   /// once per debounce window on the main thread), mirroring `reloadDirtyPreviews`'
-  /// shape. Re-reads the core's `previews()` into a fresh win → `CursorPos` map and,
+  /// shape. Re-reads the hosted pages into a fresh win → `CursorPos` map and,
   /// for each window whose cursor moved past `lastPreviewCursors`, evaluates the
   /// pure `PreviewScrollSeam.followJS`. No RPC and no `loadHTMLString` — the injected
   /// script decides in-page whether the anchor actually left the comfort band, so a
   /// cursor move that stays mid-viewport costs one no-op JS call and nothing more.
+  ///
+  /// Only a preview follows. An edit-in-place page's cursor is recorded unfollowed, since its page
+  /// shows its window's frames (`presentPageFrames(_:)`) and scrolls by the page logic's rules.
   func followDirtyPreviewCursors() {
-    var current: [Int64: PreviewScrollSeam.CursorPos] = [:]
-    for preview in handle.previews() {
-      current[preview.win()] = PreviewScrollSeam.CursorPos(
-        line: preview.source_cursor_line(), col: preview.source_cursor_col())
-    }
+    let pages = hostedPages()
+    let current = pages.filter { $0.value.kind == .preview }.mapValues { $0.document.cursor }
     for win in PreviewScrollSeam.winsNeedingScroll(current: current, applied: lastPreviewCursors) {
       // Skip without updating `lastPreviewCursors` until the web view exists, has finished a load
       // (so `__wolfFollow` is defined) and the cursor is known; the next sync re-requests.
@@ -521,6 +667,245 @@ extension PaneContainerView {
       else { continue }
       lastPreviewCursors[win] = cursor
       evaluatePreviewJS(PreviewScrollSeam.followJS(line: cursor.line, col: cursor.col), in: web)
+    }
+    for (win, page) in pages where page.kind == .editInPlace {
+      lastPreviewCursors[win] = page.document.cursor
+    }
+  }
+
+  /// Presents each of `pages` of kind `.editInPlace` that has loaded, with no full load in flight,
+  /// its window's frame, when the frame's presentation differs from the one it was last given
+  /// (`presentedFrames`), in the script that patches or swaps in the body the frame names when the
+  /// page shows another (`PagePresentationSeam.step`). A preview page that was presented one is
+  /// deactivated, which also clears the ranges its match string painted.
+  ///
+  /// The presentation's focus is `PagePresentationSeam.isFocused`'s: the pane is the active pane
+  /// of a key window.
+  func presentPageFrames(_ pages: [Int64: PageHostSeam.Page]) {
+    let windowIsKey = window?.isKeyWindow == true
+    for (win, page) in pages {
+      guard let web = previewWebViews[win], previewLoadedWins.contains(win),
+        previewNavigations[win] == nil
+      else { continue }
+      switch page.kind {
+      case .editInPlace:
+        let focused = PagePresentationSeam.isFocused(
+          windowIsKey: windowIsKey, pane: paneForWin(win), activePane: activePane)
+        presentPageFrame(win: win, page: page, focused: focused, in: web)
+      case .preview:
+        guard presentedFrames.removeValue(forKey: win) != nil else { continue }
+        evaluatePreviewJS(PagePresentationSeam.deactivateJS, in: web)
+      }
+    }
+  }
+
+  /// Presents window `win`'s frame, with `focused` its pane's focus, to its loaded `web` showing
+  /// `page`, unless the page shows it already, then asks the page its view
+  /// (`askPageView(win:)`). Does nothing while the window has no frame.
+  ///
+  /// It hands the page core's match string when `PagePresentationSeam.paintDue` says so against
+  /// the one last handed (`pagePaints`), in the patch's or the swap's script when one runs. The
+  /// body comes by core's patch from the one the page holds (`pageBodies`) where
+  /// `PagePresentationSeam.delivery(kept:patch:)` says so, and by a swap with its version
+  /// otherwise.
+  private func presentPageFrame(
+    win: Int64, page: PageHostSeam.Page, focused: Bool, in web: WKWebView
+  ) {
+    let frame = handle.in_place_frame(win, focused)
+    let presentation = frame.presentation().toString()
+    guard !presentation.isEmpty else { return }
+    let named = frame.body_version()
+    let paint = frame.paint().toString()
+    let paints = PagePresentationSeam.paintDue(held: pagePaints[win], answer: paint)
+    if paints {
+      pagePaints[win] = paint
+    }
+    switch PagePresentationSeam.step(
+      shownVersion: pageBodyVersions[win], presented: presentedFrames[win], namedVersion: named,
+      presentation: presentation)
+    {
+    case .none:
+      if paints {
+        handPaint(paint, to: web)
+      }
+      return
+    case .present:
+      presentedFrames[win] = presentation
+      evaluatePreviewJS(PagePresentationSeam.presentJS(presentation), in: web)
+      if paints {
+        handPaint(paint, to: web)
+      }
+      askMenuCellAgain(win: win)
+    case .swapAndPresent:
+      presentedFrames[win] = presentation
+      pageBodyVersions[win] = named
+      // The page holds the named body in its own load's theme, so the reload gate compares the
+      // newest against it, and a theme change still finds the load it replaces.
+      if let theme = lastPreviewLoads[win]?.theme {
+        lastPreviewLoads[win] = PreviewSeam.PreviewLoad(
+          sourceBufnr: page.document.sourceBufnr, bodyVersion: named, theme: theme)
+      }
+      previewSelections[win] = nil
+      let body = frame.body()
+      let kept = pageBodies[win]
+      let patch = kept.map { frame.patch($0).toString() } ?? ""
+      pageBodies[win] = body
+      switch PagePresentationSeam.delivery(kept: kept != nil, patch: patch) {
+      case .patch(let patch):
+        web.callAsyncJavaScript(
+          PagePresentationSeam.patchAndPresentJS(presentation, painting: paints),
+          arguments: [
+            PagePresentationSeam.patchArgumentName: patch,
+            PagePresentationSeam.paintArgumentName: paint,
+          ],
+          in: nil, in: Self.previewWorld, completionHandler: patchSettled(win: win))
+      case .swap:
+        web.callAsyncJavaScript(
+          PagePresentationSeam.swapAndPresentJS(presentation, painting: paints),
+          arguments: [
+            PagePresentationSeam.htmlArgumentName: frame.html().toString(),
+            PagePresentationSeam.versionArgumentName: NSNumber(value: named),
+            PagePresentationSeam.paintArgumentName: paint,
+          ],
+          in: nil, in: Self.previewWorld, completionHandler: inPlaceUpdateSettled(win: win))
+      }
+      askMenuCellAgain(win: win)
+    }
+    askPageView(win: win)
+  }
+
+  /// Hands `paint`, core's match string, to `web`'s page logic's `paint()` unread.
+  private func handPaint(_ paint: String, to web: WKWebView) {
+    web.callAsyncJavaScript(
+      PagePresentationSeam.paintJS, arguments: [PagePresentationSeam.paintArgumentName: paint],
+      in: nil, in: Self.previewWorld, completionHandler: nil)
+  }
+
+  /// Forgets what window `win`'s page was handed beside its presentation: the match string
+  /// (`pagePaints`), the body it holds (`pageBodies`) and the asks of its view with the view last
+  /// forwarded (`pageViews`). A kind change, a full load and the web view's teardown call it, so
+  /// a page that comes back is handed both strings again
+  /// (`specs/edit-in-place.md#presenting-frames`).
+  func forgetPageRecords(win: Int64) {
+    pagePaints[win] = nil
+    pageBodies[win] = nil
+    pageViews[win] = nil
+  }
+
+  /// Asks window `win`'s page the box of the completion popup's cell (`PagePresentationSeam.cellJS`)
+  /// as the ask `token` of `cellAnchor`, and re-places the popup when the anchor takes the answer.
+  /// A failed ask answers none, which hides the popup until a later ask answers a box.
+  func askMenuCell(win: Int64, token: UInt64) {
+    guard let web = previewWebViews[win], let cell = cellAnchor.cell, cell.win == win else {
+      return
+    }
+    let arguments: [String: Any] = [
+      PagePresentationSeam.rowArgumentName: NSNumber(value: cell.row),
+      PagePresentationSeam.colArgumentName: NSNumber(value: cell.col),
+    ]
+    web.callAsyncJavaScript(
+      PagePresentationSeam.cellJS, arguments: arguments, in: nil, in: Self.previewWorld
+    ) { [weak self] result in
+      guard let self else { return }
+      var answer: Any?
+      if case .success(let value) = result { answer = value }
+      let box = PagePresentationSeam.cellBox(answer: answer)
+      if self.cellAnchor.answered(token: token, answer: box) {
+        self.refreshOverlays()
+      }
+    }
+  }
+
+  /// Asks window `win`'s page again for the completion popup's cell, when the popup is anchored to
+  /// a cell of that window's grid: its page was presented a frame or scrolled.
+  func askMenuCellAgain(win: Int64) {
+    guard let token = cellAnchor.again(win: win) else { return }
+    askMenuCell(win: win, token: token)
+  }
+
+  /// Asks window `win`'s loaded edit-in-place page, with no full load in flight, the grid that
+  /// fits it, when its shape differs from the one it was last asked at (`pageShapesAsked`), and
+  /// resizes its pane's grid to the answer when that differs from the size last sent
+  /// (`pageGridSizes`). Until the page answers, the grid keeps the size it had. A grid that keeps
+  /// its size has the page asked its view (`askPageView(win:)`) once the answer is in; a resized
+  /// one has it asked by the present of the frame the resize brings.
+  func askPageGrid(win: Int64) {
+    guard let web = previewWebViews[win], previewLoadedWins.contains(win),
+      previewNavigations[win] == nil
+    else { return }
+    let shape = PagePresentationSeam.PageShape(
+      width: Double(web.frame.width), height: Double(web.frame.height),
+      rootStyle: previewRootStyles[win] ?? "")
+    guard PagePresentationSeam.needsAsk(shape, asked: pageShapesAsked[win]) else { return }
+    pageShapesAsked[win] = shape
+    web.callAsyncJavaScript(
+      PagePresentationSeam.metricsJS, arguments: [:], in: nil, in: Self.previewWorld
+    ) { [weak self, weak web] result in
+      // The answer is stale once the web view went or its page stopped being an edit-in-place one.
+      guard let self, let web, self.previewWebViews[win] === web,
+        self.pageKinds[win] == .editInPlace
+      else { return }
+      var answer: Any?
+      if case .success(let value) = result { answer = value }
+      // Core may read a view sent with a resize before Neovim reports the resized grid.
+      // See notes/crates-wolf-macos-Sources-WolfMacOS-decisions-edit-in-place.md#the-pages-view
+      guard
+        let size = PagePresentationSeam.resize(
+          answer: PagePresentationSeam.gridSize(answer: answer), lastSent: self.pageGridSizes[win]),
+        let pane = self.paneForWin(win), let grid = self.panes[pane]?.boundGrid
+      else {
+        self.askPageView(win: win)
+        return
+      }
+      self.pageGridSizes[win] = size
+      self.handle.resize_grid(grid, size.cols, size.rows)
+    }
+  }
+
+  /// The completion of a body swapped into window `win`'s page in place, which recovers through
+  /// `previewInPlaceUpdateFailed(win:)` when the script failed or answered falsy.
+  private func inPlaceUpdateSettled(win: Int64) -> (Result<Any, Error>) -> Void {
+    { [weak self] result in
+      guard let self else { return }
+      switch result {
+      case .failure:
+        // A JS exception, an invalid frame, or a web-process crash.
+        self.previewInPlaceUpdateFailed(win: win)
+      case .success(let value):
+        // `__wolfUpdate` returns 1 on success and 0 on refusal; anything not bridging to
+        // a non-zero number, such as NSNull or undefined, is a refusal too.
+        if ((value as? NSNumber)?.intValue ?? 0) == 0 {
+          self.previewInPlaceUpdateFailed(win: win)
+        }
+      }
+    }
+  }
+
+  /// The completion of a patch handed window `win`'s page with its frame: a patch the page took
+  /// (`1`) needs nothing, and one it refused (`-1`), which changed nothing, presents the window's
+  /// frame again with no kept body and no version, so the named body is swapped in. A refusal
+  /// does nothing while the page has not loaded or a full load is in flight, as
+  /// `presentPageFrames` skips such a page: the load's finish presents the frame on the body it
+  /// loaded. A failure, or any other answer, recovers as `inPlaceUpdateSettled(win:)` does.
+  private func patchSettled(win: Int64) -> (Result<Any, Error>) -> Void {
+    { [weak self] result in
+      guard let self else { return }
+      guard case .success(let value) = result else {
+        self.previewInPlaceUpdateFailed(win: win)
+        return
+      }
+      switch (value as? NSNumber)?.intValue {
+      case 1:
+        break
+      case -1:
+        guard self.previewLoadedWins.contains(win), self.previewNavigations[win] == nil
+        else { return }
+        self.pageBodies[win] = nil
+        self.pageBodyVersions[win] = nil
+        self.presentPageFrames(self.hostedPages().filter { $0.key == win })
+      default:
+        self.previewInPlaceUpdateFailed(win: win)
+      }
     }
   }
 
@@ -544,6 +929,16 @@ extension PaneContainerView {
     // a window that no longer has a preview at all.
     previewSelections[win] = nil
     lastPreviewCursors[win] = nil
+    pageBodyVersions[win] = nil
+    presentedFrames[win] = nil
+    // A page that comes back sends its answer again, though it equals the size last sent.
+    pageGridSizes[win] = nil
+    pageShapesAsked[win] = nil
+    forgetPageRecords(win: win)
+    pageHits[win] = nil
+    if cellAnchor.cell?.win == win {
+      cellAnchor.clear()
+    }
     pendingPreviewRestores[win] = nil
     pendingSavedScrolls[win] = nil
     previewSourcePaths[win] = nil
@@ -553,6 +948,7 @@ extension PaneContainerView {
     // a document it never committed, or arm a reload for a window that no longer exists.
     previewNavigations[win] = nil
     previewAppLoads[win] = nil
+    previewLoadJournals[win] = nil
     pendingPreviewDocuments[win] = nil
     previewLiveDocuments[win] = nil
     previewForcedReloads.remove(win)
@@ -580,14 +976,11 @@ extension PaneContainerView {
   // -- Preview link handling (called by PreviewNavigationDelegate) ----------
 
   /// The absolute source path currently previewed in `win`, for
-  /// `PreviewLinkSeam.classify`'s same-vs-cross-file comparison. Falls back to a
-  /// live `handle.previews()` scan when the cache has no entry yet.
+  /// `PreviewLinkSeam.classify`'s same-vs-cross-file comparison. Falls back to the
+  /// live `hostedPages()` when the cache has no entry yet.
   func previewSourcePath(forWin win: Int64) -> String {
     if let path = previewSourcePaths[win] { return path }
-    for preview in handle.previews() where preview.win() == win {
-      return preview.source_path().toString()
-    }
-    return ""
+    return hostedPages()[win]?.document.sourcePath ?? ""
   }
 
   /// Scrolls the preview web view for `win` to the `#fragment` anchor (the
@@ -604,7 +997,15 @@ extension PaneContainerView {
   /// after the reload and requests a coalesced reload. On `0`
   /// the file goes to `openDeclinedFile(_:inPane:)`, which never hands it to its
   /// default application (specs/preview-trust.md#4-following-a-clicked-link).
+  ///
+  /// A page whose kind does not preview linked files (`PageHostSeam.Kind.previewsLinkedFiles`),
+  /// an edit-in-place pane's, never calls `preview_file`, which would make its pane a preview
+  /// pane: the file goes straight to `openDeclinedFile(_:inPane:)`, and `fragment` is dropped.
   func previewFile(win: Int64, path: String, fragment: String?) {
+    if let kind = pageKinds[win], !kind.previewsLinkedFiles {
+      openDeclinedFile(path, inPane: win)
+      return
+    }
     let src = handle.preview_file(win, path)
     if src == 0 {
       openDeclinedFile(path, inPane: win)
@@ -616,7 +1017,7 @@ extension PaneContainerView {
     previewReloadCoalescer.request()
   }
 
-  /// Opens a local file core declined to preview, as
+  /// Opens a local file core declined to preview, or one clicked in an edit-in-place page, as
   /// `PreviewLinkSeam.declinedFile(exists:isRegularFile:prefix:)` decides: a text file
   /// is edited in the clicked pane `paneWin`, anything else is revealed in Finder, and a
   /// missing file is a no-op. Only a regular file is read, so a FIFO or a tty never blocks.
@@ -671,8 +1072,8 @@ extension PaneContainerView {
     onRenderWake()
   }
 
-  /// Sets the active preview pane's theme to Preview Theme command `kind`'s, and the default,
-  /// as core's pane model decides, which does nothing for a pane that is not a preview; then
+  /// Sets the active pane's theme to Preview Theme command `kind`'s, and the default, as core's
+  /// pane model decides, which does nothing for a pane that shows no page; then
   /// follows the layout it publishes, whose theme change reloads the page.
   func applyPreviewTheme(_ kind: CommandKind) {
     handle.apply_preview_theme_command(kind.ffi)
@@ -735,9 +1136,13 @@ extension PaneContainerView {
   ///     composed follow pull the cursor in if the user typed past an edge. The
   ///     restore already applied the follow, so `lastPreviewCursors` is recorded
   ///     here to keep the coalescer from immediately re-applying it.
-  ///  4. **Otherwise a first-ever load**: follow the current cursor, if core reports one,
-  ///     which it does only while an editor pane shows the source. This is what makes the
-  ///     first paint of a freshly opened preview land where the user is instead of at the top.
+  ///  4. **Otherwise a first-ever load**: follow the current cursor, if core reports one, which
+  ///     a preview's is only while an editor pane shows the source. This is what makes the
+  ///     first paint of a freshly opened page land where the user is instead of at the top.
+  ///
+  /// An edit-in-place page takes none of the four after a fragment: it drops any saved scroll
+  /// and restore, is presented its window's frame (`presentPageFrames(_:)`), which scrolls only
+  /// by the page logic's rules, and is asked its grid afresh (`askPageGrid(win:)`).
   ///
   /// This is reached ONLY on the navigating paths (first bind, a source switch, a pending
   /// cross-file fragment and a load already in flight) plus recovery after a failed
@@ -770,16 +1175,25 @@ extension PaneContainerView {
       return
     }
 
+    if pageKinds[win] == .editInPlace {
+      pendingPreviewRestores[win] = nil
+      pendingSavedScrolls[win] = nil
+      if let page = hostedPages()[win] {
+        lastPreviewCursors[win] = page.document.cursor
+        presentPageFrames([win: page])
+      }
+      pageShapesAsked[win] = nil
+      askPageGrid(win: win)
+      return
+    }
+
     // A saved scroll, a launch restore's or a history arrival's, wins over a reload's restore, and
     // the live cursor is recorded so the follow coalescer does not re-follow over it.
     if let fraction = pendingSavedScrolls.removeValue(forKey: win) {
       pendingPreviewRestores[win] = nil
       evaluatePreviewJS(PreviewScrollSeam.scrollFractionJS(fraction), in: previewWebViews[win])
-      for preview in handle.previews() where preview.win() == win {
-        let cursor = PreviewScrollSeam.CursorPos(
-          line: preview.source_cursor_line(), col: preview.source_cursor_col())
-        if cursor.isKnown { lastPreviewCursors[win] = cursor }
-        break
+      if let cursor = hostedPages()[win]?.document.cursor, cursor.isKnown {
+        lastPreviewCursors[win] = cursor
       }
       return
     }
@@ -791,14 +1205,10 @@ extension PaneContainerView {
     }
 
     // A first-ever load with nothing captured: read the live cursor and follow it.
-    for preview in handle.previews() where preview.win() == win {
-      let cursor = PreviewScrollSeam.CursorPos(
-        line: preview.source_cursor_line(), col: preview.source_cursor_col())
-      guard cursor.isKnown else { break }
+    if let cursor = hostedPages()[win]?.document.cursor, cursor.isKnown {
       lastPreviewCursors[win] = cursor
       evaluatePreviewJS(
         PreviewScrollSeam.followJS(line: cursor.line, col: cursor.col), in: previewWebViews[win])
-      break
     }
   }
 
@@ -869,7 +1279,7 @@ extension PaneContainerView {
 
   /// Recovery after an in-place `__wolfUpdate` did not apply — the call failed, or
   /// the page returned the falsy sentinel (no `__wolfUpdate`, no `document.body`, or
-  /// a `DOMParser` result with no body).
+  /// a swap the page logic refused).
   ///
   /// TERMINATION ARGUMENT: inserting into `previewForcedReloads` is what re-arms this
   /// window for the next coalesced pass (its `(sourceBufnr, bodyVersion, theme)` did not

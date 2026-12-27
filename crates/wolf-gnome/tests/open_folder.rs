@@ -163,6 +163,8 @@ fn two_panes() -> Node {
             path: format!("{D}/{name}"),
             cursor: None,
             top_line: None,
+            in_place: false,
+            theme: wolf_core::PreviewTheme::Traditional,
         })
     };
     Node::Layout(Layout {

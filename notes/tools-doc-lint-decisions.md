@@ -32,7 +32,7 @@ The strings of files under `tools/doc-lint/` are never read for references, beca
 
 ## What is not a pattern
 
-The code uses bare `the plan`, `§`, and ids such as `D4`, `O2`, `H1` or `S1` as domain terms: restore plans, `CSS 2.1 §10.8`, `-O2`, file-local heights and labels.
+The code uses bare `the plan`, `§`, and ids such as `D4`, `O2`, `H1` or `S1` as domain terms: restore plans, `CSS 2.1 §10.8`, `-O2`, file-local heights and labels. So `plan`, `review` and `task` are patterns only before the number or id a regina run gives its plans, reviews and tasks, since bare they name a restore plan, a code review or an async runtime task.
 
 Most hits of these are not counts of code: `first` mostly gives run order, `one` without `the` nearly always means "a single", the nouns `block`, `sibling` and `body` mostly name Markdown blocks, sibling files and HTML bodies, and digits appear as in `§7 smokes` or `row 13 tests`.
 
@@ -55,3 +55,13 @@ The README side is checked too, so a README that links a colliding name's decisi
 The anchored paths in strings and plain-text files are read because they cite a heading where neither the comment rules nor `md-anchor` look, such as a test's failure message or an allowlist's `#` lines, so a removed heading they cite fails. An anchorless path there is often test data.
 
 A bare `<…>` autolink is never a relative link: CommonMark requires a scheme there, and treating it as one would flag every `<crate>`-style placeholder in prose.
+
+## Lost sentences
+
+doc-lint starts no program, so it reads no commit: `tools/lost-sentences.sh` copies a commit's Markdown and the checkout's into two trees, and `lost-sentences` compares the trees, which keeps the crate free of git and of every dependency.
+
+A link or an image is written `[]`, its text dropped with its target, as in the comparison that three agents ran by hand and agreed on ([in-place-rest-19](retrospectives/in-place-rest-19.md)). A passage moved to another file takes new targets and often a new text naming them, as `[Output: preview]` became `[Loading a page]` when that contract moved to `specs/preview.md`, and a kept text would report such a sentence lost.
+
+Fenced code is read as the link rules read it: a fence closes only at a line of its opening character, at least as long, rather than at any line that starts like a fence.
+
+Measured on the macOS worker over the change from commit `ee66cab65ee56c64d4db71b5c33b9da656e87bd2` to commit `fe41174478c0ea706d75e6a03711f6f064b1beb4`, in a clone checked out at the second, `tools/lost-sentences.sh ee66cab65ee56c64d4db71b5c33b9da656e87bd2` printed the 204 lost and 3 doubled sentences that the hand-run comparison's script printed, byte for byte. With each link's text kept, the command printed 213 lost, the 9 more each a sentence whose retargeted link took a new text.

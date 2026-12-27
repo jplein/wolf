@@ -1,6 +1,7 @@
-//! The GNOME half of a link clicked inside the Markdown preview: the toast text of a refusal and
-//! the one line of JavaScript that scrolls a fragment into view. What a click means is core's
-//! `wolf_core::preview::link`, which [`crate::pane_view`] calls.
+//! The GNOME half of a link clicked inside a rendered Markdown page, a preview's or an
+//! edit-in-place pane's: the toast texts of a refusal and the one line of JavaScript that scrolls
+//! a fragment into view. What a click means is core's `wolf_core::preview::link`, which
+//! [`crate::pane_view`] calls.
 //!
 //! Data in, data out — `std` and `serde_json` only — so both run in the fast unit suite.
 //!
@@ -26,6 +27,13 @@
 pub fn refusal_message(reason: &str) -> String {
     format!("Preview link not followed: {reason}")
 }
+
+/// What the page of an edit pane that edits in place says when a link to a local file is
+/// clicked in it: it previews none, since that would make its pane a preview pane
+/// (`specs/preview-trust.md#4-following-a-clicked-link`).
+pub const IN_PLACE_LINKED_FILE_REFUSAL: &str =
+    "link not followed: an edit pane's page opens no linked file, since previewing it would make \
+     the pane a preview pane";
 
 /// The JavaScript that scrolls the element with id `fragment` into view, ready for
 /// `evaluate_javascript`.

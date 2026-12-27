@@ -8,7 +8,7 @@ The rationale for the decisions below is in [the decisions of wolf-gnome's `src/
 
 - [`overlays/`](overlays/README.md): the pickers and the palette, the list they are built on and the look they share.
 - [`pane_view/`](pane_view/README.md): the child modules of `pane_view.rs`.
-- [`preview/`](preview/README.md): the Markdown preview's widget-free rulebooks.
+- [`preview/`](preview/README.md): the widget-free rulebooks of a rendered Markdown page, a preview's or an edit-in-place pane's.
 - [`sidebar/`](sidebar/README.md): the sidebar, its file tree and its search panel.
 - [`terminal/`](terminal/README.md): the submodules of `terminal.rs`, a terminal pane's seams and its painter.
 
@@ -36,7 +36,7 @@ Many seams here port one in [`WolfKeyMap`](../../wolf-macos/Sources/WolfKeyMap/R
 - `stacking.rs` diverges from [`StackingOrder.swift`](../../wolf-macos/Sources/WolfKeyMap/Persistence/StackingOrder.swift) on purpose. Windows rank, not tabs; a torn-off tab's new window ranks once it gains focus, an emptied window leaves the order, and only Wolf's own Minimize marks a window, which any focus unmarks ([why](../../../notes/crates-wolf-gnome-src-decisions.md#application-state)).
 - `pane_drag.rs` ports [`PaneDragSeam.swift`](../../wolf-macos/Sources/WolfKeyMap/PaneDragSeam.swift). Ctrl+Alt stands for Command and GTK's drag threshold for the seam's own, a gesture GTK cancels ends the drag as Escape does, and the fill takes `systemBlue`'s light value at the same opacity.
 - `editor_inset.rs` ([`PaneGeometry.swift`](../../wolf-macos/Sources/WolfKeyMap/PaneGeometry.swift)), `refresh_coalescer.rs` ([`PickerRefreshCoalescer.swift`](../../wolf-macos/Sources/WolfKeyMap/PickerRefreshCoalescer.swift)) and `scrollbar.rs` ([`ScrollbarGeometry.swift`](../../wolf-macos/Sources/WolfKeyMap/ScrollbarGeometry.swift) and [`ScrollbarSeam.swift`](../../wolf-macos/Sources/WolfKeyMap/ScrollbarSeam.swift)) each state the divergence in a doc comment that links the counterpart.
-- `pane_view/preview.rs`'s `preview_patch_script` wraps core's patch rule, as `__wolfUpdate` in [`PreviewScrollSeam.swift`](../../wolf-macos/Sources/WolfKeyMap/PreviewScrollSeam.swift) does, and ports its re-anchor of the cursor's line and the order it resolves the anchor in, with no cursor follow or selection post ([why](../../../notes/preview-typing-path.md#why-the-patch-is-shaped-as-it-is)).
+- `pane_view/preview.rs`'s `preview_patch_script` wraps `PREVIEW_PATCH_JS`, core's patch rule for a preview's page, as `__wolfUpdate` in [`PreviewScrollSeam.swift`](../../wolf-macos/Sources/WolfKeyMap/PreviewScrollSeam.swift) does, and ports its re-anchor of the cursor's line and the order it resolves the anchor in, with no cursor follow or selection post ([why](../../../notes/preview-typing-path.md#why-the-patch-is-shaped-as-it-is)).
 
 ## Windows and tabs
 
@@ -57,9 +57,9 @@ Many seams here port one in [`WolfKeyMap`](../../wolf-macos/Sources/WolfKeyMap/R
 ## Panes and input
 
 - The pane view paints the layout core publishes and sends every pane operation and placed file to core ([Pane model](../../../specs/pane-model.md)).
-- A pane drag starts from a primary press that `wolf_core::may_drag_pane` allows, on a pane's title strip or with Ctrl+Alt held anywhere in it ([why](../../../notes/wolf-gnome/the-pane-drag.md#ctrlalt-not-super)), but never on a preview's page or theme label or a scrollbar's strip, moved past GTK's drag threshold ([Moving a pane](../../../specs/pane-model.md#moving-a-pane)).
+- A pane drag starts from a primary press that `wolf_core::may_drag_pane` allows, on a pane's title strip or with Ctrl+Alt held anywhere in it ([why](../../../notes/wolf-gnome/the-pane-drag.md#ctrlalt-not-super)), but never on a preview's page, a theme label or a scrollbar's strip, moved past GTK's drag threshold ([Moving a pane](../../../specs/pane-model.md#moving-a-pane)).
 - `pane_drag.rs` decides the drag, and the pane view holds its press back, so no mouse event of a drag, a wheel's included, reaches Neovim or a terminal ([why](../../../notes/wolf-gnome/the-pane-drag.md)).
-- A preview's title strip ends in its theme's name and a chevron, which `preview_theme_label.rs` places, and a primary press on either opens a `gtk::PopoverMenu` of core's themes, whose item sets that pane's theme ([why](../../../notes/wolf-gnome/the-preview-theme-label.md)).
+- The title strip of a pane that shows a page, a preview or an edit-in-place page, ends in its theme's name and a chevron, which `preview_theme_label.rs` places, and a primary press on either opens a `gtk::PopoverMenu` of core's themes, whose item sets that pane's theme ([why](../../../notes/wolf-gnome/the-preview-theme-label.md)).
 - Once a press becomes a drag, its ghost follows the pointer where `pane_drag::ghost` places it, above the fill and every pane, and goes when the drag ends ([why](../../../notes/wolf-gnome/the-pane-drag.md#the-ghost)).
 - A pane's scrollbar is a control, measured in an editor window's [screen rows](../../../specs/architecture.md#5-scrolling-belongs-to-neovim-the-scrollbar-asks-it-to-scroll) or a terminal's scrollback rows. A press, the pointer's motion or a thumb drag on its strip at the pane's right edge is the bar's alone, tried before a pane drag's press ([why](../../../notes/wolf-gnome/the-scrollbar.md#the-scrollbar-is-a-control)).
 - A press on a scrollbar's track follows GTK's `gtk-primary-button-warps-slider` ([why](../../../notes/wolf-gnome/the-scrollbar.md#the-tracks-click-setting)), and with `gtk-overlay-scrolling` set the bars fade as GTK's overlay scrollbars do ([why](../../../notes/wolf-gnome/the-scrollbar.md#the-fade)).
@@ -78,6 +78,7 @@ Many seams here port one in [`WolfKeyMap`](../../wolf-macos/Sources/WolfKeyMap/R
 
 ## Test hooks and packaging
 
-- `SMOKE_TAB_MOVE_ENV`, `SMOKE_TERMINAL_ENV` and `READY_FILE_ENV` are test-only hooks, off by default, which [the smokes](../tests/smoke_headless/README.md) set. A smoke keeps its own copy of a line this crate prints, such as `app::XFT_DPI_PINNED_PREFIX`'s, so a rename is retyped there.
+- `READY_FILE_ENV`, `SMOKE_TERMINAL_ENV`, `SMOKE_TAB_MOVE_ENV` and `SMOKE_PAGE_SCRIPT_ENV` are test-only hooks, off by default, which [the smokes](../tests/smoke_headless/README.md) set. The binary writes its pid to the first's file once its launch windows accept input ([why](../../../notes/crates-wolf-gnome-src-decisions.md#the-readiness-file)), runs the second's program in a terminal in each window's first pane ([Terminal panes](../../../notes/wolf-gnome/terminal-panes.md)), and with the third or the fourth installs the `app.` action a smoke moves tabs or runs a page script through.
+- A smoke keeps its own copy of a line this crate prints, such as `app::XFT_DPI_PINNED_PREFIX`'s, so a rename is retyped there.
 - A `WOLF_FRAME_STATS` measurement taken with `WOLF_GEOMETRY_LOG` on is not of the shipped app ([why](../../../notes/crates-wolf-gnome-src-decisions.md#threading-and-the-wake)).
 - `init_lua.rs` joins `INSTALLED_INIT_LUA_RELATIVE` onto the executable's directory, which under the package's wrapper is still `bin/` ([why](app.rs)).

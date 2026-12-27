@@ -7,9 +7,10 @@
 //! load these fixtures.
 //!
 //! Every `check` case starts from a page that keeps every rule of its theme, [`conforming_page`]
-//! for Traditional, [`modern_page`] for Modern or [`manuscript_page`] for Manuscript, changes one
-//! reading, and compares the violations' `(rule, block)` pairs with the set that one change
-//! breaks, so a case fails both when the change goes unseen and when it is blamed elsewhere.
+//! for Traditional, [`modern_page`] for Modern or [`manuscript_page`] for Manuscript, or from
+//! [`note_page`] for a footnote definition's label, changes the readings its case is about, and
+//! compares the violations' `(rule, block)` pairs with the set that change breaks, so a case
+//! fails both when the change goes unseen and when it is blamed elsewhere.
 //!
 //! | ID | Test |
 //! | --- | --- |
@@ -65,6 +66,29 @@
 //! | K50 | [`a_page_whose_root_carries_no_colour_gives_its_links_the_palettes_face`] |
 //! | K51 | [`a_manuscript_link_off_its_cells_breaks_the_manuscript_rule`] |
 //! | K52 | [`every_link_on_the_page_is_judged`] |
+//! | K53 | [`a_line_with_a_script_taller_than_its_lines_breaks_superscript_leading`] |
+//! | K54 | [`a_script_box_above_its_line_breaks_superscript_leading`] |
+//! | K55 | [`a_script_box_below_its_line_breaks_superscript_leading`] |
+//! | K56 | [`a_script_link_a_point_misses_breaks_superscript_leading`] |
+//! | K57 | [`a_script_box_past_a_headings_line_breaks_nothing`] |
+//! | K58 | [`a_page_of_notes_has_no_violation`] |
+//! | K59 | [`a_label_above_its_paragraphs_first_line_breaks_footnote_labels`] |
+//! | K60 | [`a_first_line_below_its_label_breaks_footnote_labels`] |
+//! | K61 | [`a_first_line_under_its_label_breaks_footnote_labels`] |
+//! | K62 | [`a_first_line_indented_past_its_gap_breaks_footnote_labels`] |
+//! | K63 | [`a_later_line_off_the_definitions_edge_breaks_footnote_labels`] |
+//! | K64 | [`a_label_off_a_references_place_breaks_footnote_labels`] |
+//! | K65 | [`a_label_off_the_definitions_edge_breaks_footnote_labels`] |
+//! | K66 | [`a_first_list_beside_its_label_breaks_footnote_labels`] |
+//! | K67 | [`an_empty_definition_two_lines_tall_breaks_footnote_labels`] |
+//! | K68 | [`a_cell_script_box_above_its_line_breaks_superscript_leading`] |
+//! | K69 | [`a_cell_script_box_below_its_line_breaks_superscript_leading`] |
+//! | K70 | [`a_table_with_scripts_out_of_their_lines_reports_each`] |
+//! | K71 | [`a_cell_script_link_a_point_misses_breaks_superscript_leading`] |
+//! | K72 | [`a_script_or_cell_missing_a_key_is_an_error`] |
+//! | K73 | [`a_cell_script_on_its_cells_second_line_breaks_nothing`] |
+//! | K74 | [`a_label_line_of_the_themes_baseline_keeps_footnote_labels`] |
+//! | K75 | [`a_manuscript_link_in_a_script_is_held_to_no_cell`] |
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -125,7 +149,7 @@ fn fixtures() -> Vec<(String, String)> {
 /// Each colour the colour rule judges, re-typed from the spec's Colours table: the element as
 /// `MEASURE_SCRIPT` names it under `colours`, its computed style property, and the root's custom
 /// property that gives it.
-const COLOUR_READINGS: [(&str, &str, &str); 18] = [
+const COLOUR_READINGS: [(&str, &str, &str); 20] = [
     ("root", "colorScheme", "--wolf-color-scheme"),
     ("body", "color", "--wolf-normal-fg"),
     ("body", "backgroundColor", "--wolf-normal-bg"),
@@ -144,12 +168,18 @@ const COLOUR_READINGS: [(&str, &str, &str); 18] = [
     ("th", "backgroundColor", "--wolf-th-bg"),
     ("td", "borderTopColor", "--wolf-rule"),
     ("hr", "borderTopColor", "--wolf-rule"),
+    ("p::highlight(wolf-search)", "color", "--wolf-search-fg"),
+    (
+        "p::highlight(wolf-search)",
+        "backgroundColor",
+        "--wolf-search-bg",
+    ),
 ];
 
 /// The colour custom properties [`conforming_page`]'s root carries, each distinct from every
 /// other and from its palette value but `--wolf-link-bg`, a link's lack of a background: the
 /// property, its value on the root, and what WebKit computes from it.
-const CARRIED: [Row; 20] = [
+const CARRIED: [Row; 22] = [
     ("--wolf-color-scheme", "dark", "dark"),
     ("--wolf-normal-fg", "#d0d1d2", "rgb(208, 209, 210)"),
     ("--wolf-normal-bg", "#101112", "rgb(16, 17, 18)"),
@@ -178,12 +208,14 @@ const CARRIED: [Row; 20] = [
     ("--wolf-quote", "#ffde01", "rgb(255, 222, 1)"),
     ("--wolf-rule", "#7f7f8c", "rgb(127, 127, 140)"),
     ("--wolf-th-bg", "#c2bfa5", "rgb(194, 191, 165)"),
+    ("--wolf-search-fg", "#5a5a03", "rgb(90, 90, 3)"),
+    ("--wolf-search-bg", "#1a1a03", "rgb(26, 26, 3)"),
 ];
 
 /// Each colour property's palette value as WebKit computes it, dark then light: what a page
 /// whose root carries none of them shows. Re-typed from `themes/default.css`, where a link's
 /// underline is in its own colour.
-const PALETTE: [Row; 20] = [
+const PALETTE: [Row; 22] = [
     ("--wolf-color-scheme", "light dark", "light dark"),
     ("--wolf-normal-fg", "rgb(212, 212, 212)", "rgb(31, 31, 31)"),
     ("--wolf-normal-bg", "rgb(27, 27, 27)", "rgb(244, 244, 244)"),
@@ -208,6 +240,8 @@ const PALETTE: [Row; 20] = [
     ("--wolf-quote", "rgb(168, 168, 168)", "rgb(101, 101, 101)"),
     ("--wolf-rule", "rgb(58, 58, 58)", "rgb(208, 208, 208)"),
     ("--wolf-th-bg", "rgb(38, 38, 38)", "rgb(234, 234, 234)"),
+    ("--wolf-search-fg", "rgb(212, 212, 212)", "rgb(31, 31, 31)"),
+    ("--wolf-search-bg", "rgb(78, 51, 23)", "rgb(249, 243, 195)"),
 ];
 
 /// The layout declarations a front-end's root style carries ahead of any colour.
@@ -249,9 +283,10 @@ const LINK_READINGS: [(&str, &str); 5] = [
     ("textDecorationColor", "--wolf-link-decoration-color"),
 ];
 
-/// One link of `MEASURE_SCRIPT`'s `links`, off the pointer and on one line: `chars` characters
-/// `width` px wide in a parent at `parent_weight` and set `normal`, whose weight and style it
-/// takes, and each reading of [`LINK_READINGS`] given by `reading` from its property.
+/// One link of `MEASURE_SCRIPT`'s `links`, off the pointer, on one line and in no superscript or
+/// subscript: `chars` characters `width` px wide in a parent at `parent_weight` and set `normal`,
+/// whose weight and style it takes, and each reading of [`LINK_READINGS`] given by `reading` from
+/// its property.
 fn link(parent_weight: f64, chars: u32, width: f64, reading: impl Fn(&str) -> String) -> Value {
     let mut link = json!({
         "fontWeight": parent_weight,
@@ -261,6 +296,7 @@ fn link(parent_weight: f64, chars: u32, width: f64, reading: impl Fn(&str) -> St
         "width": width,
         "chars": chars,
         "rects": 1,
+        "script": false,
         "hovered": false,
     });
     for (style, property) in LINK_READINGS {
@@ -343,6 +379,50 @@ fn line(top: f64, bottom: f64, left: f64, right: f64) -> Value {
     json!({ "top": top, "bottom": bottom, "left": left, "right": right })
 }
 
+/// A `sup` or `sub` of a block's `scripts`, `tag`, a footnote reference when `reference`, with its
+/// box from `top` to `bottom` and `hit`, whether a point at the centre of its link hits that link,
+/// `None` for no link in view, in no table cell.
+fn script(tag: &str, reference: bool, top: f64, bottom: f64, hit: Option<bool>) -> Value {
+    json!({
+        "tag": tag,
+        "reference": reference,
+        "top": top,
+        "bottom": bottom,
+        "left": 200.0,
+        "right": 206.0,
+        "hit": hit,
+        "cell": null,
+    })
+}
+
+/// `script` as a table's, in the cell `tag` whose text's first word is `label` and whose border
+/// box's top is `top`, under a 1 px border and a 12 px padding at the body's 24 px leading, as
+/// `base.css` sets a cell.
+fn in_cell(mut script: Value, tag: &str, label: &str, top: f64) -> Value {
+    script["cell"] = json!({
+        "tag": tag,
+        "label": label,
+        "top": top,
+        "borderTop": 1.0,
+        "paddingTop": 12.0,
+        "lineHeight": 24.0,
+    });
+    script
+}
+
+/// The block a violation in [`conforming_page`]'s header cell names.
+const TH: &str = "body>table #6 \"hotel\" > th \"hotel1\"";
+
+/// The block a violation in [`conforming_page`]'s body cell names.
+const TD: &str = "body>table #6 \"hotel\" > td \"kilo2\"";
+
+/// A footnote definition's `note`: its label's text box from `top` to `bottom` and `left` to
+/// `right`, and `space`, a space's advance in the face of the definition's first block, `None`
+/// when that is not a paragraph.
+fn note(top: f64, bottom: f64, left: f64, right: f64, space: Option<f64>) -> Value {
+    json!({ "top": top, "bottom": bottom, "left": left, "right": right, "space": space })
+}
+
 /// One block of `MEASURE_SCRIPT`'s JSON: a body paragraph's readings, with `overrides`'
 /// keys replacing them.
 fn block(
@@ -379,6 +459,8 @@ fn block(
         "rows": null,
         "code": null,
         "lines": null,
+        "scripts": [],
+        "note": null,
     });
     let fields = block.as_object_mut().expect("a block is an object");
     for (key, value) in overrides.as_object().expect("overrides are an object") {
@@ -394,10 +476,12 @@ fn block(
 /// A page that keeps every rule under [`CONFORMING_FIXTURE`]: a body from 20 to 548 below a
 /// 20 px root padding, every block's top and bottom 24 px apart in whole steps from the body's
 /// top (the table's bottom 1 px past, as its compensation wants), every bundled face used and
-/// loaded, and the math face declared but unused. Its root carries every colour property of
-/// [`CARRIED`], under the dark scheme, and every coloured element is on it in its property's
-/// colour. Its links, one in a paragraph at weight 400 and one in the h2 at 600, take their
-/// faces from the same properties and their weights and styles from their parents.
+/// loaded, and the math face declared but unused. Its table's header cell and body cell each hold
+/// a footnote reference whose box stands 0.976 below its cell's line's top and 6.572 above its
+/// bottom. Its root carries every colour property of [`CARRIED`], under the dark scheme, and every
+/// coloured element is on it in its property's colour. Its links, one in a paragraph at weight
+/// 400 and one in the h2 at 600, take their faces from the same properties and their weights and
+/// styles from their parents.
 fn conforming_page() -> Value {
     let (faces, used) = theme_faces(PreviewTheme::Traditional);
     let blocks = vec![
@@ -471,7 +555,24 @@ fn conforming_page() -> Value {
             "hotel",
             236.0,
             333.0,
-            json!({ "marginBottom": 23.0, "rows": 2 }),
+            json!({
+                "marginBottom": 23.0,
+                "rows": 2,
+                "scripts": [
+                    in_cell(
+                        script("sup", true, 249.976, 266.428, Some(true)),
+                        "th",
+                        "hotel1",
+                        236.0,
+                    ),
+                    in_cell(
+                        script("sup", true, 297.976, 314.428, Some(true)),
+                        "td",
+                        "kilo2",
+                        284.0,
+                    ),
+                ],
+            }),
         ),
         block(
             None,
@@ -479,7 +580,11 @@ fn conforming_page() -> Value {
             "foxtrot",
             356.0,
             380.0,
-            json!({ "marginBottom": 24.0, "lines": [line(357.0, 379.0, 20.0, 300.0)] }),
+            json!({
+                "marginBottom": 24.0,
+                "lines": [line(357.0, 379.0, 20.0, 300.0)],
+                "scripts": [script("sup", true, 357.0, 373.5, Some(true))],
+            }),
         ),
         block(
             None,
@@ -560,6 +665,107 @@ fn conforming_page() -> Value {
     })
 }
 
+/// The expectations [`note_page`] keeps: its top-level blocks, a paragraph and three footnote
+/// definitions.
+const NOTE_FIXTURE: &str = "<!-- expect\nblocks p div div div\n-->\n";
+
+/// [`NOTE_FIXTURE`], parsed.
+fn note_fixture() -> Fixture {
+    Fixture::parse(NOTE_FIXTURE)
+        .unwrap_or_else(|e| panic!("the note fixture must parse, but parse said: {e}"))
+}
+
+/// A page that keeps every rule under [`NOTE_FIXTURE`], with [`conforming_page`]'s root, faces
+/// and colours and a body from 20 to 236: a paragraph whose footnote reference's box stands
+/// 0.976 below its line's top and 6.572 above its bottom; a definition whose label stands at its
+/// left edge, in that place in its paragraph's first line, 3.724 before the line's text against a
+/// space's 3.765, with the paragraph's second line at the edge; a definition opening with a list
+/// a line below its label; and a definition holding no block, one line tall, which ends the page.
+fn note_page() -> Value {
+    let blocks = vec![
+        block(
+            None,
+            "body>p",
+            "alfa",
+            20.0,
+            44.0,
+            json!({
+                "marginBottom": 24.0,
+                "lines": [line(21.0, 43.0, 20.0, 300.0)],
+                "scripts": [script("sup", true, 20.976, 37.428, Some(true))],
+            }),
+        ),
+        block(
+            None,
+            "body>div",
+            "1bravo",
+            68.0,
+            116.0,
+            json!({
+                "scripts": [script("sup", false, 68.0, 92.0, None)],
+                "note": note(68.976, 85.428, 20.0, 26.464, Some(3.765)),
+            }),
+        ),
+        block(
+            Some(1),
+            "body>div>p",
+            "bravo",
+            68.0,
+            116.0,
+            json!({
+                "marginBottom": 24.0,
+                "lines": [
+                    line(69.031, 90.969, 30.188, 1260.0),
+                    line(93.031, 114.969, 20.0, 600.0),
+                ],
+            }),
+        ),
+        block(
+            None,
+            "body>div",
+            "2golf",
+            140.0,
+            188.0,
+            json!({
+                "scripts": [script("sup", false, 140.976, 157.428, None)],
+                "note": note(140.976, 157.428, 20.0, 26.464, None),
+            }),
+        ),
+        block(
+            Some(3),
+            "body>div>ul",
+            "golf",
+            164.0,
+            188.0,
+            json!({ "marginBottom": 24.0 }),
+        ),
+        block(
+            Some(4),
+            "body>div>ul>li",
+            "golf",
+            164.0,
+            188.0,
+            json!({ "left": 52.0, "lines": [line(165.0, 187.0, 52.0, 300.0)] }),
+        ),
+        block(
+            None,
+            "body>div",
+            "3",
+            212.0,
+            236.0,
+            json!({
+                "lines": [line(212.976, 229.428, 20.0, 26.464)],
+                "scripts": [script("sup", false, 212.976, 229.428, None)],
+                "note": note(212.976, 229.428, 20.0, 26.464, None),
+            }),
+        ),
+    ];
+    let mut page = conforming_page();
+    page["body"]["bottom"] = json!(236.0);
+    page["blocks"] = json!(blocks);
+    page
+}
+
 /// The sorted, de-duplicated `(rule, block)` pairs `check` finds in `page` under `fixture`.
 fn violations(fixture: &Fixture, page: &Value) -> BTreeSet<(Rule, String)> {
     check(fixture, &page.to_string())
@@ -584,9 +790,9 @@ fn assert_breaks_in(fixture: &Fixture, case: &str, page: &Value, expected: &[(Ru
     assert_eq!(
         found, expected,
         "{case}: check found the (rule, block) pairs on the left, and the one change this case \
-         makes to the conforming page breaks those on the right. An expected pair missing means \
-         the checker does not see that change under that rule; an extra pair means it blames the \
-         change on another rule or block, or reports a block of the unchanged page."
+         makes to the page it starts from breaks those on the right. An expected pair missing \
+         means the checker does not see that change under that rule; an extra pair means it \
+         blames the change on another rule or block, or reports a block of the unchanged page."
     );
 }
 
@@ -1029,21 +1235,22 @@ fn a_code_box_shorter_than_its_font_breaks_inline_code_leading() {
 }
 
 /// K28: from the conforming page, a paragraph off the spec table's font size, line height or
-/// top margin breaks the baseline grid, at that paragraph.
+/// top margin breaks the baseline grid, at that paragraph. The paragraph holds a superscript, so
+/// off its line height it breaks superscript leading too: its height is then other than its one
+/// line at its own leading.
 #[test]
 fn a_paragraph_off_the_table_breaks_the_baseline_grid() {
-    for (case, key, value) in [
-        ("K28 (a), font-size 15", "fontSize", 15.0),
-        ("K28 (b), line-height 25", "lineHeight", 25.0),
-        ("K28 (c), margin-top 24", "marginTop", 24.0),
+    let grid = (Rule::BaselineGrid, "body>p #7 \"foxtrot\"");
+    let alone = [grid];
+    let both = [grid, (Rule::SuperscriptLeading, "body>p #7 \"foxtrot\"")];
+    for (case, key, value, expected) in [
+        ("K28 (a), font-size 15", "fontSize", 15.0, &alone[..]),
+        ("K28 (b), line-height 25", "lineHeight", 25.0, &both[..]),
+        ("K28 (c), margin-top 24", "marginTop", 24.0, &alone[..]),
     ] {
         let mut page = conforming_page();
         page["blocks"][7][key] = json!(value);
-        assert_breaks(
-            case,
-            &page,
-            &[(Rule::BaselineGrid, "body>p #7 \"foxtrot\"")],
-        );
+        assert_breaks(case, &page, expected);
     }
 }
 
@@ -1888,10 +2095,10 @@ fn a_page_whose_root_carries_no_colour_gives_its_links_the_palettes_face() {
     );
 }
 
-/// K51: under Manuscript, a link on one line is a cell wide for each of its characters: 13
-/// characters at 8.4 px cells, 109.2 px, break nothing, and 114.26 px, the width macOS WebKit
-/// lays them out at in a synthesized bold of iA Writer Mono S, breaks Manuscript at that link. The
-/// same width breaks nothing on a link over two lines, nor under Traditional.
+/// K51: under Manuscript, a link on one line in no script is a cell wide for each of its
+/// characters: 13 characters at 8.4 px cells, 109.2 px, break nothing, and 114.26 px, the width
+/// macOS WebKit lays them out at in a synthesized bold of iA Writer Mono S, breaks Manuscript at
+/// that link. The same width breaks nothing on a link over two lines, nor under Traditional.
 #[test]
 fn a_manuscript_link_off_its_cells_breaks_the_manuscript_rule() {
     let (size, line_px, cell) = MANUSCRIPT_DEFAULTS;
@@ -1936,5 +2143,401 @@ fn every_link_on_the_page_is_judged() {
         "K52, the second link in the dark palette's colour where its root gives another",
         &page,
         &[(Rule::Colours, "a #1")],
+    );
+}
+
+/// K53: from the conforming page, a one-line paragraph holding a superscript and taller than its
+/// line breaks superscript leading, and the grid at its bottom.
+#[test]
+fn a_line_with_a_script_taller_than_its_lines_breaks_superscript_leading() {
+    let mut page = conforming_page();
+    page["blocks"][7]["bottom"] = json!(385.375);
+    assert_breaks(
+        "K53",
+        &page,
+        &[
+            (Rule::BaselineGrid, "body>p #7 \"foxtrot\""),
+            (Rule::SuperscriptLeading, "body>p #7 \"foxtrot\""),
+        ],
+    );
+}
+
+/// K54: from the conforming page, a superscript box reaching above the top of its line breaks
+/// superscript leading, at its paragraph.
+#[test]
+fn a_script_box_above_its_line_breaks_superscript_leading() {
+    let mut page = conforming_page();
+    page["blocks"][7]["scripts"][0]["top"] = json!(355.0);
+    assert_breaks(
+        "K54, the sup's box from 355 in a line from 356",
+        &page,
+        &[(Rule::SuperscriptLeading, "body>p #7 \"foxtrot\"")],
+    );
+}
+
+/// K55: from the conforming page, a superscript box reaching below the bottom of its line breaks
+/// superscript leading, at its paragraph.
+#[test]
+fn a_script_box_below_its_line_breaks_superscript_leading() {
+    let mut page = conforming_page();
+    page["blocks"][7]["scripts"][0]["bottom"] = json!(381.0);
+    assert_breaks(
+        "K55, the sup's box to 381 in a line to 380",
+        &page,
+        &[(Rule::SuperscriptLeading, "body>p #7 \"foxtrot\"")],
+    );
+}
+
+/// K56: from the conforming page, a superscript whose link a point at its centre misses breaks
+/// superscript leading, at its paragraph.
+#[test]
+fn a_script_link_a_point_misses_breaks_superscript_leading() {
+    let mut page = conforming_page();
+    page["blocks"][7]["scripts"][0]["hit"] = json!(false);
+    assert_breaks(
+        "K56, the sup's link missed by a point at its centre",
+        &page,
+        &[(Rule::SuperscriptLeading, "body>p #7 \"foxtrot\"")],
+    );
+}
+
+/// K57: from the conforming page, a superscript box past its line's top in a heading breaks
+/// nothing, since a heading's own text's box may stand past its line.
+#[test]
+fn a_script_box_past_a_headings_line_breaks_nothing() {
+    let mut page = conforming_page();
+    page["blocks"][11]["scripts"] = json!([script("sup", true, 522.5, 542.4, None)]);
+    assert_breaks(
+        "K57, the h3's sup from 522.5 in a line from 524",
+        &page,
+        &[],
+    );
+}
+
+/// K58: the note page breaks nothing.
+#[test]
+fn a_page_of_notes_has_no_violation() {
+    assert_breaks_in(&note_fixture(), "K58", &note_page(), &[]);
+}
+
+/// K59: from the note page, a label a line above its paragraph's first line, with no reference
+/// on the page to place it against, breaks footnote labels at its definition.
+#[test]
+fn a_label_above_its_paragraphs_first_line_breaks_footnote_labels() {
+    let mut page = note_page();
+    page["blocks"][0]["scripts"] = json!([]);
+    page["blocks"][1]["note"]["top"] = json!(44.976);
+    page["blocks"][1]["note"]["bottom"] = json!(61.428);
+    assert_breaks_in(
+        &note_fixture(),
+        "K59, the label from 44.976 above a first line from 68",
+        &page,
+        &[(Rule::FootnoteLabels, "body>div #1 \"1bravo\"")],
+    );
+}
+
+/// K60: from the note page, a paragraph whose first line stands a line below its label breaks
+/// footnote labels at its definition.
+#[test]
+fn a_first_line_below_its_label_breaks_footnote_labels() {
+    let mut page = note_page();
+    page["blocks"][2]["lines"][0] = line(93.031, 114.969, 30.188, 1260.0);
+    assert_breaks_in(
+        &note_fixture(),
+        "K60, the first line's middle at 104 against a label's line to 92",
+        &page,
+        &[(Rule::FootnoteLabels, "body>div #1 \"1bravo\"")],
+    );
+}
+
+/// K61: from the note page, a first line whose text starts at the definition's edge, under its
+/// label, breaks footnote labels at its definition.
+#[test]
+fn a_first_line_under_its_label_breaks_footnote_labels() {
+    let mut page = note_page();
+    page["blocks"][2]["lines"][0]["left"] = json!(20.0);
+    assert_breaks_in(
+        &note_fixture(),
+        "K61, a gap of -6.464 against a space's 3.765",
+        &page,
+        &[(Rule::FootnoteLabels, "body>div #1 \"1bravo\"")],
+    );
+}
+
+/// K62: from the note page, a first line whose text starts far past a space after its label
+/// breaks footnote labels at its definition.
+#[test]
+fn a_first_line_indented_past_its_gap_breaks_footnote_labels() {
+    let mut page = note_page();
+    page["blocks"][2]["lines"][0]["left"] = json!(54.188);
+    assert_breaks_in(
+        &note_fixture(),
+        "K62, a gap of 27.724 against a space's 3.765",
+        &page,
+        &[(Rule::FootnoteLabels, "body>div #1 \"1bravo\"")],
+    );
+}
+
+/// K63: from the note page, a first paragraph's second line that hangs past the definition's
+/// left edge breaks footnote labels at its definition.
+#[test]
+fn a_later_line_off_the_definitions_edge_breaks_footnote_labels() {
+    let mut page = note_page();
+    page["blocks"][2]["lines"][1]["left"] = json!(30.188);
+    assert_breaks_in(
+        &note_fixture(),
+        "K63, the second line from 30.188 against the definition's edge at 20",
+        &page,
+        &[(Rule::FootnoteLabels, "body>div #1 \"1bravo\"")],
+    );
+}
+
+/// K64: from the note page, a label inside its first line but 4.2 px below where the page's
+/// reference stands in its own breaks footnote labels at its definition.
+#[test]
+fn a_label_off_a_references_place_breaks_footnote_labels() {
+    let mut page = note_page();
+    page["blocks"][1]["note"]["top"] = json!(73.176);
+    page["blocks"][1]["note"]["bottom"] = json!(89.628);
+    assert_breaks_in(
+        &note_fixture(),
+        "K64, the label 5.176 below its line's top against a reference's 0.976",
+        &page,
+        &[(Rule::FootnoteLabels, "body>div #1 \"1bravo\"")],
+    );
+}
+
+/// K65: from the note page, a label 10 px in from the definition's left edge, its first line
+/// moved with it so the gap stands, breaks footnote labels at its definition.
+#[test]
+fn a_label_off_the_definitions_edge_breaks_footnote_labels() {
+    let mut page = note_page();
+    page["blocks"][1]["note"]["left"] = json!(30.0);
+    page["blocks"][1]["note"]["right"] = json!(36.464);
+    page["blocks"][2]["lines"][0]["left"] = json!(40.188);
+    assert_breaks_in(
+        &note_fixture(),
+        "K65, the label from 30 against the definition's edge at 20",
+        &page,
+        &[(Rule::FootnoteLabels, "body>div #1 \"1bravo\"")],
+    );
+}
+
+/// K66: from the note page, a list that opens a definition at the definition's top, beside its
+/// label rather than a line below it, breaks footnote labels at its definition.
+#[test]
+fn a_first_list_beside_its_label_breaks_footnote_labels() {
+    let mut page = note_page();
+    page["blocks"][4]["top"] = json!(140.0);
+    page["blocks"][5]["top"] = json!(140.0);
+    assert_breaks_in(
+        &note_fixture(),
+        "K66, the list from 140, the definition's top, wants 164",
+        &page,
+        &[(Rule::FootnoteLabels, "body>div #3 \"2golf\"")],
+    );
+}
+
+/// K67: from the note page, a definition holding no block that stands two lines tall breaks
+/// footnote labels, and superscript leading for its label's grown line, at that definition.
+#[test]
+fn an_empty_definition_two_lines_tall_breaks_footnote_labels() {
+    let mut page = note_page();
+    page["blocks"][6]["bottom"] = json!(260.0);
+    page["body"]["bottom"] = json!(260.0);
+    assert_breaks_in(
+        &note_fixture(),
+        "K67, the empty definition 48 tall, wants 24",
+        &page,
+        &[
+            (Rule::FootnoteLabels, "body>div #6 \"3\""),
+            (Rule::SuperscriptLeading, "body>div #6 \"3\""),
+        ],
+    );
+}
+
+/// K68: from the conforming page, a superscript box in a header cell or a body cell reaching
+/// above the top of its cell's line breaks superscript leading, at that cell of its table.
+#[test]
+fn a_cell_script_box_above_its_line_breaks_superscript_leading() {
+    for (case, index, top, cell) in [
+        ("K68 (a), the th's sup from 248", 0, 248.0, TH),
+        ("K68 (b), the td's sup from 296", 1, 296.0, TD),
+    ] {
+        let mut page = conforming_page();
+        page["blocks"][6]["scripts"][index]["top"] = json!(top);
+        assert_breaks(case, &page, &[(Rule::SuperscriptLeading, cell)]);
+    }
+}
+
+/// K69: from the conforming page, a superscript box in a header cell or a body cell reaching
+/// below the bottom of its cell's line breaks superscript leading, at that cell of its table.
+#[test]
+fn a_cell_script_box_below_its_line_breaks_superscript_leading() {
+    for (case, index, bottom, cell) in [
+        ("K69 (a), the th's sup to 274", 0, 274.0, TH),
+        ("K69 (b), the td's sup to 322", 1, 322.0, TD),
+    ] {
+        let mut page = conforming_page();
+        page["blocks"][6]["scripts"][index]["bottom"] = json!(bottom);
+        assert_breaks(case, &page, &[(Rule::SuperscriptLeading, cell)]);
+    }
+}
+
+/// K70: from the conforming page, a table whose header cell's superscript reaches above its line
+/// and whose body cell's reaches below its own breaks superscript leading at each cell.
+#[test]
+fn a_table_with_scripts_out_of_their_lines_reports_each() {
+    let mut page = conforming_page();
+    page["blocks"][6]["scripts"][0]["top"] = json!(248.0);
+    page["blocks"][6]["scripts"][1]["bottom"] = json!(322.0);
+    assert_breaks(
+        "K70, the th's sup from 248 and the td's to 322",
+        &page,
+        &[
+            (Rule::SuperscriptLeading, TH),
+            (Rule::SuperscriptLeading, TD),
+        ],
+    );
+}
+
+/// K71: from the conforming page, a superscript in a header cell or a body cell whose link a
+/// point at its centre misses breaks superscript leading, at that cell of its table.
+#[test]
+fn a_cell_script_link_a_point_misses_breaks_superscript_leading() {
+    for (case, index, cell) in [
+        ("K71 (a), the th's sup's link missed", 0, TH),
+        ("K71 (b), the td's sup's link missed", 1, TD),
+    ] {
+        let mut page = conforming_page();
+        page["blocks"][6]["scripts"][index]["hit"] = json!(false);
+        assert_breaks(case, &page, &[(Rule::SuperscriptLeading, cell)]);
+    }
+}
+
+/// K72: from the conforming page, a script with no `cell` key, or a cell missing any of its
+/// keys, is an error, never a script judged as if outside a cell or a cell with no line.
+#[test]
+fn a_script_or_cell_missing_a_key_is_an_error() {
+    let mut page = conforming_page();
+    page["blocks"][7]["scripts"][0]
+        .as_object_mut()
+        .expect("a script is an object")
+        .remove("cell");
+    let mut cases = vec![("K72 (a), foxtrot's sup with no `cell`".to_string(), page)];
+    for key in [
+        "tag",
+        "label",
+        "top",
+        "borderTop",
+        "paddingTop",
+        "lineHeight",
+    ] {
+        let mut page = conforming_page();
+        page["blocks"][6]["scripts"][0]["cell"]
+            .as_object_mut()
+            .expect("a cell is an object")
+            .remove(key);
+        cases.push((format!("K72 (b), the th's cell with no `{key}`"), page));
+    }
+    for (case, page) in cases {
+        let result = check(&conforming_fixture(), &page.to_string());
+        assert!(
+            matches!(result, Err(CheckError::Metrics(_))),
+            "{case}: check gave {result:?}, not Err(Metrics(_)): an Ok means a key the script \
+             writes can go missing unseen, and the script or cell is judged without it."
+        );
+    }
+}
+
+/// K73: from the conforming page, a body cell's superscript on the cell's second line, inside
+/// that line, breaks nothing, since a cell's script is judged against the line its middle is on.
+#[test]
+fn a_cell_script_on_its_cells_second_line_breaks_nothing() {
+    let mut page = conforming_page();
+    page["blocks"][6]["scripts"][1]["top"] = json!(321.976);
+    page["blocks"][6]["scripts"][1]["bottom"] = json!(338.428);
+    assert_breaks(
+        "K73, the td's sup from 321.976 to 338.428 in its second line, 321 to 345",
+        &page,
+        &[],
+    );
+}
+
+/// [`NOTE_FIXTURE`]'s blocks under Manuscript.
+const MANUSCRIPT_NOTE_FIXTURE: &str = "<!-- expect\ntheme manuscript\nblocks p div div div\n-->\n";
+
+/// The `(rule, block)` pairs of [`Rule::FootnoteLabels`] that `check` finds in `page` under
+/// `fixture`.
+fn footnote_label_violations(fixture: &Fixture, page: &Value) -> BTreeSet<(Rule, String)> {
+    violations(fixture, page)
+        .into_iter()
+        .filter(|(rule, _)| *rule == Rule::FootnoteLabels)
+        .collect()
+}
+
+/// K74: from the note page, a definition opening with a list whose label's line is one B of
+/// Manuscript tall, 25 on a root carrying no editor cell, and an empty definition as tall, keep
+/// footnote labels under Manuscript, and break them under Traditional, whose B is 24. Only that
+/// rule is compared, since the rest of the page is on Traditional's grid.
+#[test]
+fn a_label_line_of_the_themes_baseline_keeps_footnote_labels() {
+    let (_, line, _) = MANUSCRIPT_DEFAULTS;
+    let mut page = note_page();
+    let list_top = 140.0 + line;
+    for i in [4, 5] {
+        page["blocks"][i]["top"] = json!(list_top);
+    }
+    page["blocks"][6]["bottom"] = json!(212.0 + line);
+    page["body"]["bottom"] = json!(212.0 + line);
+    let manuscript = Fixture::parse(MANUSCRIPT_NOTE_FIXTURE)
+        .unwrap_or_else(|e| panic!("the Manuscript note fixture must parse, but parse said: {e}"));
+
+    let traditional = footnote_label_violations(&note_fixture(), &page);
+    let lines_off: BTreeSet<(Rule, String)> = [
+        "body>div #3 \"2golf\"".to_string(),
+        "body>div #6 \"3\"".to_string(),
+    ]
+    .into_iter()
+    .map(|block| (Rule::FootnoteLabels, block))
+    .collect();
+    assert_eq!(
+        traditional, lines_off,
+        "premise: under Traditional, whose B is 24, the list's label line and the empty \
+         definition, each {line} tall, must break footnote labels at those two definitions; \
+         read the pairs found on the left"
+    );
+    let found = footnote_label_violations(&manuscript, &page);
+    assert_eq!(
+        found,
+        BTreeSet::new(),
+        "under Manuscript on a root carrying no editor cell, a label's line {line} tall, \
+         Manuscript's B, must keep footnote labels; the pairs found are on the left, each a \
+         definition whose label's line the checker judged against another B"
+    );
+}
+
+/// K75: under Manuscript, a link in a superscript or a subscript is held to no cell, so one
+/// character three quarters of a cell wide, as a script's `0.75em` sets it in the one monospaced
+/// face, breaks nothing, and the same link in no script breaks Manuscript at that link.
+#[test]
+fn a_manuscript_link_in_a_script_is_held_to_no_cell() {
+    let (size, line_px, cell) = MANUSCRIPT_DEFAULTS;
+    let mut page = manuscript_page(line_px, size, cell, "");
+    page["links"][0]["chars"] = json!(1);
+    page["links"][0]["width"] = json!(0.75 * cell);
+    page["links"][0]["script"] = json!(true);
+    assert_breaks_in(
+        &manuscript_fixture(),
+        "K75 (a), a link in a script, 1 character 6.3 px wide on 8.4 px cells",
+        &page,
+        &[],
+    );
+    page["links"][0]["script"] = json!(false);
+    assert_breaks_in(
+        &manuscript_fixture(),
+        "K75 (b), the same link in no script",
+        &page,
+        &[(Rule::Manuscript, "a #0")],
     );
 }

@@ -10,6 +10,8 @@
 //!   every later view onto the wrong pane.
 //! - `captured_tab` writes each preview leaf in the theme its binding carries, and in Traditional
 //!   while it carries none.
+//! - `captured_tab` writes an edit leaf that edits in place in the theme its binding carries, and
+//!   every other edit leaf in Traditional, whatever theme its binding carries.
 //! - `may_capture`, the gate on a capture: Neovim `Alive`, a restore neither waiting nor failed,
 //!   and a folder or no saved tab with a directory.
 //!
@@ -20,8 +22,8 @@ use std::collections::HashMap;
 use wolf_core::app_state::{Cursor, Layout, Node, Pane, PaneOrientation, Sidebar, Tab, TabContent};
 use wolf_core::saved_tab::{captured_tab, may_capture, restored_views, LeafContent, PaneView};
 use wolf_core::{
-    LayoutNode, PaneBinding, PaneId, PaneLayout, PreviewTheme, RestorePhase, SplitOrientation,
-    TabId,
+    EditMode, LayoutNode, PaneBinding, PaneId, PaneLayout, PreviewTheme, RestorePhase,
+    SplitOrientation, TabId,
 };
 
 /// The tab directory each capture is given.
@@ -39,6 +41,7 @@ fn two_leaves() -> PaneLayout {
         grid: Some(win as u64),
         terminal: None,
         theme: None,
+        edit_mode: None,
     };
     PaneLayout {
         version: 1,
@@ -58,6 +61,8 @@ fn empty_edit() -> Node {
         path: String::new(),
         cursor: None,
         top_line: None,
+        in_place: false,
+        theme: PreviewTheme::Traditional,
     })
 }
 
@@ -122,6 +127,8 @@ fn restored_views_need_a_tree_of_the_saved_size() {
                 path: "/work/tab/a.md".to_owned(),
                 cursor: Some(cursor),
                 top_line: Some(30),
+                in_place: false,
+                theme: PreviewTheme::Traditional,
             }),
             Node::Pane(Pane::Preview {
                 path: "/work/tab/a.md".to_owned(),
@@ -250,6 +257,56 @@ fn a_preview_leaf_is_captured_in_its_panes_theme() {
 fn preview_theme(node: &Node) -> Option<PreviewTheme> {
     match node {
         Node::Pane(Pane::Preview { theme, .. }) => Some(*theme),
+        _ => None,
+    }
+}
+
+/// ST2: an edit leaf that edits in place is captured in its binding's theme, and a plain edit
+/// leaf in Traditional whatever theme its binding carries.
+#[test]
+fn an_in_place_edit_leaf_is_captured_in_its_panes_theme() {
+    let mut layout = two_leaves();
+    layout.panes[0].edit_mode = Some(EditMode::InPlace);
+    layout.panes[0].theme = Some(PreviewTheme::Modern);
+    layout.panes[1].edit_mode = Some(EditMode::Plain);
+    layout.panes[1].theme = Some(PreviewTheme::Manuscript);
+    let contents = HashMap::from([
+        (LEFT, LeafContent::Edit("/work/tab/a.md".to_owned())),
+        (RIGHT, LeafContent::Edit("/work/tab/b.md".to_owned())),
+    ]);
+    let captured = captured_tab(
+        TabId::random(),
+        DIRECTORY.to_owned(),
+        Sidebar::default(),
+        &layout,
+        &contents,
+        &HashMap::new(),
+    );
+    let edits: Option<Vec<(bool, PreviewTheme)>> = captured
+        .as_ref()
+        .and_then(|tab| tab.content.root.as_ref())
+        .and_then(|root| match root {
+            Node::Layout(split) => Some(split.children.iter().filter_map(edit_theme).collect()),
+            Node::Pane(_) => None,
+        });
+    assert_eq!(
+        edits,
+        Some(vec![
+            (true, PreviewTheme::Modern),
+            (false, PreviewTheme::Traditional)
+        ]),
+        "leaf {LEFT}, bound in place in Modern, must capture in place in Modern, and leaf \
+         {RIGHT}, bound plain with Manuscript, plain in Traditional; each pair is (in_place, \
+         theme), and the tab captured is {captured:?}"
+    );
+}
+
+/// A saved edit leaf's `in_place` and theme, `None` for any other node.
+fn edit_theme(node: &Node) -> Option<(bool, PreviewTheme)> {
+    match node {
+        Node::Pane(Pane::Edit {
+            in_place, theme, ..
+        }) => Some((*in_place, *theme)),
         _ => None,
     }
 }

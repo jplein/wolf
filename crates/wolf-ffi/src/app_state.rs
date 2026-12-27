@@ -408,6 +408,14 @@ impl FfiAppNode {
         guarded(None, 0, || self.edit().1.unwrap_or(0))
     }
 
+    /// Whether the edit pane edits in place; `false` for any other node.
+    #[must_use]
+    pub fn in_place(&self) -> bool {
+        guarded(None, false, || {
+            matches!(self.pane(), Some(app::Pane::Edit { in_place: true, .. }))
+        })
+    }
+
     /// Whether the preview pane's scroll was saved.
     #[must_use]
     pub fn has_scroll(&self) -> bool {

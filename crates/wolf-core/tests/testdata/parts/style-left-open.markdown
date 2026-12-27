@@ -1,0 +1,6 @@
+Before.
+
+<style>
+b { }
+
+After.

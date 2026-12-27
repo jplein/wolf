@@ -1,5 +1,5 @@
-//! A preview pane's theme menu: what a press on its strip's theme label opens, and the theme an
-//! item of it sets.
+//! The theme menu of a pane that shows a page: what a press on its strip's theme label opens,
+//! and the theme an item of it sets.
 //!
 //! A press hits the label as the pane's last draw laid it out ([`crate::preview_theme_label`]).
 //! The menu is a `gtk::PopoverMenu` over a `gio::Menu` of the themes core lists, each item a
@@ -28,7 +28,7 @@ const THEME_MENU_GROUP: &str = "theme-label";
 const THEME_MENU_ACTION: &str = "theme";
 
 impl PaneInner {
-    /// Opens the theme menu of preview pane `pane_id`, pointing at its label, on a press of
+    /// Opens the theme menu of pane `pane_id`, pointing at its label, on a press of
     /// `button` at pane-local `at` on the label or the chevron its strip last painted; `false`
     /// anywhere else, for any button but the primary, and for a pane with no theme, so the
     /// press is the strip's.

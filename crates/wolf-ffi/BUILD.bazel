@@ -40,8 +40,13 @@ _WOLF_FFI_DEPS = [
     "@crates//:tracing",
 ]
 
-# wolf-core's stylesheet fixtures, which lib.rs compiles in for the macOS DOM tests.
-_WOLF_FFI_COMPILE_DATA = ["//crates/wolf-core:stylesheet_fixtures"]
+# wolf-core's stylesheet, active-range and parts fixtures, which lib.rs compiles in for the macOS
+# tests.
+_WOLF_FFI_COMPILE_DATA = [
+    "//crates/wolf-core:active_range_fixtures",
+    "//crates/wolf-core:part_fixtures",
+    "//crates/wolf-core:stylesheet_fixtures",
+]
 
 _WOLF_FFI_SRCS = glob(
     ["src/**/*.rs"],
@@ -267,9 +272,32 @@ rust_test(
     name = "dom_metrics_bridge",
     srcs = ["tests/dom_metrics_bridge.rs"],
     crate_root = "tests/dom_metrics_bridge.rs",
-    data = ["//crates/wolf-core:stylesheet_fixtures"],
+    data = [
+        "//crates/wolf-core:active_range_fixtures",
+        "//crates/wolf-core:part_fixtures",
+        "//crates/wolf-core:stylesheet_fixtures",
+    ],
     env = {
+        "WOLF_TEST_ACTIVE_RANGE_FIXTURES": "$(rootpaths //crates/wolf-core:active_range_fixtures)",
+        "WOLF_TEST_PART_FIXTURES": "$(rootpaths //crates/wolf-core:part_fixtures)",
         "WOLF_TEST_STYLESHEET_FIXTURES": "$(rootpaths //crates/wolf-core:stylesheet_fixtures)",
+    },
+    size = "small",
+    edition = "2021",
+    deps = [
+        ":wolf_ffi",
+        "//crates/wolf-core:wolf_core",
+    ],
+)
+
+# Headless (no nvim). Reads wolf-core's active-range fixtures at run time, to compare with it.
+rust_test(
+    name = "active_range_bridge",
+    srcs = ["tests/active_range_bridge.rs"],
+    crate_root = "tests/active_range_bridge.rs",
+    data = ["//crates/wolf-core:active_range_fixtures"],
+    env = {
+        "WOLF_TEST_ACTIVE_RANGE_FIXTURES": "$(rootpaths //crates/wolf-core:active_range_fixtures)",
     },
     size = "small",
     edition = "2021",
@@ -472,6 +500,30 @@ wolf_nvim_test(name = "history")
 wolf_nvim_test(name = "edit")
 
 wolf_nvim_test(name = "other_pane")
+
+# Real nvim. wolf-core is a direct dep so the test can write the edit-in-place setting.
+wolf_nvim_test(
+    name = "edit_in_place",
+    deps = ["//crates/wolf-core:wolf_core"],
+)
+
+# Real nvim. wolf-core is a direct dep so the test can write the edit-in-place setting.
+wolf_nvim_test(
+    name = "in_place_page",
+    deps = ["//crates/wolf-core:wolf_core"],
+)
+
+# Real nvim. wolf-core is a direct dep so the test can write the edit-in-place setting.
+wolf_nvim_test(
+    name = "in_place_frame",
+    deps = ["//crates/wolf-core:wolf_core"],
+)
+
+# Real nvim. wolf-core is a direct dep so the test can write the edit-in-place setting.
+wolf_nvim_test(
+    name = "in_place_patch",
+    deps = ["//crates/wolf-core:wolf_core"],
+)
 
 wolf_nvim_test(name = "multi_window")
 

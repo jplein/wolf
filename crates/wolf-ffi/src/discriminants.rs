@@ -228,12 +228,15 @@ pub(crate) mod command_kind {
         END_SESSION = 37,
         /// Rename the focused pane's terminal, or open the terminal picker to rename one.
         RENAME_TERMINAL = 38,
-        /// Set the active preview pane's theme to Traditional, and the default.
+        /// Set the active pane's theme to Traditional, and the default.
         PREVIEW_THEME_TRADITIONAL = 39,
-        /// Set the active preview pane's theme to Modern, and the default.
+        /// Set the active pane's theme to Modern, and the default.
         PREVIEW_THEME_MODERN = 40,
-        /// Set the active preview pane's theme to Manuscript, and the default.
+        /// Set the active pane's theme to Manuscript, and the default.
         PREVIEW_THEME_MANUSCRIPT = 41,
+        /// Toggle Edit in Place: flip the active edit pane's mode and the setting with it, or the
+        /// setting alone with a toast when no edit pane is active.
+        TOGGLE_EDIT_IN_PLACE = 42,
     }
 
     /// The values no command holds: a removed command's, never reused. Swift decodes each as
@@ -292,12 +295,13 @@ pub(crate) mod focus_dir {
 }
 
 /// The mouse-button discriminants packed into
-/// [`FfiMouseEvent::button`](crate::FfiMouseEvent::button), mirroring the variant order of
+/// [`FfiMouseEvent::button`](crate::FfiMouseEvent::button) and
+/// [`FfiPageMouse::button`](crate::FfiPageMouse::button), mirroring the variant order of
 /// [`wolf_core::MouseButton`].
 ///
 /// The single source of truth shared with the Swift `MouseButton` and
 /// the `tests/mouse_scroll.rs` discriminant contract, consumed by
-/// [`mouse_event_from_ffi`](crate::core_handle::mouse_event_from_ffi).
+/// [`mouse_button_from_ffi`](crate::core_handle::mouse_button_from_ffi).
 pub(crate) mod mouse_button {
     discriminants! {
         u8;
@@ -313,12 +317,13 @@ pub(crate) mod mouse_button {
 }
 
 /// The mouse-action discriminants packed into
-/// [`FfiMouseEvent::action`](crate::FfiMouseEvent::action), mirroring the variant order of
+/// [`FfiMouseEvent::action`](crate::FfiMouseEvent::action) and
+/// [`FfiPageMouse::action`](crate::FfiPageMouse::action), mirroring the variant order of
 /// [`wolf_core::MouseAction`].
 ///
 /// The single source of truth shared with the Swift `MouseAction` and
 /// `tests/mouse_scroll.rs`, consumed by
-/// [`mouse_event_from_ffi`](crate::core_handle::mouse_event_from_ffi).
+/// [`mouse_action_from_ffi`](crate::core_handle::mouse_action_from_ffi).
 pub(crate) mod mouse_action {
     discriminants! {
         u8;
