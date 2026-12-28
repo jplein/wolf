@@ -321,7 +321,7 @@ pub(crate) const KF_SOURCE_FILE: &str = "kfsrc.md";
 /// The current window's buffer name after the click in the preview.
 pub(crate) const KF_READ_A_NAME: &str = "kfreada.txt";
 
-/// The current window's buffer name and cursor line after Down in the clicked preview.
+/// The current window's buffer name and cursor column after Right in the clicked preview.
 pub(crate) const KF_READ_B_NAME: &str = "kfreadb.txt";
 
 /// The current window's buffer name after `<C-w>h` typed in the clicked preview.
@@ -331,7 +331,8 @@ pub(crate) const KF_READ_C_NAME: &str = "kfreadc.txt";
 pub(crate) const KF_READ_D_NAME: &str = "kfreadd.txt";
 
 /// The Ex line, without its colon, that gives the current buffer, the preview's scratch, three
-/// lines, so a Down in it has a line to move to. It holds no `|`, which would end `:lua`.
+/// lines, so a Right on its first has a column to move to. It holds no `|`, which would end
+/// `:lua`.
 const KF_THREE_LINES: &str = "lua local b = vim.api.nvim_get_current_buf(); \
      vim.bo[b].modifiable = true; \
      vim.api.nvim_buf_set_lines(b, 0, -1, false, {'one', 'two', 'three'}); \
@@ -341,7 +342,7 @@ const KF_THREE_LINES: &str = "lua local b = vim.api.nvim_get_current_buf(); \
 /// [`POINTER_PREAMBLE`].
 ///
 /// Open the source and put its preview beside it with `:WolfPreviewInOtherPane`, click plain
-/// text in the preview, then type a readback, Down, `<C-w>h` and `i`, `a b c`, Escape over it,
+/// text in the preview, then type a readback, Right, `<C-w>h` and `i`, `a b c`, Escape over it,
 /// reading Neovim back between the steps.
 ///
 /// ## Exit codes it adds to [`POINTER_PREAMBLE`]'s 11-15
@@ -383,12 +384,12 @@ sleep "$PREVIEW_SETTLE"
 click_preview
 read_back "$KF_READ_A" "bufname('%')"
 
-# --- Step 3: three lines in the preview's scratch, then Down ------------------
+# --- Step 3: three lines in the preview's scratch, then Right -----------------
 wtype -- ":$KF_THREE_LINES"
 wtype -k Return
 sleep "$SETTLE"
-wtype -k Down
-read_back "$KF_READ_B" "bufname('%'), string(line('.'))"
+wtype -k Right
+read_back "$KF_READ_B" "bufname('%'), string(col('.'))"
 
 # --- Step 4: <C-w>h out of the clicked preview --------------------------------
 # Ctrl+W without Shift is no Wolf chord, so it reaches Neovim as <C-w>.
@@ -415,18 +416,18 @@ fn kf_readback(path: &Path) -> Option<Vec<String>> {
 }
 
 /// After a click in a Markdown preview beside its source, every key typed reaches Neovim: a
-/// readback's spaces and Down over the preview, then `<C-w>h`, and `a b c` in the editor pane.
+/// readback's spaces and Right over the preview, then `<C-w>h`, and `a b c` in the editor pane.
 ///
 /// ## What it checks
 ///
 /// With a real pointer click into the page and real key presses, that a clicked preview takes
-/// neither space nor the arrows from Neovim, and keeps no key once `<C-w>h` has left it. Each
+/// neither space nor an arrow from Neovim, and keeps no key once `<C-w>h` has left it. Each
 /// readback is typed after the keys it follows, so a readback that lands shows its own keys
 /// reached Neovim too.
 ///
 /// A readback that is `None` wrote no file, so its own `:call`, which holds spaces, did not
 /// run in Neovim. One that landed with other values ran, and the keys before it did not do
-/// what they should: for B a cursor line of `1` means Down reached no Neovim window, and for D
+/// what they should: for B a cursor column of `1` means Right reached no Neovim window, and for D
 /// `abc` means the spaces were lost while the letters arrived.
 ///
 /// ## Assertions, classified
@@ -435,7 +436,7 @@ fn kf_readback(path: &Path) -> Option<Vec<String>> {
 /// | --- | --- | --- |
 /// | 1 | `status.success()`, and the click point inside the reported output | precondition |
 /// | 2 | readback A is the preview's name | **discriminator**: a readback typed over the clicked preview, spaces included, reached Neovim |
-/// | 3 | readback B is the preview's name and `2` | **discriminator**: Down over the clicked preview moved Neovim's cursor |
+/// | 3 | readback B is the preview's name and `2` | **discriminator**: Right over the clicked preview, a key that keeps Neovim's own meaning there, moved Neovim's cursor |
 /// | 4 | readback C is the source's name | **discriminator**: `<C-w>h` over the clicked preview reached Neovim |
 /// | 5 | readback D is `a b c` | **discriminator**: the keys after `<C-w>h` reached the editor, spaces included |
 #[test]
@@ -494,15 +495,15 @@ fn preview_click_sends_every_key_to_neovim_under_cage() {
          preview's name {preview_name:?}. None is no file written."
     );
 
-    // --- Assertion 3: Down over the clicked preview moved Neovim's cursor ------
+    // --- Assertion 3: Right over the clicked preview moved Neovim's cursor -----
     let got_b = kf_readback(&read_b);
     let want_b = vec![preview_name.clone(), "2".to_string()];
     assert_eq!(
         got_b,
         Some(want_b.clone()),
         "{SMOKE}: readback B, typed after three lines were set in the preview's scratch and \
-         Down was pressed, is {got_b:?}, not {want_b:?}: the current window's buffer and its \
-         cursor line. None is no file written."
+         Right was pressed, is {got_b:?}, not {want_b:?}: the current window's buffer and its \
+         cursor column. None is no file written."
     );
 
     // --- Assertion 4: <C-w>h over the clicked preview reached Neovim ----------

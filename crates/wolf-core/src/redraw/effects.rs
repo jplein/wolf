@@ -16,7 +16,7 @@ use crate::preview::PreviewRenderer;
 use crate::recency::{RecencyWrite, RecencyWriter};
 use crate::redraw::fold::{Effect, Facet, FoldOutcome, NavStep, RedrawFold};
 use crate::render::{
-    InPlaceFrame, InPlaceInfo, MarkdownCursor, PreviewInfo, ScrollRows, SearchMatches,
+    InPlaceFrame, InPlaceInfo, MarkdownCursor, Pager, PreviewInfo, ScrollRows, SearchMatches,
     SharedSnapshot, Snapshot, TabFiles, ThemeColors, ToastDismissal, WinBuffer,
 };
 use crate::session::protocol::{EditorRecord, RecordedEvent};
@@ -199,6 +199,7 @@ enum FacetFields {
         full_width: HashMap<i64, bool>,
         previews: HashMap<i64, PreviewInfo>,
         in_place: HashMap<i64, InPlaceInfo>,
+        pagers: HashMap<i64, Pager>,
     },
     /// [`Facet::ActiveWin`].
     ActiveWin(Option<i64>),
@@ -219,6 +220,8 @@ enum FacetFields {
     ScrollRows(HashMap<i64, ScrollRows>),
     /// [`Facet::SearchMatches`].
     SearchMatches(HashMap<i64, SearchMatches>),
+    /// [`Facet::Pagers`].
+    Pagers(HashMap<i64, Pager>),
 }
 
 impl FacetFields {
@@ -237,6 +240,7 @@ impl FacetFields {
                 full_width: state.full_width.clone(),
                 previews: state.previews.clone(),
                 in_place: state.in_place.clone(),
+                pagers: state.pagers.clone(),
             },
             Facet::ActiveWin => Self::ActiveWin(state.active_win),
             Facet::TabCwd => Self::TabCwd(state.tab_cwd.clone()),
@@ -249,6 +253,7 @@ impl FacetFields {
             },
             Facet::ScrollRows => Self::ScrollRows(state.scroll_rows.clone()),
             Facet::SearchMatches => Self::SearchMatches(state.search_matches.clone()),
+            Facet::Pagers => Self::Pagers(state.pagers.clone()),
         }
     }
 
@@ -272,12 +277,14 @@ impl FacetFields {
                 full_width,
                 previews,
                 in_place,
+                pagers,
             } => {
                 snap.buffers = buffers;
                 snap.win_buffers = win_buffers;
                 snap.full_width = full_width;
                 snap.previews = previews;
                 snap.in_place = in_place;
+                snap.pagers = pagers;
                 snap.drop_stale_frames();
                 // A body goes with its last page, rather than at the renderer's next publish.
                 let shown = snap.page_sources();
@@ -297,6 +304,7 @@ impl FacetFields {
             }
             Self::ScrollRows(rows) => snap.scroll_rows = rows,
             Self::SearchMatches(matches) => snap.search_matches = matches,
+            Self::Pagers(pagers) => snap.pagers = pagers,
         }
     }
 }

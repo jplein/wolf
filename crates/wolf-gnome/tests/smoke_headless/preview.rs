@@ -1,9 +1,16 @@
-//! Markdown-preview smokes: opening a preview and returning to the source, and an unsaved
-//! buffer's preview.
+//! Markdown-preview smokes: opening a preview and returning to the source, an unsaved buffer's
+//! preview, and a preview made again after `:bd`, whose page its keys scroll.
 
+use super::edit_in_place_frames::{near, FR_HELPERS};
+use super::extras::EXTRAS_HELPERS;
 use super::frame_stats::{
     parse_frame_stats_blocks, sum_frame_stats_counts, FRAME_STATS_INTERVAL_SECS,
 };
+use super::preview_pager::{
+    pg_env, pg_require_success, pg_script, write_pg_doc, write_pg_script, PgLog, PG_DOC_FILE,
+    PG_HELPERS, PG_PARAGRAPHS,
+};
+use super::preview_trust::pt_check;
 use super::*;
 
 // Markdown-preview fixtures: the in-place Preview hides the source, so only WebKit draws the body.
@@ -1428,5 +1435,169 @@ fn preview_of_an_unsaved_buffer_renders_under_cage() {
          from assertion 3's: everything that stops the preview binding also stops it \
          rendering. PNG kept at {}. OCR output was:\n{ocr_text}",
         out_png.display()
+    );
+}
+
+// --- A preview made again after `:bd` ----------------------------------------------------------
+
+/// The readback of the pane's buffer after `:bd` in the preview.
+const BD_C1_NAME: &str = "bdc1.txt";
+
+/// The readings [`BD_BODY`] has the page answer, in order.
+const BD_READINGS: [&str; 2] = ["B1", "B2"];
+
+/// What each of [`BD_BODY`]'s exit codes means, for failure messages.
+const BD_CODES: &str = "Exit 210: gdbus is not on PATH. 211: Neovim did not answer readback C1, \
+     after `:bd`. 212 and 213: the page answered no reading B1 or B2: gdbus's Activate of the \
+     page-script action exited non-zero, or the app logged no further answer line.";
+
+/// Body of [`a_preview_made_again_after_bd_shows_its_page_and_scrolls_under_cage`], appended to
+/// [`POINTER_PREAMBLE`], [`EXTRAS_HELPERS`], [`FR_HELPERS`] and [`PG_HELPERS`].
+///
+/// Open [`PG_DOC_FILE`] and preview it in place, then `:bd` in the preview and read C1; preview
+/// the source again and click its page, B1; type `j`, B2.
+///
+/// ## Exit codes it adds to [`POINTER_PREAMBLE`]'s 11-15
+///
+/// | code | meaning |
+/// | --- | --- |
+/// | `210` | `gdbus` is not on `PATH` |
+/// | `211` | Neovim did not answer readback C1 |
+/// | `212`, `213` | the page answered no reading B1 or B2 |
+const BD_BODY: &str = r#"
+if ! command -v gdbus >/dev/null 2>&1; then
+    echo "wolf-gnome preview smoke: gdbus is not on PATH; the dev shell's pkgs.glib installs it." >&2
+    exit 210
+fi
+
+nvim_ex "e $PG_DOC"
+nvim_ex "WolfPreview"
+sleep "$FR_PAGE_SETTLE"
+nvim_ex "bd"
+read_back "$BD_C1" "[bufname('%')]" 211
+
+nvim_ex "WolfPreview"
+sleep "$FR_PAGE_SETTLE"
+pg_click
+pg_read "$BD_B1" 212
+wtype -- j
+sleep "$KEY_SETTLE"
+pg_read "$BD_B2" 213
+
+hsend quit
+exit 0
+"#;
+
+/// **After `:bd` in a preview pane, a preview of its source again shows the source's page, and
+/// `j` in it scrolls that page one cell.**
+///
+/// The scratch `:bd` takes from the pane is made again by the second preview, which must take
+/// the preview's keys again.
+///
+/// ## The scenario
+///
+/// One launch in a lone pane at the default font, with `ACTIVE_RANGE_LOG_ENV` and
+/// [`SMOKE_PAGE_SCRIPT_ENV`](wolf_gnome::coordinator::SMOKE_PAGE_SCRIPT_ENV) set. [`BD_BODY`]
+/// previews [`PG_DOC_FILE`], deletes the preview's buffer, previews the source again and types
+/// `j`, the page answering [`BD_READINGS`] in turn, as `preview_pager.rs`'s module doc describes
+/// a reading. C1 reads `[bufname('%')]`.
+///
+/// ## Assertions
+///
+/// Preconditions panic first. The assertions are each evaluated and collected, and the test fails
+/// at the end listing every failed one by its ID.
+///
+/// | ID | assertion | kind |
+/// | --- | --- | --- |
+/// | — | the scenario ran; C1 exists; every page-script line parses; both readings have an answer, from one window | precondition |
+/// | — | C1 is [`PG_DOC_FILE`], so `:bd` left the pane on the source | premise |
+/// | BD1 | B1 stands at 0 with a place for every paragraph: the preview made again shows the source's page | discriminator |
+/// | BD2 | B2's `scrollY` is `round(B1's + cell)` | discriminator |
+#[test]
+fn a_preview_made_again_after_bd_shows_its_page_and_scrolls_under_cage() {
+    const SMOKE: &str = "a_preview_made_again_after_bd_shows_its_page_and_scrolls_under_cage";
+
+    let runtime_dir = require_smoke_env();
+    let cwd = make_temp_cwd();
+    write_pg_doc(SMOKE, &cwd);
+    let out_png = runtime_dir.join("wolf_gnome_bd_unused.png");
+    let c1_path = runtime_dir.join(format!("wolf_gnome_{BD_C1_NAME}"));
+    clear_evidence(&c1_path, SMOKE);
+    let scripts: Vec<(&str, PathBuf)> = BD_READINGS
+        .iter()
+        .map(|&label| {
+            let script = pg_script(label, "", "");
+            (
+                label,
+                write_pg_script(SMOKE, &runtime_dir, "wolf_gnome_bd", label, &script),
+            )
+        })
+        .collect();
+
+    let script = format!("{EXTRAS_HELPERS}\n{FR_HELPERS}\n{PG_HELPERS}\n{BD_BODY}");
+    let mut cmd = pointer_command(&script, &cwd, &runtime_dir, &out_png);
+    pg_env(&mut cmd, &runtime_dir);
+    cmd.env("BD_C1", &c1_path);
+    for (label, path) in &scripts {
+        cmd.env(format!("BD_{label}"), path);
+    }
+    let status = cmd
+        .status()
+        .expect("failed to spawn `cage` for the headless preview :bd scenario");
+
+    // --- Preconditions ----------------------------------------------------------------
+    let log = PgLog::read(SMOKE, &runtime_dir, &[]);
+    log.print(SMOKE);
+    let c1 = std::fs::read_to_string(&c1_path).ok();
+    eprintln!("{SMOKE} readings: C1 {c1:?}");
+    pg_require_success(SMOKE, status, &BD_EXITS, BD_CODES, &cwd, &out_png);
+    let r = |label: &str| {
+        log.reading(label).unwrap_or_else(|| {
+            panic!("{SMOKE}: precondition: the page answered no reading {label}")
+        })
+    };
+    let (b1, b2) = (r("B1"), r("B2"));
+    assert_eq!(
+        log.win("B1"),
+        log.win("B2"),
+        "{SMOKE}: precondition: both readings must come from one window's page"
+    );
+    let c1 = c1.map(|text| text.trim_end().to_owned());
+    assert_eq!(
+        c1.as_deref(),
+        Some(PG_DOC_FILE),
+        "{SMOKE}: premise: after :bd in the preview, the pane must show its source {PG_DOC_FILE}, \
+         from which the source is previewed again; C1, its bufname('%'), is {c1:?}, None for no \
+         readback"
+    );
+
+    // --- The assertions, collected ------------------------------------------------------
+    let mut failures = Vec::new();
+    pt_check(
+        &mut failures,
+        "BD1",
+        b1.scroll_y == 0.0 && b1.shows_every_paragraph(),
+        || {
+            format!(
+                "the preview made again after :bd must show the source's page at its top, a \
+                 place for each of its {PG_PARAGRAPHS} paragraphs; B1 is {}",
+                b1.summary()
+            )
+        },
+    );
+    let want = b1.clamp((b1.scroll_y + b1.cell).round());
+    pt_check(&mut failures, "BD2", near(b2.scroll_y, want), || {
+        format!(
+            "`j` in the preview made again after :bd must scroll its page one cell, to {want}; \
+             B2 is {}. B1's scrollY means the scratch made again took no preview key",
+            b2.summary()
+        )
+    });
+
+    assert!(
+        failures.is_empty(),
+        "{SMOKE}: {} assertion(s) failed:\n{}",
+        failures.len(),
+        failures.join("\n")
     );
 }

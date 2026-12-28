@@ -513,8 +513,35 @@ pub fn view_log_line(win: i64, view: &str) -> String {
     format!("{VIEW_LOG_PREFIX} win={win} view={view}")
 }
 
-/// What a pane holds of its asks for its edit-in-place page's view ([`VIEW_JS`]): whether an ask
-/// is out, whether another was wanted since it went, and the answer last forwarded to core.
+/// The script that answers a preview page's view, the JSON string `window.__wolfPager.view()`
+/// answers (`specs/preview-navigation.md#the-view`), or `null` without the page logic and while
+/// it answers none.
+pub const PAGER_VIEW_JS: &str =
+    "(function () { var p = window.__wolfPager; return p ? p.view() : null; })()";
+
+/// The script that hands a preview's page `presentation`, the JSON string core's
+/// `markdown::pager::build` answers for its window, which runs its keys and follows its
+/// scratch's cursor (`specs/preview-navigation.md#the-cursor-and-the-page`). The JSON is
+/// written in unchanged, as the JavaScript expression it is.
+#[must_use]
+pub fn pager_js(presentation: &str) -> String {
+    format!("window.__wolfPager && window.__wolfPager.present({presentation});")
+}
+
+/// The start of every pager log line, which [`pager_log_line`] writes.
+pub const PAGER_LOG_PREFIX: &str = "wolf-pager:";
+
+/// One pager log line, with no newline: [`PAGER_LOG_PREFIX`], then `win=<win> line=<line>
+/// col=<col> pager=<presentation>`, where `line` and `col` are the scratch's cursor and
+/// `presentation` the string a pane handed its preview's page, running to the end of the line.
+#[must_use]
+pub fn pager_log_line(win: i64, line: u32, col: u32, presentation: &str) -> String {
+    format!("{PAGER_LOG_PREFIX} win={win} line={line} col={col} pager={presentation}")
+}
+
+/// What a pane holds of its asks for its page's view, an edit-in-place page's ([`VIEW_JS`]) or a
+/// preview's ([`PAGER_VIEW_JS`]): whether an ask is out, whether another was wanted since it
+/// went, and the answer last forwarded to core.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ViewAsks {
     asking: bool,

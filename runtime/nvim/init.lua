@@ -4102,6 +4102,176 @@ vim.api.nvim_create_autocmd("VimEnter", {
 	end,
 })
 
+-- A preview's pager keys and what each counts. See specs/preview-navigation.md#the-keys
+local PAGER_KEYS = { "j", "k", "<Down>", "<Up>", "<C-e>", "<C-y>", "<C-d>", "<C-u>", "<C-f>" }
+vim.list_extend(PAGER_KEYS, { "<C-b>", "<PageDown>", "<PageUp>", "zt", "zz", "zb", "H", "M", "L" })
+vim.list_extend(PAGER_KEYS, { "gg", "G" })
+local PAGER_CELLS = { j = 1, ["<Down>"] = 1, ["<C-e>"] = 1, k = -1, ["<Up>"] = -1, ["<C-y>"] = -1 }
+local PAGER_HALVES = { ["<C-d>"] = 1, ["<C-u>"] = -1 }
+local PAGER_PAGES = { ["<C-f>"] = 1, ["<PageDown>"] = 1, ["<C-b>"] = -1, ["<PageUp>"] = -1 }
+local PAGER_ALIGNS = { zt = "top", zz = "middle", zb = "bottom" }
+
+-- The channel wolf_pager goes out on, which wolf_setup_preview sets.
+local pager_chan = nil
+-- By window: its running counts, what its last report found and sent, and its page's view.
+-- See specs/preview-navigation.md#the-running-counts
+local pager_counts, pager_found, pager_sent, pager_views = {}, {}, {}, {}
+
+-- What the global Normal-mode mapping of `lhs` runs, as maparg reads it in the current buffer.
+local function global_mapping(lhs)
+	local m = vim.fn.maparg(lhs, "n", false, true)
+	if vim.tbl_isempty(m) or m.buffer == 1 then
+		return nil
+	end
+	return m.callback or m.rhs
+end
+
+-- Read once init.lua has mapped its own keys and before init_user.lua runs.
+local pager_loaded = {}
+for _, lhs in ipairs(PAGER_KEYS) do
+	pager_loaded[lhs] = global_mapping(lhs)
+end
+
+local function pager_state(win)
+	local s = pager_counts[win]
+	if s == nil then
+		s = { seq = 0, cells = 0, halves = 0, pages = 0, align = 0, to = "", follow = 0 }
+		pager_counts[win] = s
+	end
+	return s
+end
+
+-- Notifies window `win`'s cursor and counts, a cursor move with `moved` raising `follow`.
+-- See specs/preview-navigation.md#the-running-counts
+local function pager_report(win, moved)
+	if pager_chan == nil or not vim.api.nvim_win_is_valid(win) then
+		return
+	end
+	local buf = vim.api.nvim_win_get_buf(win)
+	if vim.b[buf].wolf_preview_source == nil then
+		return
+	end
+	local cursor = vim.api.nvim_win_get_cursor(win)
+	local s = pager_state(win)
+	local was = pager_found[win]
+	if moved and was ~= nil and (was[1] ~= buf or was[2] ~= cursor[1] or was[3] ~= cursor[2]) then
+		s.follow = s.follow + 1
+	end
+	pager_found[win] = { buf, cursor[1], cursor[2] }
+	local lines = vim.api.nvim_buf_line_count(buf)
+	local payload = { win, buf, cursor[1], cursor[2], lines, s.follow }
+	vim.list_extend(payload, { s.seq, s.cells, s.halves, s.pages, s.align, s.to })
+	local key = table.concat(payload, " ")
+	if pager_sent[win] == key then
+		return
+	end
+	pager_sent[win] = key
+	vim.rpcnotify(pager_chan, "wolf_pager", unpack(payload))
+end
+
+local function pager_forget(win)
+	pager_counts[win], pager_found[win], pager_sent[win], pager_views[win] = nil, nil, nil, nil
+end
+
+-- H, M and L among the lines of the view held for `win`, as a jump; nothing with no view.
+-- See specs/preview-navigation.md#h-m-and-l
+local function pager_pick(win, lhs)
+	local buf = vim.api.nvim_win_get_buf(win)
+	local view = pager_views[win]
+	if view == nil or view.buf ~= buf then
+		return
+	end
+	local first, last = view.first[1], view.last[1]
+	local line = first + math.floor((last - first) / 2)
+	if lhs == "H" then
+		line = first + vim.v.count1 - 1
+	elseif lhs == "L" then
+		line = last - vim.v.count1 + 1
+	end
+	line = math.min(math.max(line, first), last, vim.api.nvim_buf_line_count(buf))
+	local col = view.first[2]
+	if line ~= first or col == 0 then
+		local text = vim.api.nvim_buf_get_lines(buf, line - 1, line, false)[1] or ""
+		col = (text:find("%S") or 1) - 1
+	end
+	vim.cmd("normal! m'")
+	vim.api.nvim_win_set_cursor(win, { line, col })
+end
+
+-- The pager key `lhs`, which counts its scroll, moves the cursor for gg, G, H, M, L and a counted
+-- alignment, and reports. See specs/preview-navigation.md#the-keys
+local function pager_key(lhs)
+	return function()
+		local win = vim.api.nvim_get_current_win()
+		local s = pager_state(win)
+		if PAGER_CELLS[lhs] then
+			s.seq = s.seq + 1
+			s.cells = s.cells + PAGER_CELLS[lhs] * vim.v.count1
+		elseif PAGER_HALVES[lhs] then
+			s.seq = s.seq + 1
+			s.halves = s.halves + PAGER_HALVES[lhs]
+		elseif PAGER_PAGES[lhs] then
+			s.seq = s.seq + 1
+			s.pages = s.pages + PAGER_PAGES[lhs]
+		elseif PAGER_ALIGNS[lhs] then
+			if vim.v.count > 0 then
+				local line = math.min(vim.v.count, vim.api.nvim_buf_line_count(0))
+				vim.api.nvim_win_set_cursor(win, { line, vim.api.nvim_win_get_cursor(win)[2] })
+			end
+			s.seq = s.seq + 1
+			s.cells, s.halves, s.pages = 0, 0, 0
+			s.align = s.seq
+			s.to = PAGER_ALIGNS[lhs]
+		elseif lhs == "gg" or lhs == "G" then
+			vim.cmd("normal! " .. (vim.v.count > 0 and vim.v.count or "") .. lhs)
+			-- A move to where the cursor stands fires no CursorMoved, and the page follows it still.
+			s.follow = s.follow + 1
+		else
+			pager_pick(win, lhs)
+		end
+		pager_report(win, false)
+	end
+end
+
+-- Maps the pager keys in scratch `buf`, but a key whose global mapping is no longer init.lua's.
+-- See specs/preview-navigation.md#the-keys
+local function pager_map(buf)
+	local keep = {}
+	vim.api.nvim_buf_call(buf, function()
+		for _, lhs in ipairs(PAGER_KEYS) do
+			keep[lhs] = global_mapping(lhs) ~= pager_loaded[lhs]
+		end
+	end)
+	for _, lhs in ipairs(PAGER_KEYS) do
+		if not keep[lhs] then
+			vim.keymap.set("n", lhs, pager_key(lhs), { buffer = buf, silent = true })
+		end
+	end
+end
+
+-- See specs/init-lua-helpers.md#wolf_set_pager_viewwin-first_line-first_col-last_line-last_col.
+function _G.wolf_set_pager_view(win, first_line, first_col, last_line, last_col)
+	if not vim.api.nvim_win_is_valid(win) then
+		return
+	end
+	local buf = vim.api.nvim_win_get_buf(win)
+	if vim.b[buf].wolf_preview_source == nil then
+		return
+	end
+	pager_views[win] = { buf = buf, first = { first_line, first_col } }
+	pager_views[win].last = { last_line, last_col }
+	if win == vim.api.nvim_get_current_win() and vim.api.nvim_get_mode().mode ~= "n" then
+		return
+	end
+	local line, col = unpack(vim.api.nvim_win_get_cursor(win))
+	local before = line < first_line or (line == first_line and col < first_col)
+	local after = line > last_line or (line == last_line and col > last_col)
+	if before or after then
+		vim.api.nvim_win_set_cursor(win, { first_line, first_col })
+		pager_report(win, false)
+	end
+end
+
 -- Per-source preview scratch-buffer map (source bufnr -> preview bufnr), a global
 -- so wolf_open_preview reuses one preview buffer per source across invocations.
 _G.wolf_preview_bufs = _G.wolf_preview_bufs or {}
@@ -4132,6 +4302,7 @@ function _G.wolf_ensure_preview_buf(source_buf, source_path)
 		vim.b[preview_buf].wolf_preview_source_bufnr = source_buf
 		vim.bo[preview_buf].modifiable = false
 		_G.wolf_preview_bufs[source_buf] = preview_buf
+		pager_map(preview_buf)
 	end
 	return preview_buf
 end
@@ -4459,6 +4630,39 @@ function _G.wolf_setup_preview(chan)
 				return
 			end
 			emit_cursor(chan, ev.buf)
+		end,
+	})
+
+	-- A preview window's cursor and running counts.
+	-- See specs/init-lua-contract.md#when-wolf_pager-is-sent
+	pager_chan = chan
+	vim.api.nvim_create_autocmd("CursorMoved", {
+		group = group,
+		callback = function(ev)
+			if vim.b[ev.buf].wolf_preview_source ~= nil then
+				pager_report(vim.api.nvim_get_current_win(), true)
+			end
+		end,
+	})
+	-- A window that shows another buffer loses its entry in core, so its next report goes out.
+	vim.api.nvim_create_autocmd("BufWinEnter", {
+		group = group,
+		callback = function(ev)
+			local win = vim.api.nvim_get_current_win()
+			if vim.b[ev.buf].wolf_preview_source ~= nil then
+				pager_report(win, false)
+			else
+				pager_sent[win] = nil
+			end
+		end,
+	})
+	vim.api.nvim_create_autocmd("WinClosed", {
+		group = group,
+		callback = function(ev)
+			local win = tonumber(ev.match)
+			if win ~= nil then
+				pager_forget(win)
+			end
 		end,
 	})
 

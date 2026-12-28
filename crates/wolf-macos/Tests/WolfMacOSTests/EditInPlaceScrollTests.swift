@@ -47,7 +47,7 @@ import XCTest
 /// | ES2 | `testScrollingPastTheBlockKeepsTheSlotAndKBringsTheCursorBack` |
 /// | ES3 | `testAUnitThatFitsTakesNoSliceWhenThePageScrolls` |
 /// | ES4 | `testOneScrollForwardsOneViewAndTheExchangeSettles` |
-/// | ES5 | `testAPreviewBesideThePaneIsAskedNoView` |
+/// | ES5 | `testAPreviewBesideThePaneIsAskedItsPagersViewAlone` |
 /// | ES6 | `testAJumpInsideTheBlockDrawsTheRowsThePageFollowsTo` |
 /// | ES7 | `testAHeightChangeThatKeepsTheGridForwardsTheNewHeight` |
 /// | ES8 | `testAPageWithAFullLoadInFlightIsAskedNothing` |
@@ -504,11 +504,12 @@ final class EditInPlaceScrollTests: XCTestCase {
 
   // MARK: - ES5
 
-  /// ES5. A preview of the source beside the pane is asked no view when its page scrolls.
+  /// ES5. A preview of the source beside the pane is asked its pager's view, and no
+  /// edit-in-place view, when its page scrolls.
   ///
   /// The preview's window can host an edit-in-place page for a moment as the split opens, so the
   /// test compares the preview's asks across its scroll rather than asking for no record.
-  func testAPreviewBesideThePaneIsAskedNoView() {
+  func testAPreviewBesideThePaneIsAskedItsPagersViewAlone() {
     guard case (let fixture, _)? = blockFixture() else { return }
     defer { fixture.shutdown() }
     let container = fixture.container
@@ -554,16 +555,27 @@ final class EditInPlaceScrollTests: XCTestCase {
       return
     }
     fixture.settle()
-    let before = counts(fixture, other).asks
+    let pagerAsks = { container.pagerViews[other]?.asks ?? 0 }
+    let before = (pager: pagerAsks(), page: counts(fixture, other).asks)
     guard let scrolled = scroll(preview, to: "innerHeight"), scrolled > 0 else {
       XCTFail("premise: the preview's page must scroll down")
       return
     }
+    var pager = before.pager
+    _ = fixture.base.wake(until: {
+      pager = pagerAsks()
+      return pager > before.pager
+    })
     fixture.settle()
+    XCTAssertGreaterThan(
+      pagerAsks(), before.pager,
+      "a scroll of the preview's page, window \(other), must ask it its pager's view; left is"
+        + " its pager asks after the scroll and a \(Fixture.settle) s settle, right those before")
     XCTAssertEqual(
-      counts(fixture, other).asks, before,
-      "a scroll of the preview's page, window \(other), must ask it no view; left is its asks"
-        + " after the scroll and a \(Fixture.settle) s settle, right those before")
+      counts(fixture, other).asks, before.page,
+      "a scroll of the preview's page, window \(other), must ask it no edit-in-place view; left"
+        + " is its edit-in-place asks after the scroll and a \(Fixture.settle) s settle, right"
+        + " those before")
   }
 
   // MARK: - ES6

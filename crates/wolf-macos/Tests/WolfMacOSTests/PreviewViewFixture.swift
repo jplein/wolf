@@ -305,12 +305,28 @@ final class PreviewViewFixture {
     static let b = Key(11, "b")
     static let c = Key(8, "c")
     static let e = Key(14, "e")
+    static let g = Key(5, "g")
+    static let shiftG = Key(5, "G", .shift)
     static let h = Key(4, "h")
     static let i = Key(34, "i")
+    static let j = Key(38, "j")
+    static let k = Key(40, "k")
+    static let t = Key(17, "t")
+    static let z = Key(6, "z")
     static let space = Key(49, " ")
     static let escape = Key(53, "\u{1b}")
-    static let down = Key(125, "\u{F701}", [.function, .numericPad])
+    static let right = Key(124, "\u{F703}", [.function, .numericPad])
+    static let controlD = Key(2, "\u{04}", ignoring: "d", .control)
+    static let controlF = Key(3, "\u{06}", ignoring: "f", .control)
     static let controlW = Key(13, "\u{17}", ignoring: "w", .control)
+
+    /// The US layout's key codes of the digits `0` to `9`, in that order.
+    private static let digitCodes: [UInt16] = [29, 18, 19, 20, 21, 23, 22, 26, 28, 25]
+
+    /// The keys that type `n`'s decimal digits, as a count before a command.
+    static func digits(_ n: Int) -> [Key] {
+      String(n).compactMap { $0.wholeNumberValue }.map { Key(digitCodes[$0], String($0)) }
+    }
     static let commandW = Key(13, "w", .command)
     static let commandP = Key(35, "p", .command)
     static let commandC = Key(8, "c", .command)

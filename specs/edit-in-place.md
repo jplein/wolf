@@ -88,7 +88,7 @@ That script hands the page core's [patch](edit-in-place-page.md#the-patch) from 
 
 It hands the page's [`paint()`](edit-in-place-page.md#painting) the match string when core answers one that differs from the string it last handed that page, in the script that patches or swaps a body in when one runs, so a new body's ranges are painted in its task. It reads nothing in the string, and hands a preview's page none.
 
-Each front-end deactivates the range and clears the painted ranges, with `paint('')` in the same script, when its pane stops showing the page, so a preview's page never has either, and the page scrolls only as [Page rules](edit-in-place-page.md#page-rules) says, following no cursor.
+Each front-end deactivates the range and clears the painted ranges, with `paint('')` in the same script, when its pane stops showing the page, so a preview's page never has either, and that page scrolls only as [Page rules](edit-in-place-page.md#page-rules) says, following its scratch's cursor as [The cursor and the page](preview-navigation.md#the-cursor-and-the-page) says.
 
 What a front-end records of a page, the presentation and the match string it handed it, the body it keeps for it and its asks of the page's view with the view it last forwarded, it drops when the page's kind changes and when a full load replaces the page, so it hands a page that comes back both strings again and forwards its view again.
 
@@ -98,7 +98,9 @@ Neither front-end presents a page whose full load is in flight, whether that loa
 
 When the active range is taller than the window, the window shows the slice of it that covers the page's viewport. The page's `view()` ([The view](edit-in-place-page.md#the-view)) answers where the page is scrolled, and a front-end forwards that string unread as `InputEvent::PageView { win, view }` on the input channel, so it is ordered with the input around it and reaches a session server as an operation. The input pump fuses a run of queued views of one window into the last.
 
-A front-end asks the page of an `in_place` window for its view when the page has scrolled, after each `present()`, and each time it takes the page's answer for [the pane's grid](#the-panes-grid) and sends Neovim no resize, since core can read a view sent with a resize against the grid from before it. It asks nothing of a preview's page or of a page whose full load is in flight, keeps at most one ask of a page out, and once that one is answered asks again when it would have asked meanwhile. It forwards no `null` answer, and none equal to the last it forwarded.
+A front-end asks the page of an `in_place` window for its view when the page has scrolled, after each `present()`, and each time it takes the page's answer for [the pane's grid](#the-panes-grid) and sends Neovim no resize, since core can read a view sent with a resize against the grid from before it.
+
+A front-end asks a preview's page as [The view](preview-navigation.md#the-view) says, and nothing of a page whose full load is in flight, keeps at most one ask of a page out, and once that one is answered asks again when it would have asked meanwhile. It forwards no `null` answer, and none equal to the last it forwarded.
 
 When the pump reaches a view, it reads the window's frame and grid from the published snapshot, with [`markdown::slice::request`](../crates/wolf-core/src/markdown/slice.rs). It asks nothing for a view that does not name the frame's body version and table lines, or whose covered rows the page already paints: those from the anchor to the window's last row, less the rows Neovim marks: the window's first row while the frame's `skipcol` is above `0`, and its last while range rows lie below it and the frame's `cut` is set. A range that fits the window paints every row, so it is never asked.
 
@@ -172,7 +174,7 @@ A front-end forwards what the page's [`hit(x, y)`](edit-in-place-page.md#what-is
 
 A drag is a move with the button held after the press, to a point other than that of the last press, drag or release that the front-end's script in the page posted, and `clicks` is the front-end's count of the press's clicks.
 
-It keeps one ask of a page's `hit()` out at a time, and each event that comes meanwhile waits for it, in order, a drag in the place of a drag that waits last, since `hit()` on rendered text takes longer the longer the page ([measurement](../notes/edit-in-place-measurements.md#clicks)), and a key typed while an ask is out reaches Neovim before the event asked about. It forwards nothing from a preview's page. A press on the pane outside its page, as on its statusbar strip, only focuses the pane, since Neovim would place the cursor at a cell of the grid the page hides.
+It keeps one ask of a page's `hit()` out at a time, and each event that comes meanwhile waits for it, in order, a drag in the place of a drag that waits last, since `hit()` on rendered text takes longer the longer the page ([measurement](../notes/edit-in-place-measurements.md#clicks)), and a key typed while an ask is out reaches Neovim before the event asked about. It forwards no press, drag or release from a preview's page. A press on the pane outside its page, as on its statusbar strip, only focuses the pane, since Neovim would place the cursor at a cell of the grid the page hides.
 
 The input pump reads each against the published snapshot when it reaches it. It holds one gesture from a press of the left button to its release, whose press decides what the gesture does. Any other button does nothing, since a right press, with `mousemodel` at Neovim's `popup_setpos`, opens a menu that waits on a key ([measurement](../notes/edit-in-place-measurements.md#clicks)).
 

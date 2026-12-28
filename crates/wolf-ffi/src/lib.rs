@@ -699,9 +699,12 @@ mod ffi {
         // Window `win`'s frame, the body it names and its presentation with `focused` its pane's
         // focus, from one snapshot read; empty while it has no frame or when the core is gone.
         fn in_place_frame(&self, win: i64, focused: bool) -> FfiInPlaceFrame;
-        // Hands core `view`, what window `win`'s edit-in-place page answered to `view()`, unread;
-        // a no-op when the core is gone.
+        // Hands core `view`, what window `win`'s edit-in-place or preview page answered to
+        // `view()`, unread; a no-op when the core is gone.
         fn page_view(&self, win: i64, view: String);
+        // The presentation of preview window `win`'s pager, for its page's `__wolfPager.present`;
+        // "" while it has none or when the core is gone.
+        fn preview_pager(&self, win: i64) -> String;
         // Hands core `hit`, what window `win`'s edit-in-place page answered to `hit()` at the
         // pointer, unread with `ev`; a no-op on an unknown discriminant or a gone core.
         fn page_mouse(&self, win: i64, hit: String, ev: FfiPageMouse);

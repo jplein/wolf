@@ -18,7 +18,8 @@
 //! the rendered text a web view read off each block of their pages; PJ10 maps every line of
 //! those fixtures and of PJ1's documents, each character of it, its end, the line with its end
 //! and the range from it into the next line onto the page; PJ11 asks the map for each unit's
-//! first line and each line's unit; PJ12 diffs two texts as a write does.
+//! first line and each line's unit; PJ12 diffs two texts as a write does; PJ13 maps each
+//! character's place on the page and each line feed back to its line and column.
 //!
 //! `paint.markdown`, the page's paint fixture, paints a range over a footnote reference on both
 //! engines, on the grid specs/markdown-stylesheet.md#superscript-leading keeps.
@@ -39,6 +40,7 @@
 //! | PJ10 | [`each_line_of_a_previews_text_covers_its_text_on_the_page`] |
 //! | PJ11 | [`a_unit_answers_the_line_its_text_starts_at`] |
 //! | PJ12 | [`a_line_change_spans_the_lines_from_the_first_that_differs_to_the_last`] |
+//! | PJ13 | [`a_page_position_maps_back_to_its_line_and_column`] |
 
 use std::collections::HashMap;
 use std::io::Write as _;
@@ -1749,7 +1751,9 @@ fn readings(texts: &[UnitText], pages: &[PageRange]) -> Vec<String> {
 /// bytes, where its unit's rendered text holds `\n` at the end of the range the whole line maps
 /// to; after an empty line that has a unit, which only a code block's empty line is; and after no
 /// line of a text with no line. The line end alone must then map to one range of the line's unit
-/// that reads `"\n"`, at that end for a line with bytes, and else to nothing. The line with its
+/// that reads `"\n"`: at that end for a line with bytes, and for an empty line just after what the
+/// previous line of its unit maps to with its end, or at the unit's start for its first line.
+/// Where the page holds no line feed after the line, its end maps to nothing. The line with its
 /// end must map to the whole line's range, one byte longer when the page holds a line feed after
 /// it, which reads the line and then that line feed; an empty line with its end maps as its end
 /// alone. A range from a line into the next must map to what the line with its end maps to,
@@ -1770,6 +1774,8 @@ fn text_problems(rendered: &RenderedBody) -> Vec<String> {
     let mut problems = Vec::new();
     // Each line's findings, `None` for a line judged no further.
     let mut judged: Vec<Option<JudgedLine>> = Vec::new();
+    // The previous line's unit, and where what it maps to with its end ends, `None` unjudged.
+    let mut previous: Option<(Option<Unit>, Option<u32>)> = None;
     for (index, line) in rendered.text.lines.iter().enumerate() {
         let number = u32::try_from(index + 1).expect("a test text has few lines");
         let owner = map.unit_of(units, number);
@@ -1818,6 +1824,7 @@ fn text_problems(rendered: &RenderedBody) -> Vec<String> {
         }
         if !line.is_empty() && whole.is_none() {
             judged.push(None);
+            previous = Some((owner, None));
             continue;
         }
         let len = line.len();
@@ -1838,17 +1845,29 @@ fn text_problems(rendered: &RenderedBody) -> Vec<String> {
         );
         let shown = readings(&texts, &alone);
         if feed {
+            // An empty line's end stands just after the line feed its unit's previous line maps
+            // to, or at the unit's start for its first line.
+            let empty_at = match previous {
+                Some((before, end)) if before == owner => end,
+                _ => Some(0),
+            };
             let right = match (alone.as_slice(), owner) {
                 ([page], Some(unit)) => {
                     (page.first, page.last) == (unit.first_line, unit.last_line)
-                        && whole.is_none_or(|whole| page.start == whole.end)
+                        && match whole {
+                            Some(whole) => page.start == whole.end,
+                            None => empty_at.is_none_or(|at| page.start == at),
+                        }
                         && shown == ["\n"]
                 }
                 _ => false,
             };
             if !right {
-                let at =
-                    whole.map_or_else(|| "the line's place".to_string(), |w| w.end.to_string());
+                let at = match (whole, empty_at) {
+                    (Some(w), _) => w.end.to_string(),
+                    (None, Some(at)) => at.to_string(),
+                    (None, None) => "the line's place".to_string(),
+                };
                 problems.push(format!(
                     "{what}, maps to {alone:?}, which reads {shown:?}, where it must give one \
                      range of unit {:?} at {at} that reads \"\\n\"",
@@ -1894,6 +1913,7 @@ fn text_problems(rendered: &RenderedBody) -> Vec<String> {
                 ));
             }
         }
+        previous = Some((owner, want.last().map(|page| page.end)));
         judged.push(Some(JudgedLine {
             whole,
             with_end: want,
@@ -1927,8 +1947,9 @@ fn text_problems(rendered: &RenderedBody) -> Vec<String> {
 /// to one page range of the line's unit that reads, on the page, exactly the text the line shows
 /// there, a soft break's line feed where the line shows a space; an empty line's bytes map to
 /// none. A line's end maps to the line feed the page holds after the line, as after a hard break
-/// and each line of a code block, and to nothing where the page holds none, as at the end of a
-/// table cell or a heading. So the line with its end, and a range from it into the next line,
+/// and each line of a code block, an empty line of code's just after the line feed of the line
+/// before it in its block, and to nothing where the page holds none, as at the end of a table
+/// cell or a heading. So the line with its end, and a range from it into the next line,
 /// read on the page what the scratch shows, as [`text_problems`] says.
 ///
 /// It runs over the fixtures and over PJ1's generated documents, highlighted as PJ1 highlights
@@ -2165,4 +2186,115 @@ fn a_line_change_spans_the_lines_from_the_first_that_differs_to_the_last() {
              means the suffix ran into the prefix"
         );
     }
+}
+
+/// What is wrong with how positions of `rendered`'s page map back to its preview text, a line
+/// each.
+///
+/// The start of the page range each character of a line maps to must map back to that line at
+/// the character's byte offset, and the start of what a line's end maps to, where the page holds
+/// a line feed after the line, to that line at its length. A position two lines share, the end
+/// of a line with no line feed after it and the start of the next line of its unit, as between
+/// two table cells, must map to the first of them, at its end.
+fn back_problems(rendered: &RenderedBody) -> Vec<String> {
+    let (units, map) = (&rendered.units, &rendered.text.map);
+    let offset = |at: usize| u32::try_from(at).expect("a test line is short");
+    let maps = |line: u32, start: u32, end: u32| {
+        map.to_page(units, &[TextRange { line, start, end }])
+            .first()
+            .copied()
+    };
+    let mut problems = Vec::new();
+    // The previous line's unit, where its whole line's page range ends, and its length.
+    let mut previous: Option<((u32, u32), u32, u32)> = None;
+    for (index, line) in rendered.text.lines.iter().enumerate() {
+        let number = u32::try_from(index + 1).expect("a test text has few lines");
+        let len = offset(line.len());
+        for (at, c) in line.char_indices() {
+            let at = offset(at);
+            let Some(page) = maps(number, at, at + 1) else {
+                problems.push(format!(
+                    "line {number} {line:?}, character {c:?} at {at}: it maps to no page range"
+                ));
+                continue;
+            };
+            let shared = at == 0
+                && previous.is_some_and(|(unit, end, _)| {
+                    unit == (page.first, page.last) && end == page.start
+                });
+            let want = match previous {
+                Some((_, _, before)) if shared => (number - 1, before),
+                _ => (number, at),
+            };
+            let got = map.from_page(units, page.first, page.last, page.start);
+            if got != Some(want) {
+                problems.push(format!(
+                    "line {number} {line:?}, character {c:?} at {at}, maps to {page:?}, whose \
+                     start maps back to {got:?}, where it must give {want:?}"
+                ));
+            }
+        }
+        if let Some(page) = maps(number, len, len + 1) {
+            let got = map.from_page(units, page.first, page.last, page.start);
+            if got != Some((number, len)) {
+                problems.push(format!(
+                    "line {number} {line:?}'s end, the line feed at {page:?}, maps back to \
+                     {got:?}, where it must give {:?}",
+                    (number, len)
+                ));
+            }
+        }
+        previous = maps(number, 0, len).map(|whole| ((whole.first, whole.last), whole.end, len));
+    }
+    problems
+}
+
+/// PJ13. A position on the page maps back through a preview text's map to the line and the
+/// byte column that show it: each character of each line, and each line's end where the page
+/// holds a line feed after it, as [`back_problems`] says.
+///
+/// It runs over the fixtures and over PJ1's generated documents, highlighted as PJ1 highlights
+/// them.
+#[test]
+fn a_page_position_maps_back_to_its_line_and_column() {
+    for (name, source) in [
+        ("blocks.markdown", BLOCKS),
+        ("toml-front-matter.markdown", TOML_FRONT_MATTER),
+        ("a raw-markup block alone", RAW_ONLY),
+    ] {
+        let rendered = render_body_with_projection(source, &[]);
+        let problems = back_problems(&rendered);
+        assert!(
+            problems.is_empty(),
+            "{name}'s page positions must map back to the line and the column of the preview \
+             text that shows them; {} map wrong, a line each, with what each maps back to:\n{}",
+            problems.len(),
+            problems.join("\n")
+        );
+    }
+    let mut failures: Vec<(u64, String)> = Vec::new();
+    for seed in 0..DOCUMENTS {
+        let source = document(seed);
+        let highlight_all = seed % 2 == 0;
+        let rendered = render(&source, |index| highlight_all || index % 3 == 0);
+        failures.extend(
+            back_problems(&rendered)
+                .into_iter()
+                .map(|problem| (seed, format!("seed {seed}, source {source:?}: {problem}"))),
+        );
+    }
+    let mut seeds: Vec<u64> = failures.iter().map(|&(seed, _)| seed).collect();
+    seeds.dedup();
+    seeds.truncate(20);
+    let shortest = failures
+        .iter()
+        .map(|(_, failure)| failure)
+        .min_by_key(|failure| failure.len());
+    assert!(
+        failures.is_empty(),
+        "{} page positions of the preview texts of {DOCUMENTS} generated documents map back \
+         wrong; failing seeds, at most 20: {seeds:?}. The failure with the shortest report:\n{}",
+        failures.len(),
+        shortest.map_or("", String::as_str)
+    );
 }

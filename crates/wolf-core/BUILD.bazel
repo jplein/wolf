@@ -734,12 +734,27 @@ rust_test(
 )
 
 rust_test(
+    name = "preview_pager_presentation",
+    srcs = ["tests/preview_pager_presentation.rs"],
+    crate_root = "tests/preview_pager_presentation.rs",
+    size = "small",
+    edition = "2021",
+    deps = [":wolf_core"] + all_crate_deps(normal = True, normal_dev = True),
+)
+
+rust_test(
     name = "preview_asset",
     srcs = ["tests/preview_asset.rs"],
     crate_root = "tests/preview_asset.rs",
     size = "small",
     edition = "2021",
     deps = [":wolf_core"] + all_crate_deps(normal = True, normal_dev = True),
+)
+
+wolf_nvim_test(
+    name = "preview_pager",
+    # Medium: each case starts a core, and the served cases a server.
+    size = "medium",
 )
 
 wolf_nvim_test(name = "preview_push")

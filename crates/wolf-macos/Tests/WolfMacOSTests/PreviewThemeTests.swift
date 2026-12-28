@@ -19,10 +19,10 @@ import XCTest
 /// command reaches core's pane model, and the layout the page reloads from comes back, through
 /// that server, as in core's `_through_server` tests.
 ///
-/// The preview is the lone pane, so no editor shows its source and the page follows no cursor;
-/// its place is then the scroll offset alone, which a reload must carry. Before the command M1
-/// sets `window.__wolfThemeProbe` in `PaneContainerView.previewWorld`: a navigation gives the
-/// page a new `window` in every world, so a probe that is gone shows a new document.
+/// The preview is the lone pane, so no editor shows its source and the page follows no source
+/// cursor; its place is then the scroll offset alone, which a reload must carry. Before the
+/// command M1 sets `window.__wolfThemeProbe` in `PaneContainerView.previewWorld`: a navigation
+/// gives the page a new `window` in every world, so a probe that is gone shows a new document.
 ///
 /// Under the test config the editor's cells are Manuscript's own defaults, so M2 changes the
 /// font before it reads the page, which tells a page that reads the root from one that does not.

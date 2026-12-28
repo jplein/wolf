@@ -214,6 +214,8 @@ A position in the document's coordinates is measured from the corner of the root
 
 The page logic makes no live `Range` but one it keeps and sets anew at each use, and paints static ranges ([Painting](#painting)), so no call leaves a live range behind it. Every live range in a document makes each change to the body's children dearer, so one that outlived its call would make each later `swap()` cost more ([measurement](../notes/crates-wolf-core-src-markdown-decisions-projection.md#the-pages-ranges)).
 
+A preview's page takes no presentation. The same script defines `window.__wolfPager`, whose `present(p)` runs a preview's keys and follows its scratch's cursor, and whose `view()` answers the first and the last character the viewport shows, as [The cursor and the page](preview-navigation.md#the-cursor-and-the-page) and [The view](preview-navigation.md#the-view) say. Each changes no node and reads only the parts that hold the cursor's place, the viewport or the unit nearest it, and every scroll `present(p)` makes is one `scrollTo` as above.
+
 ## The projection
 
 The page paints ranges of the source, such as search matches, on the rendered text that shows them, while the active range's rows show Neovim's own highlights. Core maps each range to that text, and the page logic paints it with the CSS Custom Highlight API, which adds no element and changes no style, so no box moves ([why](../notes/crates-wolf-core-src-markdown-decisions.md#the-projection)). It marks a range that covers no text with a box out of flow, which moves none either.

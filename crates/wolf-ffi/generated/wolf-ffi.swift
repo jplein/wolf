@@ -1828,6 +1828,10 @@ extension WolfCoreHandleRef {
         __swift_bridge__$WolfCoreHandle$page_view(ptr, win, { let rustString = view.intoRustString(); rustString.isOwned = false; return rustString.ptr }())
     }
 
+    public func preview_pager(_ win: Int64) -> RustString {
+        RustString(ptr: __swift_bridge__$WolfCoreHandle$preview_pager(ptr, win))
+    }
+
     public func page_mouse<GenericIntoRustString: IntoRustString>(_ win: Int64, _ hit: GenericIntoRustString, _ ev: FfiPageMouse) {
         __swift_bridge__$WolfCoreHandle$page_mouse(ptr, win, { let rustString = hit.intoRustString(); rustString.isOwned = false; return rustString.ptr }(), ev.intoFfiRepr())
     }

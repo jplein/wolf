@@ -39,9 +39,10 @@ pub struct FoldOutcome {
 pub enum Facet {
     /// `current_file`, `current_filetype`, `current_is_preview` and `current_is_full_width`.
     CurrentFile,
-    /// `buffers`, `win_buffers`, `full_width`, `previews` and `in_place`; its publish also drops
-    /// each `in_place_frames` entry whose window's `in_place` entry went or shows another buffer,
-    /// and the held bodies and search matches of each buffer no `in_place` entry shows.
+    /// `buffers`, `win_buffers`, `full_width`, `previews`, `in_place` and `pagers`, which keeps
+    /// only the windows `previews` holds; its publish also drops each `in_place_frames` entry
+    /// whose window's `in_place` entry went or shows another buffer, and the held bodies and
+    /// search matches of each buffer no `in_place` entry shows.
     Windows,
     /// `active_win`.
     ActiveWin,
@@ -59,6 +60,8 @@ pub enum Facet {
     ScrollRows,
     /// `search_matches`.
     SearchMatches,
+    /// `pagers`.
+    Pagers,
 }
 
 /// Something an event causes outside the fold's state.
@@ -257,6 +260,10 @@ impl RedrawFold {
                 }
                 facet_outcome(changed, Facet::SearchMatches)
             }
+            Event::Pager { win, pager } => {
+                let changed = self.state.pagers.insert(win, pager) != Some(pager);
+                facet_outcome(changed, Facet::Pagers)
+            }
             // No publish: the frame goes out with the redraw state, at the flush that carries the
             // rows it describes.
             Event::Refit { win, frame } => {
@@ -402,7 +409,10 @@ impl RedrawFold {
             || state.win_buffers != win_buffers
             || state.full_width != full_width
             || state.previews != previews;
-        if shown_changed || state.in_place != in_place {
+        let pagers_before = state.pagers.len();
+        state.pagers.retain(|win, _| previews.contains_key(win));
+        let pagers_changed = state.pagers.len() != pagers_before;
+        if shown_changed || pagers_changed || state.in_place != in_place {
             state.buffers = buffers;
             state.win_buffers = win_buffers;
             state.full_width = full_width;

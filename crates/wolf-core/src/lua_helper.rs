@@ -94,6 +94,7 @@ declare_helpers! {
     ScrollToRow => "wolf_scroll_to_row",
     SetInPlace => "wolf_set_in_place",
     SetPageView => "wolf_set_page_view",
+    SetPagerView => "wolf_set_pager_view",
     SetPreviewText => "wolf_set_preview_text",
     SetUnitTable => "wolf_set_unit_table",
     SetWindowCursor => "wolf_set_window_cursor",

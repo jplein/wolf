@@ -5,10 +5,10 @@
 //! (announced by a row's `body_version()` and read whole, its HTML and its page, through
 //! `pushed_body`), a row's `wolf-preview:` base URI, the image call, the link classification,
 //! the marker stride and the patch rule that cross the bridge, the `preview_file(win, path)` /
-//! `preview_buffer(win, bufnr)` binds, and the
-//! buffer picker's per-file union listing (the preview scratch is UNLISTED, so no `Preview: <rel>`
-//! rows appear; a previewed source is made buflisted, so every source file gets exactly ONE picker
-//! row whether it is edited, previewed, or both).
+//! `preview_buffer(win, bufnr)` binds, a preview window's pager presentation through
+//! `preview_pager(win)`, and the buffer picker's per-file union listing (the preview scratch is
+//! UNLISTED, so no `Preview: <rel>` rows appear; a previewed source is made buflisted, so every
+//! source file gets exactly ONE picker row whether it is edited, previewed, or both).
 //!
 //! It ALSO covers the scroll-sync CURSOR join: `WolfCoreHandle::previews()` hands each
 //! row the cursor `wolf_core::Snapshot::followed_cursor` answers for its `source_bufnr`,
@@ -1555,6 +1555,90 @@ fn an_image_crosses_the_bridge() {
     assert!(
         !handle.preview_asset(row.win(), missing.clone()).found(),
         "{missing}, which names no file, must not be found"
+    );
+
+    handle.shutdown();
+    drop(tmp);
+}
+
+/// The integer that follows `"key":` in `json`, a presentation as `preview_pager` answers it,
+/// or `None` when it holds none. This test binary has no JSON parser, and each key it reads is
+/// named once in a presentation.
+fn json_integer(json: &str, key: &str) -> Option<i64> {
+    let needle = format!("\"{key}\":");
+    let rest = &json[json.find(&needle)? + needle.len()..];
+    let end = rest
+        .find(|c: char| c != '-' && !c.is_ascii_digit())
+        .unwrap_or(rest.len());
+    rest[..end].parse().ok()
+}
+
+/// PN14. `preview_pager(win)` answers the presentation core builds for a preview's window, which
+/// counts a `j` typed in the preview as one scroll key of one cell, and nothing for the source's
+/// window.
+#[test]
+fn preview_pager_answers_a_preview_windows_presentation() {
+    if common::nvim_bin_or_skip().is_none() {
+        return;
+    }
+    let tmp = tempfile::tempdir().expect("failed to create temp cwd directory");
+    let source: String = (1..=12)
+        .map(|k| format!("Paragraph {k} of the paged document.\n\n"))
+        .collect();
+    std::fs::write(tmp.path().join("alpha.md"), source).expect("failed to write alpha.md");
+    let handle = start_attached(tmp.path());
+    send_ex_command(&handle, ":e alpha.md");
+    wait_for_markdown_active(&handle, true, "after :e alpha.md");
+    wait_for_current_file(&handle, "alpha.md");
+    send_ex_command(&handle, ":vsplit");
+    wait_for_window_count(&handle, TWO_PANES, "after the typed :vsplit");
+    let scratch = handle.open_preview();
+    assert!(
+        scratch > 0,
+        "premise: open_preview() on alpha.md returns its scratch (> 0), got {scratch}"
+    );
+    wait_for_preview_active(
+        &handle,
+        true,
+        "the in-place bind leaves the preview current",
+    );
+    let previews = wait_for_previews(&handle, "alpha.md's row with a pushed body", |p| {
+        p.iter()
+            .any(|row| row.source_name() == "alpha.md" && row.body_version() > 0)
+    });
+    let preview_win = previews
+        .iter()
+        .find(|row| row.source_name() == "alpha.md")
+        .expect("wait_for_previews returned only once the row was present")
+        .win();
+    let source_win = handle
+        .windows()
+        .iter()
+        .map(|w| w.win())
+        .find(|&win| win != preview_win)
+        .expect("premise: the split leaves the source a window beside the preview's");
+
+    handle.send_key(char_key('j'));
+    let presentation = poll_last(
+        || handle.preview_pager(preview_win),
+        |p| json_integer(p, "seq") == Some(1),
+    );
+    assert_eq!(
+        (
+            json_integer(&presentation, "seq"),
+            json_integer(&presentation, "cells")
+        ),
+        (Some(1), Some(1)),
+        "after one `j` in the preview, preview_pager({preview_win}) must answer a presentation \
+         counting one scroll key of one cell; left is its (seq, cells), None for a count it \
+         does not hold, of {presentation:?}. Both None with an empty string means the bridge \
+         answered no presentation"
+    );
+    assert_eq!(
+        handle.preview_pager(source_win),
+        "",
+        "preview_pager({source_win}), the source's window, which shows no preview, must answer \
+         nothing; left is what it answered"
     );
 
     handle.shutdown();

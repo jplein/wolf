@@ -1,6 +1,8 @@
 //! The page logic of an edit pane that edits in place, [`ACTIVE_RANGE_SCRIPT`]: it hides the
 //! active range's units behind a slot and draws a presented frame's rows in it, as
-//! specs/edit-in-place-page.md#active-range specifies.
+//! specs/edit-in-place-page.md#active-range specifies, and the page logic of a preview, which
+//! scrolls its page for its pager keys and follows its scratch's cursor, as
+//! specs/preview-navigation.md#the-cursor-and-the-page specifies.
 //!
 //! The logic is written here once. Each front-end evaluates this source in its page, as it
 //! evaluates its own page functions, and holds no copy of it; [`super::active_range_metrics`]
@@ -49,6 +51,15 @@ pub const OVERSCAN_ROWS: u32 = overscan_rows!();
 /// A range made active hides its units, and the bullet of each list item and the label of each
 /// footnote definition whose first unit it holds, as specs/edit-in-place-page.md#hidden-units
 /// specifies.
+///
+/// It also defines `window.__wolfPager`, a preview's page logic, with these functions, whose
+/// behaviour specs/preview-navigation.md#the-cursor-and-the-page and
+/// specs/preview-navigation.md#the-view specify:
+///
+/// - `present(p)` runs a preview's scroll keys and follows its scratch's cursor, for a
+///   presentation [`super::pager::build`] answers.
+/// - `view()` answers the first and the last character of rendered text the viewport shows, as
+///   one string.
 ///
 /// It is a whole script and also valid as statements inside an async function body, so a test
 /// may run it in one script before another, as the DOM tests run it before `MEASURE_SCRIPT`.
@@ -1692,6 +1703,270 @@ pub const ACTIVE_RANGE_SCRIPT: &str = concat!(
       paints = parsed && Array.isArray(parsed.sets) ? parsed : null;
       repaint();
       mark();
+    },
+  };
+
+  // A preview's page logic: its keys' scrolls, its scratch's cursor followed, and its view.
+  // See specs/preview-navigation.md#the-cursor-and-the-page
+  let pagered = null;
+  // The box the kept range lays out from `from` at `start` to `to` at `end`, in the document's
+  // coordinates, as `{top, bottom}`, or null for none. A line feed's box has no width.
+  const boxOver = (from, start, to, end) => {
+    const r = keptRange();
+    r.setStart(from, start);
+    r.setEnd(to, end);
+    const rects = Array.from(r.getClientRects()).filter((q) => q.height > 0);
+    if (rects.length === 0) {
+      return null;
+    }
+    const origin = docTop().top;
+    return {
+      top: Math.min(...rects.map((q) => q.top)) - origin,
+      bottom: Math.max(...rects.map((q) => q.bottom)) - origin,
+    };
+  };
+  // The box of a place, `[first, last, start, end]`: bytes of the rendered text of a unit.
+  const placeBox = (place) => {
+    if (!Array.isArray(place) || place.length !== 4) {
+      return null;
+    }
+    const [first, last, start, end] = place;
+    const unit = first + '-' + last;
+    const nodes = unitTexts(new Set([unit]), partsOver(first, last)).get(unit);
+    const r = nodes ? rangeOver(nodes, start, end) : null;
+    return r && boxOver(r.startContainer, r.startOffset, r.endContainer, r.endOffset);
+  };
+  // The characters of a unit's text nodes by UTF-16 index, each found by halves over the nodes.
+  const charsOf = (nodes) => {
+    const starts = [];
+    let total = 0;
+    for (const n of nodes) {
+      starts.push(total);
+      total += n.data.length;
+    }
+    const locate = (k) => {
+      let lo = 0;
+      let hi = nodes.length - 1;
+      while (lo < hi) {
+        const mid = (lo + hi + 1) >> 1;
+        if (starts[mid] <= k) {
+          lo = mid;
+        } else {
+          hi = mid - 1;
+        }
+      }
+      const node = nodes[lo];
+      let index = k - starts[lo];
+      const unit = node.data.charCodeAt(index);
+      if (index > 0 && unit >= 0xdc00 && unit <= 0xdfff) {
+        index -= 1;
+      }
+      return { node, index };
+    };
+    const boxAt = (k) => {
+      const { node, index } = locate(k);
+      const wide = node.data.codePointAt(index) > 0xffff;
+      return boxOver(node, index, node, index + (wide ? 2 : 1));
+    };
+    // The character nearest `k` that lays out a box, after it or else before it, as `{k, box}`.
+    const near = (k) => {
+      for (let j = k; j < total; j += 1) {
+        const box = boxAt(j);
+        if (box !== null) {
+          return { k: j, box };
+        }
+      }
+      for (let j = k - 1; j >= 0; j -= 1) {
+        const box = boxAt(j);
+        if (box !== null) {
+          return { k: j, box };
+        }
+      }
+      return null;
+    };
+    const bytesAt = (k) => {
+      const { node, index } = locate(k);
+      let bytes = 0;
+      for (const n of nodes) {
+        if (n === node) {
+          break;
+        }
+        bytes += utf8Bytes(n.data);
+      }
+      return bytes + utf8Bytes(node.data.slice(0, index));
+    };
+    return { total, near, bytesAt };
+  };
+  // The units of `scope`'s parts that have rendered text, in document order, as `{lines, chars}`.
+  const textUnits = (scope) => {
+    const order = [];
+    const wanted = new Set();
+    visit(scope, (tag) => {
+      if (tag.kind !== 'raw' && !wanted.has(tag.unit)) {
+        wanted.add(tag.unit);
+        order.push(tag);
+      }
+    });
+    const texts = unitTexts(wanted, scope);
+    return order
+      .map((tag) => ({ lines: tag.lines, chars: charsOf(texts.get(tag.unit) || []) }))
+      .filter((u) => u.chars.total > 0);
+  };
+
+  window.__wolfPager = {
+    present(p) {
+      const before = pagered;
+      pagered = p;
+      if (before === null) {
+        return;
+      }
+      const start = Math.round(window.scrollY);
+      const cell = baseline();
+      const height = window.innerHeight;
+      const n = Math.max(1, Math.floor(height / cell));
+      const half = Math.floor(n / 2);
+      const page = Math.max(n - 2, 1);
+      const clamp = (v) => Math.min(Math.max(v, 0), scrollMax());
+      let box;
+      const place = () => {
+        if (box === undefined) {
+          box = placeBox(p.place);
+        }
+        return box;
+      };
+      // Counts below the recorded ones are a restarted Neovim's, which count from 0.
+      const s = p.scroll;
+      const fell = s.seq < before.scroll.seq;
+      const was = fell ? { seq: 0, cells: 0, halves: 0, pages: 0, align: 0 } : before.scroll;
+      let y = start;
+      let aligned = false;
+      if (s.seq > was.seq) {
+        const realigned = s.align > was.align;
+        const b = realigned ? place() : null;
+        if (realigned) {
+          aligned = true;
+        }
+        if (b !== null && s.to === 'top') {
+          y = clamp(Math.floor(b.top));
+        } else if (b !== null && s.to === 'middle') {
+          y = clamp(Math.round((b.top + b.bottom - height) / 2));
+        } else if (b !== null && s.to === 'bottom') {
+          y = clamp(Math.ceil(b.bottom - height));
+        }
+        const base = realigned ? { cells: 0, halves: 0, pages: 0 } : was;
+        const steps = (s.halves - base.halves) * half + (s.pages - base.pages) * page;
+        y = clamp(Math.round(y + (s.cells - base.cells + steps) * cell));
+      }
+      const followed = p.follow > before.follow || (p.follow < before.follow && p.follow > 0);
+      if (followed && !aligned) {
+        const b = p.edge === null ? place() : null;
+        if (p.edge === 'top') {
+          y = 0;
+        } else if (p.edge === 'end') {
+          y = scrollMax();
+        } else if (b !== null && !(b.top >= y && b.bottom <= y + height)) {
+          // Neovim's rule for a cursor that left its window, in cells of the viewport.
+          // See notes/preview-navigation-measurements-scroll.md#neovims-scroll-rule
+          const centre = Math.round((b.top + b.bottom - height) / 2);
+          if (b.top < y) {
+            y = Math.ceil((y - b.top) / cell) < Math.max(half - 1, 2) ? Math.floor(b.top) : centre;
+          } else {
+            const below = Math.ceil((b.bottom - y - height) / cell);
+            y = below <= Math.ceil(n / 2) ? Math.ceil(b.bottom - height) : centre;
+          }
+          y = clamp(y);
+        }
+      }
+      if (y !== start) {
+        window.scrollTo(Math.round(window.scrollX), y);
+      }
+    },
+    view() {
+      if (keyOf() === null) {
+        return null;
+      }
+      const y = -docTop().top;
+      const height = window.innerHeight;
+      const shown = (r) => r !== null && r.box.top >= y && r.box.bottom <= y + height;
+      const { parts } = parted();
+      // The viewport's parts, from the first whose bottom passes its top, found by halves.
+      let lo = 0;
+      let hi = 0;
+      if (parts !== null) {
+        const origin = docTop().top;
+        hi = parts.length;
+        while (lo < hi) {
+          const mid = (lo + hi) >> 1;
+          if (parts[mid].getBoundingClientRect().bottom - origin > y) {
+            hi = mid;
+          } else {
+            lo = mid + 1;
+          }
+        }
+        hi = lo;
+        while (hi < parts.length && parts[hi].getBoundingClientRect().top - origin < y + height) {
+          hi += 1;
+        }
+      }
+      const units = textUnits(parts === null ? null : parts.slice(lo, hi));
+      const at = (u, k) => [u.lines[0], u.lines[1], u.chars.bytesAt(k)];
+      let first = null;
+      for (const u of units) {
+        let a = 0;
+        let b = u.chars.total;
+        while (a < b) {
+          const mid = (a + b) >> 1;
+          const r = u.chars.near(mid);
+          if (r !== null && r.box.top >= y) {
+            b = mid;
+          } else {
+            a = mid + 1;
+          }
+        }
+        const r = a < u.chars.total ? u.chars.near(a) : null;
+        if (shown(r)) {
+          first = at(u, r.k);
+          break;
+        }
+      }
+      let last = null;
+      for (let i = units.length - 1; first !== null && i >= 0 && last === null; i -= 1) {
+        const u = units[i];
+        let a = -1;
+        let b = u.chars.total - 1;
+        while (a < b) {
+          const mid = (a + b + 1) >> 1;
+          const r = u.chars.near(mid);
+          if (r !== null && r.box.bottom <= y + height) {
+            a = mid;
+          } else {
+            b = mid - 1;
+          }
+        }
+        const r = a >= 0 ? u.chars.near(a) : null;
+        if (shown(r)) {
+          last = at(u, r.k);
+        }
+      }
+      if (first !== null && last !== null) {
+        return JSON.stringify({ first, last });
+      }
+      // With no character wholly in view, the next unit below the viewport's top, else the last.
+      let unit = units.find((u) => {
+        const r = u.chars.near(0);
+        return r !== null && r.box.top >= y;
+      });
+      for (let i = hi; unit === undefined && parts !== null && i < parts.length; i += 1) {
+        unit = textUnits([parts[i]])[0];
+      }
+      unit = unit ?? units[units.length - 1];
+      for (let i = lo - 1; unit === undefined && parts !== null && i >= 0; i -= 1) {
+        unit = textUnits([parts[i]]).pop();
+      }
+      if (unit === undefined) {
+        return null;
+      }
+      return JSON.stringify({ first: at(unit, 0), last: at(unit, unit.chars.total - 1) });
     },
   };
 })();

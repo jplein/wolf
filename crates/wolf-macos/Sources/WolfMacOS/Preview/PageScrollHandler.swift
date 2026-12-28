@@ -4,8 +4,8 @@ import WebKit
 import WolfKeyMap
 
 /// Routes a page's scroll message, posted by `PagePresentationSeam.scrollScriptJS` under
-/// `PagePresentationSeam.scrollHandlerName`, into its `PaneContainerView`, which asks an
-/// edit-in-place page its view (`PaneContainerView.askPageView(win:)`).
+/// `PagePresentationSeam.scrollHandlerName`, into its `PaneContainerView`, which asks the page,
+/// an edit-in-place page or a preview's, its view (`PaneContainerView.askPageView(win:)`).
 final class PageScrollHandler: NSObject, WKScriptMessageHandler {
   /// The window whose page this handler serves.
   let win: Int64

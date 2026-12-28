@@ -10,8 +10,8 @@ import XCTest
 /// `sendEvent(_:)`, over a live core and a real `WKWebView` with a loaded page.
 ///
 /// Every key typed in a preview pane reaches Neovim as an editor pane's does, whether a click
-/// or a chord made it active, and none reaches the page or scrolls it; a click on a link still
-/// follows it, and the preview's web view stays under the pointer, where AppKit sends a wheel.
+/// or a chord made it active, and none reaches the page; a click on a link still follows it, and
+/// the preview's web view stays under the pointer, where AppKit sends a wheel.
 ///
 /// Offscreen, the window drops a mouse event and `NSApp` routes no event at all, so a click is
 /// the fixture's model of AppKit's and a key goes through the fixture's model of
@@ -31,7 +31,8 @@ final class ClickedPreviewTests: XCTestCase {
   private static let longBody = "\n" + longSource
 
   /// The `:lua` line that gives the current buffer, the preview's scratch, three lines, so a
-  /// Down in it has a line to move to. It holds no `|`, which would end the `:lua` command.
+  /// Right on its first has a column to move to. It holds no `|`, which would end the `:lua`
+  /// command.
   private static let threeLines =
     "lua local b = vim.api.nvim_get_current_buf(); vim.bo[b].modifiable = true;"
     + " vim.api.nvim_buf_set_lines(b, 0, -1, false, {'one', 'two', 'three'});"
@@ -40,9 +41,10 @@ final class ClickedPreviewTests: XCTestCase {
   /// The paragraph a test clicks, near the page's top so it lies inside the pane unscrolled.
   private static let clickedParagraph = 2
 
-  /// In a clicked preview, `:e ` reaches Neovim's command line, Down moves Neovim's cursor, and
-  /// the page records no key and does not scroll. The click never moves first responder off the
-  /// container that holds it, read through the window's key-value observation.
+  /// In a clicked preview, `:e ` reaches Neovim's command line, `<Right>`, a key that keeps
+  /// Neovim's own meaning in a preview, moves Neovim's cursor and scrolls nothing, and the page
+  /// records no key. The click never moves first responder off the container that holds it, read
+  /// through the window's key-value observation.
   ///
   /// Offscreen, WebKit scrolls no page on a key it takes, so the scroll check reads a change of
   /// `scrollY` by any cause: a key the container acts on, as much as one the page acts on.
@@ -50,7 +52,7 @@ final class ClickedPreviewTests: XCTestCase {
     guard let fixture = PreviewViewFixture(split: false, source: Self.longSource) else { return }
     defer { fixture.shutdown() }
     guard fixture.waitForPage(),
-      fixture.layoutTypes([.colon, .e, .space, .escape, .down])
+      fixture.layoutTypes([.colon, .e, .space, .escape, .right])
     else { return }
     let handle = fixture.handle
     let window = fixture.window
@@ -60,7 +62,7 @@ final class ClickedPreviewTests: XCTestCase {
     guard lines == ["3", "1"] else {
       XCTFail(
         "premise: the preview's scratch must hold three lines with the cursor on the first, so"
-          + " a Down can move it: line('$') and line('.') read \(lines)")
+          + " a Right can move it: line('$') and line('.') read \(lines)")
       return
     }
 
@@ -109,16 +111,16 @@ final class ClickedPreviewTests: XCTestCase {
 
     fixture.typeKeys([.escape])
     if fixture.base.wake(until: { !handle.cmdline().active() }) {
-      fixture.typeKeys([.down])
-      let cursor = fixture.readback(["vim.fn.line('.')"])
+      fixture.typeKeys([.right])
+      let cursor = fixture.readback(["vim.fn.col('.')"])
       XCTAssertEqual(
         cursor, ["2"],
-        "Down typed in the clicked preview must move Neovim's cursor from line 1 to line 2 of"
-          + " the scratch; line('.') reads \(String(describing: cursor))")
+        "Right typed in the clicked preview must move Neovim's cursor from column 1 to column 2"
+          + " of the scratch's first line; col('.') reads \(String(describing: cursor))")
     } else {
       XCTFail(
-        "premise: Esc typed in the clicked preview must close the command line before Down is"
-          + " typed: it is still active, so the Down check is skipped")
+        "premise: Esc typed in the clicked preview must close the command line before Right is"
+          + " typed: it is still active, so the Right check is skipped")
     }
 
     guard let recorded = fixture.recordedKeys() else {

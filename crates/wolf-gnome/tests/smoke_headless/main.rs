@@ -216,6 +216,7 @@ mod preview_loads;
 mod preview_margins;
 mod preview_new_view;
 mod preview_other_pane;
+mod preview_pager;
 mod preview_patch;
 mod preview_picker;
 mod preview_render;
@@ -799,6 +800,15 @@ exit_bands! {
     /// The exit code `edit_in_place_view::SLB_BODY` adds to [`POINTER_PREAMBLE`]'s 11-15 and 40,
     /// `quit_app`'s 241 and 242 and `page_script`'s 16, which [`SLA_EXITS`] holds.
     SLB_EXITS = 32..=32;
+    /// The exit codes `preview_pager::PG_BODY` adds to [`POINTER_PREAMBLE`]'s 11-15 and 40,
+    /// over [`CT_EXITS`] and [`CP_EXITS`].
+    PG_EXITS = 180..=195;
+    /// The exit codes `preview_pager::PW_BODY` adds to [`POINTER_PREAMBLE`]'s 11-15 and 40, over
+    /// [`CW_EXITS`].
+    PW_EXITS = 200..=203;
+    /// The exit codes `preview::BD_BODY` adds to [`POINTER_PREAMBLE`]'s 11-15 and 40, over
+    /// [`Q_EXITS`].
+    BD_EXITS = 210..=213;
 }
 
 /// The pairs of [`EXIT_BANDS`], by name, that share exit codes.
@@ -821,6 +831,10 @@ const SHARED_EXIT_BANDS: &[(&str, &str)] = &[
     ("TH_LATE_EXITS", "FD_EXITS"),
     ("IF_EXITS", "SLA_EXITS"),
     ("IF_SCROLL_EXITS", "SLA_EXITS"),
+    ("PG_EXITS", "CT_EXITS"),
+    ("PG_EXITS", "CP_EXITS"),
+    ("PW_EXITS", "CW_EXITS"),
+    ("BD_EXITS", "Q_EXITS"),
 ];
 
 /// No two scenario exit bands share a code but the pairs [`SHARED_EXIT_BANDS`] names, so an

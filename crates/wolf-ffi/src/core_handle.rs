@@ -20,7 +20,7 @@ use crate::{
     FfiWinInfo, FfiWindowCursor, HandleCore, WolfCoreHandle,
 };
 use wolf_core::app_state as app;
-use wolf_core::markdown::{presentation, preview_colour_properties, projection};
+use wolf_core::markdown::{pager, presentation, preview_colour_properties, projection};
 #[cfg(doc)]
 use wolf_core::WolfCore;
 use wolf_core::{
@@ -1936,14 +1936,32 @@ impl WolfCoreHandle {
         })
     }
 
-    /// Hands core `view`, what window `win`'s edit-in-place page answered to `view()`, unread as
-    /// [`InputEvent::PageView`], as specs/edit-in-place.md#the-slice says. A no-op once the core
-    /// is shut down.
+    /// Hands core `view`, what window `win`'s edit-in-place page answered to
+    /// `window.__wolfInPlace.view()`, or its preview page to `window.__wolfPager.view()`, unread
+    /// as [`InputEvent::PageView`], as specs/edit-in-place.md#the-slice and
+    /// specs/preview-navigation.md#the-view say. A no-op once the core is shut down.
     pub fn page_view(&self, win: i64, view: String) {
         guarded(Some(self), (), || {
             if let Some(core) = self.core.borrow().as_ref() {
                 core.send_input(InputEvent::PageView { win, view });
             }
+        })
+    }
+
+    /// The presentation of preview window `win`'s pager, which [`pager::build`] makes from one
+    /// snapshot read, for its page's `window.__wolfPager.present`, as
+    /// specs/preview-navigation.md#the-cursor-and-the-page says.
+    ///
+    /// A snapshot read with no Neovim call. `""` while the window has no pager or shows no
+    /// preview, while its source has no body, and once the core has been shut down.
+    #[must_use]
+    pub fn preview_pager(&self, win: i64) -> String {
+        guarded(Some(self), String::new(), || {
+            let borrow = self.core.borrow();
+            let Some(core) = borrow.as_ref() else {
+                return String::new();
+            };
+            pager::build(&core.read_snapshot(), win).unwrap_or_default()
         })
     }
 

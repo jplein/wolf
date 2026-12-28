@@ -16,9 +16,9 @@ use crate::layout::{LayoutIntent, SplitOrientation};
 use crate::markdown::projection::SourceRange;
 use crate::render::{
     Cmdline, CmdlineChunk, CursorShape, DefaultColors, HlAttr, InPlaceFrame, MarkdownCursor,
-    ModeInfo, PageClick, PageLand, PageScroll, PreviewGroups, PreviewInfo, Pum, PumItem, Rgb,
-    RowAt, ScrollRows, SearchGroup, SearchMatches, TabFiles, ThemeColors, ThemeFace, ThemeGroup,
-    UnderlineStyle, Viewport, WinBuffer,
+    ModeInfo, PageClick, PageLand, PageScroll, Pager, PagerScroll, PreviewGroups, PreviewInfo, Pum,
+    PumItem, Rgb, RowAt, ScrollRows, SearchGroup, SearchMatches, TabFiles, ThemeColors, ThemeFace,
+    ThemeGroup, UnderlineStyle, Viewport, WinBuffer,
 };
 use crate::terminal::TerminalId;
 
@@ -150,6 +150,14 @@ const REFIT_EVENT: &str = "wolf_refit";
 /// into [`Snapshot::search_matches`](crate::render::Snapshot::search_matches).
 const SEARCH_MATCHES_EVENT: &str = "wolf_search_matches";
 
+/// Name of the out-of-band notification `init.lua` sends for a window that shows a preview's
+/// scratch, after each change to its cursor or its running counts of the pager keys
+/// (`specs/init-lua-contract.md#when-wolf_pager-is-sent`). The payload is flat scalars, `[win,
+/// buf, line, col, lines, follow, seq, cells, halves, pages, align, to]`, `seq` to `to` the
+/// window's [`PagerScroll`], which the fold keeps as the window's
+/// [`Pager`](crate::render::Pager).
+const PAGER_EVENT: &str = "wolf_pager";
+
 /// Name of the out-of-band notification carrying the tab's working directory,
 /// emitted by the `WolfTabs` `DirChanged` autocmd in `runtime/nvim/init.lua` (and
 /// once immediately at setup). The payload is one argument, the tab's cwd
@@ -243,6 +251,8 @@ pub enum LuaNotification {
     Refit,
     /// [`SEARCH_MATCHES_EVENT`].
     SearchMatches,
+    /// [`PAGER_EVENT`].
+    Pager,
     /// [`TAB_CWD_EVENT`].
     TabCwd,
     /// [`OPEN_FILES_EVENT`].
@@ -276,6 +286,7 @@ impl LuaNotification {
             MARKDOWN_CURSOR_EVENT => Some(Self::MarkdownCursor),
             REFIT_EVENT => Some(Self::Refit),
             SEARCH_MATCHES_EVENT => Some(Self::SearchMatches),
+            PAGER_EVENT => Some(Self::Pager),
             TAB_CWD_EVENT => Some(Self::TabCwd),
             OPEN_FILES_EVENT => Some(Self::OpenFiles),
             FS_CHANGED_EVENT => Some(Self::FsChanged),
@@ -363,6 +374,13 @@ pub enum Event {
         bufnr: i64,
         /// Its matches, sorted, with the tick they were found at.
         matches: SearchMatches,
+    },
+    /// `wolf_pager`: the cursor and running counts of a window that shows a preview's scratch.
+    Pager {
+        /// The window.
+        win: i64,
+        /// What `init.lua` reported of it.
+        pager: Pager,
     },
     /// `wolf_layout`, its payload `None` when it parses to no intent.
     Layout(Option<LayoutIntent>),
@@ -679,6 +697,7 @@ impl Decoder {
             }
             LuaNotification::Refit => refit(&args),
             LuaNotification::SearchMatches => search_matches(&args),
+            LuaNotification::Pager => pager(&args),
             LuaNotification::TabCwd => Some(Event::TabCwd(canonical(
                 args.first().and_then(Value::as_str),
             ))),
@@ -888,6 +907,41 @@ fn refit(args: &[Value]) -> Option<Event> {
             },
             search: args.get(22).and_then(Value::as_bool)?,
             search_row: u32::try_from(args.get(23).and_then(Value::as_i64)?).ok(),
+        },
+    })
+}
+
+/// Decodes a `wolf_pager` notification, or `None` when `win` or `buf` is no handle, `cells`,
+/// `halves` or `pages` no integer, `to` no string or another argument no unsigned integer. Each
+/// line and count saturates at `u32::MAX`. `to` maps `"top"`, `"middle"` and `"bottom"`, and any
+/// other string to `None`.
+fn pager(args: &[Value]) -> Option<Event> {
+    let count = |at: usize| {
+        args.get(at)
+            .and_then(Value::as_u64)
+            .map(|n| u32::try_from(n).unwrap_or(u32::MAX))
+    };
+    Some(Event::Pager {
+        win: args.first().and_then(ext_handle)?,
+        pager: Pager {
+            scratch_bufnr: args.get(1).and_then(ext_handle)?,
+            line: count(2)?,
+            col: count(3)?,
+            lines: count(4)?,
+            follow: args.get(5).and_then(Value::as_u64)?,
+            scroll: PagerScroll {
+                seq: args.get(6).and_then(Value::as_u64)?,
+                cells: args.get(7).and_then(Value::as_i64)?,
+                halves: args.get(8).and_then(Value::as_i64)?,
+                pages: args.get(9).and_then(Value::as_i64)?,
+                align: args.get(10).and_then(Value::as_u64)?,
+                to: match args.get(11).and_then(Value::as_str)? {
+                    "top" => Some(RowAt::Top),
+                    "middle" => Some(RowAt::Middle),
+                    "bottom" => Some(RowAt::Bottom),
+                    _ => None,
+                },
+            },
         },
     })
 }

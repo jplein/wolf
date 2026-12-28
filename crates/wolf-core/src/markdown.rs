@@ -347,6 +347,7 @@ pub mod call_metrics;
 pub mod dom_metrics;
 pub mod hit;
 pub mod long_document;
+pub mod pager;
 pub mod part_metrics;
 pub mod parts;
 pub mod patch;

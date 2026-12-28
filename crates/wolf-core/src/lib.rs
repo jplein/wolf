@@ -200,10 +200,10 @@ pub use redraw::{LuaNotification, LuaRequest};
 pub use render::{
     Cell, Cmdline, CmdlineChunk, Cursor, CursorShape, DefaultColors, Grid, GridFrame,
     HighlightTable, HlAttr, InPlaceBodies, InPlaceFrame, InPlaceInfo, LinkFace, MarkdownCursor,
-    Message, ModeInfo, PageClick, PageLand, PageScroll, PreviewBody, PreviewColours, PreviewGroups,
-    PreviewInfo, Pum, PumItem, ResolvedStyle, Rgb, RowAt, ScrollRows, SearchMatches,
-    SharedSnapshot, Snapshot, TabFiles, ThemeColors, ThemeFace, ThemeGroup, Toast, ToastChunk,
-    UnderlineStyle, Viewport, WinBuffer, WinInfo,
+    Message, ModeInfo, PageClick, PageLand, PageScroll, Pager, PagerScroll, PreviewBody,
+    PreviewColours, PreviewGroups, PreviewInfo, Pum, PumItem, ResolvedStyle, Rgb, RowAt,
+    ScrollRows, SearchMatches, SharedSnapshot, Snapshot, TabFiles, ThemeColors, ThemeFace,
+    ThemeGroup, Toast, ToastChunk, UnderlineStyle, Viewport, WinBuffer, WinInfo,
 };
 pub use restart_budget::{RestartBudget, AUTO_RESTART_LIMIT, AUTO_RESTART_WINDOW};
 pub use search::{

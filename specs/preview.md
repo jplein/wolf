@@ -98,6 +98,8 @@ An `in_place` entry's `cursor` has the same semantics but is its own window's, s
 
 A front-end reads a preview's cursor through `Snapshot::followed_cursor`, which answers the source's entry only while an editor pane, a window of `win_buffers`, shows the source, and the sentinel otherwise. A preview whose source no editor pane shows therefore keeps its own scroll, on arrival and on every body push. Whether a front-end follows the cursor at all is its own decision, per [decision 2](architecture.md#2-rendering-native-paint-per-platform).
 
+A scroll that follows the source's cursor is a scroll of the page as any other is, so it moves the preview's own cursor, that of its scratch, onto the first block in view when that cursor's place leaves the view, as [The view](preview-navigation.md#the-view) says.
+
 ## The recorded scroll
 
 A pane's history entry for a preview records the scroll its page last reported through `set_preview_scroll`, the fraction [§4](application-state.md#cursor-and-scroll-capture) saves, when the pane leaves the entry by a history move or a new navigation. A new entry for a preview takes an earlier entry's scroll as [wolf-core](../crates/wolf-core/README.md#the-public-surface) says.

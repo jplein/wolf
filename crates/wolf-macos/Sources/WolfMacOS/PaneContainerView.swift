@@ -150,6 +150,13 @@ final class PaneContainerView: NSView {
   /// The asks of each edit-in-place page's view and the answer last forwarded to core, which a
   /// kind change and a full load drop.
   var pageViews: [Int64: PagePresentationSeam.ViewAsks] = [:]
+  /// The pager presentation each preview page was last handed (`PagePresentationSeam.pagerJS`),
+  /// which a full load, the web view's teardown and a wake that finds an edit-in-place page drop
+  /// (`forgetPagerRecords(win:)`).
+  var pagerPresentations: [Int64: String] = [:]
+  /// The asks of each preview page's view (`PagePresentationSeam.pagerViewJS`) and the answer
+  /// last forwarded to core, which `forgetPagerRecords(win:)` drops with the presentation.
+  var pagerViews: [Int64: PagePresentationSeam.ViewAsks] = [:]
   /// The asks of each edit-in-place page's `hit()` and the presses, drags and releases that wait
   /// for them, which the web view's teardown drops.
   var pageHits: [Int64: PagePresentationSeam.HitAsks] = [:]

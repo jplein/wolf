@@ -18,6 +18,7 @@ use tokio::process::ChildStdin;
 use crate::layout::SplitOrientation;
 use crate::lua_helper::LuaHelper;
 use crate::markdown::hit::{self, Target};
+use crate::markdown::pager::{self, PagerView};
 use crate::markdown::slice::{self, SliceRequest};
 use crate::nav_history::NavTarget;
 use crate::render::SharedSnapshot;
@@ -424,13 +425,15 @@ pub enum InputEvent {
         /// The windows' handles.
         wins: Vec<i64>,
     },
-    /// The view the page of edit-in-place window `win` answers, which a front-end forwards
-    /// unread. When the input pump reaches it, core gives Neovim a view that names the window's
-    /// frame, for the remapped scroll commands, and asks it for the slice the view covers; a run
-    /// of them for one window reaches Neovim as its last, as specs/edit-in-place.md#the-slice
-    /// says. [`crate::markdown::slice`] reads it.
+    /// The view the page of edit-in-place or preview window `win` answers, which a front-end
+    /// forwards unread. When the input pump reaches it, core gives Neovim a view that names an
+    /// edit-in-place window's frame, for the remapped scroll commands, and asks it for the slice
+    /// the view covers, as specs/edit-in-place.md#the-slice says, and gives Neovim a preview
+    /// window's view as positions of its scratch, as specs/preview-navigation.md#the-view says. A
+    /// run of them for one window reaches Neovim as its last. [`crate::markdown::slice`] and
+    /// [`crate::markdown::pager`] read it.
     PageView {
-        /// The window the page edits in place.
+        /// The window the page shows.
         win: i64,
         /// The page's view, as `view()` answered it.
         view: String,
@@ -786,15 +789,19 @@ pub(crate) async fn apply(
         InputEvent::Echo { message } => echo(nvim, vec![Value::from(message.as_str())]).await,
         InputEvent::SetInPlace { wins } => set_in_place(nvim, wins).await,
         InputEvent::PageView { win, view } => {
-            let (held, request) = {
+            let (held, request, paged) = {
                 let snapshot = snapshot.read();
                 (
                     slice::frame_tick(&snapshot, *win, view),
                     slice::request(&snapshot, *win, view),
+                    pager::resolve_view(&snapshot, *win, view),
                 )
             };
             if let Some(tick) = held {
                 set_page_view(nvim, *win, tick, view).await?;
+            }
+            if let Some(paged) = paged {
+                set_pager_view(nvim, *win, &paged).await?;
             }
             match request {
                 Some(request) => show_slice(nvim, &request).await,
@@ -1087,6 +1094,30 @@ async fn set_page_view(
         vec![
             Value::from(LuaHelper::SetPageView.call()),
             Value::Array(vec![Value::from(win), Value::from(tick), Value::from(view)]),
+        ],
+    )
+    .await
+}
+
+/// Gives Neovim `view`, the view of preview window `win`'s page as positions of its scratch,
+/// through the init.lua `wolf_set_pager_view` helper.
+async fn set_pager_view(
+    nvim: &mut impl Rpc,
+    win: i64,
+    view: &PagerView,
+) -> Result<(), Box<CallError>> {
+    send(
+        nvim,
+        "nvim_exec_lua",
+        vec![
+            Value::from(LuaHelper::SetPagerView.call()),
+            Value::Array(vec![
+                Value::from(win),
+                Value::from(view.first_line),
+                Value::from(view.first_col),
+                Value::from(view.last_line),
+                Value::from(view.last_col),
+            ]),
         ],
     )
     .await

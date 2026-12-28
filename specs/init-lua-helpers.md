@@ -177,6 +177,12 @@ Writes `lines` over the lines `first` to `last` of the preview scratch of `sourc
 
 It sets the scratch's `undolevels` to `-1` and lifts its `modifiable` for the write, and sets `nomodifiable` after it whether or not the write took, so a write leaves the scratch as [The buffer](preview-navigation.md#the-buffer) says. Core's preview renderer calls it as [The buffer](preview-navigation.md#the-buffer) says, with a `buf` of `0`, a `first` of `0` and a `last` of `-1` for the whole text.
 
+### `wolf_set_pager_view(win, first_line, first_col, last_line, last_col)`
+
+Holds the view of a preview's page that core read for window `win`, as [The view](preview-navigation.md#the-view) says, replacing the view it held: from line `first_line` at byte column `first_col` to line `last_line` at byte column `last_col`, the lines 1-based and the columns 0-based. It does nothing for a window that is not valid or shows no preview scratch, and a view held for another buffer than the window shows counts as none.
+
+When the window's cursor lies before the view's first position or past its last, it moves the cursor to the first and notifies [`wolf_pager`](init-lua-contract.md#when-wolf_pager-is-sent) for the window, a move that counts no `follow`. It moves no cursor while the window is current and Neovim is in any mode but Normal, so a selection keeps its ends and a pending operator its start.
+
 ### `wolf_open_preview()`
 
 Replaces the active pane's buffer with its preview scratch and returns the preview buffer's number, or `0` when the active buffer's filetype is not `markdown`, the same gate as the Preview command.

@@ -310,9 +310,16 @@ struct PaneWidgets {
     /// last became an edit-in-place page or the pane's grid changed. It belongs to the view and is
     /// cleared with it.
     grid_asked: Cell<bool>,
-    /// The asks of the page's view and the answer last forwarded to core
+    /// The asks of the edit-in-place page's view and the answer last forwarded to core
     /// ([`PaneInner::ask_page_view`]). It is cleared with `presented`.
     view_asks: RefCell<ViewAsks>,
+    /// The pager presentation the view's preview page was last handed
+    /// ([`PaneInner::present_pager`]). It belongs to the view and is cleared with it, at a full
+    /// load and while the page is an edit-in-place one ([`PaneWidgets::drop_pager_records`]).
+    pager_handed: RefCell<Option<String>>,
+    /// The asks of the preview page's view and the answer last forwarded to core
+    /// ([`PaneInner::ask_page_view`]). It is cleared with `pager_handed`.
+    pager_asks: RefCell<ViewAsks>,
     /// The asks of the page's `hit()` and the presses, drags and releases that wait for them
     /// ([`PaneInner::ask_page_hit`]). It belongs to the view and is cleared with it.
     hit_asks: RefCell<HitAsks>,
@@ -386,6 +393,8 @@ impl PaneWidgets {
             full_load: Cell::new(FullLoad::Idle),
             grid_asked: Cell::new(false),
             view_asks: RefCell::new(ViewAsks::default()),
+            pager_handed: RefCell::new(None),
+            pager_asks: RefCell::new(ViewAsks::default()),
             hit_asks: RefCell::new(HitAsks::default()),
             pending_view: Cell::new(None),
             terminal: Cell::new(None),
@@ -406,6 +415,14 @@ impl PaneWidgets {
         *self.page_paint.borrow_mut() = None;
         *self.held_body.borrow_mut() = None;
         *self.view_asks.borrow_mut() = ViewAsks::default();
+    }
+
+    /// Clears what the pane recorded as handed to its preview page for its pager: the
+    /// presentation and the asks of its view with the view last forwarded, so a preview page that
+    /// comes back is handed its presentation again.
+    fn drop_pager_records(&self) {
+        *self.pager_handed.borrow_mut() = None;
+        *self.pager_asks.borrow_mut() = ViewAsks::default();
     }
 }
 

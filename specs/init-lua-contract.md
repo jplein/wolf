@@ -118,7 +118,7 @@ Core upserts the cursor into `Snapshot.markdown_cursors`, and gives it to the `S
 
 Exposes `_G.wolf_emit_markdown_cursor`.
 
-The helper also sets up [the refit](edit-in-place.md#the-refit) of each window that edits in place.
+The helper also sets up [the refit](edit-in-place.md#the-refit) of each window that edits in place, and [the running counts](preview-navigation.md#the-running-counts) of each window that shows a preview's scratch.
 
 #### When `wolf_markdown_dirty` and `wolf_markdown_cursor` are sent
 
@@ -131,6 +131,12 @@ When the window scan finds such a buffer that the scan before it did not, it sen
 [`wolf_setup_preview`](#wolf_setup_previewchan) also notifies **`wolf_search_matches`** with the search matches of each buffer a window that edits in place shows, when they change, those of the pattern typed in a `/` or `?` line while it is open, as [Search matches](page-search.md#search-matches) says.
 
 The helper frames the match a `/` or `?` line entered from such a window would land on, and shows the window whole for a `:` line that [turns it](page-search.md#a-colon-line), as [A search command line](page-search.md#a-search-command-line) says, and follows the rows a `:` line's preview draws in it, as [A preview's rows](page-search.md#a-previews-rows) says.
+
+#### When `wolf_pager` is sent
+
+[`wolf_setup_preview`](#wolf_setup_previewchan) notifies **`wolf_pager`** with flat scalars `(win, buf, line, col, lines, follow, seq, cells, halves, pages, align, to)` for a window `win` that shows the preview scratch `buf`: the cursor's 1-based line and 0-based byte column, the scratch's line count, and the window's [running counts](preview-navigation.md#the-running-counts). Core keeps the latest of each window in `Snapshot.pagers`, and drops it at a `wolf_windows` report that shows no preview in the window.
+
+It sends one on `CursorMoved` in such a window, on `BufWinEnter` of a scratch in the window it enters, after each key a scratch maps, and for a cursor that [`wolf_set_pager_view`](init-lua-helpers.md#wolf_set_pager_viewwin-first_line-first_col-last_line-last_col) moves, and none that equals the last it sent for the window. A session server sends its clients this notification as core decoded it, so a change to its payload raises `PROTOCOL_VERSION`.
 
 #### `wolf_setup_terminals(chan)`
 

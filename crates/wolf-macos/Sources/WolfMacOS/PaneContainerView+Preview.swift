@@ -222,6 +222,8 @@ extension PaneContainerView {
         pageGridSizes.removeValue(forKey: win)
         pageShapesAsked[win] = nil
         forgetPageRecords(win: win)
+      } else {
+        forgetPagerRecords(win: win)
       }
       if let name = page.statusbarName {
         previewNamesByGrid[grid] = name
@@ -470,6 +472,7 @@ extension PaneContainerView {
       pageBodyVersions[win] = load.bodyVersion
       presentedFrames[win] = nil
       forgetPageRecords(win: win)
+      forgetPagerRecords(win: win)
       let htmlStart = FrameMetrics.begin()
       // Core's page carries the root style on its `<html>` tag, so the load never paints uncapped.
       let page = pushed.page(load.theme, previewRootStyles[win] ?? "").toString()
@@ -527,8 +530,7 @@ extension PaneContainerView {
         injectionTime: .atDocumentStart,
         forMainFrameOnly: true, in: Self.previewWorld))
 
-    // The page's scroll, posted at once, which asks an edit-in-place page its view and a
-    // preview's nothing (`askPageView(win:)`).
+    // The page's scroll, posted at once, which asks the page its view (`askPageView(win:)`).
     config.userContentController.add(
       PageScrollHandler(win: win, container: self), contentWorld: Self.previewWorld,
       name: PagePresentationSeam.scrollHandlerName)
@@ -677,7 +679,8 @@ extension PaneContainerView {
   /// its window's frame, when the frame's presentation differs from the one it was last given
   /// (`presentedFrames`), in the script that patches or swaps in the body the frame names when the
   /// page shows another (`PagePresentationSeam.step`). A preview page that was presented one is
-  /// deactivated, which also clears the ranges its match string painted.
+  /// deactivated, which also clears the ranges its match string painted, and each preview page
+  /// is then handed its pager's presentation (`presentPager(win:in:)`).
   ///
   /// The presentation's focus is `PagePresentationSeam.isFocused`'s: the pane is the active pane
   /// of a key window.
@@ -693,10 +696,24 @@ extension PaneContainerView {
           windowIsKey: windowIsKey, pane: paneForWin(win), activePane: activePane)
         presentPageFrame(win: win, page: page, focused: focused, in: web)
       case .preview:
-        guard presentedFrames.removeValue(forKey: win) != nil else { continue }
-        evaluatePreviewJS(PagePresentationSeam.deactivateJS, in: web)
+        if presentedFrames.removeValue(forKey: win) != nil {
+          evaluatePreviewJS(PagePresentationSeam.deactivateJS, in: web)
+        }
+        presentPager(win: win, in: web)
       }
     }
+  }
+
+  /// Hands window `win`'s loaded preview page `web` its pager's presentation
+  /// (`PagePresentationSeam.pagerJS`) when core answers one that differs from the one last handed
+  /// (`pagerPresentations`), then asks the page its view (`askPageView(win:)`), as
+  /// `specs/preview-navigation.md#the-cursor-and-the-page` says.
+  private func presentPager(win: Int64, in web: WKWebView) {
+    let presentation = handle.preview_pager(win).toString()
+    guard !presentation.isEmpty, presentation != pagerPresentations[win] else { return }
+    pagerPresentations[win] = presentation
+    evaluatePreviewJS(PagePresentationSeam.pagerJS(presentation), in: web)
+    askPageView(win: win)
   }
 
   /// Presents window `win`'s frame, with `focused` its pane's focus, to its loaded `web` showing
@@ -790,6 +807,15 @@ extension PaneContainerView {
     pagePaints[win] = nil
     pageBodies[win] = nil
     pageViews[win] = nil
+  }
+
+  /// Forgets what window `win`'s preview page was handed for its pager: the presentation
+  /// (`pagerPresentations`) and the asks of its view with the view last forwarded (`pagerViews`).
+  /// A full load, the web view's teardown and a wake that finds an edit-in-place page call it, so
+  /// a preview page that comes back is handed its presentation again.
+  func forgetPagerRecords(win: Int64) {
+    pagerPresentations[win] = nil
+    pagerViews[win] = nil
   }
 
   /// Asks window `win`'s page the box of the completion popup's cell (`PagePresentationSeam.cellJS`)
@@ -935,6 +961,7 @@ extension PaneContainerView {
     pageGridSizes[win] = nil
     pageShapesAsked[win] = nil
     forgetPageRecords(win: win)
+    forgetPagerRecords(win: win)
     pageHits[win] = nil
     if cellAnchor.cell?.win == win {
       cellAnchor.clear()
@@ -1165,6 +1192,14 @@ extension PaneContainerView {
     // `<html>` tag, and it must land before any restore measures the page.
     if let style = previewRootStyles[win] {
       evaluatePreviewJS(PreviewWidthSeam.applyRootStyleJS(style), in: previewWebViews[win])
+    }
+
+    // After whatever branch below runs: a preview page records its first presentation.
+    defer {
+      if pageKinds[win] == .preview, let web = previewWebViews[win], previewNavigations[win] == nil
+      {
+        presentPager(win: win, in: web)
+      }
     }
 
     if let fragment = pendingPreviewFragments.removeValue(forKey: win) {

@@ -54,7 +54,7 @@ use webkit6::prelude::{PolicyDecisionExt, WebViewExt};
 
 use wolf_core::markdown::active_range::ACTIVE_RANGE_SCRIPT;
 use wolf_core::markdown::{
-    editor_cell_properties, patch, presentation, preview_page, projection, PREVIEW_PATCH_JS,
+    editor_cell_properties, pager, patch, presentation, preview_page, projection, PREVIEW_PATCH_JS,
 };
 use wolf_core::preview::link::{self, PreviewLink};
 use wolf_core::preview::PREVIEW_SCHEME;
@@ -587,6 +587,7 @@ impl PaneInner {
                 p.pending_scroll.set(None);
                 p.last_scroll.set(None);
                 p.drop_page_records();
+                p.drop_pager_records();
                 *p.hit_asks.borrow_mut() = HitAsks::default();
                 p.full_load.set(FullLoad::Idle);
                 p.grid_asked.set(false);
@@ -772,6 +773,10 @@ impl PaneInner {
         if reloading {
             return;
         }
+        let in_place = self.panes.borrow().get(&pane_id).is_some_and(|p| {
+            let kind = p.page.borrow().as_ref().map(|page| page.kind);
+            kind == Some(PageKind::EditInPlace)
+        });
         let fragment = self
             .panes
             .borrow()
@@ -779,12 +784,11 @@ impl PaneInner {
             .and_then(|p| p.pending_fragment.borrow_mut().take());
         if let Some(fragment) = fragment {
             self.scroll_preview_to_fragment(pane_id, &fragment);
+            if !in_place {
+                self.present_pager(pane_id);
+            }
             return;
         }
-        let in_place = self.panes.borrow().get(&pane_id).is_some_and(|p| {
-            let kind = p.page.borrow().as_ref().map(|page| page.kind);
-            kind == Some(PageKind::EditInPlace)
-        });
         if in_place {
             if let Some(p) = self.panes.borrow().get(&pane_id) {
                 p.pending_scroll.set(None);
@@ -799,15 +803,15 @@ impl PaneInner {
             .borrow()
             .get(&pane_id)
             .and_then(|p| Some((p.pending_scroll.take()?, p.web.borrow().clone()?)));
-        let Some((fraction, view)) = pending else {
-            return;
-        };
-        let script = preview_ui::scroll_to_fraction_js(fraction);
-        view.evaluate_javascript(&script, None, None, gio::Cancellable::NONE, |result| {
-            if let Err(err) = result {
-                stderr_line!("wolf-gnome: preview scroll restore failed: {err}");
-            }
-        });
+        if let Some((fraction, view)) = pending {
+            let script = preview_ui::scroll_to_fraction_js(fraction);
+            view.evaluate_javascript(&script, None, None, gio::Cancellable::NONE, |result| {
+                if let Err(err) = result {
+                    stderr_line!("wolf-gnome: preview scroll restore failed: {err}");
+                }
+            });
+        }
+        self.present_pager(pane_id);
     }
 
     /// Records pane `pane_id`'s `LoadEvent::Started`, after which a refused navigation keeps the
@@ -862,7 +866,10 @@ impl PaneInner {
     /// window's frame ([`Self::present_page_frame`]) and asks it its grid once, and releases the
     /// active range and the painted ranges of a preview's page that was presented one, as an
     /// edit-in-place page that became a preview's was. A preview's page drops what the pane
-    /// recorded as handed to it ([`super::PaneWidgets::drop_page_records`]).
+    /// recorded as handed to it as an edit-in-place page
+    /// ([`super::PaneWidgets::drop_page_records`]) and is then handed its pager's presentation
+    /// ([`Self::present_pager`]), and an edit-in-place page drops the pager's records
+    /// ([`super::PaneWidgets::drop_pager_records`]).
     ///
     /// Nothing is presented to a page whose full load is in flight, so `presented` is what the
     /// page holds: the last load's finish presents it ([`Self::on_preview_load_finished`]).
@@ -892,8 +899,12 @@ impl PaneInner {
                             page_presentation::DEACTIVATE_JS,
                         );
                     }
+                    self.present_pager(id);
                 }
                 PageKind::EditInPlace => {
+                    if let Some(p) = self.panes.borrow().get(&id) {
+                        p.drop_pager_records();
+                    }
                     self.present_page_frame(id, false);
                     let asked = self
                         .panes
@@ -906,6 +917,50 @@ impl PaneInner {
                 }
             }
         }
+    }
+
+    /// Hands pane `pane_id`'s preview page, when it holds a load and no full load is in flight,
+    /// the presentation of its window's pager ([`page_presentation::pager_js`]) when core's
+    /// [`pager::build`] answers one that differs from the one last handed, records it, and asks
+    /// the page its view ([`Self::ask_page_view`]), as
+    /// specs/preview-navigation.md#the-cursor-and-the-page says. With the active-range log on, it
+    /// writes a [`page_presentation::pager_log_line`] of each presentation it hands.
+    fn present_pager(&self, pane_id: PaneId) {
+        let target = self.panes.borrow().get(&pane_id).and_then(|p| {
+            let preview = p.page.borrow().as_ref().map(|page| page.kind) == Some(PageKind::Preview);
+            let ready = preview && preview_ui::page_settled(p.loaded.get(), p.full_load.get());
+            let handed = p.pager_handed.borrow().clone();
+            ready.then_some((p.web.borrow().clone()?, p.win, handed))
+        });
+        let Some((view, win, handed)) = target else {
+            return;
+        };
+        let read = self.core.borrow().as_ref().and_then(|core| {
+            let snap = core.read_snapshot();
+            let presentation = pager::build(&snap, win)?;
+            let cursor = snap.pagers.get(&win).map(|p| (p.line, p.col))?;
+            Some((presentation, cursor))
+        });
+        let Some((presentation, (line, col))) = read else {
+            return;
+        };
+        if handed.as_deref() == Some(presentation.as_str()) {
+            return;
+        }
+        if let Some(p) = self.panes.borrow().get(&pane_id) {
+            *p.pager_handed.borrow_mut() = Some(presentation.clone());
+        }
+        if active_range_log() {
+            let logged = page_presentation::pager_log_line(win, line, col, &presentation);
+            stderr_line!("{logged}");
+        }
+        let script = page_presentation::pager_js(&presentation);
+        view.evaluate_javascript(&script, None, None, gio::Cancellable::NONE, |result| {
+            if let Err(err) = result {
+                stderr_line!("wolf-gnome: page pager failed: {err}");
+            }
+        });
+        self.ask_page_view(pane_id);
     }
 
     /// Presents pane `pane_id`'s frame again by a swap ([`Self::present_page_frame`]) after its
@@ -1117,10 +1172,10 @@ impl PaneInner {
         }
     }
 
-    /// Asks an edit-in-place page its view ([`Self::ask_page_view`]), and hands core the scroll
-    /// fraction pane `pane_id`'s page reported, when [`preview_ui::reported_scroll`] accepts it and
-    /// no restored scroll waits to apply, which core's next capture of the pane takes
-    /// (`WolfCore::set_preview_scroll`).
+    /// Asks the page its view, an edit-in-place page's or a preview's ([`Self::ask_page_view`]),
+    /// and hands core the scroll fraction pane `pane_id`'s page reported, when
+    /// [`preview_ui::reported_scroll`] accepts it and no restored scroll waits to apply, which
+    /// core's next capture of the pane takes (`WolfCore::set_preview_scroll`).
     fn on_scroll_report(&self, pane_id: PaneId, value: f64) {
         let target = self
             .panes
@@ -1153,53 +1208,57 @@ impl PaneInner {
         }
     }
 
-    /// Asks pane `pane_id`'s edit-in-place page its view ([`page_presentation::VIEW_JS`]) when it
-    /// holds a load, no full load is in flight and no ask of it is out
-    /// ([`page_presentation::ViewAsks`]). The answer reaches [`Self::on_page_view`], a failed
-    /// ask's as none. A preview's page is asked nothing.
+    /// Asks pane `pane_id`'s page its view when it holds a load, no full load is in flight and no
+    /// ask of it is out ([`page_presentation::ViewAsks`]): an edit-in-place page
+    /// [`page_presentation::VIEW_JS`] through `view_asks`, and a preview's
+    /// [`page_presentation::PAGER_VIEW_JS`] through `pager_asks`. The answer reaches
+    /// [`Self::on_page_view`], a failed ask's as none.
     fn ask_page_view(&self, pane_id: PaneId) {
         let target = self.panes.borrow().get(&pane_id).and_then(|p| {
-            let in_place =
-                p.page.borrow().as_ref().map(|page| page.kind) == Some(PageKind::EditInPlace);
-            let ready = in_place && preview_ui::page_settled(p.loaded.get(), p.full_load.get());
+            let kind = p.page.borrow().as_ref().map(|page| page.kind)?;
+            let ready = preview_ui::page_settled(p.loaded.get(), p.full_load.get());
             let view = p.web.borrow().clone()?;
             let inner = registered_pane(&view)?;
-            (ready && p.view_asks.borrow_mut().want()).then_some((view, inner))
+            let asks = match kind {
+                PageKind::EditInPlace => &p.view_asks,
+                PageKind::Preview => &p.pager_asks,
+            };
+            (ready && asks.borrow_mut().want()).then_some((view, inner, kind))
         });
-        let Some((view, inner)) = target else {
+        let Some((view, inner, kind)) = target else {
             return;
         };
         let asked = view.downgrade();
-        view.evaluate_javascript(
-            page_presentation::VIEW_JS,
-            None,
-            None,
-            gio::Cancellable::NONE,
-            move |result| {
-                let answer = match result {
-                    Ok(answer) if answer.is_string() => Some(answer.to_str().to_string()),
-                    Ok(_) => None,
-                    Err(err) => {
-                        stderr_line!("wolf-gnome: page view ask failed: {err}");
-                        None
-                    }
-                };
-                if let Some(inner) = inner.upgrade() {
-                    inner.on_page_view(pane_id, &asked, answer.as_deref());
+        let script = match kind {
+            PageKind::EditInPlace => page_presentation::VIEW_JS,
+            PageKind::Preview => page_presentation::PAGER_VIEW_JS,
+        };
+        view.evaluate_javascript(script, None, None, gio::Cancellable::NONE, move |result| {
+            let answer = match result {
+                Ok(answer) if answer.is_string() => Some(answer.to_str().to_string()),
+                Ok(_) => None,
+                Err(err) => {
+                    stderr_line!("wolf-gnome: page view ask failed: {err}");
+                    None
                 }
-            },
-        );
+            };
+            if let Some(inner) = inner.upgrade() {
+                inner.on_page_view(pane_id, &asked, kind, answer.as_deref());
+            }
+        });
     }
 
-    /// Takes `answer`, pane `pane_id`'s page's answer to the ask of its view made in `asked`, or
-    /// `None` for none, unless `asked` is no longer the pane's view. Hands core the view
-    /// [`page_presentation::ViewAsks`] forwards, unread, as an `InputEvent::PageView`
-    /// (`specs/edit-in-place.md#the-slice`), and asks again when another ask was wanted
-    /// meanwhile. A page that is no longer an edit-in-place one forwards nothing.
+    /// Takes `answer`, pane `pane_id`'s page's answer to the ask of its view made in `asked` of a
+    /// page of `kind`, or `None` for none, unless `asked` is no longer the pane's view. Hands core
+    /// the view [`page_presentation::ViewAsks`] forwards, unread, as an `InputEvent::PageView`
+    /// (`specs/edit-in-place.md#the-slice`, `specs/preview-navigation.md#the-view`), and asks
+    /// again when another ask was wanted meanwhile. A page that is no longer of `kind` forwards
+    /// nothing.
     fn on_page_view(
         &self,
         pane_id: PaneId,
         asked: &glib::WeakRef<webkit6::WebView>,
+        kind: PageKind,
         answer: Option<&str>,
     ) {
         let outcome = self.panes.borrow().get(&pane_id).and_then(|p| {
@@ -1207,12 +1266,12 @@ impl PaneInner {
             if asked.upgrade().as_ref() != Some(&view) {
                 return None;
             }
-            let in_place =
-                p.page.borrow().as_ref().map(|page| page.kind) == Some(PageKind::EditInPlace);
-            let (forward, again) = p
-                .view_asks
-                .borrow_mut()
-                .answered(answer.filter(|_| in_place));
+            let same = p.page.borrow().as_ref().map(|page| page.kind) == Some(kind);
+            let asks = match kind {
+                PageKind::EditInPlace => &p.view_asks,
+                PageKind::Preview => &p.pager_asks,
+            };
+            let (forward, again) = asks.borrow_mut().answered(answer.filter(|_| same));
             Some((p.win, forward, again))
         });
         let Some((win, forward, again)) = outcome else {
@@ -1703,6 +1762,7 @@ impl PaneInner {
             full_load.hand();
             p.full_load.set(full_load);
             p.drop_page_records();
+            p.drop_pager_records();
         }
         view.load_html(
             &preview_page(load.theme, body, &root_style),

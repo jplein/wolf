@@ -252,6 +252,21 @@ public enum PagePresentationSeam {
     "if (!window.__wolfInPlace) { return null; }\n"
     + "return window.__wolfInPlace.view();"
 
+  /// The script that hands a preview's page `presentation`, core's JSON for its window's pager,
+  /// which runs its keys and follows its scratch's cursor
+  /// (`specs/preview-navigation.md#the-cursor-and-the-page`). The JSON is written in unchanged,
+  /// as the JavaScript expression it is.
+  public static func pagerJS(_ presentation: String) -> String {
+    "window.__wolfPager&&window.__wolfPager.present(\(presentation));"
+  }
+
+  /// The `callAsyncJavaScript` function body that answers a preview page's view, the string
+  /// `window.__wolfPager.view()` answers (`specs/preview-navigation.md#the-view`), or `null`
+  /// without the page logic and while it answers none.
+  public static let pagerViewJS =
+    "if (!window.__wolfPager) { return null; }\n"
+    + "return window.__wolfPager.view();"
+
   /// The box of a cell of the presented grid, as the page's `cell()` answers it: CSS pixels in
   /// the page's viewport, which are its web view's points.
   public struct CellBox: Equatable {
@@ -344,9 +359,10 @@ public enum PagePresentationSeam {
     }
   }
 
-  /// What a container holds of its asks for one edit-in-place page's view (``viewJS``): whether
-  /// an ask is out, whether the page may answer otherwise since it went, and the answer last
-  /// forwarded to core, with how many asks went and answers were forwarded, which a test counts.
+  /// What a container holds of its asks for one page's view, an edit-in-place page's
+  /// (``viewJS``) or a preview's (``pagerViewJS``): whether an ask is out, whether the page may
+  /// answer otherwise since it went, and the answer last forwarded to core, with how many asks
+  /// went and answers were forwarded, which a test counts.
   public struct ViewAsks: Equatable {
     public private(set) var asking = false
     public private(set) var stale = false

@@ -4,8 +4,9 @@
 //! [`super::render_body_with_projection`] builds a [`PreviewText`] from the same events and the
 //! same lengths it records in the body's [`super::projection::Projection`], so a line's offset into
 //! its unit's rendered text holds while the projection's do. [`TextMap::to_page`] maps ranges of
-//! the text to [`PageRange`]s, [`TextMap::line_of`] answers the line a unit's text starts at and
-//! [`TextMap::unit_of`] the unit a line belongs to. [`line_change`] answers the run of lines a
+//! the text to [`PageRange`]s and [`TextMap::from_page`] a position of the page back to one of the
+//! text, [`TextMap::line_of`] answers the line a unit's text starts at and [`TextMap::unit_of`]
+//! the unit a line belongs to. [`line_change`] answers the run of lines a
 //! write of a new text over an old one replaces. Every offset counts UTF-8 bytes.
 
 use super::projection::PageRange;
@@ -141,6 +142,39 @@ impl TextMap {
         let at = self.lines.partition_point(|line| line.unit < unit);
         let line = self.lines.get(at)?;
         (line.unit == unit).then(|| narrow(at + 1))
+    }
+
+    /// The position of the text, as a 1-based line and a byte offset from its first byte, that
+    /// byte `offset` of the rendered text of the unit of `units` from source line `first` to
+    /// `last` maps to, as specs/preview-navigation.md#the-view says: in a line's run, its end
+    /// included, that line at the offset's distance from the run's start; else the start of the
+    /// first line after it, or the end of the text's last line when none follows. `None` for a
+    /// unit `units` lacks and for a map with no line.
+    #[must_use]
+    pub fn from_page(
+        &self,
+        units: &[Unit],
+        first: u32,
+        last: u32,
+        offset: u32,
+    ) -> Option<(u32, u32)> {
+        let unit = units
+            .iter()
+            .position(|u| u.first_line == first && u.last_line == last)?;
+        let unit = narrow(unit);
+        let tail = self.lines.last()?;
+        // Lines stand in unit order.
+        let from = self.lines.partition_point(|line| line.unit < unit);
+        for (i, line) in self.lines.iter().enumerate().skip(from) {
+            let at = narrow(i + 1);
+            if line.unit != unit || offset < line.at {
+                return Some((at, 0));
+            }
+            if offset <= line.at.saturating_add(line.len) {
+                return Some((at, offset - line.at));
+            }
+        }
+        Some((narrow(self.lines.len()), tail.len))
     }
 
     /// The unit of `units` that 1-based `line` of the text belongs to, `None` past the text.

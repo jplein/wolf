@@ -830,6 +830,44 @@ pub struct PageScroll {
     pub to: Option<RowAt>,
 }
 
+/// What `init.lua` last reported of a window that shows a preview's scratch: the window's cursor
+/// and its running counts of the pager keys typed in it, which the preview's page runs and
+/// follows (`specs/preview-navigation.md#the-running-counts`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Pager {
+    /// The scratch buffer the window shows.
+    pub scratch_bufnr: i64,
+    /// The cursor's 1-based line.
+    pub line: u32,
+    /// The cursor's 0-based byte column.
+    pub col: u32,
+    /// The scratch's line count.
+    pub lines: u32,
+    /// How many of the window's cursor moves the page follows.
+    pub follow: u64,
+    /// The window's running counts of the scroll keys.
+    pub scroll: PagerScroll,
+}
+
+/// A preview window's running counts of the pager's scroll keys, which every report carries, so
+/// the page runs each key once though it skips a presentation
+/// (`specs/preview-navigation.md#the-running-counts`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct PagerScroll {
+    /// How many scroll keys have been typed in the window, `zt`, `zz` and `zb` among them.
+    pub seq: u64,
+    /// The cells the keys typed since the last alignment scroll the page by, down positive.
+    pub cells: i64,
+    /// The half viewports the keys typed since the last alignment scroll the page by.
+    pub halves: i64,
+    /// The viewports less two the keys typed since the last alignment scroll the page by.
+    pub pages: i64,
+    /// The `seq` of the last alignment, `0` before any.
+    pub align: u64,
+    /// Where that alignment puts the cursor's place, `None` before any.
+    pub to: Option<RowAt>,
+}
+
 /// A window's running count of clicks on its page's rendered text that moved the cursor, which
 /// every refit reports, so the page makes each click's retarget once
 /// (`specs/edit-in-place.md#clicks`).
@@ -1319,6 +1357,12 @@ pub struct Snapshot {
     /// buffer's entry, and the entry goes with the buffer's last `in_place` entry. Because it is
     /// not a redraw frame, updating it does NOT bump `seq`. Defaults to empty.
     pub search_matches: HashMap<i64, SearchMatches>,
+    /// Per-preview-window pager, keyed by the preview WINDOW handle: the cursor and running
+    /// counts `init.lua` last reported of the window. Updated out-of-band from the redraw stream
+    /// via the `wolf_pager` notification (see [`crate::redraw`]): each emit upserts one window's
+    /// entry, and a `wolf_windows` report drops the entry of each window that shows no preview.
+    /// Because it is not a redraw frame, updating it does NOT bump `seq`. Defaults to empty.
+    pub pagers: HashMap<i64, Pager>,
     /// Per-source-buffer rendered preview body, keyed by the SOURCE Markdown buffer number
     /// (the key space of [`Snapshot::markdown_ticks`]). Written by core's preview renderer, not
     /// by a notification: each publish advances `generation` and fires the wake. Each publish, and
