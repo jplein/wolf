@@ -46,7 +46,7 @@
 //! range takes from the window's first. It holds only on a fixture no line of which wraps. It
 //! leaves out a frame of the buffer the window shows before the case's document, whose rows are
 //! not the fixture's, and a frame whose window is shown whole, whose rows are the window's view
-//! as a search line draws it (specs/edit-in-place.md#a-search-command-line).
+//! as a search line draws it (specs/page-search.md#a-search-command-line).
 //!
 //! ## Premises about the components
 //!
@@ -3204,7 +3204,7 @@ const CODE_100_LINE: u32 = 103;
 /// W33: with the cursor on the code block's second line and `:code 100` typed, a view whose
 /// viewport covers the row of the line holding `code 100` gives a frame of the block whose anchor
 /// moved, with the act of the frame before the `:`; after `<Esc>` the cursor stands where the
-/// line opened (specs/edit-in-place.md#a-colon-line). In process alone, as the module doc
+/// line opened (specs/page-search.md#a-colon-line). In process alone, as the module doc
 /// says.
 #[test]
 fn a_slice_while_a_colon_line_is_open_keeps_the_act_and_the_cursor_goes_back() {
@@ -3379,7 +3379,7 @@ fn far_units() -> Vec<(u32, u32)> {
 /// the line draws it says the window is shown whole, and no snapshot from the line's first key
 /// to it breaks the row check (premise P15 of `edit_in_place_incsearch.rs`); each line's `<Esc>`
 /// lands with a `land.seq` one above. Every published snapshot passes the row check
-/// (specs/edit-in-place.md#a-colon-line). Through a server with a [`Recorder`], as the module doc
+/// (specs/page-search.md#a-colon-line). Through a server with a [`Recorder`], as the module doc
 /// says.
 #[test]
 fn a_colon_line_turns_before_a_slot_row_leaves_its_range_through_server() {

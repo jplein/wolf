@@ -2,7 +2,7 @@
 
 Last verified at commit `f47bf5bcb8ebdc6873cbfa447da3216ca59d838a`.
 
-It holds the measurements behind the list of a typed search pattern's matches that `init.lua` sends for each buffer a window that edits in place shows ([A typed pattern](../specs/edit-in-place.md#a-typed-pattern)): what a line holds while it is typed, which pattern Neovim highlights for a line, the reader in `runtime/nvim/init.lua` against Neovim, the events of a line's close, the cursor while keys are pending, a match of no text, and what one key costs. Each ran as the opening of [Edit in place measurements](edit-in-place-measurements.md) says of that note's.
+It holds the measurements behind the list of a typed search pattern's matches that `init.lua` sends for each buffer a window that edits in place shows ([A typed pattern](../specs/page-search.md#a-typed-pattern)): what a line holds while it is typed, which pattern Neovim highlights for a line, the reader in `runtime/nvim/init.lua` against Neovim, the events of a line's close, the cursor while keys are pending, a match of no text, and what one key costs. Each ran as the opening of [Edit in place measurements](edit-in-place-measurements.md) says of that note's.
 
 Each ran from the repository root, over a scratch directory that holds the scripts its command names:
 

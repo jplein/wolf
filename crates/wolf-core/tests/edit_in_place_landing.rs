@@ -1,6 +1,6 @@
 //! Integration tests of the landing range of a `/` or `?` line entered from a window that shows its
 //! edit-in-place page, against a real, hermetic Neovim, by
-//! `specs/edit-in-place.md#the-landing-range`: at each key the window's frame names every unit that
+//! `specs/page-search.md#the-landing-range`: at each key the window's frame names every unit that
 //! covers a line of the match the search would land on, says `search` and not `whole`, and counts
 //! an act only when its range's lines change, for a match in the block the line opened from, one
 //! across two blocks, one an operator waits on and the ones `<C-g>` and `<C-t>` move to; and the

@@ -91,7 +91,7 @@ Core's [`markdown::presentation::build`](../crates/wolf-core/src/markdown/presen
 
   Its `click` is `{seq, top}`, the frame's count of [clicks](edit-in-place.md#clicks) on the page's rendered text and the top, in the viewport's coordinates, of the unit the last one landed on, as the page answered it.
 
-  Its `whole` is whether the window is shown whole for a `:` line and its `search` whether a `/` or `?` line holds it, as [A search command line](edit-in-place.md#a-search-command-line) says, and its `land` is `{seq, row}`, the frame's count of search lines that ended and the window row the cursor stood on after the last one ran, `null` when it stood where it stood as that line opened.
+  Its `whole` is whether the window is shown whole for a `:` line and its `search` whether a `/` or `?` line holds it, as [A search command line](page-search.md#a-search-command-line) says, and its `land` is `{seq, row}`, the frame's count of search lines that ended and the window row the cursor stood on after the last one ran, `null` when it stood where it stood as that line opened.
 
 - `lines`: row `k` of the window's grid for each `k` from `0` while `anchor + k` is below `rows` and the grid holds row `k`, so no row below the range. A row is a list of runs, each with `col`, the column it starts at, `cells`, the cells it covers, its `text`, its colours `fg`, `bg` and `sp`, and its `bold`, `italic`, `underline`, `undercurl` and `strikethrough`.
 
@@ -174,7 +174,7 @@ A presentation says the user acted when its frame's `act` differs from that of t
 
 A presentation whose frame's `click.seq` is above that of the presentation `present()` drew before, or below it and above `0`, as a restarted Neovim's count is, follows a click on rendered text, and `present()` first scrolls so the slot's top stands at the click's `top` in the viewport: to `round(slotTop - top)`, with `slotTop` in the document's coordinates, clamped to `[0, max(0, scrollHeight - innerHeight)]`. So the clicked unit's top edge stays under the pointer, where a retarget by keyboard holds the scroll position. The scroll commands and the cursor-follow rule apply from that position.
 
-A presentation whose frame says the window is shown whole ([A search command line](edit-in-place.md#a-search-command-line)) draws in a second slot, a `div.wolf-slot` fixed over the viewport and covering it, which stands inside the active range's slot, so no node joins the body's children.
+A presentation whose frame says the window is shown whole ([A search command line](page-search.md#a-search-command-line)) draws in a second slot, a `div.wolf-slot` fixed over the viewport and covering it, which stands inside the active range's slot, so no node joins the body's children.
 
 It draws every row the presentation holds, row `k` `k` cells below the viewport's top and each at the content column's left edge, and shows no rendered unit at any point of the viewport. The active range, its slot's height and every unit stay as they stand and the page scrolls nothing, so the rendered units keep their layout under the second slot and the turn lays out none of the document ([measurement](../notes/edit-in-place-measurements-search.md#a-search-line-shown-whole)).
 
@@ -226,7 +226,7 @@ The page shows body `v` from a `present()` whose frame names `v` until `swap()` 
 
 A range in a unit that shares a line with the active range is not painted, since that unit's rendered form is hidden, nor is one whose unit the page lacks or that runs past its unit's text. In the task of each `swap()`, `patch()`, `activate()`, `deactivate()`, `reapply()` and `present()`, the page paints the kept string again on the nodes it shows, so a released unit is painted with no new string and no frame shows a swapped body without its ranges.
 
-Core names one set, `wolf-search`, the search matches. The theme's `::highlight()` rule for it sets `color` and `background-color` alone, which both engines apply in such a rule, from the [colours](markdown-stylesheet.md#colours) of `Search` ([why](../notes/crates-wolf-core-src-markdown-decisions.md#the-projection)). Which string core answers for an `in_place` window's page, and when a front-end hands it over, is in [Search matches](edit-in-place.md#search-matches).
+Core names one set, `wolf-search`, the search matches. The theme's `::highlight()` rule for it sets `color` and `background-color` alone, which both engines apply in such a rule, from the [colours](markdown-stylesheet.md#colours) of `Search` ([why](../notes/crates-wolf-core-src-markdown-decisions.md#the-projection)). Which string core answers for an `in_place` window's page, and when a front-end hands it over, is in [Search matches](page-search.md#search-matches).
 
 ## Tests
 

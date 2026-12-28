@@ -490,10 +490,10 @@ local page_scrolls = {}
 -- See specs/edit-in-place.md#clicks
 local page_clicks = {}
 -- Each listed window's count of search lines that ended, with the last one's row.
--- See specs/edit-in-place.md#a-search-command-line
+-- See specs/page-search.md#a-search-command-line
 local page_lands = {}
 -- The search line that holds a window from a / or ? line's opening or a : line's turn, or nil.
--- See specs/edit-in-place.md#a-search-command-line
+-- See specs/page-search.md#a-search-command-line
 local search_line = nil
 
 function _G.wolf_set_in_place(wins)
@@ -576,14 +576,14 @@ local function clear_units(buf)
 end
 
 -- At most this many of a buffer's search matches are sent, those on the lines nearest the cursor.
--- See specs/edit-in-place.md#search-matches
+-- See specs/page-search.md#search-matches
 local MATCH_LIMIT = 5000
 -- The lines each round of the scan reads on either side of the lines it has read.
 local MATCH_ROUND = 256
 -- Per buffer, what the last matches it sent were found from, as match_key gives it.
 local matches_sent = {}
 -- The / or ? line held at its cmdlevel, the pattern last read in it, and the buffers whose list
--- sent while it was held reached MATCH_LIMIT. See specs/edit-in-place.md#a-typed-pattern
+-- sent while it was held reached MATCH_LIMIT. See specs/page-search.md#a-typed-pattern
 local typed_line = nil
 
 -- What `buf`'s matches are found from: the pattern, the options that decide case and the
@@ -779,7 +779,7 @@ local function matches_everything(line, magic)
 end
 
 -- The pattern Neovim's incremental search highlights for the `kind` line `line`: nil for an empty
--- line, "" where it highlights none. See specs/edit-in-place.md#a-typed-pattern
+-- line, "" where it highlights none. See specs/page-search.md#a-typed-pattern
 local function typed_pattern(line, kind)
 	if line == "" then
 		return nil
@@ -875,7 +875,7 @@ local function matches_of(buf)
 end
 
 -- Sends the matches of each buffer an in-place window shows when what they are found from changed
--- since its last send. See specs/edit-in-place.md#search-matches
+-- since its last send. See specs/page-search.md#search-matches
 local function send_matches(chan)
 	for buf in pairs(in_place_bufs) do
 		local key = vim.api.nvim_buf_is_valid(buf) and match_key(buf)
@@ -900,7 +900,7 @@ local function hold_typed()
 end
 
 -- Reads the pattern typed so far in the held line, at its own level, and sends each buffer's
--- matches that changed. See specs/edit-in-place.md#when-the-matches-are-sent
+-- matches that changed. See specs/page-search.md#when-the-matches-are-sent
 local function read_typed(chan)
 	if typed_line == nil or vim.v.event.cmdlevel ~= typed_line.level then
 		return
@@ -910,7 +910,7 @@ local function read_typed(chan)
 end
 
 -- Drops the held line as it closes at its own level, and what a list sent while it was held that
--- reached MATCH_LIMIT was found from. See specs/edit-in-place.md#when-the-matches-are-sent
+-- reached MATCH_LIMIT was found from. See specs/page-search.md#when-the-matches-are-sent
 local function release_typed()
 	if typed_line ~= nil and vim.v.event.cmdlevel == typed_line.level then
 		for buf in pairs(typed_line.full) do
@@ -927,7 +927,7 @@ local refit_chan = nil
 -- again, and an autocommand's refit is skipped while nothing changed.
 local refit_left = {}
 -- Each window's last refit, as its scalars and its buffer's line count then, and the rows of the
--- last frame sent of it, a preview's too. See specs/edit-in-place.md#a-previews-rows
+-- last frame sent of it, a preview's too. See specs/page-search.md#a-previews-rows
 local refit_sent = {}
 local drawn_rows = {}
 -- The places among those scalars of the buffer, the range's lines as it stands and its rows.
@@ -1066,7 +1066,7 @@ local function cursor_row(win)
 end
 
 -- The first line of the match a held / or ? line lands on, the nearest that starts before the
--- cursor, or the cursor's own. See specs/edit-in-place.md#the-landing-range
+-- cursor, or the cursor's own. See specs/page-search.md#the-landing-range
 local function landing_first(win, line)
 	local cursor = vim.api.nvim_win_get_cursor(win)
 	local pattern = typed_line and typed_line.pattern
@@ -1091,7 +1091,7 @@ local function refit(win, can_act)
 	local line = search_line ~= nil and search_line.win == win and search_line or nil
 	local whole = line ~= nil and line.whole
 	-- A window shown whole sends the refit that shows it whole and the first after the line ran.
-	-- See specs/edit-in-place.md#the-window-shown-whole
+	-- See specs/page-search.md#the-window-shown-whole
 	if whole and line.sent and not line.closed then
 		return false
 	end
@@ -1104,7 +1104,7 @@ local function refit(win, can_act)
 		range = active_range(win, buf, line.cursor[1])
 	elseif open then
 		-- A held / or ? line frames the match it lands on, to the cursor and a selection's other end.
-		-- See specs/edit-in-place.md#the-landing-range
+		-- See specs/page-search.md#the-landing-range
 		range = active_range(win, buf, nil, { landing_first(win, line), vim.fn.line("v") })
 	else
 		range = active_range(win, buf)
@@ -1223,7 +1223,7 @@ local function refit_changed(win, can_act)
 end
 
 -- Refits the window a / or ? line holds when it stands otherwise than its last refit left it.
--- See specs/edit-in-place.md#the-landing-range
+-- See specs/page-search.md#the-landing-range
 local function refit_landing()
 	local line = search_line
 	if line == nil or line.whole or line.closed or not vim.api.nvim_win_is_valid(line.win) then
@@ -1236,7 +1236,7 @@ local function refit_landing()
 end
 
 -- Sends a listed window's last frame again, as its redraw starts, with the rows its range takes
--- in the text a : line's preview drew. See specs/edit-in-place.md#a-previews-rows
+-- in the text a : line's preview drew. See specs/page-search.md#a-previews-rows
 local function follow_preview(win)
 	local sent = refit_sent[win]
 	local whole = search_line ~= nil and search_line.win == win and search_line.whole
@@ -1339,7 +1339,7 @@ local function shows_page(win)
 end
 
 -- The : line held from a window that shows its page, nil for none.
--- See specs/edit-in-place.md#a-colon-line
+-- See specs/page-search.md#a-colon-line
 local held_line = nil
 
 -- Holds a : line entered from a window that shows its page, recording where its cursor stood.
@@ -1356,7 +1356,7 @@ local function hold_line()
 end
 
 -- Gives a held line its cursor back before the line runs, since a slice can move it meanwhile.
--- See specs/edit-in-place.md#a-colon-line
+-- See specs/page-search.md#a-colon-line
 local function release_line()
 	local held = held_line
 	if held == nil or vim.v.event.cmdlevel ~= held.level then
@@ -1370,7 +1370,7 @@ local function release_line()
 end
 
 -- Holds a window for a / or ? line entered from it while 'incsearch' is on, which its refits frame.
--- See specs/edit-in-place.md#a-search-command-line
+-- See specs/page-search.md#a-search-command-line
 local function open_search()
 	local kind = vim.v.event.cmdtype
 	local win = vim.api.nvim_get_current_win()
@@ -1419,7 +1419,7 @@ local FOLLOWED = {
 local PREVIEWED = { substitute = true, smagic = true, snomagic = true }
 
 -- Whether the : line `text`, typed from `win`, previews or moves the view on lines outside those
--- of the active range the window shows. See specs/edit-in-place.md#a-colon-line
+-- of the active range the window shows. See specs/page-search.md#a-colon-line
 local function previews_beyond(win, text)
 	local ok, cmd = pcall(vim.api.nvim_parse_cmd, text, {})
 	if not ok then
@@ -1464,7 +1464,7 @@ local function previews_beyond(win, text)
 end
 
 -- Shows the window of a held : line whole from the change that makes it preview beyond its
--- range, and keeps it so until the line closes. See specs/edit-in-place.md#a-colon-line
+-- range, and keeps it so until the line closes. See specs/page-search.md#a-colon-line
 local function turn_line()
 	local held = held_line
 	if held == nil or search_line ~= nil or vim.v.event.cmdlevel ~= held.level then
@@ -4447,7 +4447,7 @@ function _G.wolf_setup_preview(chan)
 		callback = function()
 			local win = vim.api.nvim_get_current_win()
 			-- Leaving a search line runs before its search, with its cursor and view put back.
-			-- See specs/edit-in-place.md#a-search-command-line
+			-- See specs/page-search.md#a-search-command-line
 			local held = search_line ~= nil and search_line.win == win
 			if held and vim.v.event.old_mode:sub(1, 1) == "c" then
 				return
@@ -4494,7 +4494,7 @@ function _G.wolf_setup_preview(chan)
 		end,
 	})
 	-- <C-g> and <C-t> move a held line's match with no CmdlineChanged.
-	-- See specs/edit-in-place.md#the-landing-range
+	-- See specs/page-search.md#the-landing-range
 	vim.api.nvim_create_autocmd("SafeState", {
 		group = group,
 		callback = function()
@@ -4516,7 +4516,7 @@ function _G.wolf_setup_preview(chan)
 	})
 	-- Follows every command that can change a buffer's matches, several of which fire no other.
 	vim.api.nvim_create_autocmd("SafeState", { group = group, callback = function() send_matches(chan) end })
-	-- See specs/edit-in-place.md#a-search-command-line
+	-- See specs/page-search.md#a-search-command-line
 	vim.api.nvim_create_autocmd("CmdlineEnter", {
 		group = group,
 		callback = function()
@@ -4526,7 +4526,7 @@ function _G.wolf_setup_preview(chan)
 		end,
 	})
 	-- Neovim previews the typed line and moves its view before this, but flushes after it.
-	-- See specs/edit-in-place.md#a-colon-line
+	-- See specs/page-search.md#a-colon-line
 	vim.api.nvim_create_autocmd("CmdlineChanged", {
 		group = group,
 		callback = function()
@@ -4546,7 +4546,7 @@ function _G.wolf_setup_preview(chan)
 		end,
 	})
 	-- A preview's text stands only while Neovim redraws it, so only the redraw can measure it.
-	-- See specs/edit-in-place.md#a-previews-rows
+	-- See specs/page-search.md#a-previews-rows
 	vim.api.nvim_set_decoration_provider(vim.api.nvim_create_namespace("wolf_preview_rows"), {
 		on_win = function(_, win)
 			follow_preview(win)

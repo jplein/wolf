@@ -788,13 +788,13 @@ pub struct InPlaceFrame {
     pub click: PageClick,
     /// Whether the window is shown whole for a `:` line entered from it, from the refit that
     /// turns it to the first refit after the line ran, so the page draws every row of its grid
-    /// (`specs/edit-in-place.md#the-window-shown-whole`).
+    /// (`specs/page-search.md#the-window-shown-whole`).
     pub whole: bool,
     /// The window's count of search lines that ended, with where the last one landed, which the
-    /// page scrolls for once (`specs/edit-in-place.md#a-search-command-line`).
+    /// page scrolls for once (`specs/page-search.md#a-search-command-line`).
     pub land: PageLand,
     /// Whether a `/` or `?` line entered from the window holds it, so the frame names the units
-    /// of the match its search would land on (`specs/edit-in-place.md#the-landing-range`).
+    /// of the match its search would land on (`specs/page-search.md#the-landing-range`).
     pub search: bool,
 }
 
@@ -839,7 +839,7 @@ pub struct PageClick {
 }
 
 /// A window's running count of search command lines that ended, which every refit reports, so
-/// the page scrolls once for each (`specs/edit-in-place.md#a-search-command-line`).
+/// the page scrolls once for each (`specs/page-search.md#a-search-command-line`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct PageLand {
     /// How many search lines in the window have ended.
@@ -863,7 +863,7 @@ pub struct InPlaceBodies {
 }
 
 /// One buffer's search matches as `init.lua` last sent them
-/// (specs/edit-in-place.md#search-matches).
+/// (specs/page-search.md#search-matches).
 #[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct SearchMatches {
     /// The buffer's `changedtick` when the matches were found.

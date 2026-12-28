@@ -146,7 +146,7 @@ const REFIT_EVENT: &str = "wolf_refit";
 
 /// Name of the out-of-band notification `init.lua` sends with the search matches of a buffer a
 /// window that edits in place shows, as `[buf, tick, matches]`, `matches` flat triples of a line,
-/// a byte offset and a byte length (specs/edit-in-place.md#search-matches). The fold upserts them
+/// a byte offset and a byte length (specs/page-search.md#search-matches). The fold upserts them
 /// into [`Snapshot::search_matches`](crate::render::Snapshot::search_matches).
 const SEARCH_MATCHES_EVENT: &str = "wolf_search_matches";
 

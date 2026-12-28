@@ -4,7 +4,7 @@
 //! (`specs/edit-in-place-page.md#active-range`), where a menu anchored to a cell of the presented
 //! grid opens and which of the page's answers for that cell it holds, which of the page's
 //! answers for its view go to core (`specs/edit-in-place.md#the-slice`), when the page is handed
-//! core's match string (`specs/edit-in-place.md#search-matches`), and which of the presses, drags
+//! core's match string (`specs/page-search.md#search-matches`), and which of the presses, drags
 //! and releases the page posts asks its `hit()` next and what goes to core with the answer
 //! (`specs/edit-in-place.md#clicks`).
 //!

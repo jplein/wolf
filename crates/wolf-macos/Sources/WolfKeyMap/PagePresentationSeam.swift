@@ -9,7 +9,7 @@ import Foundation
 /// Core builds each presentation, as `FfiInPlaceFrame.presentation()` answers it, and the page
 /// logic, core's `ACTIVE_RANGE_SCRIPT`, draws it; this seam decides when a page is given one and
 /// with which body, and when it is handed core's match string, and reads no cell nor string
-/// (`specs/edit-in-place.md#search-matches`). It also decides where a menu anchored to a cell of
+/// (`specs/page-search.md#search-matches`). It also decides where a menu anchored to a cell of
 /// the presented grid opens and which of the page's answers for that cell it holds, and which of
 /// the page's answers for its view goes to core (`specs/edit-in-place.md#the-slice`), and which
 /// press, drag or release the page posts asks its `hit()` next (`specs/edit-in-place.md#clicks`).

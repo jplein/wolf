@@ -481,7 +481,7 @@ final class EditInPlacePatchTests: XCTestCase {
   /// brings the changed paragraphs into the page by a patch, which keeps the blocks of the part
   /// after the title's and of the last part the same nodes, and the page lands on the position it
   /// recorded as the window turned whole, as after a swap: the last changed line is the cursor's
-  /// own, so the landing names no row (`specs/edit-in-place.md#where-the-line-lands`).
+  /// own, so the landing names no row (`specs/page-search.md#where-the-line-lands`).
   func testASubstituteBringsItsBodyByAPatchAndLands() {
     let source = Self.document(head: Self.head) { k in
       Self.wordParagraphs.contains(k) ? Self.word : "plain"

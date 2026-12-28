@@ -278,7 +278,7 @@ The cost is that `ggVG` turns the whole document raw while the selection lasts. 
 
 Inside the active range the matches are Neovim's own highlights in the grid, which the page draws with the rows. Outside it the text is rendered, so Wolf projects the matches.
 
-1. **Neovim says what matches.** `matchbufline()` returns every match with its line and byte offset, under Vim's own regex rules. `init.lua` checks each buffer a window that edits in place shows on `SafeState`, and sends its list, at most `MATCH_LIMIT` matches nearest the cursor, when whether Neovim highlights matches changes, or while it does, when the pattern, the case options or the text changes. Core pairs a list only with a body rendered at its tick ([Search matches](../specs/edit-in-place.md#search-matches), [measurement](edit-in-place-measurements-search.md#search-matches)).
+1. **Neovim says what matches.** `matchbufline()` returns every match with its line and byte offset, under Vim's own regex rules. `init.lua` checks each buffer a window that edits in place shows on `SafeState`, and sends its list, at most `MATCH_LIMIT` matches nearest the cursor, when whether Neovim highlights matches changes, or while it does, when the pattern, the case options or the text changes. Core pairs a list only with a body rendered at its tick ([Search matches](../specs/page-search.md#search-matches), [measurement](edit-in-place-measurements-search.md#search-matches)).
 2. **Core maps source ranges to rendered text.** Each body carries a projection, built from its render's own events, which turns a match into a unit and UTF-8 byte offsets in that unit's rendered text ([The projection](../specs/edit-in-place-page.md#the-projection)). The `wl-` markers are too coarse for this.
 3. **The page paints without changing its elements.** The page logic's `paint()` paints core's ranges with the CSS Custom Highlight API, which adds no element, so the stylesheet's selectors and the layout are untouched ([Painting](../specs/edit-in-place-page.md#painting)).
 
@@ -290,11 +290,11 @@ A match with no rendered text, such as one inside a link's address or one coveri
 
 With `incsearch` on, Neovim scrolls the window to the match while the pattern is typed, and fires no `CursorMoved` until Enter ([measurement](edit-in-place-measurements-search.md#the-view-during-incremental-search)). A unit window pinned to the range the line opened from would show lines from elsewhere in the buffer.
 
-So a `/` or `?` line entered from a window that shows its page refits it at each key, unpinned, to the units of the match the search would land on, as [The landing range](../specs/edit-in-place.md#the-landing-range) specifies, and the page draws those units from the window's rows. The first refit after the line ran lands the page on the match's unit with the cursor's line where Neovim's view drew it, or back where the page stood.
+So a `/` or `?` line entered from a window that shows its page refits it at each key, unpinned, to the units of the match the search would land on, as [The landing range](../specs/page-search.md#the-landing-range) specifies, and the page draws those units from the window's rows. The first refit after the line ran lands the page on the match's unit with the cursor's line where Neovim's view drew it, or back where the page stood.
 
-A `:` line shows the window whole, the page drawing every row of its grid over the viewport and keeping every unit as it stands under them, from the change at which what is typed previews or moves the view on lines outside those of the active range the window shows, as [A colon line](../specs/edit-in-place.md#a-colon-line) specifies, since with `incsearch` `:%s/pat` moves the window's view to the first match, and `inccommand` draws its preview in the window's rows.
+A `:` line shows the window whole, the page drawing every row of its grid over the viewport and keeping every unit as it stands under them, from the change at which what is typed previews or moves the view on lines outside those of the active range the window shows, as [A colon line](../specs/page-search.md#a-colon-line) specifies, since with `incsearch` `:%s/pat` moves the window's view to the first match, and `inccommand` draws its preview in the window's rows.
 
-A line whose preview stays inside the range, as `:s/a/b` on the cursor's line does, draws in the range's rows where they stand, and the slot follows the rows its preview takes ([A preview's rows](../specs/edit-in-place.md#a-previews-rows)).
+A line whose preview stays inside the range, as `:s/a/b` on the cursor's line does, draws in the range's rows where they stand, and the slot follows the rows its preview takes ([A preview's rows](../specs/page-search.md#a-previews-rows)).
 
 ## Open questions
 

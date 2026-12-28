@@ -2,10 +2,10 @@
 //! edits in place, its page stays rendered around a slot of the match's unit, whose rows are
 //! Neovim's own from the match's row down, none drawn above the range; `<Esc>` brings the page
 //! back to where it stood, and Return lands on the match's unit with the cursor's row where
-//! Neovim's window drew it (`specs/edit-in-place.md#the-landing-range`,
+//! Neovim's window drew it (`specs/page-search.md#the-landing-range`,
 //! `specs/edit-in-place-page.md#page-rules`). A `:` substitute over the document shows the window
 //! whole, and one on the cursor's line previews in the range's rows
-//! (`specs/edit-in-place.md#a-colon-line`).
+//! (`specs/page-search.md#a-colon-line`).
 //!
 //! The observables are the cage log's lines and a readback the captive Neovim writes, as in
 //! `edit_in_place_search`: the page answers each reading through the test-only page-script
@@ -539,7 +539,7 @@ fn ew_parsed(smoke: &str, run: &EwRun, readings: &[(&str, String)], k: usize) ->
 /// and hides the match's unit behind the range's slot, whose rows are Neovim's own from the
 /// match's row down, with none above the range and no cursor; `<Esc>` brings the page back to
 /// where it stood; and Return lands on the match's unit, rendered around it, with the cursor's row
-/// where Neovim's window drew the match (`specs/edit-in-place.md#the-landing-range`,
+/// where Neovim's window drew the match (`specs/page-search.md#the-landing-range`,
 /// `specs/edit-in-place-page.md#page-rules`).**
 ///
 /// ## The scenario
@@ -834,7 +834,7 @@ exit 0
 /// **A `:` line whose range reaches past the active range shows the window whole while it is
 /// typed, with Neovim's preview in a row, and `<Esc>` brings the page back to where it stood with
 /// the buffer unchanged; a substitute on the cursor's line leaves the page rendered around the
-/// range's slot, whose rows show the preview (`specs/edit-in-place.md#a-colon-line`).**
+/// range's slot, whose rows show the preview (`specs/page-search.md#a-colon-line`).**
 ///
 /// ## The scenario
 ///

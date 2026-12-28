@@ -1,6 +1,6 @@
 //! Integration tests of the search matches Neovim sends for each buffer a window that edits in
 //! place shows, and the string core answers for that window's page, by
-//! `specs/edit-in-place.md#search-matches`, against a real, hermetic Neovim: the matches of `/`,
+//! `specs/page-search.md#search-matches`, against a real, hermetic Neovim: the matches of `/`,
 //! `*` and `:let @/` at the buffer's tick, none while Neovim highlights none, the case options,
 //! an edit, a pattern that does not compile or matches no text, a cursor move, a plain pane, and
 //! the bound on a long buffer. SM1 and SM2 also run through a session server.

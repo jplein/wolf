@@ -1,5 +1,5 @@
 //! Integration tests of the search matches Neovim sends while a `/` or `?` pattern is typed, by
-//! `specs/edit-in-place.md#search-matches`, against a real, hermetic Neovim: the typed pattern's
+//! `specs/page-search.md#search-matches`, against a real, hermetic Neovim: the typed pattern's
 //! list at each key, the pattern read from the line as Neovim's incremental search reads it, the
 //! line with nothing typed, a pattern that does not compile, each option off, each way out, a `:`
 //! line, a line opened inside the line, every buffer a window in place shows and none other, the

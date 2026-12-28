@@ -14,7 +14,7 @@ import XCTest
 /// (specs/preview.md#loading-a-page), after which the page stands as after any full load: its
 /// cell is the theme's, the grid fits it, the frame and the search matches are presented again
 /// and a typed character reaches it (specs/edit-in-place.md#presenting-frames,
-/// specs/edit-in-place.md#the-panes-grid, specs/edit-in-place.md#search-matches). Typing presents
+/// specs/edit-in-place.md#the-panes-grid, specs/page-search.md#search-matches). Typing presents
 /// frames with no full load, the pane keeps its theme as a preview and back, and the label shows
 /// exactly while the pane shows a page and arms no pane drag (specs/pane-model.md#moving-a-pane).
 ///

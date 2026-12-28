@@ -811,7 +811,7 @@ exit 0
 /// **PS3. A `:%s` typed in an edit pane that edits in place, with `'inccommand'` set, and run
 /// with Return brings the changed paragraphs into the page by a patch, which keeps a block far
 /// from them the same node, and the page lands on the position it recorded as the window turned
-/// whole, as after a swap (`specs/edit-in-place.md#where-the-line-lands`).**
+/// whole, as after a swap (`specs/page-search.md#where-the-line-lands`).**
 ///
 /// ## The scenario
 ///

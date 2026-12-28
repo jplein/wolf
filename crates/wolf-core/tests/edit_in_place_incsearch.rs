@@ -1,17 +1,17 @@
 //! Integration tests of the command lines entered from a window that shows its edit-in-place
 //! page, against a real, hermetic Neovim. A `/` or `?` line holds the window, by
-//! `specs/edit-in-place.md#the-landing-range`: each frame while it is open says `search` and not
+//! `specs/page-search.md#the-landing-range`: each frame while it is open says `search` and not
 //! `whole`, the first naming the range the line opened from in the view it had, and each after
 //! naming the units of the match its search would land on where Neovim's own view shows them, with
 //! Neovim's incremental match in the presented rows; no slice moves the window while it is open;
 //! and the first refit after it ran lands back on the range it opened from or on the match with
 //! the row the window drew it on. A `:` line shows the window whole from the change at which it
 //! previews or moves the view beyond the active range, until it closes, by
-//! `specs/edit-in-place.md#a-colon-line`, and otherwise Neovim's preview draws in the range's
-//! rows, which reach the frame by `specs/edit-in-place.md#a-previews-rows`. No line from the page
+//! `specs/page-search.md#a-colon-line`, and otherwise Neovim's preview draws in the range's
+//! rows, which reach the frame by `specs/page-search.md#a-previews-rows`. No line from the page
 //! sets `'incsearch'` or `'inccommand'`. `<CR>` moves the cursor to the match, after which the
 //! buffer's own matches are sent only when what they are found from changed, by
-//! `specs/edit-in-place.md#search-matches`.
+//! `specs/page-search.md#search-matches`.
 //!
 //! Every case writes the edit-in-place setting before it starts its core, so it holds
 //! [`hold_setting`]'s lock for its whole run, and every read is of the case's own buffer, since

@@ -1,6 +1,6 @@
 //! Times one [`search_paint`] call for a window that edits in place, over a buffer whose search
 //! matches are at `init.lua`'s `MATCH_LIMIT`, the list and the body being the ones a core
-//! started on a real Neovim holds (specs/edit-in-place.md#what-core-answers). It prints the
+//! started on a real Neovim holds (specs/page-search.md#what-core-answers). It prints the
 //! list's length, the string's length and the calls' times, and asserts no bound. Run it
 //! optimized:
 //!

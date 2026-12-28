@@ -948,7 +948,7 @@ exit 0
 /// pane keeps its theme as a preview and back, and the label goes while the pane is plain**
 /// (`specs/preview.md#edit-in-place-pages`, `specs/preview.md#loading-a-page`,
 /// `specs/edit-in-place.md#presenting-frames`, `specs/edit-in-place.md#the-panes-grid`,
-/// `specs/edit-in-place.md#search-matches`).
+/// `specs/page-search.md#search-matches`).
 ///
 /// ## The scenario
 ///

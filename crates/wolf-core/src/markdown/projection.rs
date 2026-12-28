@@ -288,7 +288,7 @@ pub fn paint_string(version: u64, sets: &[(&str, &[PageRange])]) -> String {
 }
 
 /// The string the page logic's `paint()` takes for window `win`'s page
-/// (specs/edit-in-place.md#search-matches): its buffer's search matches mapped through the
+/// (specs/page-search.md#search-matches): its buffer's search matches mapped through the
 /// projection of the body its frame names, in [`SEARCH_SET`]. `None` while the window has no
 /// frame, and while its buffer's matches hold a match and are at another tick than that body.
 #[must_use]

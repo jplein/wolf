@@ -7,7 +7,7 @@ import XCTest
 @testable import WolfMacOS
 
 /// The search matches the page of an edit pane that edits in place paints
-/// (`specs/edit-in-place.md#search-matches`, `specs/edit-in-place-page.md#painting`): after a
+/// (`specs/page-search.md#search-matches`, `specs/edit-in-place-page.md#painting`): after a
 /// search the page's highlight registry holds the matches outside the active range and the
 /// slot's rows draw the one inside it, `n` into another unit moves which matches are painted,
 /// `:nohlsearch` clears them, a page that becomes a preview's paints none and one that comes back

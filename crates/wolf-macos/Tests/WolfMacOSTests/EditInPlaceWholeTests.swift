@@ -7,13 +7,13 @@ import XCTest
 @testable import WolfMacOS
 
 /// The page of an edit pane that edits in place while a command line is typed. For a `/` line
-/// (`specs/edit-in-place.md#the-landing-range`, `specs/edit-in-place-page.md#page-rules`), typing
+/// (`specs/page-search.md#the-landing-range`, `specs/edit-in-place-page.md#page-rules`), typing
 /// `/` and a prefix of a word far below leaves the page rendered and hides the match's unit behind
 /// the range's slot, whose rows are Neovim's own from the match's row down, none drawn above the
 /// range; `<Esc>` brings the page back to where it stood; and Return lands on the match's unit
 /// with the cursor's row where Neovim's window drew the match. A `:` substitute over the document
 /// shows the window whole, with Neovim's preview in a row, and one on the cursor's line previews in
-/// the range's rows with the page rendered around them (`specs/edit-in-place.md#a-colon-line`).
+/// the range's rows with the page rendered around them (`specs/page-search.md#a-colon-line`).
 ///
 /// Each test builds an `EditInPlaceViewFixture` over `source`, eighty one-line paragraphs, each
 /// with a blank line after it but the last, far taller than the viewport, whose only `zephyr`

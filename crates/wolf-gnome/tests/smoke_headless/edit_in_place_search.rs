@@ -1,7 +1,7 @@
 //! The edit-in-place search smoke: an edit pane that edits in place paints Neovim's search
 //! matches on its page's rendered text and its rows draw those of the active range, `n` moves
 //! which are painted, `:nohlsearch` clears them, and a page that becomes a preview's paints none
-//! and one that comes back paints them again (`specs/edit-in-place.md#search-matches`), its view
+//! and one that comes back paints them again (`specs/page-search.md#search-matches`), its view
 //! then naming a newer body than before.
 //!
 //! The observables are the cage log's lines and readbacks the captive Neovim writes, as in
@@ -184,7 +184,7 @@ fn sh_ranges(pairs: &[(&str, &str)]) -> Vec<(String, String)> {
 /// **An edit-in-place page paints the search matches outside its active range and its rows draw
 /// the one inside it, `n` moves which it paints, `:nohlsearch` clears them, and a page that
 /// becomes a preview's paints none and paints them again once it comes back
-/// (`specs/edit-in-place.md#search-matches`).**
+/// (`specs/page-search.md#search-matches`).**
 ///
 /// ## The scenario
 ///

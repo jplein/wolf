@@ -2,7 +2,7 @@
 
 Last verified at commit `57c71fe852900eea1f951f68ac7136aa60eb2342`.
 
-It holds the measurements behind [the landing range](../specs/edit-in-place.md#the-landing-range) of a `/` or `?` line: where Neovim leaves the cursor and the view at a key, when a frame reaches the UI against the rows of its key, the grid cursor while a line is open, and a search back from the cursor. Each ran on macOS through `tools/nvim-probe.sh`, against the pinned Neovim 0.12.6, as the opening of [Edit in place measurements](edit-in-place-measurements.md) says of that note's.
+It holds the measurements behind [the landing range](../specs/page-search.md#the-landing-range) of a `/` or `?` line: where Neovim leaves the cursor and the view at a key, when a frame reaches the UI against the rows of its key, the grid cursor while a line is open, and a search back from the cursor. Each ran on macOS through `tools/nvim-probe.sh`, against the pinned Neovim 0.12.6, as the opening of [Edit in place measurements](edit-in-place-measurements.md) says of that note's.
 
 Each ran from the repository root, over a scratch directory that holds [the scripts](#the-scripts) its command names:
 

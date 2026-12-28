@@ -448,7 +448,7 @@ EOF
 
 ## A colon line shown whole
 
-The measurements of a `:` line entered from a window that shows its page, which [A colon line](../specs/edit-in-place.md#a-colon-line) and [A preview's rows](../specs/edit-in-place.md#a-previews-rows) rest on, are in [A colon line on an edit-in-place page](edit-in-place-measurements-colon.md). Its probes ran over the scripts below, beside those this note gives.
+The measurements of a `:` line entered from a window that shows its page, which [A colon line](../specs/page-search.md#a-colon-line) and [A preview's rows](../specs/page-search.md#a-previews-rows) rest on, are in [A colon line on an edit-in-place page](edit-in-place-measurements-colon.md). Its probes ran over the scripts below, beside those this note gives.
 
 ### The scripts of a colon line
 
