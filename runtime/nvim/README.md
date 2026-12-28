@@ -68,6 +68,8 @@ A user file that never returns fails the tab's start once core's time limit elap
 
 **The Markdown cursor and dirty notifications go only to a buffer [a page shows](../../specs/init-lua-contract.md#when-wolf_markdown_dirty-and-wolf_markdown_cursor-are-sent), and once when a page of it opens** ([why](../../notes/runtime-nvim-decisions.md#markdown-notifications)).
 
+**Core alone writes a preview's scratch, through [`wolf_set_preview_text`](../../specs/init-lua-helpers.md#wolf_set_preview_textsource_buf-buf-tick-first-last-lines), as a run of its lines that the scratch's buffer number and `changedtick` guard, with `undolevels` at `-1`** ([why](../../notes/runtime-nvim-decisions.md#preview-text)).
+
 **Core gives `init.lua` the windows that edit in place through [`wolf_set_in_place`](../../specs/edit-in-place.md#which-windows-edit-in-place), never their buffers** ([why](../../notes/runtime-nvim-decisions-edit-in-place.md#in-place-windows)).
 
 **A [unit table](../../specs/edit-in-place.md#the-unit-marks) at another `changedtick` than the buffer's is dropped, never adjusted, and the buffer keeps its marks, which go at a window scan, never at a window event** ([why](../../notes/runtime-nvim-decisions-edit-in-place.md#unit-tables)).

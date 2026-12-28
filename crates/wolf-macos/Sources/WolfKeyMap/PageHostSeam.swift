@@ -12,7 +12,7 @@ import Foundation
 public enum PageHostSeam {
   /// The kind of page a window hosts.
   public enum Kind: Equatable {
-    /// A preview pane's page, over a blank scratch grid.
+    /// A preview pane's page, over its scratch buffer's grid.
     case preview
     /// The page of an edit pane that edits in place, over its own buffer's grid.
     case editInPlace

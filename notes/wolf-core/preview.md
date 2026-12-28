@@ -62,7 +62,7 @@ Core renders the body of each buffer a page shows, a previewed source or an edit
 
 A theme's head, which inlines up to about 2.2 MB of fonts, Traditional's, is built once per theme, so it never crosses the bridge on a change, and neither front-end scans the document's bytes for `<body` or edits its `<html>` tag. A full load loads the page `markdown::preview_page` composes around the body, which puts the front-end's root style on that tag. `render_html` is that page with no style, so the goldens over `render_html` cover it.
 
-A body carries `units`, the unit table of the text it renders, from the same walk that tags its page ([Unit tags](../../specs/preview.md#unit-tags)), so a reader of one body always holds the table its tags name. It carries its `projection` too, from the same render ([The projection](../../specs/edit-in-place-page.md#the-projection)). The newest body is one per buffer, and a preview and an edit-in-place pane can share it, so every body carries both, a preview's included.
+A body carries `units`, the unit table of the text it renders, from the same walk that tags its page ([Unit tags](../../specs/preview.md#unit-tags)), so a reader of one body always holds the table its tags name. It carries its `projection` and its `text_map` too, from the same render ([The projection](../../specs/edit-in-place-page.md#the-projection), [The map](../../specs/preview-navigation.md#the-map)). The newest body is one per buffer, and a preview and an edit-in-place pane can share it, so every body carries each of them, whichever page shows it.
 
 `render_source_body` ends every line of the buffer with `\n`, the last included, because `unit_table` counts lines as Neovim counts a file's, and a buffer whose last line is empty would otherwise count one line short. The page then holds a position marker for an empty line after the last, at the body's end, which no cursor reaches, since every front-end lookup asks for a line that exists.
 
@@ -92,7 +92,7 @@ A body is left out as having the table Neovim holds only while the renderer reco
 
 `Effects::perform` calls `PreviewRenderer::windows_reported` after it publishes each windows report, which forgets the offers of buffers no in-place window shows. `init.lua` clears a buffer's marks at exactly the window scan that report carried ([why](../runtime-nvim-decisions-edit-in-place.md#unit-tables)), so a buffer that leaves and comes back is offered again even when two reports land between two passes, which a pass reading only the latest snapshot would miss.
 
-The offer lock is taken before a snapshot read and never while a snapshot guard is held, so a pass reads the windows and records its offers with no forget between them.
+The offer lock is taken before a snapshot read and never while a snapshot guard is held, so a pass reads the windows and records its offers with no forget between them. The lock on the scratch texts core keeps for [its writes](../../specs/preview-navigation.md#the-buffer) is taken in the same order, so no path takes it and a snapshot guard the other way round.
 
 Taking a table sets one extmark per unit in Neovim's main loop. On an Apple M4 Pro, one `wolf_set_unit_table` call on a buffer of 20,000 lines in 5,000 units, with one listed window showing it, took 3.4 to 5.4 ms in each of 21 calls over three runs, timed inside Neovim and so without decoding the call's arguments. The probe, run from the repository root:
 

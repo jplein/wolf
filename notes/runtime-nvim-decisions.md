@@ -82,6 +82,18 @@ A window that shows its edit-in-place page is never scrolled back. The refit put
 
 Nothing but a page, a preview's or an edit-in-place pane's, reads the Markdown cursor and dirty notifications, and each would cost core a write lock and a wake per keystroke. The opening sends so that either page starts from the current tick and cursor, not ones that went stale while nothing was sent.
 
+## Preview text
+
+Core writes a preview's scratch through `wolf_set_preview_text` alone, as [The buffer](../specs/preview-navigation.md#the-buffer) gives. The scratch stays `nomodifiable` between writes, so that no key typed in a preview, an `x`, a `p` or an `i`, changes text its page does not show, and the helper lifts `modifiable` for its own write and restores it whether or not the write took.
+
+The write holds `undolevels` at `-1`, so it makes no undo entry and a `u` typed in a preview has nothing to undo: under the scratch's default undo levels a write leaves an entry ([measurement](preview-navigation-measurements.md#a-scratch-write)). Nothing resets `modified`, since Neovim never marks a `nofile` buffer modified, as the same probe read.
+
+A write sends the run of lines from the first that changed to the last, because a keystroke changes one block, and Neovim's own time for a write of one line is a small part of that of the whole text ([measurement](preview-navigation-measurements.md#the-writes-cost)).
+
+A run is right only against the text core last wrote, so the helper writes one only into the buffer at the `changedtick` its last write returned and refuses any other, which core then writes whole. That pair is another for a scratch edited after `:setlocal modifiable` and for one wiped and made again, since Neovim reuses no buffer number within its run and moves a buffer's tick at each change ([measurement](preview-navigation-measurements.md#the-helpers-guard)). A restarted Neovim numbers its buffers again, so core writes its scratch whole without a guard.
+
+The helper takes the source's buffer number, the key of `_G.wolf_preview_bufs`, rather than the scratch's, so core writes a scratch whose number it has never seen.
+
 ## Cursor emit
 
 Without `BufEnter` and `BufWinEnter`, a switch to a previewed buffer that keeps the window's cursor coordinates reports nothing, since it fires no `CursorMoved`. Without the `win_gettype()` guard, a `bufload()` of a previewed, unloaded source fires both inside Neovim's synthetic autocmd window and reports a fabricated line 1, where a background-loaded source must keep the `line == 0` unknown sentinel.

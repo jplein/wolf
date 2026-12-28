@@ -36,6 +36,8 @@ The `Projector` numbers footnotes with `FootnoteNumbers`, as `FootnoteWriter` wr
 
 The `Projector` sits after `MathRenderer`, so it sees math as the `InlineHtml` the page shows, and before `CodeHighlighter`, which replaces a block's `Text` events with one `InlineHtml`. It steps a `LeafWalk` through the events as `UnitBounds` does, so a stretch's unit comes from the classification the tags come from, for the reason [The unit tags](crates-wolf-core-src-markdown-decisions.md#the-unit-tags) gives.
 
+The same `Projector` calls feed the preview text's `Builder`, with the lengths the projection's records, because a [line's map](../specs/preview-navigation.md#the-map) is an offset into its unit's rendered text. A stretch recorded in one builder and not the other shifts every later line of that unit off the page's text, which `each_line_of_a_previews_text_covers_its_text_on_the_page` in [`markdown_projection.rs`](../crates/wolf-core/tests/markdown_projection.rs) catches.
+
 Core's own spans, the marker, unit and key spans, hold no text, so the page leaves out no `.wolf-src` element. It leaves out text under `math`, which core records nothing for, under the slot, which is the page's own, and the children of a table's structure elements, which hold only the line ends pulldown-cmark's writer puts between rows.
 
 Authored markup inside a unit that writes a `math` element, or a raw-text element such as `style`, around text shifts that unit's later offsets, since the page then leaves out text core records, or counts as text markup core parsed. That residual is accepted, and no test holds it.

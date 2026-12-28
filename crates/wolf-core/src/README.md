@@ -20,7 +20,7 @@ The rationale for the decisions below, and the present limitations, are in [the 
 - Nothing holds a core's tokio worker for long: blocking work runs on the blocking pool, and long-lived work on threads of its own ([why](../../../notes/wolf-core/threading.md#threading-and-locking)).
 - The snapshot's one lock is never held across an `.await`, and the wake fires only after it drops.
 - The nav-history mutex is never held with the snapshot lock.
-- The preview renderer's offer lock is taken before a snapshot read and never while a snapshot guard is held ([why](../../../notes/wolf-core/preview.md#the-unit-table-offer)).
+- The preview renderer's offer and scratch-text locks are each taken before a snapshot read and never while a snapshot guard is held ([why](../../../notes/wolf-core/preview.md#the-unit-table-offer)).
 
 ## Input and blocking queries
 
