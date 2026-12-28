@@ -4119,6 +4119,10 @@ end
 -- See specs/init-lua-helpers.md#wolf_ensure_preview_bufsource_buf-source_path.
 function _G.wolf_ensure_preview_buf(source_buf, source_path)
 	local preview_buf = _G.wolf_preview_bufs[source_buf]
+	-- :bdelete unloads a scratch, clears its options and variables and keeps its name, so it goes.
+	if preview_buf and vim.api.nvim_buf_is_valid(preview_buf) and not vim.api.nvim_buf_is_loaded(preview_buf) then
+		pcall(vim.api.nvim_buf_delete, preview_buf, { force = true })
+	end
 	if not preview_buf or not vim.api.nvim_buf_is_valid(preview_buf) then
 		-- listed = false (the picker lists the SOURCE buffer instead), scratch =
 		-- true (nofile / bufhidden=hide / noswapfile defaults).

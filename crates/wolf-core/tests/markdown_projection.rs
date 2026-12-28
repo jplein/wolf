@@ -16,8 +16,9 @@
 //!
 //! PJ9 pins a preview's text for the fixtures under `testdata/preview-text/`, whose lines are
 //! the rendered text a web view read off each block of their pages; PJ10 maps every line of
-//! those fixtures and of PJ1's documents, and each character of it, onto the page; PJ11 asks the
-//! map for each unit's first line and each line's unit; PJ12 diffs two texts as a write does.
+//! those fixtures and of PJ1's documents, each character of it, its end, the line with its end
+//! and the range from it into the next line onto the page; PJ11 asks the map for each unit's
+//! first line and each line's unit; PJ12 diffs two texts as a write does.
 //!
 //! `paint.markdown`, the page's paint fixture, paints a range over a footnote reference on both
 //! engines, on the grid specs/markdown-stylesheet.md#superscript-leading keeps.
@@ -1720,26 +1721,63 @@ fn a_previews_text_holds_each_block_as_its_page_shows_it() {
     }
 }
 
-/// What is wrong with how `rendered`'s preview text maps onto its page, a line each: every whole
-/// line and every character of it, as a range of the text, must map to one page range in the
-/// unit the map gives the line, whose text, with each line feed read as a space, is the bytes
-/// the range covers; an empty line maps to none.
+/// What [`text_problems`] found of one line of a preview's text, which the range from it into
+/// the next line is judged by.
+struct JudgedLine {
+    /// The page range the whole line maps to, `None` for an empty line.
+    whole: Option<PageRange>,
+    /// The page ranges the line with its end must map to.
+    with_end: Vec<PageRange>,
+}
+
+/// What each of `pages` reads on the page whose units' rendered texts are `texts`, or why it
+/// reads nothing.
+fn readings(texts: &[UnitText], pages: &[PageRange]) -> Vec<String> {
+    pages
+        .iter()
+        .map(|page| page_text(texts, page).unwrap_or_else(|why| format!("nothing: {why}")))
+        .collect()
+}
+
+/// What is wrong with how `rendered`'s preview text maps onto its page, a line each.
+///
+/// Every whole line and every character of it, as a range of the text, must map to one page
+/// range in the unit the map gives the line, whose text, with each line feed read as a space, is
+/// the bytes the range covers; an empty line's bytes map to none.
+///
+/// Whether the page holds a line feed after a line is read from the page: after a line with
+/// bytes, where its unit's rendered text holds `\n` at the end of the range the whole line maps
+/// to; after an empty line that has a unit, which only a code block's empty line is; and after no
+/// line of a text with no line. The line end alone must then map to one range of the line's unit
+/// that reads `"\n"`, at that end for a line with bytes, and else to nothing. The line with its
+/// end must map to the whole line's range, one byte longer when the page holds a line feed after
+/// it, which reads the line and then that line feed; an empty line with its end maps as its end
+/// alone. A range from a line into the next must map to what the line with its end maps to,
+/// followed by the range the next line's whole line maps to, or by nothing when that line is
+/// empty. A line whose whole line maps wrong is judged no further.
 fn text_problems(rendered: &RenderedBody) -> Vec<String> {
     let texts = unit_texts(&rendered.body);
     let (units, map) = (&rendered.units, &rendered.text.map);
+    let offset = |at: usize| u32::try_from(at).expect("a test line is short");
+    let maps = |number: u32, span: Range<usize>| {
+        let range = TextRange {
+            line: number,
+            start: offset(span.start),
+            end: offset(span.end),
+        };
+        map.to_page(units, std::slice::from_ref(&range))
+    };
     let mut problems = Vec::new();
+    // Each line's findings, `None` for a line judged no further.
+    let mut judged: Vec<Option<JudgedLine>> = Vec::new();
     for (index, line) in rendered.text.lines.iter().enumerate() {
         let number = u32::try_from(index + 1).expect("a test text has few lines");
         let owner = map.unit_of(units, number);
+        let mut whole = None;
         let chars = line.char_indices().map(|(at, c)| at..at + c.len_utf8());
         for span in std::iter::once(0..line.len()).chain(chars) {
-            let offset = |at: usize| u32::try_from(at).expect("a test line is short");
-            let range = TextRange {
-                line: number,
-                start: offset(span.start),
-                end: offset(span.end),
-            };
-            let pages = map.to_page(units, std::slice::from_ref(&range));
+            let is_whole = span == (0..line.len());
+            let pages = maps(number, span.clone());
             let what = format!("line {number} {line:?}, bytes {span:?}");
             if span.is_empty() {
                 if !pages.is_empty() {
@@ -1774,8 +1812,112 @@ fn text_problems(rendered: &RenderedBody) -> Vec<String> {
                         "{what} maps to {page:?}, which reads {shown:?} on the page"
                     ));
                 }
+                Ok(_) if is_whole => whole = Some(*page),
                 Ok(_) => {}
             }
+        }
+        if !line.is_empty() && whole.is_none() {
+            judged.push(None);
+            continue;
+        }
+        let len = line.len();
+        let feed = match whole {
+            Some(page) => texts
+                .iter()
+                .find(|unit| (unit.first, unit.last) == (page.first, page.last))
+                .is_some_and(|unit| unit.text.as_bytes().get(page.end as usize) == Some(&b'\n')),
+            None => owner.is_some(),
+        };
+        let held = if feed { "holds" } else { "holds no" };
+
+        let alone = maps(number, len..len + 1);
+        let what = format!(
+            "line {number} {line:?}'s end alone, bytes {len}..{}, where the page {held} line \
+             feed after the line",
+            len + 1
+        );
+        let shown = readings(&texts, &alone);
+        if feed {
+            let right = match (alone.as_slice(), owner) {
+                ([page], Some(unit)) => {
+                    (page.first, page.last) == (unit.first_line, unit.last_line)
+                        && whole.is_none_or(|whole| page.start == whole.end)
+                        && shown == ["\n"]
+                }
+                _ => false,
+            };
+            if !right {
+                let at =
+                    whole.map_or_else(|| "the line's place".to_string(), |w| w.end.to_string());
+                problems.push(format!(
+                    "{what}, maps to {alone:?}, which reads {shown:?}, where it must give one \
+                     range of unit {:?} at {at} that reads \"\\n\"",
+                    owner.map(|unit| (unit.first_line, unit.last_line))
+                ));
+            }
+        } else if !alone.is_empty() {
+            problems.push(format!(
+                "{what}, maps to {alone:?}, which reads {shown:?}, where it must map to nothing"
+            ));
+        }
+
+        let with_end = maps(number, 0..len + 1);
+        let what = format!(
+            "line {number} {line:?} with its end, bytes 0..{}, where the page {held} line feed \
+             after the line",
+            len + 1
+        );
+        let want = match whole {
+            Some(page) => vec![PageRange {
+                end: page.end + u32::from(feed),
+                ..page
+            }],
+            None => alone,
+        };
+        if with_end != want {
+            problems.push(format!(
+                "{what}, maps to {with_end:?}, which reads {:?}, where it must map to {want:?}",
+                readings(&texts, &with_end)
+            ));
+        } else if let [page] = want.as_slice() {
+            let tail = if feed { "\n" } else { "" };
+            let shown = page_text(&texts, page);
+            let body = shown
+                .as_deref()
+                .ok()
+                .and_then(|shown| shown.strip_suffix(tail))
+                .map(|body| body.replace('\n', " "));
+            if len > 0 && body.as_deref() != Some(line.as_str()) {
+                problems.push(format!(
+                    "{what}, maps to {page:?}, which reads {shown:?}, where it must read the \
+                     line, each line feed a space, followed by {tail:?}"
+                ));
+            }
+        }
+        judged.push(Some(JudgedLine {
+            whole,
+            with_end: want,
+        }));
+    }
+    let lines = &rendered.text.lines;
+    for (index, pair) in judged.windows(2).enumerate() {
+        let [Some(this), Some(next)] = pair else {
+            continue;
+        };
+        let number = u32::try_from(index + 1).expect("a test text has few lines");
+        let (line, after) = (&lines[index], &lines[index + 1]);
+        let end = line.len() + 1 + after.len();
+        let pages = maps(number, 0..end);
+        let want: Vec<PageRange> = this.with_end.iter().copied().chain(next.whole).collect();
+        if pages != want {
+            problems.push(format!(
+                "line {number} {line:?} into line {} {after:?}, bytes 0..{end}, maps to \
+                 {pages:?}, which reads {:?}, where it must map to {want:?}: what line {number} \
+                 with its end maps to, then line {}'s whole line",
+                number + 1,
+                readings(&texts, &pages),
+                number + 1
+            ));
         }
     }
     problems
@@ -1783,7 +1925,11 @@ fn text_problems(rendered: &RenderedBody) -> Vec<String> {
 
 /// PJ10. Every line of a preview's text, and every character of it, maps through the text's map
 /// to one page range of the line's unit that reads, on the page, exactly the text the line shows
-/// there, a soft break's line feed where the line shows a space; an empty line maps to none.
+/// there, a soft break's line feed where the line shows a space; an empty line's bytes map to
+/// none. A line's end maps to the line feed the page holds after the line, as after a hard break
+/// and each line of a code block, and to nothing where the page holds none, as at the end of a
+/// table cell or a heading. So the line with its end, and a range from it into the next line,
+/// read on the page what the scratch shows, as [`text_problems`] says.
 ///
 /// It runs over the fixtures and over PJ1's generated documents, highlighted as PJ1 highlights
 /// them, and writes how many lines it judged to stderr.

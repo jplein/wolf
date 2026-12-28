@@ -347,7 +347,9 @@ impl Effects {
     ) {
         publish_recorded(&self.snapshot, fold, &outcome, record).await;
         if matches!(outcome.facet, Some(Facet::Windows)) {
-            self.previews.windows_reported(&fold.state().in_place);
+            let state = fold.state();
+            self.previews
+                .windows_reported(&state.in_place, &state.previews);
         }
         let previews_may_be_due =
             matches!(outcome.facet, Some(Facet::Windows | Facet::MarkdownTicks))

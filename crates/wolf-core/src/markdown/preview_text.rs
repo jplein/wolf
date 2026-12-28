@@ -22,7 +22,8 @@ pub struct PreviewText {
 }
 
 /// The map from a preview's text to its page, as specs/preview-navigation.md#the-map says: for
-/// each line of the text, its unit, and the run of that unit's rendered text the line shows.
+/// each line of the text, its unit, the run of that unit's rendered text the line shows, and
+/// whether the line's end is the line feed of that text after the run.
 ///
 /// The default map holds no line, so it maps every range to nothing: what a body read from a
 /// field map with no text map carries.
@@ -43,20 +44,28 @@ struct TextLine {
     at: u32,
     /// The line's length.
     len: u32,
+    /// Whether the line's end is the line feed of the unit's rendered text after the run, as
+    /// after a hard break and each line of a code block.
+    feed: bool,
 }
 
-/// A [`TextLine`] on the wire, as `[unit, at, len]`.
-type TextLineWire = (u32, u32, u32);
+/// A [`TextLine`] on the wire, as `[unit, at, len, feed]`.
+type TextLineWire = (u32, u32, u32, bool);
 
 impl From<TextLineWire> for TextLine {
-    fn from((unit, at, len): TextLineWire) -> Self {
-        TextLine { unit, at, len }
+    fn from((unit, at, len, feed): TextLineWire) -> Self {
+        TextLine {
+            unit,
+            at,
+            len,
+            feed,
+        }
     }
 }
 
 impl From<TextLine> for TextLineWire {
     fn from(l: TextLine) -> Self {
-        (l.unit, l.at, l.len)
+        (l.unit, l.at, l.len, l.feed)
     }
 }
 
@@ -82,8 +91,9 @@ impl TextMap {
     /// Maps each of `ranges` against the body whose unit table is `units`, in order, to a page
     /// range for each line of the text whose bytes it covers, each line end one byte, in line
     /// order: the line's unit, and the line's offset into that unit's rendered text plus the
-    /// offsets of the bytes it covers. A range on no line of the text, or that covers no byte of
-    /// a line, maps to nothing there.
+    /// offsets of the bytes it covers. A line's end covers the line feed after its run where the
+    /// unit's rendered text holds one, and nothing elsewhere. A range on no line of the text, or
+    /// that covers no byte of a line that the page holds, maps to nothing there.
     #[must_use]
     pub fn to_page(&self, units: &[Unit], ranges: &[TextRange]) -> Vec<PageRange> {
         let mut pages = Vec::new();
@@ -99,8 +109,10 @@ impl TextMap {
                     break;
                 }
                 let span = u64::from(line.len) + 1;
+                // The bytes of the line the page holds, its end only where that is a line feed.
+                let held = u64::from(line.len) + u64::from(line.feed);
                 let from = a.max(base) - base;
-                let to = b.min(base + span) - base;
+                let to = b.min(base + held) - base;
                 if from < to {
                     if let Some(unit) = units.get(line.unit as usize) {
                         pages.push(PageRange {
@@ -244,12 +256,16 @@ impl Builder {
         }
     }
 
-    /// Records a hard break of `unit`: its one byte of rendered text ends the line.
+    /// Records a hard break of `unit`: its one byte of rendered text ends the line, as the line
+    /// feed after the line's run when the line is `unit`'s.
     pub(super) fn hard_break(&mut self, unit: usize) {
         if unit >= self.lens.len() {
             return;
         }
-        self.flush();
+        if let Some(line) = self.pending.take() {
+            let feed = line.unit == unit;
+            self.push(line, feed);
+        }
         self.skip(unit, 1);
     }
 
@@ -303,22 +319,24 @@ impl Builder {
             at: self.lens[unit],
             text: String::new(),
         });
-        self.push(line);
+        self.push(line, true);
         self.skip(unit, 1);
     }
 
-    /// Ends the current line, if it has a byte.
+    /// Ends the current line, if it has a byte, at no line feed.
     fn flush(&mut self) {
         if let Some(line) = self.pending.take() {
-            self.push(line);
+            self.push(line, false);
         }
     }
 
-    fn push(&mut self, line: Pending) {
+    /// Ends `line`, whose end is the line feed after its run when `feed` holds.
+    fn push(&mut self, line: Pending, feed: bool) {
         self.map.push(TextLine {
             unit: narrow(line.unit),
             at: line.at,
             len: narrow(line.text.len()),
+            feed,
         });
         self.lines.push(line.text);
     }

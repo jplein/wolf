@@ -29,7 +29,7 @@ use crate::highlight_cache::HighlightCache;
 use crate::markdown::preview_text::line_change;
 use crate::nvim::{offer_unit_table, render_source_body, set_preview_text, RenderedSource};
 use crate::pump::PumpTarget;
-use crate::render::{InPlaceInfo, PreviewBody, SharedSnapshot, Snapshot};
+use crate::render::{InPlaceInfo, PreviewBody, PreviewInfo, SharedSnapshot, Snapshot};
 use crate::session::protocol::Published;
 use crate::shared::WakeFn;
 use coalescer::{PreviewCoalescer, RenderDecision};
@@ -84,6 +84,9 @@ struct Inner {
     /// The text of each source's preview scratch, keyed by the source's bufnr. Taken before a
     /// snapshot read and never while a snapshot guard is held, as `unit_offers` is.
     scratch_texts: Mutex<HashMap<i64, ScratchText>>,
+    /// The sources a preview window showed at the last windows report. Taken only by
+    /// [`PreviewRenderer::windows_reported`], before `scratch_texts`.
+    previewed: Mutex<HashSet<i64>>,
 }
 
 /// The text core keeps for one source's preview scratch: the newest body's, and what it last
@@ -93,6 +96,9 @@ struct ScratchText {
     /// The [`PreviewBody::version`] and the preview text's lines of the source's newest body,
     /// while a page shows the source.
     newest: Option<(u64, Arc<Vec<String>>)>,
+    /// How many windows reports have shown the source in a preview window when the report
+    /// before showed it in none.
+    showings: u64,
     /// Core's last write of the scratch.
     written: Option<ScratchWrite>,
 }
@@ -101,6 +107,8 @@ struct ScratchText {
 struct ScratchWrite {
     /// The restart generation the write was made under.
     generation: u64,
+    /// The source's [`ScratchText::showings`] when the write was due.
+    showings: u64,
     /// The [`PreviewBody::version`] of the body whose text it wrote.
     version: u64,
     /// The lines the scratch held after it, `None` when unknown.
@@ -153,6 +161,7 @@ impl PreviewRenderer {
                 version: AtomicU64::new(0),
                 unit_offers: Mutex::new(HashMap::new()),
                 scratch_texts: Mutex::new(HashMap::new()),
+                previewed: Mutex::new(HashSet::new()),
             }),
         }
     }
@@ -211,13 +220,27 @@ impl PreviewRenderer {
 
     /// Forgets the offers of each buffer no window of `in_place` shows, since `init.lua` cleared
     /// its marks at the window scan that `in_place`'s report carried, so a buffer that comes back
-    /// is offered its table again. The redraw handler calls it after it publishes each report.
-    pub(crate) fn windows_reported(&self, in_place: &HashMap<i64, InPlaceInfo>) {
+    /// is offered its table again. Counts a showing of each source a window of `previews` shows
+    /// that the report before showed in no preview window, so that its scratch, which Neovim may
+    /// have emptied or made again meanwhile, is written whole. The redraw handler calls it after
+    /// it publishes each report.
+    pub(crate) fn windows_reported(
+        &self,
+        in_place: &HashMap<i64, InPlaceInfo>,
+        previews: &HashMap<i64, PreviewInfo>,
+    ) {
         let shown: HashSet<i64> = in_place.values().map(|entry| entry.source_bufnr).collect();
         self.inner
             .unit_offers
             .lock()
             .retain(|bufnr, _| shown.contains(bufnr));
+        let previewed: HashSet<i64> = previews.values().map(|p| p.source_bufnr).collect();
+        let mut before = self.inner.previewed.lock();
+        let mut texts = self.inner.scratch_texts.lock();
+        for bufnr in previewed.difference(&before) {
+            texts.entry(*bufnr).or_default().showings += 1;
+        }
+        *before = previewed;
     }
 
     /// Whether a buffer an edit-in-place window shows has a body whose unit table core has not
@@ -361,6 +384,7 @@ impl PreviewRenderer {
                 .or_default()
                 .written = Some(ScratchWrite {
                 generation,
+                showings: write.showings,
                 version: write.version,
                 lines: held.map(|_| Arc::clone(&write.lines)),
                 held: held.unwrap_or((0, 0)),
@@ -537,10 +561,13 @@ fn due_offers(snap: &Snapshot, offers: &HashMap<i64, UnitOffer>) -> Vec<(i64, Pr
 }
 
 /// A scratch due a write: its source, and the newest body's version and text, with the lines and
-/// the guard of core's last write there when it was made under the same restart generation.
+/// the guard of core's last write there when it was made under the same restart generation and
+/// since the source's latest showing.
 struct DueWrite {
     bufnr: i64,
     version: u64,
+    /// The source's [`ScratchText::showings`] when the write was due.
+    showings: u64,
     lines: Arc<Vec<String>>,
     /// The lines core last wrote, `None` when unknown.
     before: Option<Arc<Vec<String>>>,
@@ -550,7 +577,7 @@ struct DueWrite {
 
 /// The scratches due a write under restart `generation`: of each source a preview window of
 /// `snap` shows, once and in buffer order, that has a newest text in `texts` and that core last
-/// wrote under another generation or from another body.
+/// wrote under another generation, before the source's latest showing, or from another body.
 fn due_writes(
     snap: &Snapshot,
     texts: &HashMap<i64, ScratchText>,
@@ -564,16 +591,16 @@ fn due_writes(
         .filter_map(|bufnr| {
             let text = texts.get(&bufnr)?;
             let (version, lines) = text.newest.clone()?;
-            let written = text
-                .written
-                .as_ref()
-                .filter(|written| written.generation == generation);
+            let written = text.written.as_ref().filter(|written| {
+                written.generation == generation && written.showings == text.showings
+            });
             if written.is_some_and(|written| written.version == version) {
                 return None;
             }
             Some(DueWrite {
                 bufnr,
                 version,
+                showings: text.showings,
                 lines,
                 before: written.and_then(|written| written.lines.clone()),
                 held: written.map_or((0, 0), |written| written.held),

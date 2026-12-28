@@ -22,9 +22,11 @@ Core writes the scratch through `wolf_set_preview_text` when a render's text dif
 
 A write lifts `modifiable` for itself and holds `undolevels` at `-1`, so it makes no undo entry, and the scratch, a `nofile` buffer with no swap file, is one Neovim never marks modified. Between writes the scratch stays unlisted and `nomodifiable`. A write moves a window's cursor only as `nvim_buf_set_lines` moves it for the lines that came or went above it.
 
-Core keeps the text it last wrote to each scratch, with the scratch's buffer number and `changedtick` after that write, and the helper writes a run of lines only into that buffer at that tick. So a scratch that another hand changed, one that a new Neovim made, or one wiped and made again takes the whole text.
+Core keeps the text it last wrote to each scratch, with the scratch's buffer number and `changedtick` after that write, and the helper writes a run of lines only into that buffer at that tick. So a scratch that another hand changed or reloaded, one that a new Neovim made, or one made again takes the whole text at core's next write there.
 
-A scratch that no preview window shows is not written. Once a `wolf_windows` report shows it in a window, the pass that report starts writes it, from the text core last wrote there, so the window shows that earlier text until the pass ends.
+A scratch that no preview window shows is not written. A `wolf_windows` report that shows a source in a preview window when the report before showed it in none starts a pass that writes the whole text into its scratch, so the window shows what the scratch held until that pass ends. While no window showed it, Neovim may have emptied the scratch, as `:bunload` does, or [`wolf_ensure_preview_buf`](init-lua-helpers.md#wolf_ensure_preview_bufsource_buf-source_path) made it again after a `:bdelete` or a `:bwipeout`, and core sees neither.
+
+Core writes a scratch whose source's text has not changed only at such a report. So a scratch that `:edit` reloads in a window that shows it, or one emptied and shown again with no report between, holds one empty line until a render of its source gives another text than core last wrote there.
 
 ## The map
 
@@ -32,6 +34,8 @@ Each body carries, in `PreviewBody.text_map`, the map from the text of its sourc
 
 A range of the scratch is a 1-based line and a start and an end byte offset from that line's first byte, the end past the line's end for a range that runs on into later lines, each line end one byte. [`TextMap::to_page`](../crates/wolf-core/src/markdown/preview_text.rs) maps it to a page range for each line whose text it covers, in order, as [Mapping](edit-in-place-page.md#mapping) defines a page range, so [`paint()`](edit-in-place-page.md#painting) paints a range of the scratch with no change to the page logic.
 
-A line's text is one run of its unit's rendered text, from the offset the map holds for the line, and a soft break's space and its line feed are one byte each. So a byte of a line maps to the byte of that run at the same distance from the run's start, and what the scratch leaves out lies between two lines' runs, never inside one. A range of the scratch therefore covers, on the page, exactly the text the scratch shows for it, a soft break's line feed where the scratch shows a space.
+A line's text is one run of its unit's rendered text, from the offset the map holds for the line, and a soft break's space and its line feed are one byte each. So a byte of a line maps to the byte of that run at the same distance from the run's start, and what the scratch leaves out lies between two lines' runs, never inside one.
+
+A line's end maps to the line feed after its run where its unit's rendered text holds one, as after a hard break and after each line of a code block, and to nothing elsewhere, such as at the end of a table cell or of a paragraph. A range of the scratch therefore covers, on the page, exactly the text the scratch shows for it, a soft break's line feed where the scratch shows a space.
 
 The map also answers the line a unit's text starts at, which a unit with no line has none of, and the unit a line belongs to, which the empty line of a body with no text has none of.

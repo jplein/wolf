@@ -1575,11 +1575,10 @@ fn the_packaged_binary_opens_a_preview_under_cage() {
          {normal_bg:?}, fewer than the {PACKAGED_PREVIEW_MIN_DOC_INK_PX} floor. Assertion 4 is \
          green, so the pane shows Normal's background; this says nothing is drawn ON it. An empty \
          page and a view that never painted both read so, and assertion 4 alone would accept \
-         either. A package `fonts.conf` whose rules \
-         give no generic family an installed face, as on a host with no `/etc/fonts`, leaves the \
-         web process painting nothing: when the checkout binary's preview smokes pass, check the \
-         last-resort `<match>` in `flake.nix` first. Two other readings are possible from the \
-         retained capture. If \
+         either. A package `fonts.conf` whose rules give no generic family an installed face, as \
+         on a host with no `/etc/fonts`, leaves the web process painting nothing: when the \
+         checkout binary's preview smokes pass, check the last-resort `<match>` in `flake.nix` \
+         first. Two other readings are possible from the retained capture. If \
          the document is visibly rendered but sits lower than this band, the pane chrome grew and \
          the band's premise (its first row is below the web view's top edge and the page's root padding) no longer \
          holds — re-measure, do not lower the floor. If every glyph is a box, the packaged \

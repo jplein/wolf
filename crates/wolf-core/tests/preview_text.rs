@@ -2,14 +2,15 @@
 //! specs/preview-navigation.md#the-buffer says: the scratch holds the lines of its source's
 //! newest body; an edit of one block rewrites that block's lines alone, leaves the scratch
 //! unmodified, and keeps each window's cursor; a scratch no window shows is not written until a
-//! window shows it again; a write starts no loop of notifications; the scratch stays unlisted,
+//! window shows it again; one `:bdelete` or `:bwipeout` took is written whole once its source is
+//! previewed again; a write starts no loop of notifications; the scratch stays unlisted,
 //! `nomodifiable`, without undo or swap file, out of the buffer list and the unsaved check; and
 //! a typed character in the long document rewrites one line, whose timings it prints.
 //!
 //! Each case writes its document as `doc.md` into a temp dir, opens it, and previews it with
-//! `preview_in_other(0)` ([`previewed`]), but PT4, whose source edits in place. The text a case
-//! expects is `render_body_with_projection`'s of the document, which `markdown_projection.rs`
-//! holds against the page. A case reads the scratch, `_G.wolf_preview_bufs[<source>]`, through
+//! `preview_in_other(0)` ([`previewed`]), but PT4 and PT9, whose source edits in place. The text
+//! a case expects is `render_body_with_projection`'s of the document, which
+//! `markdown_projection.rs` holds against the page. A case reads the scratch, `_G.wolf_preview_bufs[<source>]`, through
 //! `probe_values`, and polls for a write with `poll_until`, since core writes on its own runtime
 //! after the render a notification made due.
 //!
@@ -25,14 +26,19 @@
 //!   unmodified, unlisted, `nomodifiable`, with no undo entry and no swap file (PT2, PT6), and
 //!   raises its `changedtick` by one for a write of one line (PT5).
 //! - One typed `:lua` edit of a previewed source sends one `wolf_markdown_dirty` (PT5).
+//! - `:bdelete` of a scratch a window shows closes that window and leaves the scratch a valid,
+//!   unloaded buffer with Neovim's default `buftype`, `modifiable` and `swapfile`, its name, and
+//!   no `b:wolf_preview_source` (PT8).
+//! - Neovim gives a wiped buffer's number to no later buffer, a scratch made again after a wipe
+//!   included, so the scratch a preview makes after `:bwipeout` is a buffer core never wrote (PT9).
 //!
 //! `preview_in_other(0)` splits a pane for the preview and keeps the source's window active, as
 //! `preview_push.rs` says, so a typed `:lua` line runs with the source current.
 //!
 //! PT1 and PT6 hold for any client and run as `<name>` on a `WolfCore` in process and as
 //! `<name>_through_server` on a `SessionClient`. The others drive Neovim's windows, buffers and
-//! Lua through typed lines, which a client relays unchanged, and PT4 steers the pane model on the
-//! caller's thread, so they run in process alone.
+//! Lua through typed lines, which a client relays unchanged, and PT4 and PT9 steer the pane model
+//! on the caller's thread, so they run in process alone.
 //!
 //! | ID | Test |
 //! | --- | --- |
@@ -43,6 +49,8 @@
 //! | PT5 | [`a_scratch_write_starts_no_notification_loop`] |
 //! | PT6 | [`a_written_scratch_stays_unlisted_unmodifiable_unmodified_and_without_undo_or_swap`], [`a_written_scratch_stays_unlisted_unmodifiable_unmodified_and_without_undo_or_swap_through_server`] |
 //! | PT7 | [`a_typed_character_in_the_long_document_rewrites_one_line`] |
+//! | PT8 | [`a_scratch_deleted_with_bdelete_is_written_once_previewed_again`] |
+//! | PT9 | [`a_scratch_wiped_beside_an_in_place_pane_is_written_once_previewed_again`] |
 
 mod common;
 
@@ -741,4 +749,175 @@ fn a_typed_character_in_the_long_document_rewrites_one_line() {
         (written - changed) / 1e3
     );
     p.core.shutdown().expect("shutdown should be Ok");
+}
+
+// --- PT8 and PT9 -------------------------------------------------------------------------------
+
+/// Polls until a preview window of `src` shows, and returns it. `what` names the moment.
+fn wait_previewed<C: CoreApi>(core: &C, waiter: &FlushWaiter, src: i64, what: &str) -> i64 {
+    poll_synced(
+        core,
+        waiter,
+        &format!("a preview window showing source buffer {src} {what}"),
+        |c| {
+            c.read_snapshot()
+                .previews
+                .iter()
+                .find(|(_, p)| p.source_bufnr == src)
+                .map(|(win, _)| *win)
+        },
+        Option::is_some,
+    )
+    .expect("poll_synced returned only once a preview showed the source")
+}
+
+/// Reads the scratch `init.lua` keeps for `src` and polls until it holds the lines of `source`'s
+/// text. `what` names the moment.
+fn wait_scratch_of<C: CoreApi>(
+    core: &C,
+    waiter: &FlushWaiter,
+    src: i64,
+    probe: &Path,
+    source: &str,
+    what: &str,
+) {
+    let scratch = scratch_of(core, src, probe);
+    let want = page_lines(source);
+    poll_until(
+        waiter,
+        &format!(
+            "scratch {scratch} of source buffer {src}, {what}, to hold {want:?}; the last \
+             observation is its lines, [\"\"] meaning core never wrote it"
+        ),
+        || lines_of(core, scratch, probe),
+        |lines| *lines == want,
+    );
+}
+
+/// PT8. A scratch `:bdelete` took from its preview window is written once its source is
+/// previewed again, though the source's text is the one core last wrote there.
+///
+/// The source's pane is plain, so its body goes with its last preview and Preview renders it
+/// again with equal text. It writes the edit-in-place setting, so it holds [`hold_setting`]'s
+/// lock for its whole run. No preview window of the source after Preview again means Preview
+/// bound a buffer that no window scan reports as a preview, as the one `:bdelete` leaves is.
+#[test]
+fn a_scratch_deleted_with_bdelete_is_written_once_previewed_again() {
+    let _lock = hold_setting();
+    set_setting(false);
+    let p = previewed(start_core_at, FIVE);
+    wait_scratch(&p, &page_lines(FIVE), "the five paragraphs");
+
+    ex_command(&p.core, &format!("bd {}", p.scratch));
+    poll_synced(
+        &p.core,
+        &p.waiter,
+        &format!(
+            "premise: after :bd {} from window {}, no preview window of source buffer {} and no \
+             body for it; left is whether a preview shows it, right whether it has a body",
+            p.scratch, p.source_win, p.src
+        ),
+        |c| {
+            let previewed = c
+                .read_snapshot()
+                .previews
+                .values()
+                .any(|preview| preview.source_bufnr == p.src);
+            (previewed, c.preview_body(p.src).is_some())
+        },
+        |&(previewed, body)| !previewed && !body,
+    );
+
+    let again = p.core.preview_in_other(0);
+    assert_eq!(
+        again, p.src,
+        "premise: Preview again from the source's window {} previews source buffer {}; left is \
+         the buffer preview_in_other answered, 0 for none",
+        p.source_win, p.src
+    );
+    wait_previewed(&p.core, &p.waiter, p.src, "after :bd and Preview again");
+    wait_scratch_of(
+        &p.core,
+        &p.waiter,
+        p.src,
+        &p.probe,
+        FIVE,
+        "shown again after :bd",
+    );
+    p.core.shutdown().expect("shutdown should be Ok");
+}
+
+/// PT9. A scratch `:bwipeout` took from its preview window, while the source edits in place in
+/// another pane, is written once its source is previewed again, though no render follows.
+///
+/// The in-place pane keeps the source's body, so its text and version stand from the wipe to the
+/// new preview. It writes the edit-in-place setting, so it holds [`hold_setting`]'s lock for its
+/// whole run, and steers the pane model on its caller's thread, so it runs in process alone.
+#[test]
+fn a_scratch_wiped_beside_an_in_place_pane_is_written_once_previewed_again() {
+    let _lock = hold_setting();
+    set_setting(true);
+    let (core, waiter, cwd, layout) = start_panes();
+    std::fs::write(cwd.join(DOC), FIVE).expect("failed to write doc.md");
+    let probe_dir = tempfile::tempdir().expect("failed to create the probe dir");
+    let probe = probe_dir.path().join("probe.txt");
+    let pane = first_pane(&layout);
+    let win = pane_window(&layout, pane);
+    let (mode, _) = wait_edit_mode(&core, &waiter, pane, "the first pane");
+    assert_eq!(
+        mode,
+        EditMode::InPlace,
+        "premise: the setting on gives the first pane InPlace"
+    );
+    edit_in(&core, &waiter, win, DOC);
+    let src = window_bufnr(&core, win).expect("edit_in returned only once the window showed it");
+    let preview_win = preview_in_another_pane(&core, &waiter, win, src);
+    let layout = poll_layout(
+        &core,
+        &waiter,
+        &format!("premise: a pane bound to the preview's window {preview_win}"),
+        |l| {
+            l.leaves()
+                .iter()
+                .any(|&id| l.pane(id).is_some_and(|p| p.win == preview_win))
+        },
+    );
+    let preview_pane = layout
+        .leaves()
+        .into_iter()
+        .find(|&id| layout.pane(id).is_some_and(|p| p.win == preview_win))
+        .expect("poll_layout returned only once a pane was bound to the preview's window");
+    let scratch = scratch_of(&core, src, &probe);
+    poll_until(
+        &waiter,
+        &format!("premise: scratch {scratch} to hold the five paragraphs"),
+        || lines_of(&core, scratch, &probe),
+        |lines| *lines == page_lines(FIVE),
+    );
+
+    focus_pane_now(&core, &waiter, preview_pane);
+    ex_command(&core, "bw");
+    poll_synced(
+        &core,
+        &waiter,
+        &format!(
+            "premise: after :bw in window {preview_win}, no preview window of source buffer {src} \
+             and its body kept for window {win}; left is whether a preview shows it, right \
+             whether it has a body"
+        ),
+        |c| {
+            let previewed = c
+                .read_snapshot()
+                .previews
+                .values()
+                .any(|preview| preview.source_bufnr == src);
+            (previewed, c.preview_body(src).is_some())
+        },
+        |&(previewed, body)| !previewed && body,
+    );
+
+    focus_pane_now(&core, &waiter, pane);
+    preview_in_another_pane(&core, &waiter, win, src);
+    wait_scratch_of(&core, &waiter, src, &probe, FIVE, "shown again after :bw");
+    core.shutdown().expect("shutdown should be Ok");
 }
