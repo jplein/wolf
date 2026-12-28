@@ -489,11 +489,12 @@ local page_scrolls = {}
 -- Each listed window's count of clicks on its page's rendered text, with the last one's top.
 -- See specs/edit-in-place.md#clicks
 local page_clicks = {}
--- Each listed window's count of search lines shown whole that ended, with the last one's row.
+-- Each listed window's count of search lines that ended, with the last one's row.
 -- See specs/edit-in-place.md#a-search-command-line
 local page_lands = {}
--- The search line whose window is shown whole until the first refit after the line ran, or nil.
-local whole_line = nil
+-- The search line that holds a window from a / or ? line's opening or a : line's turn, or nil.
+-- See specs/edit-in-place.md#a-search-command-line
+local search_line = nil
 
 function _G.wolf_set_in_place(wins)
 	local set = {}
@@ -506,8 +507,8 @@ function _G.wolf_set_in_place(wins)
 			page_scrolls[win] = nil
 			page_clicks[win] = nil
 			page_lands[win] = nil
-			if whole_line ~= nil and whole_line.win == win then
-				whole_line = nil
+			if search_line ~= nil and search_line.win == win then
+				search_line = nil
 			end
 		end
 	end
@@ -947,8 +948,8 @@ local function selecting(win)
 	return win == vim.api.nvim_get_current_win() and SELECTING[vim.api.nvim_get_mode().mode:sub(1, 1)] == true
 end
 
--- What a refit reads of `win` beyond its marks and options: its grid's width and height first,
--- then its view, buffer, cursor, changedtick, selection's other end or 0, and whether it is whole.
+-- What a refit reads of `win` beyond its marks and options, its grid's size first, and last its
+-- search line: 0 for none, 1 for a / or ? line that holds it, and 2 for one that shows it whole.
 local function refit_state(win)
 	local buf = vim.api.nvim_win_get_buf(win)
 	local cursor = vim.api.nvim_win_get_cursor(win)
@@ -963,17 +964,20 @@ local function refit_state(win)
 		cursor[2],
 		vim.api.nvim_buf_get_changedtick(buf),
 		selecting(win) and vim.fn.line("v") or 0,
-		whole_line ~= nil and whole_line.win == win,
+		(search_line == nil or search_line.win ~= win) and 0 or (search_line.whole and 2 or 1),
 	}
 end
 
 -- The active range of `win`, which shows `buf`, from the units of the cursor's line, or `line`'s,
--- and in a selection those of its other end's. See specs/edit-in-place.md#the-refit
-local function active_range(win, buf, line)
+-- in a selection its other end's, and each of `more`'s. See specs/edit-in-place.md#the-refit
+local function active_range(win, buf, line, more)
 	line = line or vim.api.nvim_win_get_cursor(win)[1]
 	local ends = { line }
 	if selecting(win) then
 		ends[2] = vim.fn.line("v")
+	end
+	for _, at in ipairs(more or {}) do
+		ends[#ends + 1] = at
 	end
 	local range = nil
 	for _, at in ipairs(ends) do
@@ -1029,8 +1033,8 @@ local function held_rows(win, range)
 	return held
 end
 
--- The rows of `held`'s range above its line `line`, measuring only the lines from the line asked
--- about before.
+-- The rows of `held`'s range above its line `line`, below 0 for a line above the range, as a held /
+-- or ? line's anchor reads, measuring only the lines from the line asked about before.
 local function rows_above(win, held, line)
 	if line > held.top then
 		local span = { start_row = held.top - 1, end_row = line - 2 }
@@ -1061,40 +1065,77 @@ local function cursor_row(win)
 	end)
 end
 
+-- The first line of the match a held / or ? line lands on, the nearest that starts before the
+-- cursor, or the cursor's own. See specs/edit-in-place.md#the-landing-range
+local function landing_first(win, line)
+	local cursor = vim.api.nvim_win_get_cursor(win)
+	local pattern = typed_line and typed_line.pattern
+	if vim.deep_equal(cursor, line.cursor) or pattern == nil or pattern == "" then
+		return cursor[1]
+	end
+	local ok, found = pcall(vim.api.nvim_win_call, win, function()
+		return vim.fn.searchpos(pattern, "bnW")
+	end)
+	if not ok or found[1] == 0 then
+		return cursor[1]
+	end
+	return found[1]
+end
+
 -- Pins a listed window's view to its active range and notifies core of the range, returning
 -- whether it notified. A window whose buffer took no table sends nothing.
 local function refit(win, can_act)
 	if refit_chan == nil or not in_place_wins[win] or not vim.api.nvim_win_is_valid(win) then
 		return false
 	end
+	local line = search_line ~= nil and search_line.win == win and search_line or nil
+	local whole = line ~= nil and line.whole
 	-- A window shown whole sends the refit that shows it whole and the first after the line ran.
-	-- See specs/edit-in-place.md#a-search-command-line
-	local whole = whole_line ~= nil and whole_line.win == win
-	if whole and whole_line.sent and not whole_line.closed then
+	-- See specs/edit-in-place.md#the-window-shown-whole
+	if whole and line.sent and not line.closed then
 		return false
 	end
 	local buf = vim.api.nvim_win_get_buf(win)
-	-- The refit that shows it whole names the range the line opened from, though an incremental
-	-- search can have moved the cursor, and keeps the view Neovim has.
-	local opening = whole and not whole_line.closed
-	local range = active_range(win, buf, opening and whole_line.cursor[1] or nil)
+	local open = line ~= nil and not line.closed
+	local range
+	if open and whole then
+		-- The refit that shows it whole names the range the line opened from, though an incremental
+		-- search can have moved the cursor, and keeps the view Neovim has.
+		range = active_range(win, buf, line.cursor[1])
+	elseif open then
+		-- A held / or ? line frames the match it lands on, to the cursor and a selection's other end.
+		-- See specs/edit-in-place.md#the-landing-range
+		range = active_range(win, buf, nil, { landing_first(win, line), vim.fn.line("v") })
+	else
+		range = active_range(win, buf)
+	end
 	if range == nil then
 		return false
 	end
 	local cursor = vim.api.nvim_win_get_cursor(win)
 	local seen = { buf, cursor[1], cursor[2], vim.api.nvim_buf_get_changedtick(buf) }
 	local was = refit_seen[win]
-	local changed = was == nil or not vim.deep_equal(was, seen)
+	local changed
+	if open and not whole then
+		-- A held / or ? line acts when its range moves, not when only its cursor does.
+		local sent = refit_sent[win] and refit_sent[win].frame
+		changed = sent == nil
+			or sent[SENT_BUF] ~= buf
+			or sent[SENT_FIRST] ~= range.first
+			or sent[SENT_LAST] ~= range.last
+	else
+		changed = was == nil or not vim.deep_equal(was, seen)
+	end
 	if can_act and changed then
 		refit_acts[win] = (refit_acts[win] or 0) + 1
 	end
 	refit_seen[win] = seen
-	if whole and whole_line.closed then
+	if line ~= nil and line.closed then
 		-- The row is read in Neovim's own view after the search, before the pin below.
 		local seq = (page_lands[win] or { seq = 0 }).seq + 1
-		local back = vim.deep_equal(cursor, whole_line.cursor)
+		local back = vim.deep_equal(cursor, line.cursor)
 		page_lands[win] = { seq = seq, row = back and -1 or cursor_row(win) }
-		whole_line, whole = nil, false
+		search_line, line, whole = nil, nil, false
 	end
 	local held = held_rows(win, range)
 	local rows = held.rows
@@ -1103,7 +1144,7 @@ local function refit(win, can_act)
 		-- A range taller than the window keeps Neovim's own view, which keeps the cursor in it.
 		local fits = rows <= vim.fn.winheight(win)
 		local pinned = view.topline == range.first and view.skipcol == 0
-		if not opening and (view.topline < range.first or (fits and not pinned)) then
+		if not open and (view.topline < range.first or (fits and not pinned)) then
 			vim.fn.winrestview({ topline = range.first, skipcol = 0 })
 			view = vim.fn.winsaveview()
 		end
@@ -1121,7 +1162,7 @@ local function refit(win, can_act)
 	local shown = vim.api.nvim_win_text_height(win, limit)
 	local cut = shown.all > height and shown.end_row >= view.topline
 	if whole then
-		rows, anchor, whole_line.sent = height, 0, true
+		rows, anchor, line.sent = height, 0, true
 	end
 	refit_left[win] = refit_state(win)
 	local scroll = page_scrolls[win] or { seq = 0, cells = 0, align = 0, to = "" }
@@ -1150,6 +1191,7 @@ local function refit(win, can_act)
 		whole,
 		land.seq,
 		land.row,
+		open and not whole,
 	}
 	refit_sent[win] = { frame = frame, lines = vim.api.nvim_buf_line_count(buf) }
 	drawn_rows[win] = rows
@@ -1180,11 +1222,25 @@ local function refit_changed(win, can_act)
 	end
 end
 
+-- Refits the window a / or ? line holds when it stands otherwise than its last refit left it.
+-- See specs/edit-in-place.md#the-landing-range
+local function refit_landing()
+	local line = search_line
+	if line == nil or line.whole or line.closed or not vim.api.nvim_win_is_valid(line.win) then
+		return false
+	end
+	if vim.deep_equal(refit_left[line.win], refit_state(line.win)) then
+		return false
+	end
+	return refit(line.win, true)
+end
+
 -- Sends a listed window's last frame again, as its redraw starts, with the rows its range takes
 -- in the text a : line's preview drew. See specs/edit-in-place.md#a-previews-rows
 local function follow_preview(win)
 	local sent = refit_sent[win]
-	if sent == nil or not in_place_wins[win] or (whole_line ~= nil and whole_line.win == win) then
+	local whole = search_line ~= nil and search_line.win == win and search_line.whole
+	if sent == nil or not in_place_wins[win] or whole then
 		return
 	end
 	local buf = vim.api.nvim_win_get_buf(win)
@@ -1210,7 +1266,7 @@ function _G.wolf_show_slice(win, tick, table_first, table_last, anchor, low, hig
 	if not in_place_wins[win] or not vim.api.nvim_win_is_valid(win) then
 		return
 	end
-	if whole_line and whole_line.win == win then
+	if search_line and search_line.win == win then
 		return
 	end
 	local range = active_range(win, vim.api.nvim_win_get_buf(win))
@@ -1313,37 +1369,35 @@ local function release_line()
 	end
 end
 
--- Shows a window whole for a / or ? line entered from it while 'incsearch' is on, and refits it.
+-- Holds a window for a / or ? line entered from it while 'incsearch' is on, which its refits frame.
 -- See specs/edit-in-place.md#a-search-command-line
-local function open_whole()
+local function open_search()
 	local kind = vim.v.event.cmdtype
 	local win = vim.api.nvim_get_current_win()
 	if not ((kind == "/" or kind == "?") and vim.o.incsearch and shows_page(win)) then
 		return
 	end
 	-- A line that opens before the refit that ends an earlier one goes on with its state.
-	if whole_line ~= nil then
-		if whole_line.win == win and whole_line.closed then
-			whole_line.level, whole_line.closed = vim.v.event.cmdlevel, false
+	if search_line ~= nil then
+		if search_line.win == win and search_line.closed then
+			search_line.level, search_line.closed, search_line.whole = vim.v.event.cmdlevel, false, false
 		end
 		return
 	end
-	whole_line = {
+	search_line = {
 		win = win,
 		level = vim.v.event.cmdlevel,
 		cursor = vim.api.nvim_win_get_cursor(win),
 		closed = false,
+		whole = false,
 		sent = false,
 	}
-	if not refit_and_flush({ win }) then
-		whole_line = nil
-	end
 end
 
--- Marks the line shown whole closed, at its own level, so the refit after its search ends it.
-local function close_whole()
-	if whole_line ~= nil and vim.v.event.cmdlevel == whole_line.level then
-		whole_line.closed = true
+-- Marks the search line closed, at its own level, so the refit after its search ends it.
+local function close_search()
+	if search_line ~= nil and vim.v.event.cmdlevel == search_line.level then
+		search_line.closed = true
 	end
 end
 
@@ -1413,22 +1467,23 @@ end
 -- range, and keeps it so until the line closes. See specs/edit-in-place.md#a-colon-line
 local function turn_line()
 	local held = held_line
-	if held == nil or whole_line ~= nil or vim.v.event.cmdlevel ~= held.level then
+	if held == nil or search_line ~= nil or vim.v.event.cmdlevel ~= held.level then
 		return
 	end
 	local text = vim.fn.getcmdline()
 	if not (vim.api.nvim_win_is_valid(held.win) and previews_beyond(held.win, text)) then
 		return
 	end
-	whole_line = {
+	search_line = {
 		win = held.win,
 		level = held.level,
 		cursor = held.cursor,
 		closed = false,
+		whole = true,
 		sent = false,
 	}
 	if not refit_and_flush({ held.win }) then
-		whole_line = nil
+		search_line = nil
 	end
 end
 
@@ -4391,10 +4446,10 @@ function _G.wolf_setup_preview(chan)
 		group = group,
 		callback = function()
 			local win = vim.api.nvim_get_current_win()
-			-- Leaving a line shown whole runs before its search, with its cursor and view put back.
+			-- Leaving a search line runs before its search, with its cursor and view put back.
 			-- See specs/edit-in-place.md#a-search-command-line
-			local whole = whole_line ~= nil and whole_line.win == win
-			if whole and vim.v.event.old_mode:sub(1, 1) == "c" then
+			local held = search_line ~= nil and search_line.win == win
+			if held and vim.v.event.old_mode:sub(1, 1) == "c" then
 				return
 			end
 			refit_changed(win, true)
@@ -4438,14 +4493,24 @@ function _G.wolf_setup_preview(chan)
 			refit_and_flush(resized)
 		end,
 	})
-	-- The end of a line shown whole whose search moved no cursor, as after <Esc>.
+	-- <C-g> and <C-t> move a held line's match with no CmdlineChanged.
+	-- See specs/edit-in-place.md#the-landing-range
 	vim.api.nvim_create_autocmd("SafeState", {
 		group = group,
 		callback = function()
-			if whole_line ~= nil and whole_line.closed then
-				local win = whole_line.win
+			if vim.api.nvim_get_mode().mode == "c" and refit_landing() then
+				vim.api.nvim__redraw({ win = search_line.win, valid = true, flush = true })
+			end
+		end,
+	})
+	-- The end of a search line whose search moved no cursor, as after <Esc>.
+	vim.api.nvim_create_autocmd("SafeState", {
+		group = group,
+		callback = function()
+			if search_line ~= nil and search_line.closed then
+				local win = search_line.win
 				refit_and_flush({ win })
-				whole_line = nil
+				search_line = nil
 			end
 		end,
 	})
@@ -4456,7 +4521,7 @@ function _G.wolf_setup_preview(chan)
 		group = group,
 		callback = function()
 			hold_line()
-			open_whole()
+			open_search()
 			hold_typed()
 		end,
 	})
@@ -4467,13 +4532,16 @@ function _G.wolf_setup_preview(chan)
 		callback = function()
 			turn_line()
 			read_typed(chan)
+			if search_line ~= nil and vim.v.event.cmdlevel == search_line.level then
+				refit_landing()
+			end
 		end,
 	})
 	vim.api.nvim_create_autocmd("CmdlineLeave", {
 		group = group,
 		callback = function()
 			release_line()
-			close_whole()
+			close_search()
 			release_typed()
 		end,
 	})

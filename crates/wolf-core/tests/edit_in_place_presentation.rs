@@ -396,14 +396,14 @@ fn a_presentation_holds_the_ranges_rows_and_none_below() {
             p["frame"]["first"].as_u64(),
             p["frame"]["last"].as_u64(),
             p["frame"]["rows"].as_u64(),
-            p["frame"]["anchor"].as_u64(),
+            p["frame"]["anchor"].as_i64(),
         ),
         (
             Some(frame.body_version),
             Some(u64::from(frame.table_first)),
             Some(u64::from(frame.table_last)),
             Some(u64::from(frame.rows)),
-            Some(u64::from(frame.anchor)),
+            Some(i64::from(frame.anchor)),
         ),
         "the presentation's frame must be the window's: the body version and the range's table \
          lines, rows and anchor; left is the presentation's (version, first, last, rows, \
@@ -962,8 +962,8 @@ fn a_slice_in_a_wrapped_line_presents_no_marker_row() {
         .map(|k| (k > 0).then(|| grid.row_text(k).trim_end().to_owned()))
         .collect();
     assert_eq!(
-        (p["frame"]["anchor"].as_u64(), &texts),
-        (Some(u64::from(sliced.anchor)), &wanted),
+        (p["frame"]["anchor"].as_i64(), &texts),
+        (Some(i64::from(sliced.anchor)), &wanted),
         "a presentation of a view starting inside a wrapped line and ending where a line ends, \
          with rows of the range below the window, must carry the frame's anchor, present row 0, \
          which Neovim marks `<<<`, with no run, and rows 1 to {}, the last included, as the grid \
@@ -997,8 +997,8 @@ fn a_slice_in_a_wrapped_line_presents_no_marker_row() {
         .map(|k| (k + 1 < rows).then(|| grid.row_text(k).trim_end().to_owned()))
         .collect();
     assert_eq!(
-        (p["frame"]["anchor"].as_u64(), &texts),
-        (Some(u64::from(sliced.anchor)), &wanted),
+        (p["frame"]["anchor"].as_i64(), &texts),
+        (Some(i64::from(sliced.anchor)), &wanted),
         "a presentation of a view starting at a line's start whose last row cuts a wrapped line \
          must carry the frame's anchor, present rows 0 to {} as the grid holds them and row {}, \
          which Neovim marks `@@@`, with no run; left is its anchor and lines, None for no run, \
@@ -1067,7 +1067,7 @@ fn only_an_act_asks_the_page_to_follow() {
     frame_where(
         &case,
         &format!("to have anchor {anchor} after a view at top 50"),
-        |f| f.anchor == anchor,
+        |f| i64::from(f.anchor) == i64::from(anchor),
     );
     let (after, p) = settled_act(&case);
     assert_eq!(
@@ -1401,9 +1401,10 @@ fn a_line_taller_than_the_window_presents_its_last_row() {
 }
 
 /// PR12: a slice that starts inside a wrapped line, whose first row Neovim marks `<<<` (premise
-/// P3), then `/`, gives a frame that says the window is shown whole with the slice's `skipcol`
-/// kept, and its presentation holds every row of the grid as the grid holds it, row 0's `<<<`
-/// included, since no refit says where Neovim marks a row while a pattern is typed.
+/// P3), then `:%s/zzzq`, a substitute over the buffer that matches nothing, gives a frame that
+/// says the window is shown whole with the slice's `skipcol` kept, and its presentation holds
+/// every row of the grid as the grid holds it, row 0's `<<<` included, since no refit says where
+/// Neovim marks a row while its `:` line is open.
 #[test]
 fn a_window_shown_whole_presents_its_marked_rows_as_the_grid_holds_them() {
     let _lock = hold_setting();
@@ -1416,10 +1417,10 @@ fn a_window_shown_whole_presents_its_marked_rows_as_the_grid_holds_them() {
          columns; the frame is {sliced:?}"
     );
 
-    feed(&case.core, "/");
+    feed(&case.core, ":%s/zzzq");
     let snap = frame_where(
         &case,
-        "to say it is shown whole with a skipcol above 0 after /",
+        "to say it is shown whole with a skipcol above 0 after :%s/zzzq",
         |f| f.whole && f.skipcol > 0,
     );
     let grid = grid_in(&snap, case.win);

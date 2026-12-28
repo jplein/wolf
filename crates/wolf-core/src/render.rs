@@ -762,8 +762,9 @@ pub struct InPlaceFrame {
     /// The screen rows the range takes in the window.
     pub rows: u32,
     /// How many of those rows lie above the window's first row: `0` while the view is pinned to
-    /// the range's first line.
-    pub anchor: u32,
+    /// the range's first line, and below `0` while the range starts below that row, at window
+    /// row `-anchor`.
+    pub anchor: i32,
     /// The view's first line, `winsaveview().topline`.
     pub top_line: u32,
     /// The screen columns of `top_line` the view skips, `winsaveview().skipcol`.
@@ -785,13 +786,16 @@ pub struct InPlaceFrame {
     /// The window's count of clicks on its page's rendered text, which the page scrolls for once
     /// (`specs/edit-in-place.md#clicks`).
     pub click: PageClick,
-    /// Whether the window is shown whole, from the refit that shows it whole for a search command
-    /// line entered from it to the first refit after the line ran, so the page draws every row of
-    /// its grid (`specs/edit-in-place.md#a-search-command-line`).
+    /// Whether the window is shown whole for a `:` line entered from it, from the refit that
+    /// turns it to the first refit after the line ran, so the page draws every row of its grid
+    /// (`specs/edit-in-place.md#the-window-shown-whole`).
     pub whole: bool,
-    /// The window's count of search lines shown whole that ended, with where the last one
-    /// landed, which the page scrolls for once (`specs/edit-in-place.md#a-search-command-line`).
+    /// The window's count of search lines that ended, with where the last one landed, which the
+    /// page scrolls for once (`specs/edit-in-place.md#a-search-command-line`).
     pub land: PageLand,
+    /// Whether a `/` or `?` line entered from the window holds it, so the frame names the units
+    /// of the match its search would land on (`specs/edit-in-place.md#the-landing-range`).
+    pub search: bool,
 }
 
 /// Where an alignment of the z family puts the cursor's row in the page's viewport.
@@ -834,11 +838,11 @@ pub struct PageClick {
     pub top: f64,
 }
 
-/// A window's running count of search command lines shown whole that ended, which every refit
-/// reports, so the page scrolls once for each (`specs/edit-in-place.md#a-search-command-line`).
+/// A window's running count of search command lines that ended, which every refit reports, so
+/// the page scrolls once for each (`specs/edit-in-place.md#a-search-command-line`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct PageLand {
-    /// How many search lines shown whole in the window have ended.
+    /// How many search lines in the window have ended.
     pub seq: u64,
     /// The window row the cursor stood on in Neovim's own view after the last one ran, `0` for
     /// the first, or `None` when the cursor stood where it stood as that line opened.

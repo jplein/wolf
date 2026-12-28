@@ -951,7 +951,7 @@ struct Hit {
 enum HitAt {
     /// `hit cell <row> <col>`: the centre of a cell of the presented grid, whose presentation's
     /// `anchor` the step carries for a row the page drew none for.
-    Cell { row: usize, col: usize, anchor: u32 },
+    Cell { row: usize, col: usize, anchor: i32 },
     /// `hit <kind> <needle>`: a point the needle's text decides, with the needle's text and the
     /// page range it maps to.
     Text {
@@ -1216,7 +1216,7 @@ impl Fixture {
         let mut latest_act: Option<u64> = None;
         let mut largest_act: u64 = 0;
         // The anchor of the present step in force, and whether a text hit came before.
-        let mut presented_anchor: Option<u32> = None;
+        let mut presented_anchor: Option<i32> = None;
         let mut text_hit = false;
         for line in block {
             let words: Vec<&str> = line.split_whitespace().collect();

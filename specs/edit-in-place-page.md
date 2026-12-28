@@ -85,21 +85,23 @@ It reads and writes only the parts its runs name and the nodes of the kept parts
 
 Core's [`markdown::presentation::build`](../crates/wolf-core/src/markdown/presentation.rs) builds what `present()` takes from one snapshot, an edit-in-place window and whether its pane is focused, which the caller gives. It answers one JSON string, which a front-end writes into its script as the argument unchanged, since JSON is a JavaScript expression, and reads no cell itself. A window with no frame or no grid has none. The object holds:
 
-- `frame`: the window's frame ([The frame](edit-in-place.md#the-frame)) as `version`, the version of the body it names, `first` and `last`, the range's first and last line in that body's table, `rows`, the range's rows, `anchor`, how many of them lie above the window's first row, `act`, the frame's count of the user's acts ([The refit](edit-in-place.md#the-refit)), and `scroll`, its running counts of the remapped scroll commands as `{seq, cells, align, to}` ([The page commands](edit-in-place.md#the-page-commands)), `to` `null` before any alignment.
+- `frame`: the window's frame ([The frame](edit-in-place.md#the-frame)) as `version`, the version of the body it names, `first` and `last`, the range's first and last line in that body's table, `rows`, the range's rows, and `anchor`, how many of them lie above the window's first row, below `0` while the range starts below it, at window row `-anchor`.
+
+  Its `act` is the frame's count of the user's acts ([The refit](edit-in-place.md#the-refit)), and its `scroll` the frame's running counts of the remapped scroll commands as `{seq, cells, align, to}` ([The page commands](edit-in-place.md#the-page-commands)), `to` `null` before any alignment.
 
   Its `click` is `{seq, top}`, the frame's count of [clicks](edit-in-place.md#clicks) on the page's rendered text and the top, in the viewport's coordinates, of the unit the last one landed on, as the page answered it.
 
-  Its `whole` is whether the window is shown whole for a [search command line](edit-in-place.md#a-search-command-line), and its `land` is `{seq, row}`, the frame's count of such lines that ended and the window row the cursor stood on after the last one ran, `null` when it stood where it stood as that line opened.
+  Its `whole` is whether the window is shown whole for a `:` line and its `search` whether a `/` or `?` line holds it, as [A search command line](edit-in-place.md#a-search-command-line) says, and its `land` is `{seq, row}`, the frame's count of search lines that ended and the window row the cursor stood on after the last one ran, `null` when it stood where it stood as that line opened.
 
 - `lines`: row `k` of the window's grid for each `k` from `0` while `anchor + k` is below `rows` and the grid holds row `k`, so no row below the range. A row is a list of runs, each with `col`, the column it starts at, `cells`, the cells it covers, its `text`, its colours `fg`, `bg` and `sp`, and its `bold`, `italic`, `underline`, `undercurl` and `strikethrough`.
 
-  A row has no runs only where Neovim put a marker ([measurement](../notes/crates-wolf-core-src-markdown-decisions-active-range.md#the-marker-rows)): row `0` while the window's frame has a `skipcol` above `0`, since Neovim then draws `<<<` in its first three cells, and the last row while rows of the range lie below the window and the frame's `cut` is set, since Neovim then ends it with `@@@`.
+  A row has no runs only above the range, where `anchor + k` is below `0`, and where Neovim put a marker ([measurement](../notes/crates-wolf-core-src-markdown-decisions-active-range.md#the-marker-rows)): row `0` while the window's frame has a `skipcol` above `0`, since Neovim then draws `<<<` in its first three cells, and the last row while rows of the range lie below the window and the frame's `cut` is set, since Neovim then ends it with `@@@`.
 
   The cursor's row is always drawn. Neovim puts the cursor in a row it marks `<<<` only past those three cells, and that row then holds the runs from column `3`. It never puts the cursor in a row it ends with `@@@`, since it scrolls a cut line the cursor moves onto into view.
 
-  A frame whose window is shown whole has every row as the grid holds it, the rows Neovim marks and those below the buffer's last line included, since no refit reports where they lie while a pattern is typed.
+  A frame whose window is shown whole has every row as the grid holds it, the rows Neovim marks and those below the buffer's last line included, since no refit reports where they lie while its `:` line is open.
 
-- `cursor`: while `Snapshot.cursor` is on the window's grid and on a row of `lines`, its `row` and `col`, its `shape`, `Block`, `Vertical` or `Horizontal`, the `percentage` of the cell a bar takes, the cell's `text`, `bold` and `italic`, and the `fill` and `glyph` colours a front-end's own cursor takes there; `null` otherwise.
+- `cursor`: while `Snapshot.cursor` is on the window's grid and on a row of `lines` that lies in the range, its `row` and `col`, its `shape`, `Block`, `Vertical` or `Horizontal`, the `percentage` of the cell a bar takes, the cell's `text`, `bold` and `italic`, and the `fill` and `glyph` colours a front-end's own cursor takes there; `null` otherwise. Neovim moves no grid cursor while a command line is open, so it then stands where it stood as the line opened ([measurement](../notes/edit-in-place-measurements-landing.md#the-grid-cursor-while-a-line-is-open)).
 - `focused`, as the caller gives it.
 
 A run is cells of one highlight, and its colours are that highlight's as `HighlightTable::resolve` gives them, each `#rrggbb`, or `null` where the editor's defaults leave a colour unknown. `bg` is `null` for the default background too. A cell whose grapheme is not printable ASCII is a run of its own, which also covers the cell after it when that cell is empty, as a wide character's second is, so the page never counts characters to place a run.
@@ -112,7 +114,7 @@ The rows are set in the face and at the size of a code block's text in the page'
 
 In Traditional and Modern the rows are in Source Code Pro at the size `base.css` sets on `pre`, and in Manuscript in iA Writer Mono S at the editor's font size, on lines of its cell height ([Manuscript](markdown-stylesheet.md#manuscript)).
 
-The slot holds one `div.wolf-rows`, and it holds a `div.wolf-row` for each row of `lines`, row `k` at `anchor + k` cells below the slot's top, with a `span` for each run. A row of the range that `lines` does not hold, as when the range is taller than the window, is left empty, and so is each row above `anchor`.
+The slot holds one `div.wolf-rows`, and it holds a `div.wolf-row` for each row of `lines` in the range, row `k` at `anchor + k` cells below the slot's top, with a `span` for each run. A row of the range that `lines` does not hold, as when the range is taller than the window or starts above it, is left empty, and so is each row above `anchor`.
 
 Each run is pinned to its column, `col` times the cell's width from the slot's left edge, and is `cells` cells wide, so a glyph from a fallback font, or a wide character, moves nothing after it. Its colours are the presentation's, verbatim: a run with no `bg` paints none, so the slot's own background shows, and one with no `fg` takes the body's text colour.
 

@@ -130,7 +130,7 @@ When the window scan finds such a buffer that the scan before it did not, it sen
 
 [`wolf_setup_preview`](#wolf_setup_previewchan) also notifies **`wolf_search_matches`** with the search matches of each buffer a window that edits in place shows, when they change, those of the pattern typed in a `/` or `?` line while it is open, as [Search matches](edit-in-place.md#search-matches) says.
 
-The helper shows such a window whole for a `/` or `?` line entered from it and for a `:` line that [turns it](edit-in-place.md#a-colon-line), as [A search command line](edit-in-place.md#a-search-command-line) says, and follows the rows a `:` line's preview draws in it, as [A preview's rows](edit-in-place.md#a-previews-rows) says.
+The helper frames the match a `/` or `?` line entered from such a window would land on, and shows the window whole for a `:` line that [turns it](edit-in-place.md#a-colon-line), as [A search command line](edit-in-place.md#a-search-command-line) says, and follows the rows a `:` line's preview draws in it, as [A preview's rows](edit-in-place.md#a-previews-rows) says.
 
 #### `wolf_setup_terminals(chan)`
 

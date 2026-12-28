@@ -1,10 +1,11 @@
-//! The edit-in-place whole-window smokes: while a search pattern is typed in an edit pane that
-//! edits in place, its page shows the window whole, raw, over the viewport, with the match in a
-//! row; `<Esc>` brings the page back to where it stood, and Return lands on the match's unit with
-//! the cursor's row where the window shown whole drew it
-//! (`specs/edit-in-place.md#a-search-command-line`, `specs/edit-in-place-page.md#page-rules`). A
-//! `:` substitute over the document shows the window whole likewise, and one on the cursor's line
-//! previews in the range's rows (`specs/edit-in-place.md#a-colon-line`).
+//! The edit-in-place search-line smokes: while a search pattern is typed in an edit pane that
+//! edits in place, its page stays rendered around a slot of the match's unit, whose rows are
+//! Neovim's own from the match's row down, none drawn above the range; `<Esc>` brings the page
+//! back to where it stood, and Return lands on the match's unit with the cursor's row where
+//! Neovim's window drew it (`specs/edit-in-place.md#the-landing-range`,
+//! `specs/edit-in-place-page.md#page-rules`). A `:` substitute over the document shows the window
+//! whole, and one on the cursor's line previews in the range's rows
+//! (`specs/edit-in-place.md#a-colon-line`).
 //!
 //! The observables are the cage log's lines and a readback the captive Neovim writes, as in
 //! `edit_in_place_search`: the page answers each reading through the test-only page-script
@@ -36,11 +37,8 @@ const EW_ZEPHYR_PARAGRAPH: u32 = 45;
 /// What the smoke types after `/`: a prefix of `zephyr`.
 const EW_TYPED: &str = "zeph";
 
-/// The word a row of the window shown whole holds, which no other paragraph holds.
+/// The word a row of the match's unit holds, which no other paragraph holds.
 const EW_WORD: &str = "zephyr";
-
-/// How far the page script scrolls the page while the window is shown whole, in CSS px.
-const EW_GESTURE_PX: u32 = 300;
 
 /// How far the cursor's row may stand from where the hold puts it beyond [`FR_TOLERANCE_PX`]:
 /// the hold scrolls to a whole pixel, rounded.
@@ -82,8 +80,8 @@ fn ew_zephyr_unit() -> String {
 /// units whose computed `display` is `none`, the range's slot's viewport top and bottom and its
 /// cursor's viewport top, the fixed `.wolf-slot`'s viewport rect, whether its parent is a
 /// `.wolf-slot`, and its rows' viewport tops and texts, the texts of the range's slot's own rows
-/// outside the fixed slot, whether each point of a 5 by 5 grid of the viewport, 1 px in from its
-/// edges, lies in the fixed slot, and the unit and slot of the element at each 4 px down the
+/// outside the fixed slot and each one's `data-row`, top less the slot's top and text, whether
+/// each point of a 5 by 5 grid of the viewport, 1 px in from its edges, lies in the fixed slot, and the unit and slot of the element at each 4 px down the
 /// content column's centre. It then runs `@AFTER@`. An element is tagged when its
 /// `data-wolf-unit` carries the key the body's first node declares
 /// (`specs/preview.md#the-key`).
@@ -139,6 +137,11 @@ const EW_SCRIPT_TEMPLATE: &str = r#"(function () {
     } : null,
     rangeRows: range ? Array.prototype.filter.call(range.querySelectorAll('.wolf-row'),
       function (r) { return !inFixed(r); }).map(function (r) { return r.textContent; }) : [],
+    rangeAt: range ? Array.prototype.filter.call(range.querySelectorAll('.wolf-row'),
+      function (r) { return !inFixed(r); }).map(function (r) {
+        return [Number(r.getAttribute('data-row')), r.getBoundingClientRect().top - rb.top,
+          r.textContent];
+      }) : [],
     points: points, column: column
   };
   @AFTER@
@@ -163,11 +166,11 @@ const EW_CODES: &str = "Exit 16: a page script did not run: gdbus is not on PATH
      further answer line, so the action is not installed or WOLF_SMOKE_PAGE_SCRIPT did not arm \
      it.";
 
-/// Body of [`a_search_line_shows_the_window_whole_and_lands_under_cage`], appended to
+/// Body of [`a_search_line_frames_its_match_and_lands_under_cage`], appended to
 /// [`POINTER_PREAMBLE`], [`EXTRAS_HELPERS`], [`FR_HELPERS`] and [`SL_HELPERS`].
 ///
 /// Open [`EW_DOC_FILE`] on line 1 and toggle it in place; have Neovim write V; R0, M1. Type `/`
-/// and [`EW_TYPED`]; R1, which then scrolls the page by [`EW_GESTURE_PX`], M2. Escape; R2, M3.
+/// and [`EW_TYPED`]; R1, M2. Escape; R2, M3.
 /// Type `/` and [`EW_TYPED`]; R3a, M4. Return; R3, M5. Each step follows a settle.
 ///
 /// ## Exit codes it adds to [`POINTER_PREAMBLE`]'s 11-15
@@ -247,6 +250,8 @@ struct EwReading {
     fixed: Option<EwFixed>,
     /// The texts of the range's slot's `.wolf-row`s outside the fixed slot.
     range_rows: Vec<String>,
+    /// Each of those rows as its `data-row`, its top less the slot's top, and its text.
+    range_at: Vec<(i64, f64, String)>,
     /// Whether each point of the 5 by 5 grid lies in the fixed slot.
     points: Vec<bool>,
     /// Each point down the content column's centre as its viewport `y`, the unit of the tagged
@@ -278,13 +283,12 @@ impl EwReading {
             .any(|(y, unit, in_slot)| ys(*y) && unit.is_some() && !in_slot)
     }
 
-    /// The index of the first row of the fixed slot whose text holds [`EW_WORD`].
-    fn word_row(&self) -> Option<usize> {
-        self.fixed
-            .as_ref()?
-            .rows
+    /// The `data-row` of the first of the range's rows whose text holds [`EW_WORD`].
+    fn word_row(&self) -> Option<i64> {
+        self.range_at
             .iter()
-            .position(|(_, text)| text.contains(EW_WORD))
+            .find(|(_, _, text)| text.contains(EW_WORD))
+            .map(|(row, _, _)| *row)
     }
 }
 
@@ -329,6 +333,17 @@ fn ew_reading(raw: &str) -> Option<EwReading> {
         .iter()
         .map(|v| v.as_str().map(str::to_owned))
         .collect::<Option<Vec<_>>>()?;
+    let range_at = r["rangeAt"]
+        .as_array()?
+        .iter()
+        .map(|row| {
+            Some((
+                row[0].as_i64()?,
+                row[1].as_f64()?,
+                row[2].as_str()?.to_owned(),
+            ))
+        })
+        .collect::<Option<Vec<_>>>()?;
     let points = r["points"]
         .as_array()?
         .iter()
@@ -356,6 +371,7 @@ fn ew_reading(raw: &str) -> Option<EwReading> {
         cursor: r["cursor"].as_f64(),
         fixed,
         range_rows,
+        range_at,
         points,
         column,
     })
@@ -519,11 +535,11 @@ fn ew_parsed(smoke: &str, run: &EwRun, readings: &[(&str, String)], k: usize) ->
     })
 }
 
-/// **While a search pattern is typed in an edit pane that edits in place, its page shows the
-/// window whole, raw, in a slot fixed over the viewport, with the match in a row; `<Esc>` brings
-/// the page back to where it stood, a scroll under the window shown whole notwithstanding; and
-/// Return lands on the match's unit, rendered around it, with the cursor's row where the window
-/// shown whole drew the match (`specs/edit-in-place.md#a-search-command-line`,
+/// **While a search pattern is typed in an edit pane that edits in place, its page stays rendered
+/// and hides the match's unit behind the range's slot, whose rows are Neovim's own from the
+/// match's row down, with none above the range and no cursor; `<Esc>` brings the page back to
+/// where it stood; and Return lands on the match's unit, rendered around it, with the cursor's row
+/// where Neovim's window drew the match (`specs/edit-in-place.md#the-landing-range`,
 /// `specs/edit-in-place-page.md#page-rules`).**
 ///
 /// ## The scenario
@@ -532,8 +548,9 @@ fn ew_parsed(smoke: &str, run: &EwRun, readings: &[(&str, String)], k: usize) ->
 /// [`SMOKE_PAGE_SCRIPT_ENV`] set. [`EW_BODY`] walks [`EW_DOC_FILE`] through its keys, the page
 /// answering [`EW_READINGS`] in turn and [`EW_MARKERS`] splitting the cage log. V reads
 /// `[win_getid()]`. "The fixed slot" is a reading's `.wolf-slot` whose computed `position` is
-/// `fixed`, "the grid" its 5 by 5 viewport points, and "the column" its points down the content
-/// column's centre.
+/// `fixed`, "the column" its points down the content column's centre, and "the range's rows" its
+/// `.wolf-row`s inside the range's slot and outside the fixed slot, each with its `data-row`, the
+/// window row it draws.
 ///
 /// ## Assertions
 ///
@@ -541,36 +558,29 @@ fn ew_parsed(smoke: &str, run: &EwRun, readings: &[(&str, String)], k: usize) ->
 /// a window; each marker is one whole line of the cage log, in order; every active-range and
 /// page-script line parses; and each reading has one answer from V's window, holding its numbers.
 ///
-/// Three premises are collected with the assertions: R0 holds a cell height; R3a's fixed slot has
-/// a row holding [`EW_WORD`]; and R3's scroll lies more than a pixel above `0` and its cursor's top
-/// in the document, where a hold of row `0` scrolls to, more than a pixel below
-/// `scrollHeight - innerHeight`, so no clamp reaches the hold nor that one. The assertions are
-/// each evaluated and collected, and the test fails at the end listing every failed one by its ID.
-/// The readings are written to [`ew_readings_path`] before any is judged.
+/// Three premises are collected with the assertions: R0 holds a cell height; a row of R3a's range
+/// holds [`EW_WORD`], its `data-row` the word row; and R3's scroll lies more than a pixel above
+/// `0` and its cursor's top in the document, where a hold of row `0` scrolls to, more than a pixel
+/// below `scrollHeight - innerHeight`, so no clamp reaches the hold nor that one. The assertions
+/// are each evaluated and collected, and the test fails at the end listing every failed one by its
+/// ID. The readings are written to [`ew_readings_path`] before any is judged.
 ///
 /// | ID | assertion | kind |
 /// | --- | --- | --- |
 /// | R0 | R0 has no fixed slot and the column hits a rendered unit | premise |
-/// | R1-whole | every point of R1's grid lies in its fixed slot, the viewport's rect, whose parent is a slot | discriminator |
-/// | R1-row | a row of R1's fixed slot holds [`EW_WORD`] | discriminator |
-/// | R2 | R2's `scrollY` is R0's, no fixed slot stands and the column hits a rendered unit | discriminator |
+/// | R1-range | R1 has no fixed slot, hides the `zephyr` unit alone, and the column hits a rendered unit | discriminator |
+/// | R1-rows | R1's range has two rows, each at or below its slot's top, the first holding [`EW_WORD`], and no cursor | discriminator |
+/// | R2 | R2's `scrollY` is R0's, it hides `1-2` alone, no fixed slot stands and the column hits a rendered unit | discriminator |
 /// | R3-range | R3's slot hides the `zephyr` unit alone and no fixed slot stands | discriminator |
 /// | R3-row | R3's cursor stands R3a's word row times R0's cell below the viewport's top | discriminator |
 /// | R3-around | the column hits a rendered unit above R3's slot and one below it | discriminator |
 #[test]
-fn a_search_line_shows_the_window_whole_and_lands_under_cage() {
-    const SMOKE: &str = "a_search_line_shows_the_window_whole_and_lands_under_cage";
+fn a_search_line_frames_its_match_and_lands_under_cage() {
+    const SMOKE: &str = "a_search_line_frames_its_match_and_lands_under_cage";
 
     let readings: Vec<(&str, String)> = EW_READINGS
         .iter()
-        .map(|&label| {
-            let after = if label == "R1" {
-                format!("window.scrollBy(0, {EW_GESTURE_PX});")
-            } else {
-                String::new()
-            };
-            (label, after)
-        })
+        .map(|&label| (label, String::new()))
         .collect();
     let runtime_dir = require_smoke_env();
     let run = ew_launch(
@@ -587,16 +597,17 @@ fn a_search_line_shows_the_window_whole_and_lands_under_cage() {
     let [r0, r1, r2, r3a, r3] = [0, 1, 2, 3, 4].map(|k| ew_parsed(SMOKE, &run, &readings, k));
     eprintln!(
         "{SMOKE} readings: window {}; R0 scrollY {}, innerHeight {}, scrollHeight {}, cell \
-         {:?}; R1 scrollY {}, word row {:?}; R2 scrollY {}; R3a word row {:?}; R3 scrollY {}, \
-         cursor {:?}, hidden {:?}; written to {}",
+         {:?}; R1 hidden {:?}, range rows {:?}; R2 scrollY {}, hidden {:?}; R3a word row {:?}; \
+         R3 scrollY {}, cursor {:?}, hidden {:?}; written to {}",
         run.win,
         r0.scroll_y,
         r0.inner_height,
         r0.scroll_height,
         r0.cell,
-        r1.scroll_y,
-        r1.word_row(),
+        r1.hidden,
+        r1.range_at,
         r2.scroll_y,
+        r2.hidden,
         r3a.word_row(),
         r3.scroll_y,
         r3.cursor,
@@ -622,49 +633,60 @@ fn a_search_line_shows_the_window_whole_and_lands_under_cage() {
         },
     );
 
-    let covered = r1.points.iter().filter(|&&p| p).count();
     pt_check(
         &mut failures,
-        "R1-whole",
-        r1.points.len() == 25
-            && covered == 25
-            && r1.fixed_covers_viewport()
-            && r1.fixed.as_ref().is_some_and(|f| f.in_slot),
+        "R1-range",
+        r1.fixed.is_none() && r1.hidden == [zephyr.as_str()] && r1.hits_unit(|_| true),
         || {
             format!(
-                "after /{EW_TYPED}, every one of R1's 25 grid points must lie in a fixed slot \
-                 whose rect is the {}x{} viewport's and whose parent lies in the range's slot; \
-                 {covered} of {} do, and the fixed slot is {:?}, its rect as (left, top, width, \
-                 height). None is a page still showing its rendered units; points outside it a \
-                 slot that covers part of the viewport",
-                r1.inner_width,
-                r1.inner_height,
-                r1.points.len(),
-                r1.fixed
+                "after /{EW_TYPED}, R1 must have no fixed slot and hide {zephyr}, the match's unit, \
+                 alone, with a rendered unit down the content column; its fixed slot is {:?}, it \
+                 hides {:?} and its column is {:?}, each as (y, unit, in a slot). A fixed slot is \
+                 the window shown whole; 1-2 hidden a range that stayed where the line opened",
+                r1.fixed, r1.hidden, r1.column
             )
         },
     );
 
-    pt_check(&mut failures, "R1-row", r1.word_row().is_some(), || {
-        format!(
-            "after /{EW_TYPED}, a row of R1's fixed slot must hold {EW_WORD:?}, the match the window \
-             shown whole draws; its rows are {:?}, each as (viewport top, text)",
-            r1.fixed.as_ref().map(|f| &f.rows)
-        )
-    });
+    let first_word = r1
+        .range_at
+        .first()
+        .is_some_and(|(_, _, text)| text.contains(EW_WORD));
+    pt_check(
+        &mut failures,
+        "R1-rows",
+        r1.range_at.len() == 2
+            && r1
+                .range_at
+                .iter()
+                .all(|(_, offset, _)| *offset >= -FR_TOLERANCE_PX)
+            && first_word
+            && r1.cursor.is_none(),
+        || {
+            format!(
+                "after /{EW_TYPED}, R1's range must hold two rows, each at or below its slot's top \
+                 within {FR_TOLERANCE_PX}px, the first holding {EW_WORD:?}, and no cursor; its \
+                 rows are {:?}, each as (data-row, top less the slot's top, text), and its cursor \
+                 {:?}, None for none. A row above the slot's top is a row drawn above the range",
+                r1.range_at, r1.cursor
+            )
+        },
+    );
 
     pt_check(
         &mut failures,
         "R2",
-        near(r2.scroll_y, r0.scroll_y) && r2.fixed.is_none() && r2.hits_unit(|_| true),
+        near(r2.scroll_y, r0.scroll_y)
+            && r2.hidden == ["1-2"]
+            && r2.fixed.is_none()
+            && r2.hits_unit(|_| true),
         || {
             format!(
-                "after /{EW_TYPED}, a scroll of {EW_GESTURE_PX}px and Escape, R2's scrollY must be \
-                 R0's {}, no fixed slot must stand and a rendered unit must show down the content \
-                 column; R2's scrollY is {}, its fixed slot {:?} and its column {:?}. A scrollY \
-                 {EW_GESTURE_PX}px off R0's is a back that kept the scroll under the window shown \
-                 whole",
-                r0.scroll_y, r2.scroll_y, r2.fixed, r2.column
+                "after /{EW_TYPED} and Escape, R2's scrollY must be R0's {}, it must hide 1-2, the \
+                 unit the line opened from, alone, no fixed slot must stand and a rendered unit \
+                 must show down the content column; R2's scrollY is {}, it hides {:?}, its fixed \
+                 slot is {:?} and its column {:?}",
+                r0.scroll_y, r2.scroll_y, r2.hidden, r2.fixed, r2.column
             )
         },
     );
@@ -703,9 +725,10 @@ fn a_search_line_shows_the_window_whole_and_lands_under_cage() {
     let row = r3a.word_row();
     pt_check(&mut failures, "premise", row.is_some(), || {
         format!(
-            "premise: after /{EW_TYPED} again, a row of R3a's fixed slot must hold \
-                 {EW_WORD:?}; its rows are {:?}",
-            r3a.fixed.as_ref().map(|f| &f.rows)
+            "premise: after /{EW_TYPED} again, a row of R3a's range must hold {EW_WORD:?}, its \
+             data-row the window row Neovim drew it on; its rows are {:?}, each as (data-row, top \
+             less the slot's top, text)",
+            r3a.range_at
         )
     });
     let want = row.zip(r0.cell).map(|(row, cell)| row as f64 * cell);
@@ -819,9 +842,9 @@ exit 0
 /// [`SMOKE_PAGE_SCRIPT_ENV`] set. [`EW2_BODY`] walks [`EW_DOC_FILE`] through its keys, the page
 /// answering [`EW2_READINGS`] in turn and [`EW2_MARKERS`] splitting the cage log. V reads
 /// `[win_getid()]`, and B `[getline(89), &modified]` after the first `<Esc>`, line 89 being the
-/// line of [`EW_ZEPHYR_PARAGRAPH`]. "The fixed slot", "the grid" and "the column" are as
-/// [`a_search_line_shows_the_window_whole_and_lands_under_cage`] reads them, and "the range's
-/// rows" a reading's `.wolf-row`s inside the range's slot and outside the fixed slot.
+/// line of [`EW_ZEPHYR_PARAGRAPH`]. "The fixed slot", "the column" and "the range's rows" are as
+/// [`a_search_line_frames_its_match_and_lands_under_cage`] reads them, and "the grid" a reading's
+/// 5 by 5 viewport points.
 ///
 /// ## Assertions
 ///

@@ -2,7 +2,9 @@
 
 This spec owns what passes between [`runtime/nvim/init.lua`](../runtime/nvim/init.lua), core and a front-end for a window of an edit pane that edits in place: which windows those are, the unit marks and their lookup, the refit and the frame it reports, how a front-end presents frames and sizes the pane's grid, the slice of a tall range a page's view asks for, Vim's scroll commands remapped against the page's viewport, the search matches its page paints, the command lines entered from it, and its clicks. A difference between this file and the code is a bug in one of the two.
 
-It links what it does not own. Which mode a pane takes, and the Toggle Edit in Place command, are in [Edit in place](pane-model.md#edit-in-place). The page itself, its slot, rows, cell, page rules and projection, is in [Edit-in-place page](edit-in-place-page.md), and its unit tags in [Unit tags](preview.md#unit-tags). The snapshot fields of an `in_place` window are in [Preview](preview.md), as is the theme its page renders in ([Edit-in-place pages](preview.md#edit-in-place-pages)), and [the `init.lua` contract](init-lua-contract.md) lists every `_G.wolf_*` helper.
+It links what it does not own. Which mode a pane takes, and the Toggle Edit in Place command, are in [Edit in place](pane-model.md#edit-in-place). The page itself, its slot, rows, cell, page rules and projection, is in [Edit-in-place page](edit-in-place-page.md), and its unit tags in [Unit tags](preview.md#unit-tags). The snapshot fields of an `in_place` window are in [Preview](preview.md), as is the theme its page renders in ([Edit-in-place pages](preview.md#edit-in-place-pages)).
+
+[The `init.lua` contract](init-lua-contract.md) and its [on-demand helpers](init-lua-helpers.md) list every `_G.wolf_*` helper.
 
 ## Which windows edit in place
 
@@ -36,23 +38,29 @@ A mark that ends at a line's start ends its unit on the line above, so a mark wh
 
 The window's active range is every unit whose mark covers its cursor's line, widened to that line when the lookup falls back on a unit that does not cover it. In Visual, Visual Line, Visual Block and Select mode, which only the current window is in, it also takes the units of the selection's other end, `line("v")`, found the same way, and every line between the two ends, so a window that is not current keeps its own cursor's range. Either way the range is one range of whole lines.
 
-`nvim_win_text_height` gives the range's rows in the window. The window holds them between refits and measures again only what changed, the lines the range gains or loses, or the whole range once the buffer's text or the window's text width changes or an option is set, so a fold or a virtual line made with no edit can be missing from them until then. When the rows fit the window's height, the view's top line is the range's first line with no `skipcol`; otherwise Neovim's own view stands, but never starts above that line. Nothing pins a window [shown whole](#a-search-command-line).
+`nvim_win_text_height` gives the range's rows in the window. The window holds them between refits and measures again only what changed, the lines the range gains or loses, or the whole range once the buffer's text or the window's text width changes or an option is set, so a fold or a virtual line made with no edit can be missing from them until then. When the rows fit the window's height, the view's top line is the range's first line with no `skipcol`; otherwise Neovim's own view stands, but never starts above that line. Nothing pins a window a [search line](#a-search-command-line) holds.
 
 Wolf's stop of a window's scroll at its last screen ([`wolf_setup_scroll_rows`](init-lua-contract.md#wolf_setup_scroll_rowschan)) passes over a window that shows its page, whose view the refit sets, so its rows above can pass that stop.
 
-A refit then notifies **`wolf_refit`** with flat scalars `(win, buf, tick, table_first, table_last, first_line, last_line, rows, top_line, skipcol, anchor, act, seq, cells, align, to, click, click_top, cut, whole, land, land_row)`, every line 1-based: the tick of the table the range's marks came from, the range's first and last line in that table, which [Unit tags](preview.md#unit-tags) name, and as the buffer stands, its rows, the view's `winsaveview()` `topline` and `skipcol`, and `anchor`, the count of the range's rows above the window's first row, `0` while the view is pinned.
+A refit then notifies **`wolf_refit`** with flat scalars `(win, buf, tick, table_first, table_last, first_line, last_line, rows, top_line, skipcol, anchor, act, seq, cells, align, to, click, click_top, cut, whole, land, land_row, search)`, every line 1-based: the tick of the table the range's marks came from, the range's first and last line in that table, which [Unit tags](preview.md#unit-tags) name, and as the buffer stands, its rows, and the view's `winsaveview()` `topline` and `skipcol`.
+
+The scalar `anchor` is the count of the range's rows above the window's first row: `0` while the view is pinned, and below `0` while the range starts below that row, at window row `-anchor`.
 
 The scalar `act` is how many times a refit of the window has found the user acting in it. A refit counts an act when `CursorMoved`, `CursorMovedI`, `ModeChanged` or a [remapped scroll command](#vims-scroll-commands) ran it, or `TextChanged`, `TextChangedI` or `TextChangedP` ran it for the current window, and the window's buffer, cursor or `changedtick` differ from what its previous refit found. Every refit records what it found, so a cursor move [the slice](#the-slice) makes, a change of focus, a table taken and an edit made in another window count none.
+
+While a `/` or `?` line holds the window, a refit that the line's `CmdlineChanged` or a `SafeState` runs counts an act when its range's lines differ from those of the window's last frame ([The landing range](#the-landing-range)).
 
 The scalars `seq`, `cells`, `align` and `to` are the window's running counts of the [remapped scroll commands](#the-page-commands), and `click` and `click_top` its count of [clicks](#clicks) on the page's rendered text and the `top` the last one gave.
 
 The scalar `cut` is whether the window's end cuts a line below the view's first line, which Neovim then ends with `@@@` in the window's last row. The refit reads it from `nvim_win_text_height` from the view's top with the window's height as `max_height`: it is set when that answers more rows than the window holds and ends on a line below the view's first.
 
-The scalar `whole` is whether the window is shown whole for a search command line, and `land` and `land_row` are its running count of such lines that ended and where the last one landed, as [A search command line](#a-search-command-line) says.
+The scalar `whole` is whether the window is shown whole for a `:` line, `search` whether a `/` or `?` line holds it, and `land` and `land_row` are its running count of the search lines that ended and where the last one landed, as [A search command line](#a-search-command-line) says.
 
 The helper refits the current window on `CursorMoved`, `CursorMovedI` and `ModeChanged`, each listed window showing the buffer on `TextChanged`, `TextChangedI` and `TextChangedP`, each window `WinScrolled` names, and on `SafeState` each listed window whose grid changed size since its last refit, since a resize through `nvim_ui_try_resize_grid` fires no `WinScrolled`. Each of these runs before Neovim draws the change that fired it, but `SafeState`'s, so leaving a selection collapses the range in the flush that draws the mode's end.
 
-A refit that `CursorMoved`, `CursorMovedI`, `ModeChanged`, `TextChanged`, `TextChangedI`, `TextChangedP` or `WinScrolled` runs sends nothing while the window's grid size, view, buffer, cursor, `changedtick`, selection's other end and whether it is shown whole are those its last refit left, since it would repeat that refit's notification, as when that refit's own pin fires `WinScrolled` or one key fires several of these events.
+While a `/` or `?` line holds a window, the helper also refits it at each `CmdlineChanged` of the line and each `SafeState` ([The landing range](#the-landing-range)).
+
+A refit that `CursorMoved`, `CursorMovedI`, `ModeChanged`, `TextChanged`, `TextChangedI`, `TextChangedP` or `WinScrolled` runs, or a `/` or `?` line's `CmdlineChanged` or `SafeState`, sends nothing while the window's grid size, view, buffer, cursor, `changedtick`, selection's other end and the search line that holds it are those its last refit left, since it would repeat that refit's notification, as when that refit's own pin fires `WinScrolled` or one key fires several of these events.
 
 It also refits every listed window after each `wolf_windows` report, each one showing a buffer that [`wolf_set_unit_table`](#the-unit-marks) takes a table for, the window [`wolf_set_window_cursor`](init-lua-helpers.md#wolf_set_window_cursorwin-line-col-top_line) moves, the window [`wolf_show_slice`](#the-slice) moves, and the window a remapped scroll command runs in. Those refits, and `SafeState`'s, end with `nvim__redraw` flushing a refitted window, since a notification sent with nothing to redraw is followed by no `flush`, and core publishes a frame only at one.
 
@@ -94,7 +102,7 @@ When the pump reaches a view, it reads the window's frame and grid from the publ
 
 The viewport covers the range rows from `floor(top)` to `ceil(top + height) - 1`, and covers whole those from `ceil(top)` to `floor(top + height) - 1`, each clamped into the range. Core asks for the anchor that puts the covered rows in the middle of the window's rows, the spare rows split with the smaller half above, clamped so the window never starts above the range's first row nor ends below its last.
 
-`_G.wolf_show_slice(win, tick, table_first, table_last, anchor, low, high)` does nothing for a window [`wolf_set_in_place`](#which-windows-edit-in-place) does not list, for one [shown whole](#a-search-command-line), and for one whose active range is not the one the frame named, since keys queued ahead of the view can move the cursor first.
+`_G.wolf_show_slice(win, tick, table_first, table_last, anchor, low, high)` does nothing for a window [`wolf_set_in_place`](#which-windows-edit-in-place) does not list, for one a [search line](#a-search-command-line) holds, and for one whose active range is not the one the frame named, since keys queued ahead of the view can move the cursor first.
 
 Otherwise it moves the cursor by the least screen rows onto a range row from `low` to `high`, the rows the viewport covers whole, so it never leaves the range. It then sets the window's `topline` and `skipcol` so its first row shows range row `anchor`, and refits and flushes.
 
@@ -208,15 +216,29 @@ A buffer with no match answers the body's string with no range at any tick, so `
 
 ## A search command line
 
-A `/` or `?` command line entered from a window that shows its page, one that [`wolf_set_in_place`](#which-windows-edit-in-place) lists whose buffer took a [unit table](#the-unit-marks), shows the window whole when `'incsearch'` is on as it opens, and a `:` line entered from it does from the change that [turns it](#a-colon-line). Each is a search line here.
+A `/` or `?` command line entered from a window that shows its page, one that [`wolf_set_in_place`](#which-windows-edit-in-place) lists whose buffer took a [unit table](#the-unit-marks), frames the match the search would land on when `'incsearch'` is on as it opens ([The landing range](#the-landing-range)), and a `:` line entered from it shows the window whole from the change that [turns it](#a-colon-line). Each is a search line here.
 
-From the refit that shows the window whole to the first refit after the line ran, the page draws every row of the window's grid as Neovim draws it, and no rendered unit ([Page rules](edit-in-place-page.md#page-rules)). Neovim's own incremental search and preview move the window's view and cursor and draw what they show, and Wolf sets neither `'incsearch'` nor `'inccommand'`, sets no view and adds no match, and for a typed key sends only each buffer's list of [the typed pattern's matches](#a-typed-pattern) ([why](../runtime/nvim/README.md#decisions)).
+Neovim's own incremental search and preview move the window's view and cursor and draw what they show, and Wolf sets neither `'incsearch'` nor `'inccommand'`, sets no view and adds no match, and for a typed key sends only the refits this section gives and each buffer's list of [the typed pattern's matches](#a-typed-pattern) ([why](../runtime/nvim/README.md#decisions)). A view set in `CmdlineEnter` would not stand, since `'incsearch'` puts back at each typed key the view it saved before `CmdlineEnter` ran ([measurement](../notes/edit-in-place-measurements-search.md#a-search-line-shown-whole)).
 
-The refit that shows the window whole sends a frame whose `whole` is set, naming the active range the line opened from, with the window's height as its `rows` and an `anchor` of `0`, and flushes. It pins nothing, so the window shows the view Neovim has then. As a `/` or `?` line opens, `CmdlineEnter` runs it, and the window shows the view the line opened with, the active range's first line at its top when the range fits the window.
+A search line holds its window from the moment a `/` or `?` line opens, or a `:` line turns, to the first refit after it ran ([Where the line lands](#where-the-line-lands)). The state belongs to the line's `v:event.cmdlevel`: a line opened inside it, as by `<C-r>=`, neither ends it nor starts one. A `/` or `?` line entered from any other window, or while `'incsearch'` is off, changes nothing, and `<CR>` then retargets as any cursor move does. One entered in Visual or Operator-pending mode is framed the same way.
 
-A view set in `CmdlineEnter` would not stand, since `'incsearch'` puts back at each typed key the view it saved before `CmdlineEnter` ran ([measurement](../notes/edit-in-place-measurements-search.md#a-search-line-shown-whole)).
+### The landing range
 
-While the window is shown whole, nothing pins it, [`wolf_show_slice`](#the-slice) does nothing for it and every other refit of it sends nothing, so each redraw reaches the page as the grid's rows ([Presenting frames](#presenting-frames)). The state belongs to the line's `v:event.cmdlevel`: a line opened inside it, as by `<C-r>=`, neither ends it nor starts one. A `/` or `?` line entered from any other window, or while `'incsearch'` is off, changes nothing, and `<CR>` then retargets as any cursor move does. One entered in Visual or Operator-pending mode is shown whole the same way.
+While a `/` or `?` line holds the window, nothing pins it, [`wolf_show_slice`](#the-slice) does nothing for it, and each refit of it sends a frame whose `search` is set and whose `whole` is not, so a page tells from its frame alone that the line is open.
+
+A `SafeState` refit also follows the line's opening, and `<C-g>` and `<C-t>`, keys that move to another match with no `CmdlineChanged`. Neovim sends the rows its search draws for a key only after `CmdlineChanged` and `SafeState` run, so the key's frame reaches core before them, in the flush that carries them ([measurement](../notes/edit-in-place-measurements-landing.md#a-frame-and-the-rows-of-a-key)).
+
+Its active range is every unit that covers a line from the first line of the match the search would land on to the cursor's line, and for a line entered in Visual mode the selection's other end, `line("v")`, and every line between, as [The refit](#the-refit) reads a selection. At a key it searches at, Neovim puts the cursor at the end of that match, on its last line, and with no match, or at a key typed with others pending, the cursor stands where the line opened ([measurement](../notes/edit-in-place-measurements-landing.md#the-cursor-and-the-view-at-a-key)).
+
+The match's first line is that of the nearest match of the pattern [read in the line](#a-typed-pattern) that starts before the cursor, searching back from it. While the cursor stands where the line opened, or the line reads no pattern Neovim highlights, the range is the cursor's own, which with no match is the one the line opened from.
+
+Neovim's view stands, so the range can start below the window's first row, its `anchor` then below `0`, and rows of it can lie outside the window, which the page leaves empty ([The rows](edit-in-place-page.md#the-rows)). Neovim draws its incremental match in the range's rows, and the page paints the typed pattern's matches on the units outside the range ([Painting](edit-in-place-page.md#painting)).
+
+### The window shown whole
+
+From the refit that shows the window whole to the first refit after the line ran, the page draws every row of the window's grid as Neovim draws it, and no rendered unit ([Page rules](edit-in-place-page.md#page-rules)). That refit sends a frame whose `whole` is set, naming the active range the line opened from, with the window's height as its `rows` and an `anchor` of `0`, and flushes. It pins nothing, so the window shows the view Neovim has then.
+
+While the window is shown whole, nothing pins it, [`wolf_show_slice`](#the-slice) does nothing for it and every other refit of it sends nothing, so each redraw reaches the page as the grid's rows ([Presenting frames](#presenting-frames)).
 
 ### A colon line
 
@@ -235,9 +257,9 @@ As every such `:` line closes, before it runs, the cursor goes back to where it 
 
 The state ends at the first refit after the line closed, but for the one `ModeChanged` runs as Command-line mode ends, which sends nothing: it runs before the line does, with the cursor and view put back to where the line opened ([measurement](../notes/edit-in-place-measurements-search.md#a-search-line-shown-whole)). When no other refit runs, as after `<Esc>`, a search or substitute that finds nothing and a search that lands on its own start, which move no cursor, the refit `SafeState` runs ends it.
 
-The refit that ends the state pins the window and sends its frame with `whole` unset, its range as [The refit](#the-refit) reads it, a selection's after `v/word<CR>` and the edit's after `d/word<CR>`.
+The refit that ends the state pins the window and sends its frame with `whole` and `search` unset, its range as [The refit](#the-refit) reads it, a selection's after `v/word<CR>` and the edit's after `d/word<CR>`.
 
-The scalars `land` and `land_row` are the window's running count of the lines shown whole that ended, and the window row that the cursor stands on in Neovim's own view after the last one ran, read before the refit pins the window, or `-1` when the cursor stands where it stood as that line opened, so after `:%s/a/b/<CR>` the row of the last line the command changed.
+The scalars `land` and `land_row` are the window's running count of the search lines that ended, and the window row that the cursor stands on in Neovim's own view after the last one ran, read before the refit pins the window, or `-1` when the cursor stands where it stood as that line opened, so after `:%s/a/b/<CR>` the row of the last line the command changed.
 
 Core carries them in the frame and its [presentation](edit-in-place-page.md#the-presentation), and the page scrolls once for each ([Page rules](edit-in-place-page.md#page-rules)). Neovim itself puts the cursor back where the line opened before the line runs, so `<CR>` searches from there.
 

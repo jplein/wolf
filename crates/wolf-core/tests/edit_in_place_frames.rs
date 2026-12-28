@@ -606,7 +606,7 @@ fn row_misses(records: &[Record], win: i64, buf: i64, text: &str) -> Vec<String>
         if frame.source_bufnr != buf || frame.whole {
             continue;
         }
-        let shown = frame.rows.saturating_sub(frame.anchor) as usize;
+        let shown = usize::try_from(i64::from(frame.rows) - i64::from(frame.anchor)).unwrap_or(0);
         for (k, row) in view.rows.iter().enumerate().take(shown) {
             let line = frame.first_line as usize + frame.anchor as usize + k;
             let expected = line.checked_sub(1).and_then(|i| lines.get(i)).copied();
@@ -2221,11 +2221,11 @@ fn view_below_case<C: CoreApi>(start: fn() -> Panes<C>) -> Case<C> {
     assert_eq!(
         (
             spans(&sliced).0,
-            sliced.anchor,
+            i64::from(sliced.anchor),
             sliced.top_line,
             sliced.skipcol
         ),
-        (BLOCK, anchor, frame.first_line + anchor, 0),
+        (BLOCK, i64::from(anchor), frame.first_line + anchor, 0),
         "a view at top 50 must give a frame of the code block whose anchor is 50 less half the \
          overscan of {OVERSCAN_ROWS} rows, its view starting on that row's line with no column \
          skipped; left is its (table lines, anchor, top_line, skipcol). An anchor of 50 means \
@@ -2240,8 +2240,8 @@ fn view_below_case<C: CoreApi>(start: fn() -> Panes<C>) -> Case<C> {
         })
         .collect();
     assert_eq!(
-        (p.frame.anchor, line_texts(&p)),
-        (anchor, wanted),
+        (i64::from(p.frame.anchor), line_texts(&p)),
+        (i64::from(anchor), wanted),
         "the presentation after a view at top 50 must hold, for each row k from 0 to {}, the \
          text of line first_line + anchor + k, rows 0 and {} included, since Neovim marks no \
          row of one-row lines; left is its anchor and each line's text, None for no run, right \
@@ -2426,7 +2426,7 @@ fn a_run_of_views_reaches_neovim_as_its_last() {
         waiter,
         win,
         &format!("of buffer {buf} to have the last view's anchor, {last}"),
-        |f| f.source_bufnr == buf && f.anchor == last,
+        |f| f.source_bufnr == buf && i64::from(f.anchor) == i64::from(last),
     );
     sync_settle(core, waiter, NEGATIVE_SETTLE);
     let read = probe_values(core, &[SLICE_CALLS], &case.probe);
@@ -2898,8 +2898,8 @@ fn a_selection_of_the_whole_document_is_a_slice_that_follows_k() {
     feed(core, "ggVG");
     let whole = wait_lines(core, waiter, (win, buf), "ggVG", (1, 44));
     assert_eq!(
-        (whole.rows, whole.anchor),
-        (44, 44 - h32),
+        (whole.rows, i64::from(whole.anchor)),
+        (44, i64::from(44 - h32)),
         "ggVG must frame the whole document, 44 rows, with the window's {h} rows on its last, so \
          {} rows above them; left is its (rows, anchor). The frame is {whole:?}",
         44 - h32
@@ -2914,8 +2914,8 @@ fn a_selection_of_the_whole_document_is_a_slice_that_follows_k() {
 
     let (target, frame, rows) = climb(&case, h);
     assert_eq!(
-        (spans(&frame), frame.rows, frame.anchor),
-        (((1, 43), (1, 43)), 43, target - 1),
+        (spans(&frame), frame.rows, i64::from(frame.anchor)),
+        (((1, 43), (1, 43)), 43, i64::from(target - 1)),
         "with the cursor on line {target} and the view's top line on it, the frame must name \
          lines 1 to 43, the cursor's unit to the selection's start, and count the {} rows above \
          the view; left is its spans, rows and anchor. The frame is {frame:?}",
@@ -3002,8 +3002,8 @@ fn a_slice_over_a_selections_cursor_moves_the_view() {
     let (target, frame, _) = climb(&case, h);
     let anchor = frame.anchor;
     assert_eq!(
-        anchor,
-        target - 1,
+        i64::from(anchor),
+        i64::from(target - 1),
         "premise: with the cursor on line {target}, the view's top line, the frame's anchor is \
          the {} rows above it, as W27 asserts; left is its anchor. The frame is {frame:?}",
         target - 1
@@ -3321,7 +3321,7 @@ fn a_view_reaching_the_windows_unmarked_edge_rows_asks_no_slice() {
         waiter,
         win,
         &format!("of buffer {buf} to have anchor {anchor} after a view at top 50"),
-        |f| f.source_bufnr == buf && f.anchor == anchor,
+        |f| f.source_bufnr == buf && i64::from(f.anchor) == i64::from(anchor),
     );
     ex_command(core, SLICES);
     send_view(core, win, &sliced, f64::from(anchor), height);

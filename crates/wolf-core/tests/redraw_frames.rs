@@ -643,6 +643,7 @@ fn a_frame() -> InPlaceFrame {
         click: Default::default(),
         whole: false,
         land: PageLand::default(),
+        search: false,
     }
 }
 

@@ -653,7 +653,7 @@ fn preview_body(version: u64, html: &str) -> PreviewBody {
     body
 }
 
-/// An in-place frame of buffer 8 holding `u64::MAX` and `u32::MAX` among its values.
+/// An in-place frame of buffer 8 holding `u64::MAX`, `u32::MAX` and `i32::MIN` among its values.
 fn extreme_frame() -> InPlaceFrame {
     InPlaceFrame {
         source_bufnr: 8,
@@ -663,7 +663,7 @@ fn extreme_frame() -> InPlaceFrame {
         first_line: 2,
         last_line: u32::MAX,
         rows: u32::MAX,
-        anchor: 3,
+        anchor: i32::MIN,
         top_line: u32::MAX,
         skipcol: u32::MAX,
         cut: true,
@@ -684,6 +684,7 @@ fn extreme_frame() -> InPlaceFrame {
             seq: u64::MAX,
             row: Some(u32::MAX),
         },
+        search: true,
     }
 }
 
@@ -1426,7 +1427,7 @@ fn frozen_messages_are_the_contracts_bytes() {
     .concat();
 
     assert_eq!(
-        PROTOCOL_VERSION, 31,
+        PROTOCOL_VERSION, 32,
         "the frozen bytes below are unchanged since protocol 1; another PROTOCOL_VERSION needs no \
          change to them, only to this check"
     );

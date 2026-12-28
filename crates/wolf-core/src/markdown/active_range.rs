@@ -805,6 +805,15 @@ pub const ACTIVE_RANGE_SCRIPT: &str = concat!(
       drawn.face = face;
     }
     p.lines.forEach((runs, k) => {
+      // A row above the range lies above the slot, where no row is drawn.
+      // See specs/edit-in-place-page.md#the-rows
+      if (p.frame.anchor + k < 0) {
+        if (drawn.rows[k]) {
+          drawn.rows[k].el.remove();
+        }
+        drawn.rows[k] = null;
+        return;
+      }
       let row = drawn.rows[k];
       if (!row) {
         const el = document.createElement('div');
@@ -834,7 +843,9 @@ pub const ACTIVE_RANGE_SCRIPT: &str = concat!(
       }
     });
     for (const row of drawn.rows.splice(p.lines.length)) {
-      row.el.remove();
+      if (row) {
+        row.el.remove();
+      }
     }
     const cursorKey = p.cursor
       ? JSON.stringify([p.cursor, p.focused, p.frame.anchor, cell.width, cell.height, colours])
@@ -1223,7 +1234,7 @@ pub const ACTIVE_RANGE_SCRIPT: &str = concat!(
       const clickFell = before !== null && p.frame.click.seq < before.frame.click.seq;
       const clicked = before !== null && p.frame.click.seq > (clickFell ? 0 : before.frame.click.seq);
       // A search line's landing goes back to where the page stood, or holds the cursor's row where
-      // the window shown whole drew it. See specs/edit-in-place-page.md#page-rules
+      // Neovim's view drew it. See specs/edit-in-place-page.md#page-rules
       const landFell = before !== null && p.frame.land.seq < before.frame.land.seq;
       const landed = before !== null && p.frame.land.seq > (landFell ? 0 : before.frame.land.seq);
       if (landed && p.frame.land.row === null) {

@@ -99,7 +99,7 @@ Only those pass the call, one per answer and in their order. State events keep t
 
 A blocking query queued behind a call that waits on the user answers at once as waiting and is never sent, as when Neovim already waits on the user as it is asked.
 
-The `apply` arm is a plain Ex-command, an echo into the message history, or a call into a `wolf_*` Lua helper, whose behavior is defined in [the `init.lua` contract](init-lua-contract.md) rather than in Rust. Core calls a helper through the `nvim_exec_lua` code its `LuaHelper` variant builds ([`lua_helper.rs`](../crates/wolf-core/src/lua_helper.rs)), so a chain ends at the helper and its arguments rather than at that code. Four worked chains span the range:
+The `apply` arm is a plain Ex-command, an echo into the message history, or a call into a `wolf_*` Lua helper, whose behavior is defined in [the `init.lua` contract](init-lua-contract.md), among its [on-demand helpers](init-lua-helpers.md), rather than in Rust. Core calls a helper through the `nvim_exec_lua` code its `LuaHelper` variant builds ([`lua_helper.rs`](../crates/wolf-core/src/lua_helper.rs)), so a chain ends at the helper and its arguments rather than at that code. Four worked chains span the range:
 
 - **`SplitHorizontal`** — macOS's `WolfCoreHandle::pane_split` and GNOME's dispatch both reach `WolfCore::pane_op(PaneOp::Split(Horizontal))`, whose pane model queues a focus of the active pane's window first, → `InputEvent::SplitPane { orientation }` → `wolf_split_pane` with `"h"`.
 - **`SwitchBuffer`** — `WolfCoreHandle::switch_buffer(bufnr)`, which resolves the active window live, → `WolfCore::switch_buffer(win, bufnr)` → `InputEvent::SwitchBuffer { win, bufnr }` → `wolf_switch_buffer` with `win` and `bufnr`.

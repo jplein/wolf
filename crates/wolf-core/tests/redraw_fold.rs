@@ -713,6 +713,7 @@ fn frame_of(bufnr: i64) -> InPlaceFrame {
         click: Default::default(),
         whole: false,
         land: PageLand::default(),
+        search: false,
     }
 }
 

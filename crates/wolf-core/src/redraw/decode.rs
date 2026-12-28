@@ -139,7 +139,7 @@ const MARKDOWN_CURSOR_EVENT: &str = "wolf_markdown_cursor";
 /// move the window's active range (`specs/edit-in-place.md#the-refit`). The
 /// payload is flat scalars, `[win, buf, tick, table_first, table_last, first_line, last_line,
 /// rows, top_line, skipcol, anchor, act, seq, cells, align, to, click, click_top, cut, whole, land,
-/// land_row]`, `seq` to `to` the window's [`PageScroll`], `click` and `click_top` its
+/// land_row, search]`, `seq` to `to` the window's [`PageScroll`], `click` and `click_top` its
 /// [`PageClick`] and `land` and `land_row` its [`PageLand`], which the fold keeps as the window's
 /// [`InPlaceFrame`](crate::render::InPlaceFrame).
 const REFIT_EVENT: &str = "wolf_refit";
@@ -835,11 +835,11 @@ fn search_matches(args: &[Value]) -> Option<Event> {
     })
 }
 
-/// Decodes a `wolf_refit` notification, or `None` when `win` or `buf` is no handle, `cells` or
-/// `land_row` no integer, `to` no string, `click_top` no number, `cut` or `whole` no boolean or
-/// another argument no unsigned integer. Each line and count saturates at `u32::MAX`. `to` maps
-/// `"top"`, `"middle"` and `"bottom"`, and any other string to `None`, and a `land_row` below `0`
-/// or above `u32::MAX` gives no row.
+/// Decodes a `wolf_refit` notification, or `None` when `win` or `buf` is no handle, `anchor`,
+/// `cells` or `land_row` no integer, `to` no string, `click_top` no number, `cut`, `whole` or
+/// `search` no boolean or another argument no unsigned integer. Each line and count saturates at
+/// `u32::MAX`, and `anchor` at `i32`'s bounds. `to` maps `"top"`, `"middle"` and `"bottom"`, and
+/// any other string to `None`, and a `land_row` below `0` or above `u32::MAX` gives no row.
 fn refit(args: &[Value]) -> Option<Event> {
     let count = |at: usize| {
         args.get(at)
@@ -859,7 +859,10 @@ fn refit(args: &[Value]) -> Option<Event> {
             top_line: count(8)?,
             skipcol: count(9)?,
             cut: args.get(18).and_then(Value::as_bool)?,
-            anchor: count(10)?,
+            anchor: args
+                .get(10)
+                .and_then(Value::as_i64)
+                .map(|n| i32::try_from(n).unwrap_or(if n < 0 { i32::MIN } else { i32::MAX }))?,
             act: args.get(11).and_then(Value::as_u64)?,
             body_version: 0,
             scroll: PageScroll {
@@ -882,6 +885,7 @@ fn refit(args: &[Value]) -> Option<Event> {
                 seq: args.get(20).and_then(Value::as_u64)?,
                 row: u32::try_from(args.get(21).and_then(Value::as_i64)?).ok(),
             },
+            search: args.get(22).and_then(Value::as_bool)?,
         },
     })
 }

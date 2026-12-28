@@ -1,4 +1,4 @@
-// The window an edit-in-place page shows whole for a search or `:` line, in a real web view.
+// An edit-in-place page while a search or `:` line is typed, in a real web view.
 
 import AppKit
 import WebKit
@@ -6,13 +6,13 @@ import XCTest
 
 @testable import WolfMacOS
 
-/// The window the page of an edit pane that edits in place shows whole while a search pattern is
-/// typed (`specs/edit-in-place.md#a-search-command-line`, `specs/edit-in-place-page.md#page-rules`):
-/// typing `/` and a prefix of a word far below covers the viewport with a slot fixed over it,
-/// whose rows hold the match; `<Esc>` brings the page back to where it stood, a scroll under the
-/// window shown whole notwithstanding; and Return lands on the match's unit with the cursor's row
-/// where the window shown whole drew the match. A `:` substitute over the document shows the
-/// window whole likewise, with Neovim's preview in a row, and one on the cursor's line previews in
+/// The page of an edit pane that edits in place while a command line is typed. For a `/` line
+/// (`specs/edit-in-place.md#the-landing-range`, `specs/edit-in-place-page.md#page-rules`), typing
+/// `/` and a prefix of a word far below leaves the page rendered and hides the match's unit behind
+/// the range's slot, whose rows are Neovim's own from the match's row down, none drawn above the
+/// range; `<Esc>` brings the page back to where it stood; and Return lands on the match's unit
+/// with the cursor's row where Neovim's window drew the match. A `:` substitute over the document
+/// shows the window whole, with Neovim's preview in a row, and one on the cursor's line previews in
 /// the range's rows with the page rendered around them (`specs/edit-in-place.md#a-colon-line`).
 ///
 /// Each test builds an `EditInPlaceViewFixture` over `source`, eighty one-line paragraphs, each
@@ -21,12 +21,13 @@ import XCTest
 /// presenting the unit 1-2. "The fixed slot" is a `.wolf-slot` whose computed `position` is
 /// `fixed`, "the grid" a reading's 5 by 5 viewport points, 1 px in from its edges, and "the
 /// column" its points every 4 px down the content column's centre. "The range's rows" are the
-/// `.wolf-row`s inside the range's slot and outside the fixed slot.
+/// `.wolf-row`s inside the range's slot and outside the fixed slot, each with its `data-row`, the
+/// window row it draws.
 ///
 /// | ID | Test |
 /// | --- | --- |
-/// | EWM1 | `testTypingASearchShowsTheWindowWholeAndEscapeReturns` |
-/// | EWM2 | `testReturnHoldsTheMatchsRowWhereTheWindowShownWholeDrewIt` |
+/// | EWM1 | `testTypingASearchFramesTheMatchsUnitAndEscapeReturns` |
+/// | EWM2 | `testReturnHoldsTheMatchsRowWhereNeovimsWindowDrewIt` |
 /// | EWM3 | `testTypingASubstituteOverTheDocumentShowsTheWindowWholeAndEscapeReturns` |
 /// | EWM4 | `testASubstituteOnTheCursorsLinePreviewsInTheRangesRows` |
 @MainActor
@@ -50,7 +51,7 @@ final class EditInPlaceWholeTests: XCTestCase {
   /// What the tests type after `/`: a prefix of `zephyr`.
   private static let typed = "zeph"
 
-  /// The word a row of the window shown whole holds, which no other paragraph holds.
+  /// The word a row of the match's unit holds, which no other paragraph holds.
   nonisolated private static let word = "zephyr"
 
   /// What EWM3 types: a substitute of the word on every line.
@@ -65,9 +66,6 @@ final class EditInPlaceWholeTests: XCTestCase {
   /// The line of the paragraph that holds `zephyr`.
   private static let zephyrLine = 89
 
-  /// How far a page script scrolls the page while the window is shown whole, in CSS px.
-  private static let gesture = 300.0
-
   /// How far the cursor's row may stand from where the hold puts it beyond `Fixture.tolerance`:
   /// the hold scrolls to a whole pixel, rounded.
   private static let rounding = 0.5
@@ -76,7 +74,8 @@ final class EditInPlaceWholeTests: XCTestCase {
   /// `scrollHeight`, the cell's height while no fixed slot stands, the hidden units, the range's
   /// slot's viewport top and bottom and its cursor's viewport top, the fixed slot's rect, whether
   /// its parent lies in a `.wolf-slot`, and its rows' viewport tops and texts, the texts of the
-  /// range's rows, the grid and the column. It reads an element as tagged only when its
+  /// range's rows and each one's `data-row`, top less the slot's top and text, the grid and the
+  /// column. It reads an element as tagged only when its
   /// `data-wolf-unit` carries the key the body's first node declares
   /// (specs/preview.md#the-key).
   private static let wholeScript = """
@@ -130,6 +129,11 @@ final class EditInPlaceWholeTests: XCTestCase {
         ? Array.from(range.querySelectorAll('.wolf-row')).filter((r) => !inFixed(r))
           .map((r) => r.textContent)
         : [],
+      rangeAt: range
+        ? Array.from(range.querySelectorAll('.wolf-row')).filter((r) => !inFixed(r))
+          .map((r) => ({ row: Number(r.getAttribute('data-row')),
+            offset: r.getBoundingClientRect().top - rb.top, text: r.textContent }))
+        : [],
       points, column,
     });
     """
@@ -155,6 +159,12 @@ final class EditInPlaceWholeTests: XCTestCase {
       let inSlot: Bool
       let rows: [Row]
     }
+    /// One of the range's rows: its `data-row`, its top less the slot's top, and its text.
+    struct RangeRow: Decodable {
+      let row: Int
+      let offset: Double
+      let text: String
+    }
     /// A point of the column: its viewport `y`, the unit of the tagged element there, and
     /// whether it lies in a `.wolf-slot`.
     struct Point: Decodable {
@@ -172,6 +182,7 @@ final class EditInPlaceWholeTests: XCTestCase {
     let fixed: Fixed?
     /// The texts of the range's rows.
     let rangeRows: [String]
+    let rangeAt: [RangeRow]
     let points: [Bool]
     let column: [Point]
 
@@ -184,8 +195,8 @@ final class EditInPlaceWholeTests: XCTestCase {
     /// How many points of the grid lie in the fixed slot.
     var covered: Int { points.filter { $0 }.count }
 
-    /// The index of the first row of the fixed slot whose text holds the word.
-    var wordRow: Int? { fixed?.rows.firstIndex { $0.text.contains(EditInPlaceWholeTests.word) } }
+    /// The `data-row` of the first of the range's rows whose text holds the word.
+    var wordRow: Int? { rangeAt.first { $0.text.contains(EditInPlaceWholeTests.word) }?.row }
 
     /// The index of the first row of the fixed slot whose text holds the replacement.
     var replacedRow: Int? {
@@ -235,18 +246,20 @@ final class EditInPlaceWholeTests: XCTestCase {
     return decode(raw)
   }
 
-  /// Whether a reading stands whole: every point of its grid in a fixed slot that holds the word.
-  private static func standsWhole(_ w: Whole) -> Bool {
-    w.covered == 25 && w.wordRow != nil
+  /// Whether a reading frames the match: no fixed slot, the match's unit alone hidden, and a row
+  /// of the range holding the word.
+  private static func framesMatch(_ w: Whole) -> Bool {
+    w.fixed == nil && w.hidden == [zephyrUnit] && w.wordRow != nil
   }
 
   // MARK: - EWM1
 
-  /// EWM1. `/zeph` covers every point of the grid with a fixed slot inside the range's slot, a
-  /// row of which holds `zephyr`; after a page script scrolls the page by `gesture`, `<Esc>`
-  /// brings `scrollY` back to its value before the search, with no fixed slot and the units
-  /// rendered again.
-  func testTypingASearchShowsTheWindowWholeAndEscapeReturns() {
+  /// EWM1. `/zeph` leaves the page with no fixed slot, the unit 89-90 alone hidden behind the
+  /// range's slot and a rendered unit down the content column, and the range's rows are two, each
+  /// at or below the slot's top, the first holding `zephyr`, with no cursor; `<Esc>` brings
+  /// `scrollY` back to its value before the search, with no fixed slot, the unit 1-2 alone hidden
+  /// and the units rendered again.
+  func testTypingASearchFramesTheMatchsUnitAndEscapeReturns() {
     guard let fixture = presented() else { return }
     defer { fixture.shutdown() }
     var raw = ""
@@ -259,48 +272,47 @@ final class EditInPlaceWholeTests: XCTestCase {
     print("EditInPlaceWholeTests readings: before the search, \(raw)")
 
     fixture.type("/" + Self.typed)
-    let r1 = whole(fixture, raw: &raw, until: Self.standsWhole)
+    let r1 = whole(fixture, raw: &raw, until: Self.framesMatch)
     print("EditInPlaceWholeTests readings: after /\(Self.typed), \(raw)")
     XCTAssertEqual(
-      r1.map { [$0.covered, $0.points.count] }, [25, 25],
-      "after /\(Self.typed), every one of the 25 grid points must lie in the fixed slot; left is"
-        + " how many do and how many were read, nil for no answer, of \(raw). Zero is a page"
-        + " still showing its rendered units")
+      r1.map { $0.fixed == nil && $0.hidden == [Self.zephyrUnit] && $0.hitsUnit() }, true,
+      "after /\(Self.typed), no fixed slot may stand, the range's slot must hide"
+        + " \(Self.zephyrUnit), the match's unit, alone, and a rendered unit must show down the"
+        + " content column; left is whether all hold, nil for no answer, of \(raw). A fixed slot"
+        + " is the window shown whole; \(Self.firstUnit) hidden a range that stayed where the line"
+        + " opened")
+    let rows = r1.map { r in
+      r.rangeAt.count == 2 && r.rangeAt.allSatisfy { $0.offset >= -Fixture.tolerance }
+        && r.rangeAt.first?.text.contains(Self.word) == true && r.cursor == nil
+    }
     XCTAssertEqual(
-      r1?.fixed?.inSlot, true,
-      "after /\(Self.typed), the fixed slot's parent must lie in the range's slot, so no node"
-        + " joins the body's children; left is whether it does, nil for no fixed slot, of \(raw)")
-    XCTAssertNotNil(
-      r1?.wordRow,
-      "after /\(Self.typed), a row of the fixed slot must hold \(Self.word), the match the window"
-        + " shown whole draws; the reading is \(raw)")
+      rows, true,
+      "after /\(Self.typed), the range must hold two rows, each at or below the slot's top within"
+        + " \(Fixture.tolerance)px, the first holding \(Self.word), and no cursor; left is whether"
+        + " it does, nil for no answer, of \(raw). A row above the slot's top is a row drawn above"
+        + " the range")
 
-    let scrolled = fixture.evaluateInPage(
-      "window.scrollBy(0, \(Self.gesture)); return String(window.scrollY);")
-    print(
-      "EditInPlaceWholeTests readings: scrolled under the window shown whole to \(scrolled ?? "nil")"
-    )
     fixture.pressEscape()
-    let r2 = whole(fixture, raw: &raw) { $0.fixed == nil }
+    let r2 = whole(fixture, raw: &raw) { $0.fixed == nil && $0.hidden == [Self.firstUnit] }
     print("EditInPlaceWholeTests readings: after <Esc>, \(raw)")
     XCTAssertEqual(
       r2.map { abs($0.scrollY - r0.scrollY) <= Fixture.tolerance }, true,
-      "after /\(Self.typed), a scroll of \(Self.gesture)px and <Esc>, scrollY must be the"
-        + " \(r0.scrollY) it was before the search; left is whether it is, nil for no answer, of"
-        + " \(raw). A scrollY \(Self.gesture)px off is a back that kept the scroll under the"
-        + " window shown whole")
+      "after /\(Self.typed) and <Esc>, scrollY must be the \(r0.scrollY) it was before the"
+        + " search; left is whether it is, nil for no answer, of \(raw)")
     XCTAssertEqual(
-      r2.map { $0.fixed == nil && $0.hitsUnit() }, true,
-      "after <Esc>, no fixed slot may stand and a rendered unit must show down the content"
-        + " column; left is whether both hold, nil for no answer, of \(raw)")
+      r2.map { $0.fixed == nil && $0.hidden == [Self.firstUnit] && $0.hitsUnit() }, true,
+      "after <Esc>, no fixed slot may stand, the range's slot must hide \(Self.firstUnit), the"
+        + " unit the line opened from, alone, and a rendered unit must show down the content"
+        + " column; left is whether all hold, nil for no answer, of \(raw)")
   }
 
   // MARK: - EWM2
 
-  /// EWM2. `/zeph` draws `zephyr` on row `r` of the window shown whole, and Return lands on the
-  /// match's unit, raw behind the range's slot with no fixed slot, its cursor `r` cells below the
-  /// viewport's top, and rendered units above and below the slot.
-  func testReturnHoldsTheMatchsRowWhereTheWindowShownWholeDrewIt() {
+  /// EWM2. `/zeph` draws `zephyr` in the range's row whose `data-row` is `r`, the window row
+  /// Neovim drew it on, and Return lands on the match's unit, raw behind the range's slot with no
+  /// fixed slot, its cursor `r` cells below the viewport's top, and rendered units above and below
+  /// the slot.
+  func testReturnHoldsTheMatchsRowWhereNeovimsWindowDrewIt() {
     guard let fixture = presented() else { return }
     defer { fixture.shutdown() }
     var raw = ""
@@ -310,10 +322,10 @@ final class EditInPlaceWholeTests: XCTestCase {
     }
 
     fixture.type("/" + Self.typed)
-    guard let row = whole(fixture, raw: &raw, until: Self.standsWhole)?.wordRow else {
+    guard let row = whole(fixture, raw: &raw, until: Self.framesMatch)?.wordRow else {
       XCTFail(
-        "premise: /\(Self.typed) must show the window whole with a row holding \(Self.word); it"
-          + " read \(raw)")
+        "premise: /\(Self.typed) must frame the match with a row of the range holding"
+          + " \(Self.word); it read \(raw)")
       return
     }
     print("EditInPlaceWholeTests readings: after /\(Self.typed), row \(row) of cell \(cell)")
