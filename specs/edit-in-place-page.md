@@ -242,7 +242,7 @@ It maps a unit and an offset back to a 1-based line and a 0-based byte column, a
 
 It finds a unit's rendered form by its keyed tags, as `activate()` does, in the parts that hold the units the string names, so its cost grows with them and not with the document. It marks each set's points as [A match with no rendered text](page-search.md#a-match-with-no-rendered-text) says.
 
-The page shows body `v` from a `present()` whose frame names `v` until `swap()` or `patch()` brings another body in. A string for a body the page does not show paints nothing until the page shows that body, and the page keeps the latest string it was given, so a page loaded anew holds none. An empty string, or one with no range, clears every set.
+The page shows body `v` from a `present()` whose frame names `v` until `swap()` or `patch()` brings another body in. A string for a body the page does not show paints nothing until the page shows that body, and the page keeps the latest string it was given, so a page loaded anew holds none. An empty string, or one with no range and no point, clears every set.
 
 A range in a unit that shares a line with the active range is not painted, since that unit's rendered form is hidden, nor is one whose unit the page lacks or that runs past its unit's text. In the task of each `swap()`, `patch()`, `activate()`, `deactivate()`, `reapply()` and `present()`, the page paints the kept string again on the nodes it shows, so a released unit is painted with no new string and no frame shows a swapped body without its ranges.
 
