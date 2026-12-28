@@ -6,7 +6,7 @@ Hermetic, pinned Neovim for bundling into `Wolf.app`.
 
 ## Bumping the pinned Neovim version
 
-**`_VERSION` tracks the Neovim in the Linux flake lock.** Both platforms load the same captive `init.lua`, and [`runtime/nvim/README.md`](../../runtime/nvim/README.md), [`specs/init-lua-contract.md`](../../specs/init-lua-contract.md), [`specs/edit-in-place.md`](../../specs/edit-in-place.md), [the init.lua notes](../../notes/runtime/nvim/init.lua.md) and the test comments state behaviour measured on one Neovim version, so a macOS pin that drifts from Linux leaves those claims true on one platform only.
+**`_VERSION` tracks the Neovim in the Linux flake lock.** Both platforms load the same captive `init.lua`, and the specs, READMEs, notes and test comments that cite a measurement on the pinned Neovim state behaviour measured on one version, so a macOS pin that drifts from Linux leaves those claims true on one platform only.
 
 Read the Linux version with `nix eval --raw --inputs-from . nixpkgs#legacyPackages.x86_64-linux.neovim-unwrapped.version`.
 

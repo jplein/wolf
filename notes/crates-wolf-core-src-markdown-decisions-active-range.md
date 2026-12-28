@@ -122,7 +122,9 @@ A presentation that answers a scroll must not scroll the page. The window is tal
 
 A count compared with the presentation drawn before, and not a flag, keeps a presentation drawn again from scrolling a second time. A front-end presents again after a re-render, a change of focus or a late highlight, and a flag set by the act would still be set then. The page drew nothing before the first presentation after `activate()` or `deactivate()`, so that one follows.
 
-A search line's landing follows whether or not its frame counts an act, since `<Esc>` moves no cursor, and it follows the cursor's row alone. The hold puts that row where Neovim's view drew it, and the rule that shows a short slot whole would move it from there, so the page scrolls further only to bring a row not wholly in view into it.
+A frame whose `search` is set follows no cursor, since its cursor stands where it stood as the line opened. The page puts the range where Neovim's own view shows it, for the reason [The landing range](runtime-nvim-decisions-edit-in-place.md#the-landing-range) gives ([measurement](edit-in-place-measurements-landing.md#neovims-placement-in-a-page)). It moves only when it must, so further keys on one match leave the page still, and past that placement only for a cursor's row it leaves out of view.
+
+A search line's landing follows whether or not its frame counts an act, since `<Esc>` moves no cursor, and it follows the cursor's row alone. After a `/` or `?` line it holds while that row shows, since the page already stands by Neovim's view. Otherwise the landing puts the row where Neovim's view drew it, and the rule that shows a short slot whole would move it from there, so the page scrolls further only to bring a row not wholly in view into it.
 
 ## The window shown whole
 

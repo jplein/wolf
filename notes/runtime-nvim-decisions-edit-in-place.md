@@ -109,13 +109,19 @@ The match's first line is a search back from the cursor, `searchpos(pattern, "bn
 
 The search back takes no `c` flag, so a zero-width match at a line's start, as `/^` while it is typed, takes the line above too: the range errs larger, never missing the match.
 
-While the cursor stands where the line opened, Neovim has found no match or searched for nothing yet, as at a key typed with others pending, so the range is the cursor's own, the one the line opened from. So is it while the line reads no pattern Neovim highlights, or the search back finds nothing.
+While the cursor stands where the line opened, Neovim has found no match or searched for nothing yet, as at a key typed with others pending before any key Neovim searched at, so the range is the cursor's own, the one the line opened from. So is it while the line reads no pattern Neovim highlights, or the search back finds nothing.
+
+At a key typed with others pending after one Neovim searched at, Neovim searches at none, so the cursor and the view stand as that key left them, and so the window stands as its last refit left it and the refit sends nothing. A search back from that cursor for the longer text could name a match far above, which Neovim never shows, so the range stands until a key Neovim searches at ([measurement](edit-in-place-measurements-landing.md#a-key-typed-with-others-pending)).
+
+`state()` reads `m` at such a key, but the refit does not check it: the check would decide alone only for a pending key whose window changed otherwise, as by a grid resize between two keys of one input, which no test reaches.
+
+Each frame of a held line carries `search_row`, the cursor's row in Neovim's own view, since the page places the range by that row ([Page rules](../specs/edit-in-place-page.md#page-rules)) and the presentation's cursor stands where the line opened. The range cannot give it, since its last unit can be taller than the cursor's line. Its `-1` while the cursor stands where the line opened tells a line that matches nothing from a match on the window's first row.
 
 The window is refitted at each `CmdlineChanged` of the line at its own level, and at each `SafeState` in Command-line mode, since `<C-g>` and `<C-t>` move to another match with no `CmdlineChanged`, and a `SafeState` follows each before its rows reach the UI ([measurement](edit-in-place-measurements-landing.md#a-frame-and-the-rows-of-a-key)). The `CmdlineChanged` refit flushes nothing, since its frame reaches the UI in the flush that carries the key's rows.
 
 Nothing refits as the line opens: a `SafeState` in Command-line mode follows `/` alone, and its refit sends the line's first frame, since whether a search line holds the window is part of what a refit compares with the last.
 
-A refit of a held line counts an act only when its range's lines differ from the window's last frame's. Neovim's search moves the cursor at every key it searches at, and a move inside one range is not the user going anywhere; a new range is, and the page follows the cursor only on an act ([Page rules](../specs/edit-in-place-page.md#page-rules)). Every refit still records the buffer, cursor and `changedtick` it found, so the landing's act counts as any.
+A refit of a held line counts an act only when its range's lines differ from the window's last frame's. Neovim's search moves the cursor at every key it searches at, and a move inside one range is not the user going anywhere; a new range is. The page follows no cursor for such a frame, and places it by Neovim's view instead ([Page rules](../specs/edit-in-place-page.md#page-rules)). Every refit still records the buffer, cursor and `changedtick` it found, so the landing's act counts as any.
 
 The presentation of a held window presents the cursor only on a row of the range, since Neovim moves no grid cursor while a command line is open, so the snapshot's cursor stands where it stood as the line opened ([measurement](edit-in-place-measurements-landing.md#the-grid-cursor-while-a-line-is-open)). On a row above the range it would draw a stale cursor over rendered text.
 
