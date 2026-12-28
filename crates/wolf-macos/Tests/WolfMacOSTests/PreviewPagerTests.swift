@@ -33,9 +33,11 @@ import XCTest
 /// ## Premises about the components
 ///
 /// - In `WKWebView`, a page of `source` at 960 by 600 CSS pixels puts each paragraph one cell,
-///   24 px, below the one before it, with its first character's box from 1.03 to 22.95 px for
-///   the first, so one cell's scroll takes the first line's place out of the viewport (PN23).
-///   This printed `{"cell":24,"inner":600,"scrollHeight":2880,"p1":[1.03125,22.953125],...}`:
+///   24 px, below the one before it. The fixture's page, which the tests read, puts the first
+///   paragraph's first character's box from 21.03 to 42.95 px, as PN23 printed on stderr; the
+///   probe's page lacks the fixture's top offset and puts it from 1.03 to 22.95 px. On either,
+///   one cell's scroll takes the first line's place out of the viewport (PN23). The probe
+///   printed `{"cell":24,"inner":600,"scrollHeight":2880,"p1":[1.03125,22.953125],...}`:
 ///
 ///   ~~~sh
 ///   for k in $(seq 1 120); do printf 'Paragraph %d is one line of the pager document.\n\n' $k
