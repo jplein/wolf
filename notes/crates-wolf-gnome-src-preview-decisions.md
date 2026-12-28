@@ -68,13 +68,21 @@ A pane keeps one record of the size it last sent Neovim, whichever cells gave it
 
 ## The page's view
 
-The pane asks an edit-in-place page its view from the scroll report every page carries, `preview_ui::SCROLL_REPORT_JS`, which posts at most once per animation frame while the page scrolls, so the page carries no listener of its own for it. macOS needs one because its tests' windows are never shown and run no animation frame ([The page's view](crates-wolf-macos-Sources-WolfMacOS-decisions-edit-in-place.md#the-pages-view)), and under `cage` frames run ([The web-view probe](../tools/README.md#the-web-view-probe)).
+The pane asks a page its view, an edit-in-place page's and a preview's, from the scroll report every page carries, `preview_ui::SCROLL_REPORT_JS`, which posts at most once per animation frame while the page scrolls, so the page carries no listener of its own for it. macOS needs one because its tests' windows are never shown and run no animation frame ([The page's view](crates-wolf-macos-Sources-WolfMacOS-decisions-edit-in-place.md#the-pages-view)), and under `cage` frames run ([The web-view probe](../tools/README.md#the-web-view-probe)).
 
 A grid answer that sends Neovim a resize asks nothing, since core could read a view sent with it against the grid from before it, by the order of a resize and its grid that the macOS note measures. The resized grid's refit brings a frame, whose present asks. Nothing is asked of a page whose full load is in flight, since the last load's finish presents, and so asks.
 
 `page_presentation::ViewAsks` keeps one ask of a page out and asks once more when another was wanted meanwhile, so a scroll gesture sends a bounded stream rather than an ask for each report. It drops an answer equal to the last forwarded, which [The slice request](crates-wolf-core-src-markdown-decisions-active-range.md#the-slice-request) relies on so that two session clients never move the slice back and forth. A view that a page that comes back forwards again, though equal to the last, goes once, so that reasoning stands.
 
 The record goes with the web view, and also at a kind change and at a full load, with the page's other records. A pane that shows a preview drops its mode ([Edit in place](../specs/pane-model.md#edit-in-place)), so its window leaves the list `wolf_set_in_place` holds, and Neovim then drops the window's view ([What Neovim holds of the viewport](../specs/edit-in-place.md#what-neovim-holds-of-the-viewport)). The answer last forwarded then no longer says what Neovim holds. An answer that arrives once the page is a preview's is taken as none, so nothing is forwarded for it.
+
+## The pager
+
+A preview's page runs its scratch's keys and follows its cursor through `window.__wolfPager`, which `ACTIVE_RANGE_SCRIPT` defines beside the edit-in-place page logic, so every page web view carries it. Core publishes a window's pager entry at each report of `init.lua`'s and not at a flush, since a key that changes nothing on Neovim's screen brings none, so the pane hands the presentation at the wake that report brings ([The cursor and the page](../specs/preview-navigation.md#the-cursor-and-the-page)).
+
+The page's first `present()` since its load records the presentation and runs nothing, so the keys a later one carries count from it. So the last load's finish hands the presentation in every branch it takes for a preview, a fragment's included, since no wake may follow the finish, and a full load drops what the pane recorded as handed.
+
+The pane keeps `pager_handed` and `pager_asks` apart from the edit-in-place records, because a page's kind flips with its web view kept. Each kind's ask answers into its own record, so an answer to an ask of the other kind, once the page has flipped, is taken as none there and holds no ask of the new kind back. A wake that finds an edit-in-place page drops the pager's records, so a preview's page that comes back is handed its presentation again although it equals the one handed before.
 
 ## A press on an edit-in-place page
 
@@ -90,7 +98,9 @@ WebKitGTK raises a navigation for a link clicked with Alt held, its `modifiers()
 
 ## Following the cursor
 
-No GNOME page follows the cursor. A preview keeps its own scroll ([Present limitations](wolf-gnome/present-limitations.md)). An edit-in-place page is presented its frames and scrolls only as [Page rules](../specs/edit-in-place-page.md#page-rules) says; the cursor's line marker sits inside the hidden active range, whose box reads all zeros, so a follow would scroll the page away from the slot. On macOS, a follow put back for this kind scrolled the page to its top. So no follow script follows a body swap, as macOS's `__wolfUpdate` does for a preview.
+No GNOME page follows its source's editor cursor: a preview's page follows its scratch's cursor alone ([The pager](#the-pager)) and keeps its own scroll ([Present limitations](wolf-gnome/present-limitations.md)).
+
+An edit-in-place page is presented its frames and scrolls only as [Page rules](../specs/edit-in-place-page.md#page-rules) says; the cursor's line marker sits inside the hidden active range, whose box reads all zeros, so a follow would scroll the page away from the slot. On macOS, a follow put back for this kind scrolled the page to its top. So no follow script follows a body swap, as macOS's `__wolfUpdate` does for a preview.
 
 ## The active-range log
 

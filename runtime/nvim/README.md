@@ -86,6 +86,8 @@ A user file that never returns fails the tab's start once core's time limit elap
 
 **The [remapped scroll commands](../../specs/edit-in-place.md#vims-scroll-commands) are global mappings, defined as `init.lua` loads, that decide by the current window** ([why](../../notes/runtime-nvim-decisions-scroll-commands.md#the-scroll-commands)).
 
+**A preview's [keys](../../specs/preview-navigation.md#the-keys) are mappings of each scratch, made with it, and a key the user mapped globally keeps that mapping there** ([why](../../notes/runtime-nvim-decisions-scroll-commands.md#the-pager-keys)).
+
 **Each in-place buffer's [search matches](../../specs/page-search.md#search-matches) are checked on `SafeState` and at each change of a `/` or `?` line, whose pattern `init.lua` reads itself** ([measurement](../../notes/edit-in-place-measurements-search.md#search-matches), [why](../../notes/runtime-nvim-decisions-edit-in-place.md#the-typed-pattern)).
 
 **The cursor emit needs both buffer-entry events and the `win_gettype()` guard, and neither is redundant** ([why](../../notes/runtime-nvim-decisions.md#cursor-emit)).
@@ -96,7 +98,7 @@ A user file that never returns fails the tab's start once core's time limit elap
 
 - `:bunload`, the ranged or counted forms of `:bd` and `:bw` (`:3bd`, `:%bd`) and a scripted `bdelete` reach Neovim's own commands, which close the tab's last pane beside the drawer.
 - A quit, close or split that another command runs, such as `vim.cmd`, `:execute`, `:global`, `:windo` or a `<Cmd>` map, reaches Neovim's own command: a split gets no pane, and a quit of the last window exits Neovim.
-- The remapped `H`, `M` and `L` add no jump, so `<C-o>` does not return from one.
+- The remapped `H`, `M` and `L` of a window that edits in place add no jump, so `<C-o>` does not return from one.
 - The search matches a page paints differ from Neovim's own ([Search matches](../../specs/page-search.md#search-matches)).
 - The turn of a `:` line reads no substitute's trailing `[count]`, so `:s/a/b/ 3` previews in place.
 - A preview that adds or removes lines outside the active range, as one typed in another window can, leaves the frame's `last_line`, and so its rows, off by them while it stands ([A preview's rows](../../specs/page-search.md#a-previews-rows)).

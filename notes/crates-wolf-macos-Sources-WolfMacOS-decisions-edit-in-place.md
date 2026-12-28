@@ -82,7 +82,13 @@ A window's record of its page's grid, `pageGridSizes`, goes when its page stops 
 
 ## The page's view
 
-An edit-in-place page's view goes to core as [The slice](../specs/edit-in-place.md#the-slice) says. The page's `scroll` reaches the container through its own listener, `PagePresentationSeam.scrollScriptJS`, which posts to `PageScrollHandler` at once. The scroll-state report, `PreviewScrollSeam.stateScriptJS`, waits for an animation frame, which a window never shown never runs. The script and its handler ride every page web view, as the page logic does, and `askPageView(win:)` asks nothing of a preview's page, nor of a page whose full load is in flight, whose finish presents and so asks.
+An edit-in-place page's view goes to core as [The slice](../specs/edit-in-place.md#the-slice) says, and a preview's as [The view](../specs/preview-navigation.md#the-view) says. The page's `scroll` reaches the container through its own listener, `PagePresentationSeam.scrollScriptJS`, which posts to `PageScrollHandler` at once. The scroll-state report, `PreviewScrollSeam.stateScriptJS`, waits for an animation frame, which a window never shown never runs.
+
+The script and its handler ride every page web view, as the page logic does. `askPageView(win:)` asks an edit-in-place page `PagePresentationSeam.viewJS` through `pageViews` and a preview's `PagePresentationSeam.pagerViewJS` through `pagerViews`, and nothing of a page whose full load is in flight, whose finish presents and so asks.
+
+A preview's page is handed its pager's presentation by `presentPager(win:in:)` at each wake whose `presentPageFrames` finds it a preview's, and at its load's finish, in a `defer` of `previewDidFinishLoad` so that every branch, a fragment's included, hands it after its own work: the page records the first presentation since its load and runs nothing, and no wake may follow the finish.
+
+The pager's records, `pagerPresentations` and `pagerViews`, are kept apart from the edit-in-place ones for the reasons of GNOME's ([The pager](crates-wolf-gnome-src-preview-decisions.md#the-pager)), and `forgetPagerRecords(win:)` drops them at a full load, at the web view's teardown and at a wake that finds an edit-in-place page.
 
 A present changes the view when it follows the cursor, places a slot or names another range, so each present asks the page its view. No `scroll` event stands in for the follow offscreen: in a window never shown, `window.scrollTo` moves `scrollY` but fires none, and one dispatched on `document` reaches a listener on `window`. The web-view probe command in the class doc of `EditInPlaceScrollTests.swift` printed `[500,0,1]`.
 

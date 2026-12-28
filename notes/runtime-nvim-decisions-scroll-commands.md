@@ -1,8 +1,8 @@
 # runtime/nvim decisions: the scroll commands
 
-Last verified at commit `81580b08a835de115ca36befff675437b863839c`.
+Last verified at commit `9dd1894869378b620dcacea8f321ec80da7d8c7e`.
 
-A part of [the decisions of `runtime/nvim/`](runtime-nvim-decisions.md), the rationale behind the decisions of [`runtime/nvim/README.md`](../runtime/nvim/README.md) that concern Vim's scroll commands in a window that edits in place.
+A part of [the decisions of `runtime/nvim/`](runtime-nvim-decisions.md), the rationale behind the decisions of [`runtime/nvim/README.md`](../runtime/nvim/README.md) that concern Vim's scroll commands in a window that edits in place and the keys that scroll a preview's page.
 
 ## The scroll commands
 
@@ -106,3 +106,21 @@ A target below the slot moves down by the view's `grown` because a one-line para
 ### When the view lags
 
 Neovim resolves a key against the page's last answer, which comes back only once a present or a scroll has run in the page, so a key typed in one run after a scroll command, or in a macro, reads the view from before the scroll. Resolving in Neovim is what lets `H`, `M` and `L` be motions, so the lag is the price, and [When the view lags](../specs/edit-in-place.md#when-the-view-lags) states what `dH` then does.
+
+## The pager keys
+
+A scratch shows only in a preview window, so a mapping of the scratch acts exactly where a page is a preview's. [The scroll commands](#the-scroll-commands) are global and decide by window because one buffer can show in place in one window and plain in another, which a scratch cannot. So a preview's [keys](../specs/preview-navigation.md#the-keys) are the scratch's own, which `wolf_ensure_preview_buf` maps when it makes a scratch, one made again after `:bdelete` or `:bwipeout` included.
+
+A buffer-local mapping beats a global one ([A scratch's mappings](preview-navigation-measurements-scroll.md#a-scratchs-mappings)), so without a check a user's global mapping of a key would lose in a scratch alone. So `init.lua` records each key's global Normal-mode mapping once its own keys are mapped and before `init_user.lua` runs, and a new scratch skips a key whose global mapping, read in that scratch before it holds a mapping of its own, differs from the one recorded.
+
+The preview keeps its own [running counts](../specs/preview-navigation.md#the-running-counts), not those of a window that edits in place, which exist only for a window `wolf_set_in_place` lists and whose `<C-d>` moves the cursor by a held view. A preview's half and page steps are counted as steps, which its page turns into cells as it runs them, so no key waits on a view.
+
+`gg` and `G` raise `follow` even when the cursor stays, since a move to where the cursor stands fires no `CursorMoved`, and `1gg` must still take the page to its top and `G` to its end. The moves Wolf makes raise none: a follow of the view's drag would scroll the page for a move its own scroll made, `H`, `M` and `L` pick a line in view, and an alignment places the cursor's place itself.
+
+`H`, `M` and `L` add a jump, as Neovim's own do, so `<C-o>` returns from one. They act in Normal mode alone, so each can run `normal! m'` before it moves, which the expression mappings of a window that edits in place cannot, since those must also act as motions after an operator and in Visual mode.
+
+### The view's drag
+
+`wolf_set_pager_view` drags the cursor in Neovim, against the cursor as Neovim holds it when the view lands, so a move made after core last read the cursor is never undone by a stale one. It drags at each view a front-end forwards, the frames of an animated scroll included, and not once a scroll settles ([A wheel's scroll](preview-navigation-measurements-scroll.md#a-wheels-scroll)).
+
+A settle would need a timer in each front-end, and a key typed before it fired would search from a cursor out of view. Each front-end's `ViewAsks` keeps one ask of a page out, so a scroll sends a stream of views that the page's answers bound.
