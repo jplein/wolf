@@ -8,9 +8,9 @@
 //! a typed character in the long document rewrites one line, whose timings it prints.
 //!
 //! Each case writes its document as `doc.md` into a temp dir, opens it, and previews it with
-//! `preview_in_other(0)` ([`previewed`]), but PT4 and PT9, whose source edits in place. The text
-//! a case expects is `render_body_with_projection`'s of the document, which
-//! `markdown_projection.rs` holds against the page. A case reads the scratch, `_G.wolf_preview_bufs[<source>]`, through
+//! `preview_in_other(0)` ([`previewed`]), but PT4 and PT9, whose source edits in place. The text a
+//! case expects is `render_body_with_projection`'s of the document, which `markdown_projection.rs`
+//! holds against the page. A case reads the scratch, `_G.wolf_preview_bufs[<source>]`, through
 //! `probe_values`, and polls for a write with `poll_until`, since core writes on its own runtime
 //! after the render a notification made due.
 //!

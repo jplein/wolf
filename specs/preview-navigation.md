@@ -26,7 +26,7 @@ Core keeps the text it last wrote to each scratch, with the scratch's buffer num
 
 A scratch that no preview window shows is not written. A `wolf_windows` report that shows a source in a preview window when the report before showed it in none starts a pass that writes the whole text into its scratch, so the window shows what the scratch held until that pass ends. While no window showed it, Neovim may have emptied the scratch, as `:bunload` does, or [`wolf_ensure_preview_buf`](init-lua-helpers.md#wolf_ensure_preview_bufsource_buf-source_path) made it again after a `:bdelete` or a `:bwipeout`, and core sees neither.
 
-Core writes a scratch whose source's text has not changed only at such a report. So a scratch that `:edit` reloads in a window that shows it, or one emptied and shown again with no report between, holds one empty line until a render of its source gives another text than core last wrote there.
+Core writes a scratch whose source's text has not changed only at such a report, after Neovim restarts, and at the source's next body after a write of it that failed. So a scratch that `:edit` reloads in a window that shows it, or one emptied and shown again with no report between, holds one empty line until a render of its source gives another text than core last wrote there.
 
 ## The map
 
