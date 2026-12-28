@@ -16,7 +16,7 @@ A treesitter tree beside `init.lua` wins over the environment because that keeps
 
 With `'writebackup'` off, a write that stops partway leaves the file truncated. `'backup'` is off, so a write that succeeds deletes its copy. `'backupcopy'` is `yes`, so the file is overwritten in place, never renamed away, keeping its inode, hard links, extended attributes and the file watcher's view of it.
 
-`'backupskip'` is empty, since its default skips `$TMPDIR` and exists for a renaming backup. `'backupdir'` never holds the default's `.`, which puts a `file~` beside the user's file. Core creates the directory before launch, because one Neovim cannot create fails every save with `E303` ([measurements](captive-nvim-options.md#write-backups)).
+`'backupskip'` is empty, since its default skips `$TMPDIR` and exists for a renaming backup. `'backupdir'` never holds the default's `.`, which puts a `file~` beside the user's file. Its trailing `//` lets one global directory serve every project. Core creates the directory before launch, because one Neovim cannot create fails every save with `E303` ([measurements](captive-nvim-options.md#write-backups)).
 
 ## Modelines
 
@@ -24,7 +24,7 @@ With modelines on, prose such as `Some notes, ex: buy milk` in a file's first or
 
 ## Spell checking
 
-Measured on the pinned Neovim, a `FileType` autocmd registered after `syntax on` never fires for a markdown startup file argument. The pattern is `*` because Neovim's reset from the global value on a buffer switch turns spell on everywhere once anything sets `vim.o.spell`. Core creates the spell directory before launch because Neovim never creates an explicitly set spellfile's parent, and `zg` would fail with `E484` silently.
+Measured on the pinned Neovim, a `FileType` autocmd registered after `syntax on` never fires for a markdown startup file argument. The pattern is `*` because Neovim's reset from the global value on a buffer switch turns spell on everywhere once anything sets `vim.o.spell`. Core creates the spell directory before launch because Neovim never creates an explicitly set spellfile's parent, and `zg` would fail with `E484` silently. `'spelllang'` defaults to `en` because it is the only `.spl` the pinned runtime ships.
 
 ## Spell file downloads
 
@@ -49,6 +49,10 @@ In a session server's Neovim the tab's close detaches it and the session keeps e
 Neovim keeps a window showing the deleted buffer only when it is the tabpage's last non-floating window, which the drawer stops a pane from being. So when a deletion would empty every window but the drawer, and the drawer is not current, the current window first shows the buffer Neovim would pick there, or a new empty one, and Neovim's own command then runs, so a `wolf --wait` on the buffer still ends with `0`. That buffer is the one a port of Neovim 0.12's `do_buffer_ext` picks.
 
 A target counts as deleted only with `!` or when unmodified, so a refused `:bd` of a modified buffer switches nothing. An error echoes as its `E…` message because a Lua user command would print a traceback.
+
+## Tabpages
+
+Tabpage navigation and creation chords map to `<Nop>`, and the typed `:tab*` commands expand to an empty command line, because a tab's Neovim holds one tabpage ([Input: events](../specs/architecture.md#input-events-front-end--core)). `:tcd`, `:lcd` and `:cd` stay open on purpose: the whole-word abbreviations never catch them, and core's `Chdir` applies `:tcd`.
 
 ## Buffer emits
 
@@ -84,7 +88,7 @@ Without `BufEnter` and `BufWinEnter`, a switch to a previewed buffer that keeps 
 
 ## Untitled naming
 
-Beside a stale swap, the swap that naming creates lands on a `.swo`, which no later session offers. Yielding `Untitled 2.md` also keeps a fresh startup buffer from shadowing the Tier-1 reopen of the crashed `<cwd>/Untitled.md`, which would lose its unsaved edits. In session a live buffer's own swap already collides by name, so only a dead Neovim's leftovers add anything.
+The `SwapExists` autocmd fires only on the file-load path, so the naming path is defended by name avoidance. Beside a stale swap, the swap that naming creates lands on a `.swo`, which no later session offers. Yielding `Untitled 2.md` also keeps a fresh startup buffer from shadowing the Tier-1 reopen of the crashed `<cwd>/Untitled.md`, which would lose its unsaved edits. In session a live buffer's own swap already collides by name, so only a dead Neovim's leftovers add anything.
 
 ## Stale swaps
 
