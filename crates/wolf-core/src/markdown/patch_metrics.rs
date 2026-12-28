@@ -7,7 +7,8 @@
 //! after it, and [`check`] judges that the patch left the page as the swap did, or that the page
 //! refused a patch it cannot apply and changed nothing. [`cost_script`] times a patch against a
 //! swap of the same newer body in the long document, and [`cost_check`] judges each against
-//! [`FRACTION`].
+//! [`FRACTION`], and a paint of [`POINTS`] points with no rendered text against the typed
+//! character's patch.
 //!
 //! Every patch here is [`diff`]'s, whatever its share of the newer body, so a case can replace
 //! every part, or [`diff`]'s with its last run split in two.
@@ -49,6 +50,9 @@ pub const RUNS: usize = 3;
 
 /// How many ranges the string [`cost_script`] paints holds.
 pub const RANGES: usize = 5000;
+
+/// How many points with no rendered text the string [`cost_script`] marks holds.
+pub const POINTS: usize = 5000;
 
 /// The long document's block from which [`cost_script`] looks for the paragraph it edits.
 pub const NEAR_TOP: usize = 5;
@@ -174,8 +178,41 @@ const highlights = () => {
   });
   return out;
 };
+// A string painting `units`. One that names any also marks a point at the start of each.
+const pointsOf = (units) => units.map((u) => [u.first, u.last, 0, u.first, u.last]);
 const paintOf = (units, version) => JSON.stringify({ version,
-  sets: [{ name: 'wolf-search', ranges: units.map((u) => [u.first, u.last, 0, 3]) }] });
+  sets: [{ name: 'wolf-search', ranges: units.map((u) => [u.first, u.last, 0, 3]),
+    ...(units.length > 0 ? { points: pointsOf(units) } : {}) }] });
+const markers = () => Array.from(document.querySelectorAll('.wolf-mark'));
+const STRUCTURE = new Set(['TABLE', 'THEAD', 'TBODY', 'TFOOT', 'TR']);
+// The markers whose box lies more than half a pixel from the caret at the start of the first
+// counted text node at or after the tag of the unit each names.
+const astray = () => {
+  const key = keyOf();
+  const r = document.createRange();
+  return markers().filter((m) => {
+    const unit = (m.getAttribute('data-wolf-at') || '').split(' ')[0];
+    const tag = document.querySelector('[data-wolf-unit="' + unit + ' ' + key + '"]');
+    if (!tag) {
+      return true;
+    }
+    const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+    walker.currentNode = tag;
+    let text = walker.nextNode();
+    while (text && (STRUCTURE.has(text.parentElement.tagName)
+      || text.parentElement.closest('math, .wolf-slot, .wolf-marks') !== null)) {
+      text = walker.nextNode();
+    }
+    if (!text) {
+      return true;
+    }
+    r.setStart(text, 0);
+    r.collapse(true);
+    const caret = r.getClientRects()[0];
+    const box = m.getBoundingClientRect();
+    return !caret || Math.abs(box.left - caret.left) > 0.5 || Math.abs(box.top - caret.top) > 0.5;
+  }).length;
+};
 // A part's elements past its position markers.
 const blocksOf = (part) =>
   Array.from(part ? part.children : []).filter((el) => !el.classList.contains('wolf-src'));
@@ -233,6 +270,7 @@ const play = (c, mode) => {
   const y = window.scrollY;
   const answered = mode === 'swap' ? W.swap(c.newer, c.to)
     : c.by === 'rule' ? previewed(c.newer) : W.patch(c.patch);
+  const cleared = markers().length;
   const newer = partsNow();
   const there = (i) => newer[Math.min(later[i], newer.length - 1)];
   const after = shown === null ? null : firstTag(there(shown));
@@ -246,6 +284,9 @@ const play = (c, mode) => {
   const out = { answered, slot: W.slot(), view: W.view(), metrics: W.metrics(),
     scrollY: window.scrollY, highlights: highlights(), margins: margins() };
   out.painted = (out.highlights['wolf-search'] || []).length;
+  out.cleared = cleared;
+  out.marked = markers().length;
+  out.astray = astray();
   if (c.whole && after !== null) {
     const second = Array.from(document.querySelectorAll('.wolf-slot'))
       .find((s) => s.style.position === 'fixed');
@@ -306,6 +347,7 @@ const results = cases.map((c) => {
     recorded: [p.recorded, s.recorded], landed: [p.landed, s.landed],
     kept: p.kept.map(([fate, kept], i) => [fate, kept, s.kept[i][1]]),
     painted: [p.painted, s.painted], key: [p.key, s.key], held: [p.held, s.held],
+    marked: [p.marked, s.marked], cleared: [p.cleared, s.cleared], astray: [p.astray, s.astray],
     expected: c.expected };
 });
 W.deactivate();
@@ -313,8 +355,8 @@ W.paint('');
 return JSON.stringify(results);
 "#;
 
-/// What [`cost_script`] runs after it declares `older`, `edits`, `from`, `to`, `runs` and
-/// `ranges`.
+/// What [`cost_script`] runs after it declares `older`, `edits`, `from`, `to`, `runs`, `ranges`
+/// and `points`.
 const COST: &str = r#"
 const W = window.__wolfInPlace;
 const layout = () => document.documentElement.scrollHeight;
@@ -414,6 +456,26 @@ out.painted.painting = best(() => {
 });
 const highlight = CSS.highlights.get('wolf-search');
 out.painted.ranges = highlight ? highlight.size : 0;
+// A string of `points` points with no rendered text over the older body's paragraphs, which
+// takes no range.
+setup(e, false);
+const units = Array.from(document.querySelectorAll('p[data-wolf-unit]'), (el) =>
+  el.getAttribute('data-wolf-unit').split(' ')[0].split('-').map(Number));
+const hiddenPaint = JSON.stringify({ version: from, sets: [{ name: 'wolf-search', ranges: [],
+  points: Array.from({ length: points }, (_, i) => {
+    const u = units[(i * 7) % units.length];
+    return [u[0], u[1], (i % 3) * 4, u[0], u[1]];
+  }) }] });
+out.hidden = best(() => {
+  setup(e, false);
+  W.paint('');
+  layout();
+  return clock(() => {
+    W.paint(hiddenPaint);
+    layout();
+  });
+});
+out.marks = document.querySelectorAll('.wolf-mark').length;
 out.taken = taken;
 W.deactivate();
 W.paint('');
@@ -804,14 +866,17 @@ fn cases(group: &str) -> Option<Vec<Value>> {
 /// from the same start by `swap()` of the newer body as version [`TO`], each followed by a
 /// `present()` of the unit in the part that took the range's part's place, or a `reapply()`, and
 /// the paint of the same units in the newer body, and a landing after a window shown whole. A
-/// refused case holds its body and hands the page its patch, twice when it says so.
+/// string that paints a unit also carries a point at the start of its text. A refused case holds
+/// its body and hands the page its patch, twice when it says so.
 ///
 /// It returns a JSON string for [`check`] of, for each case in order, whether each way answered
 /// true, whether the two bodies are equal by `isEqualNode`, the `slot()`, `view()`, `metrics()`,
 /// scroll position, painted ranges and edge margins that differ between them, the second slot's
-/// box and the landing's scroll for a window shown whole, and whether each marked node is the
-/// same node after each way; or for a refused case, what each patch answered and whether the
-/// body stood unchanged.
+/// box and the landing's scroll for a window shown whole, whether each marked node is the same
+/// node after each way, and each way's markers standing right after the patch or swap, standing
+/// after the final paint, and among those standing more than half a pixel from the start of
+/// their unit's first counted text node; or for a refused case, what each patch answered and
+/// whether the body stood unchanged.
 #[must_use]
 pub fn script(group: &str) -> Option<String> {
     let cases = cases(group)?;
@@ -927,6 +992,41 @@ fn faults(group: &str, case: &Value) -> Vec<String> {
             "{name}: premise: the patched page painted no range, so nothing reads"
         ));
     }
+    if group == "painted" {
+        out.extend(marker_faults(case));
+    }
+    out
+}
+
+/// The lines [`check`] fails a case of the `painted` group with for its markers: a marker of the
+/// older body standing after `patch()`, and a marker off its text after the patch or after the
+/// swap. Whether the case's page drew any is the group's premise, which [`check`] judges.
+fn marker_faults(case: &Value) -> Vec<String> {
+    let name = field(case, "name");
+    let pair = |key: &str| {
+        let value = field(case, key);
+        value[0].as_u64().zip(value[1].as_u64())
+    };
+    let (Some(_), Some(cleared), Some(astray)) = (pair("marked"), pair("cleared"), pair("astray"))
+    else {
+        return vec![format!(
+            "{name}: the reading gives no `marked`, `cleared` and `astray` pair, so its markers \
+             read nothing"
+        )];
+    };
+    let mut out = Vec::new();
+    if cleared.0 != 0 {
+        out.push(format!(
+            "{name}: the patch left {} marker(s) of the older body",
+            cleared.0
+        ));
+    }
+    if astray != (0, 0) {
+        out.push(format!(
+            "{name}: {} marker(s) stand off their text after the patch and {} after the swap",
+            astray.0, astray.1
+        ));
+    }
     out
 }
 
@@ -934,7 +1034,9 @@ fn faults(group: &str, case: &Value) -> Vec<String> {
 /// naming how many cases it judged when each case's patch left the page as its swap did, or its
 /// refused patch changed nothing, and `Err` with a line naming each case that did not, or saying
 /// why it judged nothing: a group [`GROUPS`] does not hold, a reading that is not the script's,
-/// or one whose every case the page could not set up.
+/// or one whose every case the page could not set up. In the `painted` group it also fails a
+/// case whose patch left a marker of the older body standing, or whose markers stand off their
+/// text after either way, and the group when no case's patched page drew a marker.
 pub fn check(group: &str, reading: &str) -> Result<String, String> {
     if !GROUPS.contains(&group) {
         return Err(format!("no patch check is named {group:?}"));
@@ -950,7 +1052,19 @@ pub fn check(group: &str, reading: &str) -> Result<String, String> {
             "the {group} reading holds no case it played: {reading}"
         ));
     }
-    let faults: Vec<String> = judged.iter().flat_map(|case| faults(group, case)).collect();
+    let mut faults: Vec<String> = judged.iter().flat_map(|case| faults(group, case)).collect();
+    // Over the group: the page draws only the markers near its viewport, and a case can paint
+    // units more than a viewport away (specs/page-search.md#a-match-with-no-rendered-text).
+    if group == "painted"
+        && judged
+            .iter()
+            .all(|case| field(case, "marked")[0].as_u64().unwrap_or(0) == 0)
+    {
+        faults.push(
+            "premise: the patched page of every case drew no marker, so the markers read nothing"
+                .to_owned(),
+        );
+    }
     if faults.is_empty() {
         Ok(format!(
             "{} case(s) of {group} judged, {} skipped",
@@ -1012,9 +1126,12 @@ fn unit_at(units: &[[u32; 2]], line: usize) -> Value {
 /// runs a front-end's script for the newer body: `patch()` of [`diff`]'s patch, or `swap()` of
 /// the newer body, then `present()` and a layout. It times the typed character's again with a
 /// string of [`RANGES`] ranges painted before and after, and the paint after the patch alone.
-/// It returns `{parts, replaced, moved, painted, taken}`, each of the costs `{patch, swap}` in
-/// milliseconds, `painted` with `painting` and the `ranges` the registry holds, and `taken`
-/// whether the page took every patch the script handed it, as a JSON string for [`cost_check`].
+/// With the older body presented and nothing painted, it times a paint of a string of [`POINTS`]
+/// points with no rendered text, spread over its paragraphs, and its layout.
+/// It returns `{parts, replaced, moved, painted, taken, hidden, marks}`, each of the costs
+/// `{patch, swap}` in milliseconds, `painted` with `painting` and the `ranges` the registry holds,
+/// `taken` whether the page took every patch the script handed it, `hidden` the points' paint in
+/// milliseconds and `marks` the markers it left, as a JSON string for [`cost_check`].
 #[must_use]
 pub fn cost_script() -> Option<String> {
     let source = generate(DEFAULT_LINES);
@@ -1054,7 +1171,8 @@ pub fn cost_script() -> Option<String> {
     let older = body(&source, FROM).body.to_string();
     Some(format!(
         "{ACTIVE_RANGE_SCRIPT}\nconst older = {};\nconst edits = {};\nconst from = {FROM};\n\
-         const to = {TO};\nconst runs = {RUNS};\nconst ranges = {RANGES};\n{COST}",
+         const to = {TO};\nconst runs = {RUNS};\nconst ranges = {RANGES};\n\
+         const points = {POINTS};\n{COST}",
         Value::from(older),
         Value::from(edits)
     ))
@@ -1062,10 +1180,12 @@ pub fn cost_script() -> Option<String> {
 
 /// Judges `reading`, the string [`cost_script`] returned. It answers `Ok` with a line that gives
 /// each cost's patch and swap, their share against [`FRACTION`], and the painting's part of the
-/// painted patch, when each patch took at most [`FRACTION`] of its swap, and `Err` with that line
-/// naming each past it, or saying why it judged nothing: a reading that is not the script's, a
-/// body of under a thousand parts, a paint that left no range, a patch the page refused or an
-/// edit that carries none, or a swap that reads no time.
+/// painted patch, and the paint of points against the typed character's patch, when each patch
+/// took at most [`FRACTION`] of its swap, that paint no longer than the patch and it marked some
+/// but under a tenth of [`POINTS`], and `Err` with that line naming each that did not, or saying
+/// why it judged nothing: a reading that is not the script's, a body of under a thousand parts, a
+/// paint that left no range, a patch the page refused or an edit that carries none, a swap that
+/// reads no time, or no paint of points.
 pub fn cost_check(reading: &str) -> Result<String, String> {
     let costs: Value = serde_json::from_str(reading)
         .map_err(|e| format!("the reading is not the patch cost script's: {e}: {reading}"))?;
@@ -1105,14 +1225,45 @@ pub fn cost_check(reading: &str) -> Result<String, String> {
         lines.push(line);
     }
     let painting = costs["painted"]["painting"].as_f64().unwrap_or(f64::NAN);
-    let all = format!("{}; painting again {painting} ms", lines.join("; "));
-    if past.is_empty() {
+    let patch = costs["replaced"]["patch"].as_f64().unwrap_or(f64::NAN);
+    let (Some(hidden), Some(marks)) = (costs["hidden"].as_f64(), costs["marks"].as_u64()) else {
+        return Err(format!(
+            "the reading gives no `hidden` paint of points with its `marks`, so nothing reads: \
+             {reading}"
+        ));
+    };
+    // Clamped so that `marks * 10` cannot overflow; any count past `POINTS / 10` fails alike.
+    let marks = usize::try_from(marks).unwrap_or(POINTS).min(POINTS);
+    let mut dear = Vec::new();
+    if hidden > patch {
+        dear.push(format!(
+            "`hidden` {hidden} ms is dearer than the typed patch's {patch} ms, so a key pays more \
+             for its markers than for a patch (specs/page-search.md#a-match-with-no-rendered-text)"
+        ));
+    }
+    if marks == 0 || marks * 10 >= POINTS {
+        dear.push(format!(
+            "`hidden` marked {marks} of {POINTS} points, none or not only those near the viewport \
+             (specs/page-search.md#a-match-with-no-rendered-text)"
+        ));
+    }
+    let all = format!(
+        "{}; painting again {painting} ms; `hidden` {hidden} ms against the typed patch's \
+         {patch} ms, {marks} of {POINTS} points marked",
+        lines.join("; ")
+    );
+    let mut failed = Vec::new();
+    if !past.is_empty() {
+        failed.push(format!(
+            "a patch costs more than {FRACTION} of a swap of the same body, so it does work \
+             a swap does (specs/edit-in-place-page.md#the-patch): {}",
+            past.join("; ")
+        ));
+    }
+    failed.extend(dear);
+    if failed.is_empty() {
         Ok(all)
     } else {
-        Err(format!(
-            "a patch costs more than {FRACTION} of a swap of the same body, so it does work \
-             a swap does (specs/edit-in-place-page.md#the-patch): {}; every cost: {all}",
-            past.join("; ")
-        ))
+        Err(format!("{}; every cost: {all}", failed.join("; ")))
     }
 }

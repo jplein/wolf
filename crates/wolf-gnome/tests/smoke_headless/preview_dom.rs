@@ -1608,7 +1608,9 @@ fn a_patched_run_parses_as_the_whole_body_does_under_cage() {
 }
 
 /// PG6. In WebKitGTK the ranges `paint()` registers after a patch and its present, in a part the
-/// patch replaced, kept or moved, are those it registers after a swap of the same body.
+/// patch replaced, kept or moved, are those it registers after a swap of the same body. The
+/// markers the painted strings' points draw stand at their text after the patch and after the
+/// swap, and none of the older body's stands after `patch()`.
 #[test]
 fn a_patched_page_paints_as_a_swapped_one_under_cage() {
     assert_patch_check(
@@ -1763,7 +1765,8 @@ fn a_patched_page_draws_its_painted_ranges_under_cage() {
 /// its present and a layout, the same with the lines of every later part moved, and the first
 /// with a string of thousands of ranges painted again, and each takes at most
 /// `patch_metrics::FRACTION` of `swap()` of the same newer body with the same present, paint and
-/// layout.
+/// layout. A paint of `patch_metrics::POINTS` points with no rendered text takes no longer than
+/// the typed character's patch, and marks fewer than a tenth of them.
 #[test]
 fn a_patch_costs_a_fraction_of_a_swap_under_cage() {
     assert_patch_check("a_patch_costs_a_fraction_of_a_swap_under_cage", "cost");

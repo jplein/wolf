@@ -4028,7 +4028,7 @@ fn dom_fixture(name: &str) -> Option<&'static str> {
 /// The active-range fixtures of wolf-core's `tests/testdata/active-range/`, each by its file
 /// stem, which [`wolf_ffi_active_range_fixture`], [`wolf_ffi_active_range_scenario`] and
 /// [`wolf_ffi_active_range_check`] serve.
-const ACTIVE_RANGE_FIXTURES: [(&str, &str); 22] = [
+const ACTIVE_RANGE_FIXTURES: &[(&str, &str)] = &[
     (
         "authored-attribute",
         include_str!("../../wolf-core/tests/testdata/active-range/authored-attribute.markdown"),
@@ -4080,6 +4080,10 @@ const ACTIVE_RANGE_FIXTURES: [(&str, &str); 22] = [
     (
         "long-part",
         include_str!("../../wolf-core/tests/testdata/active-range/long-part.markdown"),
+    ),
+    (
+        "marks",
+        include_str!("../../wolf-core/tests/testdata/active-range/marks.markdown"),
     ),
     (
         "paint",
@@ -4294,7 +4298,7 @@ const PARTS_CHECK_PANICKED: &str = "the parts check panicked, so it judged nothi
 fn tree_sources() -> Vec<(String, &'static str)> {
     let mut sources: Vec<(String, &'static str)> = [
         ("stylesheet", &DOM_FIXTURES[..]),
-        ("active-range", &ACTIVE_RANGE_FIXTURES[..]),
+        ("active-range", ACTIVE_RANGE_FIXTURES),
         ("parts", &PART_FIXTURES[..]),
     ]
     .into_iter()

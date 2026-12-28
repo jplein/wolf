@@ -12,7 +12,8 @@
 //! refused case by its answer and its body and each group's own premises, judges the `preview`
 //! group's rule by the key's span and the children it kept, and
 //! `patch_metrics::cost_check` judges each share against `FRACTION` and reads nothing where the
-//! page refused a patch it timed.
+//! page refused a patch it timed. It judges a paint of `POINTS` hidden points against the typed
+//! character's patch, and the painted group's markers after the patch.
 //!
 //! Pure: no Neovim and no web view. wolf-gnome's `preview_dom.rs` and wolf-macos's
 //! `PreviewStylesheetDomTests.swift` run `cost_script`, `swap_script` and the patch scripts in a
@@ -39,13 +40,15 @@
 //! | PJ7 | [`the_cost_check_judges_each_share_against_the_fraction`] |
 //! | PJ8 | [`the_preview_group_passes_a_rule_that_kept_what_the_patch_keeps`] |
 //! | PJ9 | [`the_preview_group_fails_a_rule_that_replaced_the_key_or_a_child`] |
+//! | PJ10 | [`the_cost_check_judges_the_hidden_paint_against_the_typed_patch`] |
+//! | PJ11 | [`the_painted_group_judges_the_markers_after_the_patch`] |
 
 use serde_json::{json, Value};
 use wolf_core::markdown::active_range::ACTIVE_RANGE_SCRIPT;
 use wolf_core::markdown::call_metrics::{
     cost_check, swap_check, BOUNDS, RUNS, SWAP_BOUND, SWAP_RUNS,
 };
-use wolf_core::markdown::patch_metrics::{self, FRACTION, GROUPS};
+use wolf_core::markdown::patch_metrics::{self, FRACTION, GROUPS, POINTS};
 
 /// What a cost check's failing line holds before the line of every call, which names only the
 /// calls past their bounds.
@@ -359,7 +362,8 @@ fn played(name: &str, fields: &Value) -> Value {
     let mut case = json!({
         "name": name, "answered": [true, true], "equal": true, "apart": null, "differs": {},
         "second": [null, null], "viewport": [0, 0, 800, 600], "recorded": [null, null],
-        "landed": [null, null], "kept": [], "painted": [0, 0],
+        "landed": [null, null], "kept": [], "painted": [0, 0], "marked": [1, 1],
+        "cleared": [0, 0], "astray": [0, 0],
     });
     if let (Some(case), Some(fields)) = (case.as_object_mut(), fields.as_object()) {
         case.extend(fields.clone());
@@ -630,8 +634,8 @@ const EVERY_COST: &str = "; every cost:";
 const COSTS: [&str; 3] = ["replaced", "moved", "painted"];
 
 /// The reading `patch_metrics::cost_script` returns for a body of `parts` parts whose paint left
-/// `ranges` ranges, with each cost of [`COSTS`] at `shares` of a 400 ms swap, and the page taking
-/// every patch the script handed it.
+/// `ranges` ranges, with each cost of [`COSTS`] at `shares` of a 400 ms swap, the page taking
+/// every patch the script handed it, and a paint of hidden points taking 1 ms and marking 40.
 fn patch_costs(parts: u64, ranges: u64, shares: [f64; 3]) -> String {
     let swap = 400.0;
     let cost = |share: f64| json!({ "patch": share * swap, "swap": swap });
@@ -640,7 +644,7 @@ fn patch_costs(parts: u64, ranges: u64, shares: [f64; 3]) -> String {
     painted["ranges"] = json!(ranges);
     json!({
         "parts": parts, "replaced": cost(shares[0]), "moved": cost(shares[1]), "painted": painted,
-        "taken": true,
+        "taken": true, "hidden": 1.0, "marks": 40,
     })
     .to_string()
 }
@@ -885,4 +889,134 @@ fn the_swap_check_judges_the_first_swap_by_its_least_run() {
             );
         }
     }
+}
+
+/// PJ10. A paint of hidden points that takes no longer than the typed character's patch and marks
+/// a few of `POINTS` passes, naming its time, and one dearer than that patch, one that marked
+/// none, one that marked a tenth of them or more, and a reading without the paint's time or its
+/// markers each fail naming `hidden`, so a key pays no more for its markers than for a patch.
+#[test]
+fn the_cost_check_judges_the_hidden_paint_against_the_typed_patch() {
+    let within = 0.5 * FRACTION;
+    let read = patch_costs(2000, 5000, [within; 3]);
+    let sound: Value = serde_json::from_str(&read).expect("patch_costs writes JSON");
+    let patch = sound["replaced"]["patch"]
+        .as_f64()
+        .expect("patch_costs writes the replaced patch's time");
+    let line = patch_metrics::cost_check(&read).unwrap_or_else(|line| {
+        panic!(
+            "patch_metrics::cost_check must pass {read}, whose paint of hidden points takes 1 ms \
+             against the typed patch's {patch} ms and marks 40 of {POINTS}: it failed it with \
+             {line:?}"
+        )
+    });
+    assert!(
+        line.contains("`hidden`"),
+        "patch_metrics::cost_check's line passing {read} must give the cost `hidden`: it reads \
+         {line:?}"
+    );
+    let with = |field: &str, value: Option<Value>| {
+        let mut read = sound.clone();
+        let fields = read.as_object_mut().expect("patch_costs writes an object");
+        match value {
+            Some(value) => fields.insert(field.to_owned(), value),
+            None => fields.remove(field),
+        };
+        read.to_string()
+    };
+    for (read, what) in [
+        (
+            with("hidden", Some(json!(patch + 1.0))),
+            format!(
+                "a hidden paint of {} ms against the patch's {patch}",
+                patch + 1.0
+            ),
+        ),
+        (
+            with("marks", Some(json!(0))),
+            "a hidden paint that marked 0".to_owned(),
+        ),
+        (
+            with("marks", Some(json!(POINTS / 10))),
+            format!("a hidden paint that marked {} of {POINTS}", POINTS / 10),
+        ),
+        (
+            with("hidden", None),
+            "a reading with no `hidden`".to_owned(),
+        ),
+        (with("marks", None), "a reading with no `marks`".to_owned()),
+    ] {
+        let line = failure(patch_metrics::cost_check, &read, &what);
+        assert!(
+            line.contains("`hidden`"),
+            "patch_metrics::cost_check's line failing {what}, {read}, must name `hidden`, the \
+             paint of hidden points: it reads {line:?}"
+        );
+    }
+}
+
+/// PJ11. The painted group fails a patch that left a marker of the older body standing before
+/// the present, and a marker off its text after the patch or after the swap, each naming it and
+/// not a sound case beside it. It fails a reading whose every patched page drew no marker, which
+/// is the premise, and passes a case that drew none beside one that drew some, since the page
+/// draws only the markers near its viewport.
+#[test]
+fn the_painted_group_judges_the_markers_after_the_patch() {
+    let sound = played(SOUND, &json!({ "painted": [2, 2] }));
+    let read = reading(std::slice::from_ref(&sound));
+    let passed = patch_metrics::check("painted", &read);
+    assert!(
+        passed.is_ok(),
+        "patch_metrics::check(\"painted\") must pass {read}, a patched page whose one marker \
+         stands at its text both ways and none of the older body's after the patch: it answers \
+         {passed:?}"
+    );
+    let painted = |name: &str, fields: Value| {
+        let mut case = sound.clone();
+        case["name"] = json!(name);
+        if let (Some(case), Value::Object(fields)) = (case.as_object_mut(), fields) {
+            case.extend(fields);
+        }
+        case
+    };
+    let cases = [
+        (
+            painted("the case of a stale marker", json!({ "cleared": [1, 0] })),
+            "left",
+        ),
+        (
+            painted("the case of a marker astray", json!({ "astray": [1, 0] })),
+            "off their text",
+        ),
+        (
+            painted(
+                "the case of a swapped marker astray",
+                json!({ "astray": [0, 1] }),
+            ),
+            "off their text",
+        ),
+    ];
+    for (failing, needle) in &cases {
+        assert_fails("painted", &sound, failing, needle);
+    }
+    let none = painted("the case of no marker", json!({ "marked": [0, 0] }));
+    let alone = reading(std::slice::from_ref(&none));
+    let line = failure(
+        |r| patch_metrics::check("painted", r),
+        &alone,
+        "a painted reading whose one case drew no marker",
+    );
+    assert!(
+        line.contains("drew no marker"),
+        "patch_metrics::check(\"painted\") failing {alone}, whose every patched page drew no \
+         marker, must say so, the group's premise: it reads {line:?}"
+    );
+    let beside = reading(&[sound, none]);
+    let passed = patch_metrics::check("painted", &beside);
+    assert!(
+        passed.is_ok(),
+        "patch_metrics::check(\"painted\") must pass {beside}, a case that drew no marker beside \
+         one that drew one, since the page draws only the markers near its viewport: it answers \
+         {passed:?}"
+    );
 }

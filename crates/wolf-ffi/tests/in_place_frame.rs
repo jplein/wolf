@@ -42,12 +42,12 @@ const NO_WINDOW: i64 = 999_999;
 /// the rendered text of unit 3-5, the paragraph it starts.
 const SEARCHED_RANGE: &str = "[3,5,0,5]";
 
-/// The string the page of a frame naming body `version` paints [`SEARCHED_RANGE`] from, as
-/// `markdown::projection::paint_string` writes it.
+/// The string the page of a frame naming body `version` paints [`SEARCHED_RANGE`] from, with no
+/// point, since that match covers rendered text, as `markdown::projection::paint_string` writes it.
 fn searched_paint(version: u64) -> String {
     format!(
         "{{\"version\":{version},\"sets\":[{{\"name\":\"wolf-search\",\
-         \"ranges\":[{SEARCHED_RANGE}]}}]}}"
+         \"ranges\":[{SEARCHED_RANGE}],\"points\":[]}}]}}"
     )
 }
 

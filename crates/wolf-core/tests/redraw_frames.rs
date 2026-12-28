@@ -4,7 +4,8 @@
 //! with them. Each publish advances the snapshot's `generation` once. The fold takes a buffer's
 //! search matches only while an in-place window shows it and drops them with its last such
 //! window, and `search_paint` answers a page's string only against the body its window's frame
-//! names, as the one set of the buffer's matches.
+//! names, as the one set of the buffer's matches with the point of each that covers no rendered
+//! text.
 //!
 //! No Neovim runs: each case feeds hand-built batches in the wire shape Neovim sends, one
 //! `[name, args...]` array per event, and reads what a front-end would read from
@@ -1072,14 +1073,20 @@ const SM13_ALPHAS: [(u32, u32, u32); 2] = [(1, 0, 5), (3, 5, 10)];
 /// its own text.
 const SM13_PAGES: [[u32; 4]; 2] = [[1, 2, 0, 5], [3, 3, 5, 10]];
 
-/// A body of [`IN_PLACE_BUFNR`] at [`SM13_VERSION`] and [`SM13_TICK`] rendered from
-/// [`SM13_SOURCE`], with its units and projection, so ranges map onto it.
-fn projected_body() -> PreviewBody {
-    let rendered = render_body_with_projection(SM13_SOURCE, &[]);
+/// A body of [`IN_PLACE_BUFNR`] at [`SM13_VERSION`] and [`SM13_TICK`] rendered from `source`,
+/// with its units and projection, so ranges map onto it.
+fn body_of(source: &str) -> PreviewBody {
+    let rendered = render_body_with_projection(source, &[]);
     let mut body = body_at(SM13_VERSION, SM13_TICK);
     body.body = Arc::from(rendered.body.as_str());
     body.units = Arc::new(rendered.units);
     body.projection = Arc::new(rendered.projection);
+    body
+}
+
+/// [`body_of`] [`SM13_SOURCE`].
+fn projected_body() -> PreviewBody {
+    let body = body_of(SM13_SOURCE);
     let pages: Vec<[u32; 4]> = body
         .projection
         .to_page(
@@ -1141,8 +1148,9 @@ fn paint_value(snap: &Snapshot, win: i64) -> Option<serde_json::Value> {
 }
 
 /// SM13: with [`WIN_A`] and [`WIN_B`] framed on one buffer, each window's string is the one set
-/// [`SEARCH_SET`] and no member after it: the page ranges of its matches for a list at the body's
-/// tick, and no range for an empty list.
+/// [`SEARCH_SET`] and no member after it, holding its ranges and no point, since every match
+/// covers rendered text: the page ranges of its matches for a list at the body's tick, and no
+/// range for an empty list.
 #[test]
 fn the_pages_string_holds_the_search_set_alone() {
     let mut snap = two_framed_snapshot();
@@ -1155,7 +1163,7 @@ fn the_pages_string_holds_the_search_set_alone() {
     let set = |ranges: serde_json::Value| {
         Some(serde_json::json!({
             "version": SM13_VERSION,
-            "sets": [{ "name": SEARCH_SET, "ranges": ranges }],
+            "sets": [{ "name": SEARCH_SET, "ranges": ranges, "points": [] }],
         }))
     };
     let matched = set(serde_json::json!(SM13_PAGES));
@@ -1164,8 +1172,60 @@ fn the_pages_string_holds_the_search_set_alone() {
         found,
         [[matched.clone(), matched], [empty.clone(), empty]],
         "with {WIN_A} and {WIN_B} framed on buffer {IN_PLACE_BUFNR}, each window's string must \
-         hold the one set {SEARCH_SET} and nothing after it: both alphas' page ranges for a list \
-         of them at the body's tick, and no range for an empty list; left is each window's \
-         string, parsed, None for no string, for the list and then for the empty one"
+         hold the one set {SEARCH_SET} and nothing after it, with no point: both alphas' page \
+         ranges for a list of them at the body's tick, and no range for an empty list; left is \
+         each window's string, parsed, None for no string, for the list and then for the empty \
+         one. A set without `points` is one the page marks nothing from"
+    );
+}
+
+// --- SM14: a match with no rendered text ---------------------------------------------------------
+
+/// The text SM14's body renders: two one-line paragraphs, units `1-2` and `3-3`, the second
+/// holding its `alpha` only in a link's address, which renders no text.
+const SM14_SOURCE: &str = "alpha one\n\nbeta [x](alpha)\n";
+/// The `alpha`s of [`SM14_SOURCE`], as `(line, start, end)`.
+const SM14_ALPHAS: [(u32, u32, u32); 2] = [(1, 0, 5), (3, 9, 14)];
+
+/// SM14: the string of a window whose buffer's matches include one with no rendered text carries
+/// that match's point beside the other's page range, in the one set [`SEARCH_SET`]: unit `3-3`
+/// after `beta x`, held by `3-3`, so the page can mark where the address stands.
+#[test]
+fn the_pages_string_carries_the_point_of_a_match_with_no_rendered_text() {
+    let mut snap = two_framed_snapshot();
+    let body = body_of(SM14_SOURCE);
+    let units: Vec<(u32, u32)> = body
+        .units
+        .iter()
+        .map(|u| (u.first_line, u.last_line))
+        .collect();
+    assert_eq!(
+        units,
+        [(1, 2), (3, 3)],
+        "premise: {SM14_SOURCE:?} renders two units; left is each as (first, last)"
+    );
+    snap.in_place_bodies.insert(
+        IN_PLACE_BUFNR,
+        InPlaceBodies {
+            marks: SM13_VERSION,
+            bodies: vec![body.clone()],
+        },
+    );
+    snap.preview_bodies.insert(IN_PLACE_BUFNR, body);
+    snap.search_matches
+        .insert(IN_PLACE_BUFNR, matches_at(SM13_TICK, &SM14_ALPHAS));
+    let found = paint_value(&snap, WIN_A);
+    let want = serde_json::json!({
+        "version": SM13_VERSION,
+        "sets": [{ "name": SEARCH_SET, "ranges": [[1, 2, 0, 5]], "points": [[3, 3, 6, 3, 3]] }],
+    });
+    assert_eq!(
+        found,
+        Some(want),
+        "with {WIN_A} framed on {SM14_SOURCE:?} and the matches {SM14_ALPHAS:?} at the body's tick, \
+         its string must hold the first alpha's page range and, for the second, which lies in a \
+         link's address, the point [first, last, offset, source_first, source_last] after `beta \
+         x`; left is the string, parsed, None for no string. No point means the page marks \
+         nothing for that match; a range for it means the address was taken to render text"
     );
 }

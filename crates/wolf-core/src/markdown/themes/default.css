@@ -98,6 +98,12 @@ body.wolf-markdown ::highlight(wolf-search) {
   background-color: var(--wolf-search-bg, var(--wolf-theme-search-bg));
 }
 
+/* A match with no rendered text is marked in the search highlight's background.
+ * See specs/page-search.md#a-match-with-no-rendered-text */
+body.wolf-markdown .wolf-mark {
+  background-color: var(--wolf-search-bg, var(--wolf-theme-search-bg));
+}
+
 @media (prefers-color-scheme: light) {
   body.wolf-markdown {
     --wolf-theme-fg: #1f1f1f;

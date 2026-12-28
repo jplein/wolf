@@ -775,11 +775,13 @@ fn no_theme_styles_a_link_under_the_pointer() {
 
 /// The selectors of the page logic's own elements and of the search highlight, which a theme's
 /// own sheet must not name, re-typed from `ACTIVE_RANGE_SCRIPT`'s class names.
-const PAGE_LOGIC_SELECTORS: [&str; 5] = [
+const PAGE_LOGIC_SELECTORS: [&str; 7] = [
     ".wolf-slot",
     ".wolf-rows",
     ".wolf-row",
     ".wolf-cursor",
+    ".wolf-marks",
+    ".wolf-mark",
     "::highlight(",
 ];
 
@@ -818,6 +820,31 @@ fn no_theme_restyles_the_page_logics_elements() {
              {found:?}"
         );
     }
+}
+
+/// Traditional's rule for a hidden match's marker gives it the search highlight's background and
+/// nothing else, the colour specs/page-search.md#a-match-with-no-rendered-text takes from
+/// specs/markdown-stylesheet.md#colours, which every theme keeps since none restyles the marker.
+#[test]
+fn the_marker_rule_takes_the_search_background() {
+    let decls = rule_decls(
+        theme_css(PreviewTheme::Traditional),
+        "body.wolf-markdown .wolf-mark",
+    );
+    let want: HashMap<String, String> = [(
+        "background-color".to_string(),
+        "var(--wolf-search-bg, var(--wolf-theme-search-bg))".to_string(),
+    )]
+    .into_iter()
+    .collect();
+    assert_eq!(
+        decls, want,
+        "Traditional's sheet must give `body.wolf-markdown .wolf-mark` exactly the search \
+         highlight's background; left is every declaration its rules give it. An empty map means \
+         no rule names the marker, so it draws with no colour; another value paints it in a colour \
+         that is not the search matches'; another property gives it a style the page logic's own \
+         box does not set"
+    );
 }
 
 // --- Baseline-grid assertions: base.css is `include_str!`'d verbatim, so these audit the

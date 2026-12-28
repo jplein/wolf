@@ -422,4 +422,10 @@ scroll Quill
 present Kilo 2 anchor -12 lines 14 land 3 search row 12 start
 present Zed 4 anchor 3 lines 1 land 3 search row 0 end
 present Mid 1 cursor 0 0 block land 4
+present Alpha 1 cursor 0 0 block land 4
+present Alpha 1 cursor 0 0 block land 4 search
+present Kilo 2 anchor -2 lines 4 land 4 search row 2 stays
+present Mid 1 cursor 0 0 block land 5 hold 3 search moves
+present Kilo 2 anchor -2 lines 4 land 5 hold 3 search row 2 moves
+present Mid 1 cursor 0 0 block land 6
 -->

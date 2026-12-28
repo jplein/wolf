@@ -43,7 +43,8 @@ pub const OVERSCAN_ROWS: u32 = overscan_rows!();
 /// - `hit(x, y)` answers what the page draws at a point in the viewport's coordinates, as one
 ///   string.
 /// - `paint(s)` paints the ranges of a string [`super::projection::paint_string`] writes on the
-///   rendered text, with the CSS Custom Highlight API.
+///   rendered text, with the CSS Custom Highlight API, and draws a marker at each of its points
+///   near the viewport, placed again as the page scrolls or the viewport resizes.
 ///
 /// A range made active hides its units, and the bullet of each list item and the label of each
 /// footnote definition whose first unit it holds, as specs/edit-in-place-page.md#hidden-units
@@ -287,6 +288,9 @@ pub const ACTIVE_RANGE_SCRIPT: &str = concat!(
   let paints = null;
   let shown = null;
   let painted = { names: [], key: null };
+  // The layer of the markers of the kept string's points, and the scroll position they stand for.
+  // See specs/page-search.md#a-match-with-no-rendered-text
+  let marks = { layer: null, at: null };
   // While the page draws the window whole: the scroll position before it first did, and the
   // second slot it draws in. See specs/edit-in-place-page.md#page-rules
   let whole = null;
@@ -1037,6 +1041,173 @@ pub const ACTIVE_RANGE_SCRIPT: &str = concat!(
       }
     });
   };
+  // The parts whose boxes reach between `low` and `high` in the document's coordinates, by halves
+  // over their boxes, or null for a body whose children are not all parts.
+  const partsBetween = (low, high) => {
+    const { parts } = parted();
+    if (parts === null) {
+      return null;
+    }
+    const origin = docTop().top;
+    let lo = 0;
+    let hi = parts.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (parts[mid].getBoundingClientRect().bottom - origin > low) {
+        hi = mid;
+      } else {
+        lo = mid + 1;
+      }
+    }
+    const out = [];
+    for (let i = lo; i < parts.length; i += 1) {
+      if (parts[i].getBoundingClientRect().top - origin >= high) {
+        break;
+      }
+      out.push(parts[i]);
+    }
+    return out;
+  };
+  // The caret before the character at byte `offset` of the text of `nodes`, or after the last
+  // one when `offset` is the text's length, as `{node, index}`, or null past its end.
+  const caretIn = (nodes, offset) => {
+    let at = 0;
+    for (const node of nodes) {
+      const len = utf8Bytes(node.data);
+      if (offset < at + len) {
+        return { node, index: indexOf(node.data, offset - at).i };
+      }
+      at += len;
+    }
+    const tail = nodes[nodes.length - 1];
+    return tail && offset === at ? { node: tail, index: tail.data.length } : null;
+  };
+  const dropMarks = (at) => {
+    if (marks.layer !== null) {
+      marks.layer.remove();
+    }
+    marks = { layer: null, at };
+  };
+  // Draws a marker at each point of the kept string near the viewport, in the key's span.
+  // See specs/page-search.md#a-match-with-no-rendered-text
+  const mark = () => {
+    const points = [];
+    if (paints !== null && shown !== null && paints.version === shown) {
+      for (const set of paints.sets) {
+        for (const point of Array.isArray(set.points) ? set.points : []) {
+          points.push(point);
+        }
+      }
+    }
+    const head = document.body ? document.body.firstChild : null;
+    if (points.length === 0 || keyOf() === null) {
+      dropMarks(null);
+      return;
+    }
+    const y = Math.round(window.scrollY);
+    const h = window.innerHeight;
+    const scope = partsBetween(y - h, y + 2 * h);
+    const shares = (first, last) => range !== null && first <= range.last && last >= range.first;
+    const wanted = new Set();
+    const chosen = [];
+    const seen = new Set();
+    for (const [first, last, offset, from, to] of points) {
+      const at = first + '-' + last + ' ' + offset;
+      if (shares(first, last) || shares(from, to) || seen.has(at)) {
+        continue;
+      }
+      seen.add(at);
+      wanted.add(first + '-' + last);
+      chosen.push({ unit: first + '-' + last, offset, at });
+    }
+    const texts = chosen.length === 0 ? new Map() : unitTexts(wanted, scope);
+    const carets = [];
+    for (const c of chosen) {
+      const nodes = texts.get(c.unit);
+      const caret = nodes ? caretIn(nodes, c.offset) : null;
+      if (caret !== null) {
+        carets.push({ ...c, ...caret });
+      }
+    }
+    if (carets.length === 0) {
+      dropMarks(y);
+      return;
+    }
+    let layer = marks.layer;
+    if (layer === null || layer.parentNode !== head) {
+      dropMarks(y);
+      layer = document.createElement('div');
+      layer.className = 'wolf-marks';
+      for (const [property, value] of [
+        ['position', 'absolute'],
+        ['top', '0'],
+        ['left', '0'],
+        ['width', '100%'],
+        ['height', '0'],
+        ['margin', '0'],
+        ['padding', '0'],
+        ['border', '0'],
+        ['overflow-x', 'clip'],
+        ['visibility', 'visible'],
+        ['pointer-events', 'none'],
+        ['z-index', '-1'],
+      ]) {
+        layer.style.setProperty(property, value);
+      }
+      head.appendChild(layer);
+    }
+    // Every box is read before any marker is written, so the reads lay the page out once.
+    const origin = layer.getBoundingClientRect();
+    const r = keptRange();
+    const boxes = [];
+    for (const c of carets) {
+      r.setStart(c.node, c.index);
+      r.collapse(true);
+      const rect = r.getClientRects()[0];
+      if (rect) {
+        const em = parseFloat(getComputedStyle(c.node.parentElement).fontSize);
+        boxes.push({ at: c.at, rect, em });
+      }
+    }
+    if (boxes.length === 0) {
+      dropMarks(y);
+      return;
+    }
+    const frag = document.createDocumentFragment();
+    for (const b of boxes) {
+      const el = document.createElement('div');
+      el.className = 'wolf-mark';
+      el.setAttribute('data-wolf-at', b.at);
+      for (const [property, value] of [
+        ['position', 'absolute'],
+        ['left', b.rect.left - origin.left + 'px'],
+        ['top', b.rect.top - origin.top + 'px'],
+        ['width', b.em + 'px'],
+        ['height', b.rect.height + 'px'],
+      ]) {
+        el.style.setProperty(property, value);
+      }
+      frag.appendChild(el);
+    }
+    layer.replaceChildren(frag);
+    marks = { layer, at: y };
+  };
+  // A scroll of half a viewport from where the markers stand, or a resize, places them again.
+  // See specs/page-search.md#a-match-with-no-rendered-text
+  window.addEventListener(
+    'scroll',
+    () => {
+      if (marks.at !== null && Math.abs(window.scrollY - marks.at) > window.innerHeight / 2) {
+        mark();
+      }
+    },
+    { passive: true },
+  );
+  window.addEventListener('resize', () => {
+    if (marks.at !== null) {
+      mark();
+    }
+  });
   // The forms of the tags outside the range in `scope`'s parts, each with where the point lies
   // against it, and the rendered text of their units.
   const formsAt = (scope, node, index) => {
@@ -1086,6 +1257,7 @@ pub const ACTIVE_RANGE_SCRIPT: &str = concat!(
       repaint();
       // With no cursor, the row a slot taller than the viewport shows is its first.
       settle(y, { top: 0, bottom: baseline() });
+      mark();
     },
     deactivate() {
       const y = Math.round(window.scrollY);
@@ -1094,6 +1266,7 @@ pub const ACTIVE_RANGE_SCRIPT: &str = concat!(
       range = null;
       repaint();
       settle(y, null);
+      mark();
     },
     swap(html, version) {
       const parsed = document.body ? new DOMParser().parseFromString(html, 'text/html').body : null;
@@ -1112,6 +1285,7 @@ pub const ACTIVE_RANGE_SCRIPT: &str = concat!(
       held = Number.isFinite(version) ? version : null;
       shown = null;
       repaint();
+      mark();
       return true;
     },
     patch(p) {
@@ -1181,6 +1355,7 @@ pub const ACTIVE_RANGE_SCRIPT: &str = concat!(
       held = p.to;
       shown = null;
       repaint();
+      mark();
       return true;
     },
     reapply(before) {
@@ -1196,6 +1371,7 @@ pub const ACTIVE_RANGE_SCRIPT: &str = concat!(
       }
       repaint();
       settle(y, null);
+      mark();
     },
     present(p, at) {
       const y = Math.round(Number.isFinite(at) ? at : window.scrollY);
@@ -1222,6 +1398,7 @@ pub const ACTIVE_RANGE_SCRIPT: &str = concat!(
           repaint();
         }
         settle(y, null);
+        mark();
         return;
       }
       const turned = whole;
@@ -1301,7 +1478,13 @@ pub const ACTIVE_RANGE_SCRIPT: &str = concat!(
       // A search line's frame stands where Neovim's view puts its rows, and its stale cursor
       // follows nothing. See specs/edit-in-place-page.md#page-rules
       if (p.frame.search && applied.slot) {
+        // A search frame that lands follows a line whose landing went undrawn, so it records
+        // where that landing leaves the page. See specs/edit-in-place-page.md#page-rules
+        if (landed) {
+          searched = { y: clamp(target) };
+        }
         settle(searchAt(p, cell, clamp(target)), null);
+        mark();
         return;
       }
       // Only a presentation that says the user acted, or lands, follows the cursor, a landing by
@@ -1311,6 +1494,7 @@ pub const ACTIVE_RANGE_SCRIPT: &str = concat!(
         ? (p.frame.anchor + p.cursor.row) * cell.height
         : null;
       settle(target, row === null ? null : { top: row, bottom: row + cell.height, alone: landed });
+      mark();
     },
     metrics() {
       const cell = measure();
@@ -1507,6 +1691,7 @@ pub const ACTIVE_RANGE_SCRIPT: &str = concat!(
       const parsed = s ? JSON.parse(s) : null;
       paints = parsed && Array.isArray(parsed.sets) ? parsed : null;
       repaint();
+      mark();
     },
   };
 })();

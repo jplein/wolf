@@ -4,10 +4,11 @@
 //!
 //! [`super::render_body_with_projection`] builds a [`Projection`] from the events of the render
 //! that builds the body and its unit table, so the three never disagree. [`Projection::to_page`]
-//! maps source ranges to [`PageRange`]s, [`Projection::to_source`] maps an offset of a unit's
-//! rendered text back to a [`SourcePosition`], and [`paint_string`] writes the string the page
-//! logic's `paint()` takes, which [`search_paint`] answers for a window's search matches. Every
-//! offset into rendered text counts UTF-8 bytes.
+//! maps source ranges to [`PageRange`]s, [`Projection::to_points`] maps each that covers no
+//! rendered text to a [`PagePoint`], [`Projection::to_source`] maps an offset of a unit's rendered
+//! text back to a [`SourcePosition`], and [`paint_string`] writes the string the page logic's
+//! `paint()` takes, which [`search_paint`] answers for a window's search matches. Every offset
+//! into rendered text counts UTF-8 bytes.
 
 use std::fmt::Write as _;
 use std::ops::Range;
@@ -60,6 +61,23 @@ pub struct PageRange {
     pub start: u32,
     /// The offset past the range's last byte into the unit's rendered text.
     pub end: u32,
+}
+
+/// Where a source range that covers no rendered text stands in a unit's rendered text, as
+/// specs/edit-in-place-page.md#mapping says: the unit and the offset, and the unit that holds the
+/// range's source, which is another when that unit has no rendered text.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PagePoint {
+    /// The first line of the unit the point lies in, 1-based.
+    pub first: u32,
+    /// The last line of the unit the point lies in, 1-based and inclusive.
+    pub last: u32,
+    /// The offset of the point into that unit's rendered text.
+    pub offset: u32,
+    /// The first line of the unit that holds the range's source, 1-based.
+    pub source_first: u32,
+    /// The last line of the unit that holds the range's source, 1-based and inclusive.
+    pub source_last: u32,
 }
 
 /// Which end of a range an offset given to [`Projection::to_source`] is.
@@ -202,6 +220,64 @@ impl Projection {
         pages
     }
 
+    /// Maps each of `ranges` that covers no rendered text, as [`Projection::to_page`] judges it,
+    /// to the point where its text would stand, in order: in the unit of `units` that holds its
+    /// line, before the first rendered text after it, or after the last when none follows. In a
+    /// unit with no rendered text the point is the start of the next unit that has some, or the
+    /// end of the last one when none follows. A range on a line past the source or past the unit
+    /// table, one that covers rendered text, and every range of a body with none maps to nothing.
+    #[must_use]
+    pub fn to_points(&self, units: &[Unit], ranges: &[SourceRange]) -> Vec<PagePoint> {
+        let mut points = Vec::new();
+        for range in ranges {
+            let Some(&base) = range
+                .line
+                .checked_sub(1)
+                .and_then(|index| self.lines.get(index as usize))
+            else {
+                continue;
+            };
+            let a = u64::from(base) + u64::from(range.start);
+            let b = u64::from(base) + u64::from(range.end);
+            let first = self.stretches.partition_point(|s| u64::from(s.end) <= a);
+            let covers = self.stretches[first..]
+                .iter()
+                .take_while(|s| u64::from(s.start) < b)
+                .any(|s| a < u64::from(s.end) && b > u64::from(s.start));
+            if covers {
+                continue;
+            }
+            let held = units.partition_point(|u| u.last_line < range.line);
+            let Some(holder) = units.get(held).filter(|u| u.first_line <= range.line) else {
+                continue;
+            };
+            let unit = narrow(held);
+            let from = self.stretches.partition_point(|s| s.unit < unit);
+            let own = &self.stretches[from..];
+            let own = &own[..own.partition_point(|s| s.unit == unit)];
+            let (at, offset) = if let Some(tail) = own.last() {
+                let after = own.partition_point(|s| u64::from(s.end) <= a);
+                (unit, own.get(after).map_or(tail.at + tail.len, |s| s.at))
+            } else if let Some(next) = self.stretches.get(from) {
+                (next.unit, next.at)
+            } else if let Some(tail) = self.stretches.last() {
+                (tail.unit, tail.at + tail.len)
+            } else {
+                continue;
+            };
+            if let Some(point) = units.get(at as usize) {
+                points.push(PagePoint {
+                    first: point.first_line,
+                    last: point.last_line,
+                    offset,
+                    source_first: holder.first_line,
+                    source_last: holder.last_line,
+                });
+            }
+        }
+        points
+    }
+
     /// Maps `offset` into the rendered text of the unit of `units` whose lines are `first` to
     /// `last` back to a source position, as `side` of a range, or `None` when no unit has those
     /// lines.
@@ -263,23 +339,45 @@ impl Projection {
     }
 }
 
+/// One set of the string [`paint_string`] writes: the name the page paints it under, its page
+/// ranges, and the points of its source ranges that cover no rendered text.
+#[derive(Clone, Copy, Debug)]
+pub struct PaintSet<'a> {
+    /// The highlight's name.
+    pub name: &'a str,
+    /// The page ranges the page paints.
+    pub ranges: &'a [PageRange],
+    /// The points the page marks.
+    pub points: &'a [PagePoint],
+}
+
 /// The string the page logic's `paint(s)` takes (specs/edit-in-place-page.md#painting): body
-/// `version`'s page ranges in named sets, in order, as
-/// `{"version":v,"sets":[{"name":n,"ranges":[[first,last,start,end],…]},…]}` with no spaces.
+/// `version`'s sets, in order, as `{"version":v,"sets":[…]}` with no spaces, each set as
+/// `{"name":n,"ranges":[…],"points":[…]}`, a range as `[first,last,start,end]` and a point as
+/// `[first,last,offset,source_first,source_last]`, in the order [`PageRange`] and [`PagePoint`]
+/// name their fields.
 #[must_use]
-pub fn paint_string(version: u64, sets: &[(&str, &[PageRange])]) -> String {
+pub fn paint_string(version: u64, sets: &[PaintSet<'_>]) -> String {
     let mut out = format!("{{\"version\":{version},\"sets\":[");
-    for (index, (name, ranges)) in sets.iter().enumerate() {
+    for (index, set) in sets.iter().enumerate() {
         if index > 0 {
             out.push(',');
         }
-        let name = serde_json::Value::from(*name);
+        let name = serde_json::Value::from(set.name);
         let _ = write!(out, "{{\"name\":{name},\"ranges\":[");
-        for (k, r) in ranges.iter().enumerate() {
+        for (k, r) in set.ranges.iter().enumerate() {
             if k > 0 {
                 out.push(',');
             }
             let _ = write!(out, "[{},{},{},{}]", r.first, r.last, r.start, r.end);
+        }
+        out.push_str("],\"points\":[");
+        for (k, p) in set.points.iter().enumerate() {
+            if k > 0 {
+                out.push(',');
+            }
+            let (from, to) = (p.source_first, p.source_last);
+            let _ = write!(out, "[{},{},{},{from},{to}]", p.first, p.last, p.offset);
         }
         out.push_str("]}");
     }
@@ -289,8 +387,9 @@ pub fn paint_string(version: u64, sets: &[(&str, &[PageRange])]) -> String {
 
 /// The string the page logic's `paint()` takes for window `win`'s page
 /// (specs/page-search.md#search-matches): its buffer's search matches mapped through the
-/// projection of the body its frame names, in [`SEARCH_SET`]. `None` while the window has no
-/// frame, and while its buffer's matches hold a match and are at another tick than that body.
+/// projection of the body its frame names, with the point of each that covers no rendered text,
+/// in [`SEARCH_SET`]. `None` while the window has no frame, and while its buffer's matches hold a
+/// match and are at another tick than that body.
 #[must_use]
 pub fn search_paint(snap: &Snapshot, win: i64) -> Option<String> {
     let (frame, body) = snap.in_place_frame(win)?;
@@ -302,7 +401,13 @@ pub fn search_paint(snap: &Snapshot, win: i64) -> Option<String> {
         }
     }
     let pages = body.projection.to_page(&body.units, ranges);
-    Some(paint_string(body.version, &[(SEARCH_SET, &pages)]))
+    let points = body.projection.to_points(&body.units, ranges);
+    let set = PaintSet {
+        name: SEARCH_SET,
+        ranges: &pages,
+        points: &points,
+    };
+    Some(paint_string(body.version, &[set]))
 }
 
 /// The projection [`super::render_body_with_projection`]'s render fills, one stretch at a time in

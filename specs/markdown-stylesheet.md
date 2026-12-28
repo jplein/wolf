@@ -224,7 +224,7 @@ Every colour the theme declares is the live Neovim colorscheme's, so a preview m
 
 A group is read as Neovim's highlighter reads a capture: through its links, and a treesitter group by the most specific name the colorscheme defines, so `@markup.quote.markdown` falls back to `@markup.quote`. `OrlandoCodeBlock` is the group the vendored orlando plugin paints a fenced block's background in, so code in the preview matches code in the editor, and orlando links it to `CursorLine` when a colorscheme leaves it unset.
 
-`Search` is read as the grid draws it: from the attributes of the highlight `hl_group_set` last named for it, with a `reverse` group's two colours swapped once `Normal`'s fill those it leaves unset. So a `Search` set to nothing paints the matches in `Normal`'s colours, as the grid draws them.
+`Search` is read as the grid draws it: from the attributes of the highlight `hl_group_set` last named for it, with a `reverse` group's two colours swapped once `Normal`'s fill those it leaves unset. So a `Search` set to nothing paints the matches in `Normal`'s colours, as the grid draws them. The marker of a match with no rendered text ([A match with no rendered text](page-search.md#a-match-with-no-rendered-text)) takes the search match background too, in Traditional's `.wolf-mark` rule, which every theme keeps.
 
 Every link the page renders, inline, reference or autolink, takes the face the editor paints a link's label in, `@markup.link.label.markdown_inline`, read as the other groups are. Its colour is the Link text row's. Its background is the group's bg, carried as `--wolf-link-bg`, and `transparent` when the group sets none. A group that sets `reverse` swaps the two over `Normal`'s, as the grid paints it: the link's text takes the group's bg, else `Normal` bg, and its background the group's fg, else `Normal` fg.
 
@@ -293,7 +293,7 @@ The macOS tests put the fixture's theme's style, as `wolf_ffi_dom_fixture_style`
 
 `superscripts-modern.markdown` and `superscripts-manuscript.markdown` hold the same in Modern and Manuscript, and `footnotes-modern.markdown` and `footnotes-manuscript.markdown` hold the notes of `footnotes.markdown` below.
 
-`markdown_render.rs` checks each declaration of [Superscript leading](#superscript-leading) and [Footnote labels](#footnote-labels), and that no element of a rendered formula is one those rules select. It also fails a selector of Modern's or Manuscript's own sheet that names the slot, its rows, the cursor or a `::highlight()`, so the call checks over Traditional's sheets time every rule those take in every theme.
+`markdown_render.rs` checks each declaration of [Superscript leading](#superscript-leading) and [Footnote labels](#footnote-labels), and that no element of a rendered formula is one those rules select. It also fails a selector of Modern's or Manuscript's own sheet that names the slot, its rows, the cursor, a hidden match's marker or a `::highlight()`, so the call checks over Traditional's sheets time every rule those take in every theme.
 
 `MEASURE_SCRIPT` reads a table cell's superscript or subscript with its table, beside the cell's tag, first word, top, top border, top padding and line height, so that `check` judges it against its cell's line, as [Superscript leading](#superscript-leading) says, and names the cell in a failure.
 

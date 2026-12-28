@@ -11,13 +11,21 @@ import XCTest
 /// search the page's highlight registry holds the matches outside the active range and the
 /// slot's rows draw the one inside it, `n` into another unit moves which matches are painted,
 /// `:nohlsearch` clears them, a page that becomes a preview's paints none and one that comes back
-/// paints them again, and a preview beside the pane paints none.
+/// paints them again, and a preview beside the pane paints none. A match in a link's address,
+/// which renders no text, is marked after the link's text in a unit outside the active range
+/// (`specs/page-search.md#a-match-with-no-rendered-text`), and its marker follows `n` and a
+/// resize.
 ///
-/// Each test builds an `EditInPlaceViewFixture` over `source`, nine lines whose units are 1-2,
-/// 3-4, 5-6, 7-8 and 9-9, which fits the viewport unscrolled, and types `/alpha` and Return from
-/// line 1, which lands on line 3, so the unit 3-4 is active. Each settles after its waits through
-/// the fixture's `settle()`. "The registry" is `CSS.highlights.get('wolf-search')`, read as each
-/// range's unit, the `F-L` of its start's closest tagged element, and its text, sorted.
+/// ES1 to ES5 build an `EditInPlaceViewFixture` over `source`, nine lines whose units are 1-2,
+/// 3-4, 5-6, 7-8 and 9-9, which fits the viewport unscrolled, and type `/alpha` and Return from
+/// line 1, which lands on line 3, so the unit 3-4 is active. ES6 to ES8 build one over
+/// `linkedSource`, whose units are 1-2, 3-4 and 5-5, and type `/quebec` and Return from line 1,
+/// which lands on line 3 too. Each settles after its waits through the fixture's `settle()`. "The
+/// registry" is `CSS.highlights.get('wolf-search')`, read as each range's unit, the `F-L` of its
+/// start's closest tagged element, and its text, sorted.
+///
+/// A marker is read as its box and computed background, never a pixel, against the caret a
+/// collapsed range answers after the link's text, which the page logic does not compute.
 ///
 /// ## Premises about the components
 ///
@@ -29,6 +37,10 @@ import XCTest
 ///   `[["Alpha",36],[" ",0],["alpha",19]]` after `*`, the cursor's match in its own id; the same
 ///   command with `--only '' --eval "[synIDattr(synIDtrans(hlID('Search')),'bg#'),
 ///   synIDattr(synIDtrans(hlID('CurSearch')),'bg#')]"` printed `["#6b5300","#fce094"]`.
+/// - A root of 160 px moves the caret after 5-5's link: `tools/webview-probe.sh --size 800x600`
+///   over `linkedSource` under a 720 px root, the caret read as `marksScript` reads it, printed
+///   `[194, 113.03]` before `maxWidth = '160px'` and `[388, 137.03]` after, at 16 px. ES8 asserts
+///   that its caret moved as a premise, since the pane's width differs from the probe's.
 ///
 /// | ID | Test |
 /// | --- | --- |
@@ -37,6 +49,9 @@ import XCTest
 /// | ES3 | `testNohlsearchClearsTheRegistry` |
 /// | ES4 | `testAPageThatBecomesAPreviewsPaintsNoneAndOneThatComesBackPaintsAgain` |
 /// | ES5 | `testAPreviewBesideThePanePaintsNone` |
+/// | ES6 | `testAMatchInALinksAddressIsMarkedAfterTheLinkOnTheUnitItDidNotLandOn` |
+/// | ES7 | `testNMovesTheMarkerToTheUnitLeft` |
+/// | ES8 | `testAResizeMovesTheMarkerWithItsText` |
 @MainActor
 final class EditInPlaceSearchTests: XCTestCase {
 
@@ -358,5 +373,244 @@ final class EditInPlaceSearchTests: XCTestCase {
       [beside, pane], ["[]", paintedOn34.description],
       "the preview beside the pane, window \(other), must paint no range while the pane's page"
         + " paints 5-6's and 7-8's alphas; left is each registry after a settle as [unit, text]")
+  }
+
+  // MARK: - Markers
+
+  /// A source of two links in different blocks whose addresses hold `quebec`, which neither
+  /// block renders: units 1-2, 3-4 and 5-5.
+  private static let linkedSource =
+    "# Marks\n\nSee [the first](#quebec) link.\n\nAnd [the second](#quebec) link.\n"
+
+  /// The point of 3-4's `quebec`, after `See the first`, as a marker names it.
+  private static let firstPoint = "3-4 13"
+
+  /// The point of 5-5's `quebec`, after `And the second`.
+  private static let secondPoint = "5-5 14"
+
+  /// One `div.wolf-mark` as `marksScript` reads it: its point, its viewport box and its computed
+  /// background.
+  private struct Marker: Decodable {
+    let at: String
+    let left: Double
+    let top: Double
+    let width: Double
+    let height: Double
+    let background: String
+  }
+
+  /// Where a link's marker must stand, read without the page logic: the caret at offset 0 of the
+  /// text node after the unit's `a`, and the computed `font-size` of that node's element.
+  private struct Caret: Decodable {
+    let left: Double
+    let top: Double
+    let height: Double
+    let em: Double
+  }
+
+  /// What `marksScript` answers: every marker, and the caret after each unit's link, `nil` where
+  /// the page lays out no such text.
+  private struct Marks: Decodable {
+    let marks: [Marker]
+    let first: Caret?
+    let second: Caret?
+  }
+
+  /// The script that answers `Marks` as JSON. It finds a unit by the `data-wolf-unit` the key
+  /// the body's first node declares carries, as the page logic does.
+  private static let marksScript = """
+    const head = document.body.firstChild;
+    const key = head && head.nodeType === Node.ELEMENT_NODE
+      ? head.getAttribute('data-wolf-key') : null;
+    const reader = document.createRange();
+    const caret = (unit) => {
+      const e = Array.from(document.querySelectorAll('[data-wolf-unit]'))
+        .find((x) => x.getAttribute('data-wolf-unit') === unit + ' ' + key);
+      const a = e ? e.querySelector('a') : null;
+      const t = a ? a.nextSibling : null;
+      if (!t || t.nodeType !== Node.TEXT_NODE) {
+        return null;
+      }
+      reader.setStart(t, 0);
+      reader.collapse(true);
+      const c = reader.getClientRects()[0];
+      return c ? { left: c.left, top: c.top, height: c.height,
+        em: parseFloat(getComputedStyle(t.parentElement).fontSize) } : null;
+    };
+    const marks = Array.from(document.querySelectorAll('.wolf-mark'), (m) => {
+      const b = m.getBoundingClientRect();
+      return { at: m.getAttribute('data-wolf-at'), left: b.left, top: b.top, width: b.width,
+        height: b.height, background: getComputedStyle(m).backgroundColor };
+    });
+    return JSON.stringify({ marks, first: caret('3-4'), second: caret('5-5') });
+    """
+
+  /// How far a marker's edge or size may stray from its caret's, in CSS pixels.
+  private static let markTolerance = 0.5
+
+  /// `raw` decoded as `Marks`, or `nil`.
+  private func decodeMarks(_ raw: String) -> Marks? {
+    try? JSONDecoder().decode(Marks.self, from: Data(raw.utf8))
+  }
+
+  /// Runs render wakes until the page's markers stand at exactly `points`, then settles and
+  /// answers its reading after the settle, `nil` with the reading described when it decodes none.
+  private func settledMarks(_ fixture: Fixture, _ points: [String]) -> (
+    marks: Marks?, described: String
+  ) {
+    _ = fixture.answer(Self.marksScript) { decodeMarks($0)?.marks.map(\.at) == points }
+    fixture.settle()
+    let raw = fixture.evaluateInPage(Self.marksScript) ?? "(no answer)"
+    return (decodeMarks(raw), raw)
+  }
+
+  /// A fixture over `linkedSource` whose page has loaded, with `/quebec` and Return typed from
+  /// line 1, which lands on line 3, and the page presenting 3-4, settled; `nil`, with the test
+  /// failed as a premise, when any of it does not happen. `before` runs first.
+  private func linked(
+    before: (Fixture) -> Void = { _ in }, file: StaticString = #filePath, line: UInt = #line
+  ) -> Fixture? {
+    guard let fixture = Fixture.loaded(source: Self.linkedSource, file: file, line: line) else {
+      return nil
+    }
+    guard fixture.waitForCursorLine(1, file: file, line: line) else {
+      fixture.shutdown()
+      return nil
+    }
+    before(fixture)
+    fixture.type("/quebec")
+    fixture.pressReturn()
+    guard awaitHidden(fixture, ["3-4"], "after /quebec and Return", file: file, line: line) else {
+      fixture.shutdown()
+      return nil
+    }
+    return fixture
+  }
+
+  /// The ways `marker` stands off `caret`: its left, top and height against the caret's, its
+  /// width against the caret's em, each past `markTolerance`; empty when it stands there.
+  private func offsets(_ marker: Marker, _ caret: Caret) -> [String] {
+    let compared = [
+      ("left", marker.left, caret.left), ("top", marker.top, caret.top),
+      ("height", marker.height, caret.height), ("width", marker.width, caret.em),
+    ]
+    return compared.filter { abs($0.1 - $0.2) > Self.markTolerance }.map {
+      "\($0.0) \($0.1) against \($0.2)"
+    }
+  }
+
+  // MARK: - ES6
+
+  /// ES6. After `/quebec` lands in 3-4, whose rows show its match, one marker stands, at 5-5's
+  /// point after its link's text, at the caret there, an em wide, in `Search`'s background, and
+  /// none at 3-4's point.
+  func testAMatchInALinksAddressIsMarkedAfterTheLinkOnTheUnitItDidNotLandOn() {
+    var search: String?
+    guard let fixture = linked(before: { search = background(of: "Search", $0) }) else { return }
+    defer { fixture.shutdown() }
+    guard let search else { return }
+
+    let read = settledMarks(fixture, [Self.secondPoint])
+    guard let marks = read.marks, let caret = marks.second else {
+      XCTFail(
+        "premise: the page must answer its markers and 5-5's caret; it read \(read.described)")
+      return
+    }
+    let points = marks.marks.map(\.at)
+    XCTAssertFalse(
+      points.contains(Self.firstPoint),
+      "with 3-4 active, whose rows draw its quebec, no marker may stand at \(Self.firstPoint);"
+        + " the markers stand at \(points)")
+    XCTAssertEqual(
+      points, [Self.secondPoint],
+      "with 3-4 active, exactly one marker must stand, at 5-5's point after its link's text;"
+        + " left is every marker's point, [] for none")
+    guard let marker = marks.marks.first(where: { $0.at == Self.secondPoint }) else { return }
+    XCTAssertEqual(
+      offsets(marker, caret), [],
+      "5-5's marker must stand at the caret after its link's text, as tall as it and an em wide,"
+        + " within \(Self.markTolerance) px; left is each edge or size off it, the marker being"
+        + " \(marker) and the caret \(caret)")
+    XCTAssertEqual(
+      marker.background, search,
+      "5-5's marker must take `Search`'s background, \(search); left is its computed background")
+  }
+
+  // MARK: - ES7
+
+  /// ES7. `n` lands in 5-5: the marker then stands at 3-4's point, at its caret, and none at
+  /// 5-5's.
+  func testNMovesTheMarkerToTheUnitLeft() {
+    guard let fixture = linked() else { return }
+    defer { fixture.shutdown() }
+    guard settledMarks(fixture, [Self.secondPoint]).marks?.marks.map(\.at) == [Self.secondPoint]
+    else {
+      XCTFail("premise: with 3-4 active one marker must stand, at \(Self.secondPoint)")
+      return
+    }
+
+    fixture.type("n")
+    guard awaitHidden(fixture, ["5-5"], "after n") else { return }
+    let read = settledMarks(fixture, [Self.firstPoint])
+    guard let marks = read.marks, let caret = marks.first else {
+      XCTFail(
+        "premise: the page must answer its markers and 3-4's caret; it read \(read.described)")
+      return
+    }
+    XCTAssertEqual(
+      marks.marks.map(\.at), [Self.firstPoint],
+      "with 5-5 active, exactly one marker must stand, at 3-4's point after its link's text;"
+        + " left is every marker's point, [] for none")
+    guard let marker = marks.marks.first(where: { $0.at == Self.firstPoint }) else { return }
+    XCTAssertEqual(
+      offsets(marker, caret), [],
+      "3-4's marker must stand at the caret after its link's text within \(Self.markTolerance)"
+        + " px; left is each edge or size off it, the marker being \(marker) and the caret"
+        + " \(caret)")
+  }
+
+  // MARK: - ES8
+
+  /// ES8. A root narrowed so 5-5's text wraps elsewhere, and the window's `resize`, move 5-5's
+  /// marker to its caret's new place.
+  func testAResizeMovesTheMarkerWithItsText() {
+    guard let fixture = linked() else { return }
+    defer { fixture.shutdown() }
+    let read = settledMarks(fixture, [Self.secondPoint])
+    guard let before = read.marks?.second, read.marks?.marks.map(\.at) == [Self.secondPoint] else {
+      XCTFail(
+        "premise: with 3-4 active one marker must stand, at \(Self.secondPoint), beside 5-5's"
+          + " caret; the page read \(read.described)")
+      return
+    }
+
+    // The root's width that moved 5-5's caret under webview-probe; see the class doc.
+    let narrowed = fixture.evaluateInPage(
+      "document.documentElement.style.maxWidth = '160px';"
+        + " window.dispatchEvent(new Event('resize'));\n" + Self.marksScript)
+    guard let raw = narrowed, let marks = decodeMarks(raw), let after = marks.second else {
+      XCTFail(
+        "premise: the narrowed page must answer its markers and 5-5's caret; it read"
+          + " \(String(describing: narrowed))")
+      return
+    }
+    guard
+      abs(after.left - before.left) > Self.markTolerance
+        || abs(after.top - before.top) > Self.markTolerance
+    else {
+      XCTFail(
+        "premise: narrowing the root must move 5-5's caret, which stands at \(after), as"
+          + " before at \(before)")
+      return
+    }
+    guard let marker = marks.marks.first(where: { $0.at == Self.secondPoint }) else {
+      XCTFail("after the resize a marker must stand at \(Self.secondPoint); the page read \(raw)")
+      return
+    }
+    XCTAssertEqual(
+      offsets(marker, after), [],
+      "after the resize, 5-5's marker must stand at its caret's new place within"
+        + " \(Self.markTolerance) px; left is each edge or size off it, the marker being \(marker),"
+        + " the caret \(after) and the caret before the resize \(before)")
   }
 }

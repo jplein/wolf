@@ -54,6 +54,20 @@ For a window with a [frame](edit-in-place.md#the-frame), [`projection::search_pa
 
 A buffer with no match answers the body's string with no range at any tick, so `:nohlsearch` clears the page at once. The string depends on nothing but the matches and that body, so a cursor move leaves it as it was. It holds no current match, since the match under the cursor lies in the active range, whose rows draw Neovim's own `CurSearch`.
 
+### A match with no rendered text
+
+A match of the list the page paints that covers no rendered text, as one wholly in a link's address, an HTML comment, markup such as `**`, an image's alt text, math or a checkbox does, maps to a point ([Mapping](edit-in-place-page.md#mapping)) that the string carries, and the page draws a marker there. A match that covers any rendered text gets none, since that text is painted. Nor does one while the unit that holds it shares a line with the active range, whose rows show it, or while the unit its point lies in does, whose text the slot hides.
+
+The marker starts at the caret before the first character after the point, or after the last one when none follows. It is one em wide, the computed `font-size` of the element whose text holds that character, and as tall as the caret the engine draws there. Its background is the search matches' ([Colours](markdown-stylesheet.md#colours)). The page draws one marker at a point, however many matches stand there.
+
+Each marker is a `div.wolf-mark` that names its point as `data-wolf-at="F-L O"`, its unit's lines and its offset, placed absolutely in one `div.wolf-marks` that the page keeps in the [key's span](preview.md#the-key) while a marker stands, so no node joins the body's children. A marker lays out no box: no unit's box, line break or position changes when one is added, moved or removed, and no pointer event reaches it.
+
+The layer stacks below the document's text and every background the document paints, so the text a marker overlaps stays readable, and a marker in a code block or a table's header cell is hidden.
+
+The page draws only the markers of points in the parts that reach from a viewport's height above the viewport to one below it, or every one in a body whose children are not all parts, so a paint costs the markers near the viewport ([measurement](../notes/crates-wolf-core-src-markdown-decisions-projection.md#a-match-with-no-rendered-text)). In the task of each `swap()`, `patch()`, `activate()`, `deactivate()`, `reapply()`, `present()` and `paint()`, it draws them again for the page as that call leaves it, so a marker below a slot whose height changes moves with its text.
+
+A resize of the viewport draws them again, and so does a scroll of more than half the viewport's height from where the page last drew them, each in the task of its event.
+
 ## A search command line
 
 A `/` or `?` command line entered from a window that shows its page, one that [`wolf_set_in_place`](edit-in-place.md#which-windows-edit-in-place) lists whose buffer took a [unit table](edit-in-place.md#the-unit-marks), frames the match the search would land on when `'incsearch'` is on as it opens ([The landing range](#the-landing-range)), and a `:` line entered from it shows the window whole from the change that [turns it](#a-colon-line). Each is a search line here.

@@ -405,7 +405,8 @@ final class PreviewStylesheetDomTests: XCTestCase {
 
   /// D27. The ranges `paint()` registers after a patch and its present, in a part the patch
   /// replaced, kept or moved, are those it registers after a swap of the same body, read from
-  /// `CSS.highlights`.
+  /// `CSS.highlights`. The markers the painted strings' points draw stand at their text after the
+  /// patch and after the swap, and none of the older body's stands after `patch()`.
   func testAPatchedPagePaintsAsASwappedOne() {
     assertCallCheck("patch-painted")
   }
@@ -413,7 +414,9 @@ final class PreviewStylesheetDomTests: XCTestCase {
   /// D28. The page takes `patch()` of one paragraph near the long document's top with its present
   /// and a layout, the same with the lines of every later part moved, and the first with a string
   /// of thousands of ranges painted again, and each takes at most `patch_metrics::FRACTION` of
-  /// `swap()` of the same newer body with the same present, paint and layout.
+  /// `swap()` of the same newer body with the same present, paint and layout. A paint of
+  /// `patch_metrics::POINTS` points with no rendered text takes no longer than the typed
+  /// character's patch, and marks fewer than a tenth of them.
   func testAPatchCostsAFractionOfASwap() {
     assertCallCheck("patch-cost", timeout: PreviewViewFixture.patchCostTimeout)
   }

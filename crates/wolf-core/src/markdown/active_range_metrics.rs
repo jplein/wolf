@@ -21,7 +21,7 @@ use serde_json::Value;
 
 use super::active_range::ACTIVE_RANGE_SCRIPT;
 use super::presentation::Presentation;
-use super::projection::{paint_string, PageRange, SourceRange, SEARCH_SET};
+use super::projection::{paint_string, PagePoint, PageRange, PaintSet, SourceRange, SEARCH_SET};
 use super::slice::{PageView, Shown, ViewedFrame};
 use super::{
     code_blocks, render_body_with_projection, unit_table, BlockHighlight, HighlightSpan,
@@ -435,6 +435,115 @@ const paintedReading = () => {
   }
   return sets;
 };
+// The points of the latest paint step's string, every set's in order.
+let latestPoints = [];
+// A unit's rendered text nodes, by the scenario's own walk of its tags.
+// See specs/edit-in-place-page.md#a-units-rendered-text
+const STRUCTURE = new Set(['TABLE', 'THEAD', 'TBODY', 'TFOOT', 'TR']);
+const counted = (n) =>
+  n.parentElement !== null &&
+  !STRUCTURE.has(n.parentElement.tagName) &&
+  n.parentElement.closest('math, .wolf-slot') === null;
+const textNodes = (root, out) => {
+  if (root.nodeType === Node.TEXT_NODE) {
+    if (counted(root)) {
+      out.push(root);
+    }
+    return;
+  }
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+    if (counted(n)) {
+      out.push(n);
+    }
+  }
+};
+const renderedText = (unit) => {
+  const key = keyOf();
+  const out = [];
+  const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_ELEMENT);
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    if (unitOf(node.getAttribute('data-wolf-unit'), key) !== unit) {
+      continue;
+    }
+    if (node.tagName !== 'SPAN') {
+      textNodes(node, out);
+      continue;
+    }
+    const end = unit + ' ' + key;
+    for (let n = node.nextSibling; n; n = n.nextSibling) {
+      const closes = n.nodeType === Node.ELEMENT_NODE && n.getAttribute('data-wolf-unit-end') === end;
+      if (closes || holdsOther(n, unit)) {
+        break;
+      }
+      textNodes(n, out);
+    }
+  }
+  return out;
+};
+// The text node and UTF-16 index before the character at UTF-8 byte `offset` of `nodes`, or
+// after the last one at the text's length, or null.
+const caretOf = (nodes, offset) => {
+  let at = 0;
+  for (const node of nodes) {
+    let i = 0;
+    let b = at;
+    while (i < node.data.length && b < offset) {
+      const c = node.data.codePointAt(i);
+      b += c < 0x80 ? 1 : c < 0x800 ? 2 : c < 0x10000 ? 3 : 4;
+      i += c < 0x10000 ? 1 : 2;
+    }
+    if (b >= offset && i < node.data.length) {
+      return b === offset ? { node, index: i } : null;
+    }
+    at = b;
+  }
+  const tail = nodes[nodes.length - 1];
+  return tail && at === offset ? { node: tail, index: tail.data.length } : null;
+};
+// The markers' layers, the markers, and each point of the latest paint step with its caret.
+const matchMarksReading = () => {
+  const head = document.body.firstChild;
+  const layers = Array.from(document.querySelectorAll('div.wolf-marks'), (layer) => {
+    const s = getComputedStyle(layer);
+    return { inKey: layer.parentNode === head, zIndex: s.zIndex, pointerEvents: s.pointerEvents };
+  });
+  const placed = Array.from(document.querySelectorAll('div.wolf-mark'), (el) => {
+    const b = el.getBoundingClientRect();
+    return {
+      at: el.getAttribute('data-wolf-at'),
+      inLayer: el.parentElement !== null && el.parentElement.matches('div.wolf-marks'),
+      left: b.left,
+      top: b.top,
+      width: b.width,
+      height: b.height,
+      background: getComputedStyle(el).backgroundColor,
+    };
+  });
+  const texts = new Map();
+  const points = latestPoints.map(([first, last, offset]) => {
+    const unit = first + '-' + last;
+    if (!texts.has(unit)) {
+      texts.set(unit, renderedText(unit));
+    }
+    const at = unit + ' ' + offset;
+    const caret = caretOf(texts.get(unit), offset);
+    if (caret === null) {
+      return { at, caret: null, em: null, background: null };
+    }
+    reader.setStart(caret.node, caret.index);
+    reader.setEnd(caret.node, caret.index);
+    const r = reader.getClientRects()[0];
+    const parent = caret.node.parentElement;
+    return {
+      at,
+      caret: r ? { left: r.left, top: r.top, height: r.height } : null,
+      em: parseFloat(getComputedStyle(parent).fontSize),
+      background: getComputedStyle(parent, '::highlight(wolf-search)').backgroundColor,
+    };
+  });
+  return { layers, placed, points };
+};
 const fixed = (slot) => getComputedStyle(slot).position === 'fixed';
 // The slots fixed over the viewport, the window shown whole's: the first one's viewport box, its
 // parent's class, a 5 by 5 grid of viewport points it holds, and its rows in the viewport.
@@ -527,6 +636,7 @@ const read = (mutated, cells, unsettled, views) => {
     scrollY: window.scrollY,
     innerHeight: window.innerHeight,
     scrollMax: document.documentElement.scrollHeight - window.innerHeight,
+    scrollWidth: document.documentElement.scrollWidth,
     column: {
       left: outer.left + parseFloat(style.paddingLeft) + parseFloat(style.borderLeftWidth),
       right: outer.right - parseFloat(style.paddingRight) - parseFloat(style.borderRightWidth),
@@ -555,6 +665,7 @@ const read = (mutated, cells, unsettled, views) => {
     unsettled,
     views,
     painted: paintedReading(),
+    matchMarks: matchMarksReading(),
     whole,
   };
 };
@@ -681,6 +792,15 @@ const FAIL_FACE_CSS = `
 }
 body.wolf-markdown code { font-family: 'Wolf Unloadable', monospace !important; }
 `;
+// A window never shown fires no scroll event, so a scroll step dispatches what a shown one fires.
+// See specs/page-search.md#a-match-with-no-rendered-text
+const scrolled = () => window.dispatchEvent(new Event('scroll'));
+// Whether a mutation record is the markers' own: their layer's, or one adding or removing it.
+const isMarks = (node) =>
+  node.nodeType === Node.ELEMENT_NODE && node.closest('.wolf-marks') !== null;
+const ofMarks = (r) =>
+  isMarks(r.target) ||
+  (r.type === 'childList' && [...r.addedNodes, ...r.removedNodes].every(isMarks));
 const logic = window.__wolfInPlace;
 // The first measurement starts the code face's load, which `fonts.ready` then awaits.
 logic.metrics();
@@ -740,12 +860,14 @@ for (const step of STEPS) {
     }
     rawScrollTo(window.scrollX, y);
     await new Promise((resolve) => setTimeout(resolve, 100));
+    scrolled();
   } else if (step.op === 'scroll-slot') {
     const slot = logic.slot();
     const cell = logic.metrics();
     const y = slot && cell ? Math.floor(slot.top + step.rows * cell.height) : 0;
     rawScrollTo(window.scrollX, y);
     await new Promise((resolve) => setTimeout(resolve, 100));
+    scrolled();
   } else if (step.op === 'view') {
     views = [logic.view(), logic.view()];
   } else if (step.op === 'fail-face') {
@@ -771,8 +893,9 @@ for (const step of STEPS) {
       characterData: true,
     });
     logic.paint(step.string);
-    paintMutations = watcher.takeRecords().length;
+    paintMutations = watcher.takeRecords().filter((r) => !ofMarks(r)).length;
     watcher.disconnect();
+    latestPoints = step.string ? JSON.parse(step.string).sets.flatMap((s) => s.points) : [];
   } else if (step.op === 'hit') {
     hit = hitReading(step);
     let answer = null;
@@ -1062,6 +1185,8 @@ struct Paint {
     /// Each set the string names, in order, with the unit, `F-L`, and the text the fixture
     /// declares of each of its page ranges.
     sets: Vec<(&'static str, Painted)>,
+    /// The points the string carries, every set's in order.
+    points: Vec<PagePoint>,
     /// The step's words after `paint` and its version, as the fixture gives them.
     words: String,
 }
@@ -1141,7 +1266,8 @@ impl Fixture {
     ///   expected texts in the same escapes, separated by `|`, one per unit the match covers;
     ///   with no `=` its text is the needle's own, and `needle=` expects none. Every occurrence of
     ///   the needle in the text outside the block is one source range, mapped against the pushed
-    ///   body's projection;
+    ///   body's projection, and the point of each that covers no rendered text is one of the
+    ///   string's points, as [`super::projection::Projection::to_points`] maps it;
     /// - `hit cell <row> <col>`, while a present step is in force, which asks `hit()` at the centre
     ///   of that cell, `<row>` and `<col>` whole numbers, or for a row the page drew none of, of
     ///   the cell that many rows below the slot's top;
@@ -1474,14 +1600,15 @@ impl Fixture {
     /// position it read.
     /// A `cut` removes every element whose `data-wolf-unit` names the step's unit with the page's
     /// key. A `paint` calls `paint()` with the step's string under a `MutationObserver` on the
-    /// body, and its reading counts the records the observer took as `paintMutations`. A
-    /// `fail-face`
+    /// body, and its reading counts the records the observer took outside the markers' layer as
+    /// `paintMutations`. A `fail-face`
     /// appends a style giving code an `@font-face` with `font-display: swap` whose `data:` URL
     /// holds no font, calls `metrics()`, which starts the face's load, asks it again in the same
     /// task, and awaits `document.fonts.ready`. A `scroll` or a `scroll slot` scrolls through the
-    /// page's own `scrollTo` and waits 100 ms, never an animation frame; every other step runs
-    /// and is read in one task. A `scroll slot` reads the slot's top from `slot()` and the cell's
-    /// height from `metrics()`, and a `view` asks `view()` twice, whose answers its reading holds.
+    /// page's own `scrollTo`, waits 100 ms, never an animation frame, and dispatches a `scroll`
+    /// event on the window; every other step runs and is read in one task. A `scroll slot` reads
+    /// the slot's top from `slot()` and the cell's height from `metrics()`, and a `view` asks
+    /// `view()` twice, whose answers its reading holds.
     ///
     /// Each reading also holds `metrics()`'s answer, a code block's advance and face measured by
     /// a probe of the scenario's own, the statuses of the loaded faces of that face's first
@@ -1502,7 +1629,14 @@ impl Fixture {
     /// Each reading lists, under `painted`, each highlight the registry holds under a name that
     /// starts `wolf-`, with its priority and, for each range, its text, the unit of the
     /// keyed carrier holding its start or `null`, and whether both its boundary nodes are on the
-    /// body.
+    /// body. It holds the document's `scrollWidth`, and under `matchMarks` each `div.wolf-marks`
+    /// with whether its parent is the key's span and its computed `z-index` and `pointer-events`,
+    /// each `div.wolf-mark` with its `data-wolf-at`, whether its parent is a layer, its viewport
+    /// box and its computed background, and each point of the latest paint step's string, in
+    /// order, with the caret at it in the viewport, the computed `font-size` of the element whose
+    /// text holds it and that element's `::highlight(wolf-search)` background, each `null` where
+    /// the unit lays out no such text. The script finds that text by its own walk of the unit's
+    /// tags, as specs/edit-in-place-page.md#a-units-rendered-text defines it.
     ///
     /// The script reads tags as the page logic does, by the key the body's first node declares.
     /// Each reading counts, for each label `watch` names, its matches as a maximal run of ASCII
@@ -1783,21 +1917,30 @@ impl Needles<'_> {
         };
         let mut expected = Vec::new();
         let mut pages = Vec::new();
+        let mut points = Vec::new();
         for needle in words {
-            for (page, text) in self.needle(needle, &line)? {
+            let (found, marked) = self.needle(needle, &line)?;
+            for (page, text) in found {
                 expected.push((format!("{}-{}", page.first, page.last), text));
                 pages.push(page);
             }
+            points.extend(marked);
         }
         let string = if words.is_empty() {
             String::new()
         } else {
-            paint_string(version, &[(SEARCH_SET, &pages)])
+            let set = PaintSet {
+                name: SEARCH_SET,
+                ranges: &pages,
+                points: &points,
+            };
+            paint_string(version, &[set])
         };
         Ok(Paint {
             version,
             string,
             sets: vec![(SEARCH_SET, expected)],
+            points,
             words: words.join(" "),
         })
     }
@@ -1850,8 +1993,8 @@ impl Needles<'_> {
     }
 
     /// Each page range the occurrences of `needle` map to, with the text the needle expects of
-    /// it, in order.
-    fn needle(&self, needle: &str, line: &str) -> Result<Vec<(PageRange, String)>, String> {
+    /// it, in order, and the point of each occurrence that covers no rendered text.
+    fn needle(&self, needle: &str, line: &str) -> Result<Needled, String> {
         let (find, expect) = match needle.split_once('=') {
             Some((find, "")) => (unescape(find, line)?, Some(Vec::new())),
             Some((find, texts)) => (
@@ -1868,6 +2011,7 @@ impl Needles<'_> {
         let expect = expect.unwrap_or_else(|| vec![find.clone()]);
         let starts = line_starts(self.text);
         let mut found = Vec::new();
+        let mut points = Vec::new();
         let mut occurrences = 0;
         for (at, _) in self.text.match_indices(find.as_str()) {
             let end = at + find.len();
@@ -1894,6 +2038,11 @@ impl Needles<'_> {
                 ));
             }
             found.extend(pages.into_iter().zip(expect.iter().cloned()));
+            points.extend(
+                self.rendered
+                    .projection
+                    .to_points(&self.rendered.units, &[range]),
+            );
             occurrences += 1;
         }
         if occurrences == 0 {
@@ -1901,9 +2050,12 @@ impl Needles<'_> {
                 "the needle `{needle}` of `{line}` occurs nowhere in the text outside the block"
             ));
         }
-        Ok(found)
+        Ok((found, points))
     }
 }
+
+/// What [`Needles::needle`] answers: each page range with its expected text, and the points.
+type Needled = (Vec<(PageRange, String)>, Vec<PagePoint>);
 
 /// The byte offset of each line's first byte in `text`, for the lines Neovim counts.
 fn line_starts(text: &str) -> Vec<usize> {
@@ -2019,6 +2171,10 @@ pub enum Rule {
     /// § What is under a point: what `hit()` answers at a cell of the slot, on a word, a link, in
     /// a margin, between blocks, below the document and at a footnote definition's label.
     Hit,
+    /// The marker of a match with no rendered text: one layer in the key's span below the text
+    /// while a marker stands, each marker at its point's caret, an em wide, in the search
+    /// background, one per point the page draws and none elsewhere.
+    Marks,
     /// A fixture's premise: the page sets up the case a step or an expectation word declares.
     Premise,
 }
@@ -2035,6 +2191,7 @@ impl Rule {
             Rule::View => "specs/edit-in-place-page.md#the-view",
             Rule::Painting => "specs/edit-in-place-page.md#painting",
             Rule::Hit => "specs/edit-in-place-page.md#what-is-under-a-point",
+            Rule::Marks => "specs/page-search.md#a-match-with-no-rendered-text",
             Rule::Premise => "premise",
         }
     }
@@ -2175,6 +2332,68 @@ struct Reading {
     /// What a present step's records on the body touched; absent at any other step.
     #[serde(default)]
     body: Option<BodyReading>,
+    /// The document's `scrollWidth`.
+    #[serde(default)]
+    scroll_width: f64,
+    /// The markers' layers, the markers, and the latest paint step's points.
+    #[serde(default)]
+    match_marks: MatchMarks,
+}
+
+/// The markers of a reading: each `div.wolf-marks`, each `div.wolf-mark`, and each point of the
+/// latest paint step's string, in order, as the scenario reads them without the page logic.
+#[derive(Default, Deserialize)]
+struct MatchMarks {
+    layers: Vec<MarkLayer>,
+    placed: Vec<Placed>,
+    points: Vec<PointReading>,
+}
+
+/// A markers' layer: whether its parent is the key's span, and its computed `z-index` and
+/// `pointer-events`.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct MarkLayer {
+    in_key: bool,
+    z_index: String,
+    pointer_events: String,
+}
+
+/// A marker: its `data-wolf-at`, whether its parent is a layer, its box in the viewport and its
+/// computed background.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Placed {
+    #[serde(deserialize_with = "Option::deserialize")]
+    at: Option<String>,
+    in_layer: bool,
+    left: f64,
+    top: f64,
+    width: f64,
+    height: f64,
+    background: String,
+}
+
+/// A point of the latest paint step, `F-L O`, with the caret at it in the viewport, the computed
+/// `font-size` of the element whose text holds it and that element's search background, each
+/// `null` where its unit lays out no such text.
+#[derive(Deserialize)]
+struct PointReading {
+    at: String,
+    #[serde(deserialize_with = "Option::deserialize")]
+    caret: Option<Caret>,
+    #[serde(deserialize_with = "Option::deserialize")]
+    em: Option<f64>,
+    #[serde(deserialize_with = "Option::deserialize")]
+    background: Option<String>,
+}
+
+/// A caret's left edge, top and height in the viewport.
+#[derive(Clone, Copy, Deserialize)]
+struct Caret {
+    left: f64,
+    top: f64,
+    height: f64,
 }
 
 /// The slots fixed over the viewport: how many stand, and of the first its box in the viewport,
@@ -2555,6 +2774,11 @@ impl Judge<'_> {
 /// A view's `grown` is judged against the latest earlier reading in which no slot stands, the one
 /// before the first step included, unless a `swap`, `swap-present`, `cut` or `fail-face` step
 /// came after it, and is not judged without one.
+/// [`Rule::Marks`] judges each reading's markers against the points of the latest paint step,
+/// those the page draws while that step's version is shown and neither unit a point names shares
+/// a line with the range in force or was cut, within half a pixel of each caret. It judges no
+/// reading from a `cut` or `fail-face` step to the next step that is no `scroll`, `scroll slot`,
+/// `view` or `hit`, since the page draws its markers again only then.
 /// Readings whose steps are not the fixture's are [`CheckError::Steps`], judged by no rule;
 /// readings missing a key the script writes are [`CheckError::Readings`].
 pub fn check(fixture: &Fixture, readings: &str) -> Result<Vec<Violation>, CheckError> {
@@ -2601,6 +2825,7 @@ pub fn check(fixture: &Fixture, readings: &str) -> Result<Vec<Violation>, CheckE
     let mut unslotted = before.slots.is_empty().then_some(before);
     let mut painting = Painting::default();
     painting.judge(&mut judge, None, before, before, false);
+    let mut marks_stale = false;
     // The top the latest text hit answered, which a click's present step carries.
     let mut click_top: Option<f64> = None;
     // While the window is shown whole: the range in force and the latest whole presentation.
@@ -2661,8 +2886,10 @@ pub fn check(fixture: &Fixture, readings: &str) -> Result<Vec<Violation>, CheckE
                     in_force = Some((frame.first, frame.last, Height::Rows(frame.rows)));
                     shown_whole = None;
                     turned_from = None;
-                    // `turn` has read the record of the frames this one ends.
-                    searched_from = if frame.search {
+                    // `turn` has read the record of the frames this one ends. A search frame that
+                    // lands opens a line, whose record is where `check_page` puts the landing.
+                    let lands = matches!(turn, Turn::Back(_) | Turn::Hold(_) | Turn::Land(_));
+                    searched_from = if frame.search && !lands {
                         searched_from.or(Some(previous.scroll_y))
                     } else {
                         None
@@ -2693,6 +2920,15 @@ pub fn check(fixture: &Fixture, readings: &str) -> Result<Vec<Violation>, CheckE
         let range = in_force.map(|(first, last, _)| (first, last));
         let painted = matches!(op, Op::Paint(_));
         painting.judge(&mut judge, range, reading, previous, painted);
+        // A cut or a failed face leaves markers the page has not drawn again since.
+        match op {
+            Op::Cut(_) | Op::FailFace => marks_stale = true,
+            Op::Scroll(_) | Op::ScrollSlot(_) | Op::View(_) | Op::Hit(_) => {}
+            _ => marks_stale = false,
+        }
+        if !marks_stale {
+            check_match_marks(&mut judge, reading, &painting.drawable(range));
+        }
         let tags_match = !cut && check_tags_match(&mut judge, reading);
         if tags_match {
             check_hidden(&mut judge, reading, range, matches!(op, Op::Deactivate));
@@ -2740,7 +2976,7 @@ pub fn check(fixture: &Fixture, readings: &str) -> Result<Vec<Violation>, CheckE
             unslotted = Some(reading);
         }
         let tags_kept = tags_match && same_tags(previous, reading);
-        check_page(
+        let landed_at = check_page(
             &mut judge,
             op,
             left,
@@ -2749,6 +2985,12 @@ pub fn check(fixture: &Fixture, readings: &str) -> Result<Vec<Violation>, CheckE
             tags_kept,
             (was_presented, click_top, turn, searched_from),
         );
+        if let Op::Present { presentation, .. } = op {
+            let frame = &presentation.frame;
+            if frame.search && !frame.whole && landing {
+                searched_from = Some(landed_at);
+            }
+        }
         previous = reading;
     }
     Ok(judge.found)
@@ -2954,8 +3196,8 @@ impl Painting<'_> {
     /// `Painting`: `reading`'s registry holds, set by set, the (unit, text) of each range the
     /// latest paint step paints when its version is the one shown, but those in a unit sharing a
     /// line with `range` or cut, and none otherwise, each set at its index's priority and each
-    /// range on the body's nodes; and with `paint_step`, the step changed no node and every
-    /// tag's box is `previous`'s.
+    /// range on the body's nodes; and with `paint_step`, the step changed no node, and every
+    /// tag's box and the page's scroll height and width are `previous`'s.
     fn judge(
         &self,
         judge: &mut Judge,
@@ -3051,6 +3293,17 @@ impl Painting<'_> {
                 ),
             );
         }
+        for (what, now, was) in [
+            ("scroll height", reading.scroll_max, previous.scroll_max),
+            ("scroll width", reading.scroll_width, previous.scroll_width),
+        ] {
+            if !eq(now, was) {
+                judge.fail(
+                    rule,
+                    format!("the paint step left the page's {what} at {now}, wants {was}"),
+                );
+            }
+        }
         if !same_tags(previous, reading) {
             judge.fail(rule, "the paint step changed the page's tags".to_string());
             return;
@@ -3067,6 +3320,155 @@ impl Painting<'_> {
                     ),
                 );
             }
+        }
+    }
+
+    /// Whether the page draws each point of the latest paint step: when its version is the one
+    /// shown, and neither the point's unit nor the unit that holds its range shares a line with
+    /// `range` or was cut.
+    fn drawable(&self, range: Option<(u32, u32)>) -> Vec<bool> {
+        let Some(paint) = self.latest else {
+            return Vec::new();
+        };
+        let shown = self.shown == Some(paint.version);
+        let kept = |lines: (u32, u32)| {
+            !range.is_some_and(|range| shares(Some(lines), range)) && !self.cut.contains(&lines)
+        };
+        paint
+            .points
+            .iter()
+            .map(|p| shown && kept((p.first, p.last)) && kept((p.source_first, p.source_last)))
+            .collect()
+    }
+}
+
+/// How far a marker's edge may lie from its caret's, in CSS px.
+const MARK_TOLERANCE_PX: f64 = 0.5;
+
+/// `Marks`: `reading`'s markers against the latest paint step's points, `drawable` saying of
+/// each whether the page draws it. While no marker stands no layer does, and else one, in the
+/// key's span, at `z-index` `-1` and with no pointer events. Each marker lies in the layer and
+/// names a drawable point with a caret, no two the same, and stands at that caret, as tall, an em
+/// wide and in the point's background. Each such point whose caret lies from half a viewport
+/// above the viewport to half a viewport below it has a marker.
+fn check_match_marks(judge: &mut Judge, reading: &Reading, drawable: &[bool]) {
+    let rule = Rule::Marks;
+    let marks = &reading.match_marks;
+    if marks.points.len() != drawable.len() {
+        judge.fail(
+            rule,
+            format!(
+                "the reading lists {} point(s), and the latest paint step's string carries {}",
+                marks.points.len(),
+                drawable.len()
+            ),
+        );
+        return;
+    }
+    let layers = &marks.layers;
+    if marks.placed.is_empty() {
+        if !layers.is_empty() {
+            judge.fail(
+                rule,
+                format!(
+                    "{} markers' layer(s) stand with no marker, wants none",
+                    layers.len()
+                ),
+            );
+        }
+    } else if let [layer] = layers.as_slice() {
+        if !layer.in_key || layer.z_index != "-1" || layer.pointer_events != "none" {
+            judge.fail(
+                rule,
+                format!(
+                    "the markers' layer reads in the key's span {}, `z-index` {} and \
+                     `pointer-events` {}, wants true, -1 and none",
+                    layer.in_key, layer.z_index, layer.pointer_events
+                ),
+            );
+        }
+    } else {
+        judge.fail(
+            rule,
+            format!("{} markers' layer(s) stand, wants one", layers.len()),
+        );
+    }
+    let point = |at: &str| {
+        marks
+            .points
+            .iter()
+            .zip(drawable)
+            .find(|(p, &d)| d && p.at == at && p.caret.is_some())
+            .map(|(p, _)| p)
+    };
+    let mut seen: Vec<&str> = Vec::new();
+    for m in &marks.placed {
+        let at = m.at.as_deref().unwrap_or("null");
+        if !m.in_layer {
+            judge.fail(
+                rule,
+                format!("the marker `{at}` lies outside the markers' layer"),
+            );
+        }
+        if seen.contains(&at) {
+            judge.fail(rule, format!("two markers stand at `{at}`, wants one"));
+            continue;
+        }
+        seen.push(at);
+        let Some(p) = point(at) else {
+            judge.fail(
+                rule,
+                format!("a marker stands at `{at}`, which names no point the page draws"),
+            );
+            continue;
+        };
+        let (Some(caret), Some(em)) = (p.caret, p.em) else {
+            continue;
+        };
+        let mut off = Vec::new();
+        if (m.left - caret.left).abs() > MARK_TOLERANCE_PX {
+            off.push(format!(
+                "left {} against the caret's {}",
+                m.left, caret.left
+            ));
+        }
+        if (m.top - caret.top).abs() > MARK_TOLERANCE_PX {
+            off.push(format!("top {} against the caret's {}", m.top, caret.top));
+        }
+        if (m.height - caret.height).abs() > MARK_TOLERANCE_PX {
+            off.push(format!(
+                "height {} against the caret's {}",
+                m.height, caret.height
+            ));
+        }
+        if (m.width - em).abs() > MARK_TOLERANCE_PX {
+            off.push(format!("width {} against the em {em}", m.width));
+        }
+        if p.background.as_deref() != Some(m.background.as_str()) {
+            off.push(format!(
+                "background {} against the search background {:?}",
+                m.background, p.background
+            ));
+        }
+        if !off.is_empty() {
+            judge.fail(rule, format!("the marker `{at}` reads {}", off.join(", ")));
+        }
+    }
+    let height = reading.inner_height;
+    for (p, _) in marks.points.iter().zip(drawable).filter(|(_, &d)| d) {
+        let Some(caret) = p.caret else {
+            continue;
+        };
+        let near = caret.top >= -height / 2.0 && caret.top < 1.5 * height;
+        if near && !seen.contains(&p.at.as_str()) {
+            judge.fail(
+                rule,
+                format!(
+                    "the point `{}`, whose caret's top is {} in a viewport {height} tall, has no \
+                     marker",
+                    p.at, caret.top
+                ),
+            );
         }
     }
 }
@@ -4005,7 +4407,8 @@ fn commanded(
 /// or landed, and no alignment ran; otherwise it holds. A landing follows the cursor's row alone,
 /// as [`alone`] gives. A search line's frame follows no cursor, and stands as [`search_at`]
 /// gives from there, back at `searched_from` with no search row. A whole step's scroll and boxes
-/// are [`check_whole`]'s.
+/// are [`check_whole`]'s. It answers the position the step's landing, click and commands leave,
+/// clamped to the page.
 fn check_page(
     judge: &mut Judge,
     op: &Op,
@@ -4019,7 +4422,7 @@ fn check_page(
         Turn,
         Option<f64>,
     ),
-) {
+) -> f64 {
     let rule = Rule::PageRules;
     let s0 = previous.scroll_y;
     let slot = match reading.slots.as_slice() {
@@ -4205,9 +4608,10 @@ fn check_page(
                 ),
             );
         }
-        return;
+        return held;
     }
     check_calls(judge, reading);
+    held
 }
 
 /// Where a search line's frame stands, judged from one starting position.

@@ -1,7 +1,9 @@
 //! Tests of `wolf_core::markdown::active_range_metrics`: the active-range fixtures under
 //! `testdata/active-range/` parse into steps, `check` refuses readings of a scenario other than
 //! the fixture's, and it fails a watched word the page took out of the body, a footnote label off
-//! its place in its note, and a reading short of the labels its fixture counts.
+//! its place in its note, and a reading short of the labels its fixture counts. It tests that a
+//! present step parses only with its rows inside its range, and that `check` judges each marker
+//! of a match with no rendered text against the latest paint step's points.
 //!
 //! Pure: no Neovim and no web view. What a real page does under `ACTIVE_RANGE_SCRIPT` is the
 //! front-ends' tests', which run these fixtures' scenarios and judge the readings with `check`
@@ -24,6 +26,8 @@
 //! | AR8 | [`a_shown_label_keeps_its_place_in_its_note`] |
 //! | AR9 | [`a_reading_short_of_the_fixtures_labels_breaks_its_premise`] |
 //! | AR10 | [`the_footnotes_word_takes_one_count_once`] |
+//! | AR-R | [`a_present_step_parses_only_with_its_rows_inside_its_range`] |
+//! | AR-M | [`check_judges_each_marker_against_the_paint_steps_points`] |
 
 use std::path::{Path, PathBuf};
 
@@ -742,5 +746,161 @@ fn the_footnotes_word_takes_one_count_once() {
                 "`footnotes` with {case} must fail naming the word; parse said: {e}"
             ),
         }
+    }
+}
+
+/// A fixture of two paragraphs whose expectation block presents the first with `words` after its
+/// rows' place.
+fn presenting_fixture(words: &str) -> String {
+    format!("Alpha bravo.\n\nCharlie delta.\n\n<!-- expect\npresent Alpha {words}\n-->\n")
+}
+
+/// AR-R: a present step parses only when its cursor's row, its change and its search row lie in
+/// its lines and at or below the anchor's first drawn row, its anchor lies below its rows and in
+/// i32's bounds, its rows below the anchor fit a u32, and a search premise gives a search row, so
+/// no fixture composes a presentation whose rows the page cannot hold.
+#[test]
+fn a_present_step_parses_only_with_its_rows_inside_its_range() {
+    let control = presenting_fixture("3 anchor -1 cursor 1 0 block change 1 search row 1");
+    if let Err(e) = Fixture::parse(&control) {
+        panic!(
+            "premise: a present step whose cursor, change and search row lie on the first row \
+             below its anchor must parse, so each refusal below is its own; parse said: {e}"
+        );
+    }
+    let cases: [(&str, &str, &[&str]); 11] = [
+        (
+            "R1",
+            "3 anchor -1 cursor 0 0 block",
+            &["lies above the range"],
+        ),
+        ("R2", "2 cursor 2 0 block", &["is not below its lines"]),
+        (
+            "R3",
+            "3 anchor -1 change 0",
+            &["the change 0", "lies above the range"],
+        ),
+        (
+            "R4",
+            "2 change 2",
+            &["the change 2", "is not below its lines"],
+        ),
+        ("R5", "4 lines 2 search row 2", &["the search row 2"]),
+        ("R6", "3 anchor -1 search row 0", &["the search row 0"]),
+        ("R7", "2 anchor 2", &["is not below its rows"]),
+        ("R8", "2 anchor -3000000000", &["outside i32's bounds"]),
+        ("R9", "4294967295 anchor -1", &["more than u32::MAX"]),
+        ("R10", "2 search stays", &["gives no `search row`"]),
+        ("R10", "2 search lacks", &["gives no `search row`"]),
+    ];
+    let mut failures = Vec::new();
+    for (case, words, needles) in cases {
+        match Fixture::parse(&presenting_fixture(words)) {
+            Ok(fixture) => failures.push(format!(
+                "{case}, `present Alpha {words}`, parsed into {:?}",
+                fixture.steps()
+            )),
+            Err(e) if !needles.iter().all(|needle| e.contains(needle)) => failures.push(format!(
+                "{case}, `present Alpha {words}`, failed without {needles:?}: {e}"
+            )),
+            Err(_) => {}
+        }
+    }
+    assert!(
+        failures.is_empty(),
+        "each present step below must fail to parse with an error holding its refusal's words; \
+         one that parsed composes rows the page draws nowhere, or a search premise judged against \
+         no row, and one that failed otherwise was refused by another check:\n{}",
+        failures.join("\n")
+    );
+}
+
+/// The fixture AR-M checks: a paragraph presented, then a paint of `foxtrot`, which lies only in
+/// the second paragraph's link address, so its one point is unit 3-4 after `Charlie delta`.
+const MARKED: &str = "Alpha bravo.\n\nCharlie [delta](#echo-foxtrot).\n\n<!-- expect\npresent Alpha 1\npaint foxtrot=\n-->\n";
+
+/// AR-M: `check` judges each marker of a reading against the latest paint step's points, so a
+/// marker standing at its point's caret, an em wide, in the point's background, in the one layer
+/// the key's span holds, breaks no marker rule, and a missing marker or one 3 px off its caret
+/// breaks it once, at the paint step.
+///
+/// A reading's `matchMarks` lists each `div.wolf-marks` as `{inKey, zIndex, pointerEvents}`,
+/// each `div.wolf-mark` as `{at, inLayer, left, top, width, height, background}` and each point
+/// of the latest paint step as `{at, caret, em, background}`, the caret read without the page
+/// logic; `scrollWidth` is the document's.
+#[test]
+fn check_judges_each_marker_against_the_paint_steps_points() {
+    let fixture = Fixture::parse(MARKED)
+        .unwrap_or_else(|e| panic!("premise: the marked fixture must parse: {e}"));
+    let [present, paint] = fixture.steps() else {
+        panic!(
+            "premise: the marked fixture declares a present and a paint step, and parsed into {:?}",
+            fixture.steps()
+        );
+    };
+    assert_eq!(
+        unit_holding(MARKED, 3),
+        "3-4",
+        "premise: the link's paragraph is unit 3-4, which the point names"
+    );
+    assert!(
+        EMPTY_READING.ends_with(r#""unsettled":null}"#),
+        "premise: EMPTY_READING ends with its `unsettled` key, which the readings here extend"
+    );
+    let extend = |more: &str| {
+        EMPTY_READING.replacen(
+            r#""unsettled":null}"#,
+            &format!(r#""unsettled":null,"scrollWidth":800{more}}}"#),
+            1,
+        )
+    };
+    let point = r#"{"at":"3-4 13","caret":{"left":100,"top":30,"height":22},"em":16,"background":"rgb(1, 2, 3)"}"#;
+    let layer = r#"{"inKey":true,"zIndex":"-1","pointerEvents":"none"}"#;
+    let marker = |left: u32| {
+        format!(
+            r#"{{"at":"3-4 13","inLayer":true,"left":{left},"top":30,"width":16,"height":22,"background":"rgb(1, 2, 3)"}}"#
+        )
+    };
+    let marks = |layers: &str, placed: &str| -> Vec<String> {
+        let painted = extend(&format!(
+            r#","painted":[],"paintMutations":0,"matchMarks":{{"layers":[{layers}],"placed":[{placed}],"points":[{point}]}}"#
+        ));
+        let readings = format!(
+            r#"{{"before":{},"steps":[{{"step":{},"reading":{}}},{{"step":{},"reading":{painted}}}]}}"#,
+            extend(""),
+            Value::String(present.clone()),
+            extend(""),
+            Value::String(paint.clone()),
+        );
+        check(&fixture, &readings)
+            .unwrap_or_else(|e| panic!("check must judge the hand-built readings, but said: {e}"))
+            .into_iter()
+            .filter(|v| v.rule == Rule::Marks)
+            .map(|v| format!("step {:?}: {}", v.step, v.detail))
+            .collect()
+    };
+
+    let found = marks(layer, &marker(100));
+    assert!(
+        found.is_empty(),
+        "a reading whose one marker stands at `3-4 13`'s caret (100, 30, 22 tall), 16 px wide as \
+         its em, in its background, in one layer of the key's span below the text, must break no \
+         marker rule, and broke: {found:?}"
+    );
+    for (case, layers, placed) in [
+        ("no marker and no layer", "", String::new()),
+        (
+            "the marker at left 103 against the caret's 100",
+            layer,
+            marker(103),
+        ),
+    ] {
+        let found = marks(layers, &placed);
+        assert!(
+            found.len() == 1 && found[0].starts_with("step Some(1)"),
+            "a reading with {case} at the paint step, step 1, must break the marker rule once \
+             there, and broke it {} time(s): {found:?}",
+            found.len()
+        );
     }
 }

@@ -8,7 +8,9 @@
 //! PJ1 runs over seeded documents beside `markdown_units.rs`'s partition test, with
 //! pulldown-cmark's own events as the oracle; PJ2 maps named cases; PJ3 pins the string the page
 //! takes, and IP3 that string with a scroll command; PJ4 maps a footnote reference; PJ5 maps
-//! named carets back to the source, as a click on the page does.
+//! named carets back to the source, as a click on the page does; PJ6 maps named ranges that
+//! cover no rendered text to their points, PJ7 a partly hidden range to none, and PJ8 two hidden
+//! ranges at one point to it twice.
 //!
 //! `paint.markdown`, the page's paint fixture, paints a range over a footnote reference on both
 //! engines, on the grid specs/markdown-stylesheet.md#superscript-leading keeps.
@@ -22,6 +24,9 @@
 //! | PJ3 | [`the_paint_string_is_the_specs_json`] |
 //! | PJ4 | [`a_footnote_reference_maps_as_its_whole_number`] |
 //! | PJ5 | [`named_positions_map_beside_their_text`] |
+//! | PJ6 | [`hidden_ranges_map_to_where_their_text_would_stand`] |
+//! | PJ7 | [`a_partly_hidden_range_maps_to_no_point`] |
+//! | PJ8 | [`hidden_ranges_at_one_point_each_map_to_it`] |
 
 use std::collections::HashMap;
 use std::io::Write as _;
@@ -30,11 +35,11 @@ use std::panic::{catch_unwind, AssertUnwindSafe};
 
 use pulldown_cmark::{Event, Parser, Tag, TagEnd};
 use wolf_core::markdown::projection::{
-    paint_string, PageRange, Side, SourcePosition, SourceRange, SEARCH_SET,
+    paint_string, PagePoint, PageRange, PaintSet, Side, SourcePosition, SourceRange, SEARCH_SET,
 };
 use wolf_core::markdown::{
     code_blocks, markdown_options, render_body_with_projection, BlockHighlight, HighlightSpan,
-    HighlightStyle, RenderedBody,
+    HighlightStyle, RenderedBody, Unit,
 };
 
 /// The rendered text of one unit, as specs/edit-in-place-page.md#a-units-rendered-text defines
@@ -1094,8 +1099,8 @@ fn named_ranges_map_to_the_text_they_cover() {
 }
 
 /// PJ3. The string the page's `paint()` takes is the JSON the spec writes: the version, then the
-/// set by its name, each range as `[first, last, start, end]`, with no spaces and nothing after
-/// the sets.
+/// set by its name, each range as `[first, last, start, end]`, then its points, each as
+/// `[first, last, offset, source_first, source_last]`, with no spaces and nothing after the sets.
 #[test]
 fn the_paint_string_is_the_specs_json() {
     let search = [
@@ -1112,13 +1117,25 @@ fn the_paint_string_is_the_specs_json() {
             end: 10,
         },
     ];
-    let written = paint_string(7, &[(SEARCH_SET, &search)]);
+    let points = [PagePoint {
+        first: 5,
+        last: 6,
+        offset: 4,
+        source_first: 5,
+        source_last: 6,
+    }];
+    let set = PaintSet {
+        name: SEARCH_SET,
+        ranges: &search,
+        points: &points,
+    };
+    let written = paint_string(7, &[set]);
     assert_eq!(
         written,
-        r#"{"version":7,"sets":[{"name":"wolf-search","ranges":[[3,4,0,5],[9,12,6,10]]}]}"#,
+        r#"{"version":7,"sets":[{"name":"wolf-search","ranges":[[3,4,0,5],[9,12,6,10]],"points":[[5,6,4,5,6]]}]}"#,
         "paint_string must write specs/edit-in-place-page.md#painting's JSON; left is what it \
-         wrote. Another key or order is a string the page's paint() reads no set from, and another \
-         set name one the theme's ::highlight() rules do not colour"
+         wrote. Another key or order is a string the page's paint() reads no set or no point \
+         from, and another set name one the theme's ::highlight() rules do not colour"
     );
 }
 
@@ -1319,5 +1336,298 @@ fn named_positions_map_beside_their_text() {
          mapped against where it must:\n{}",
         failures.len(),
         failures.join("\n")
+    );
+}
+
+/// The unit of `units` that holds 1-based line `line` of a case's source, as `(first, last)`.
+fn holding(units: &[Unit], line: u32, name: &str) -> (u32, u32) {
+    units
+        .iter()
+        .find(|unit| unit.first_line <= line && line <= unit.last_line)
+        .map(|unit| (unit.first_line, unit.last_line))
+        .unwrap_or_else(|| panic!("premise: case {name}: no unit holds line {line}: {units:?}"))
+}
+
+/// The source range of occurrence `nth`, from 0, of `needle` in `source`.
+fn occurrence(source: &str, needle: &str, nth: usize, name: &str) -> SourceRange {
+    let at = source
+        .match_indices(needle)
+        .nth(nth)
+        .map(|(at, _)| at)
+        .unwrap_or_else(|| {
+            panic!(
+                "premise: case {name}: {needle:?} occurs fewer than {} times",
+                nth + 1
+            )
+        });
+    source_range(&line_starts(source), &(at..at + needle.len()))
+}
+
+/// One named case of PJ6: a source, a range of it as occurrence `nth` of `needle`, and where its
+/// point must stand: in the unit holding line `point_line`, after `before`, that unit's rendered
+/// text up to the point, with the range held by the unit holding line `holder_line`.
+struct Hidden {
+    name: &'static str,
+    source: &'static str,
+    needle: &'static str,
+    nth: usize,
+    point_line: u32,
+    before: &'static str,
+    holder_line: u32,
+}
+
+/// The source PJ6's last cases and the front-ends' marker tests search: two links in different
+/// blocks whose addresses hold the same word, which neither block renders.
+const TWO_LINKS: &str =
+    "# Marks\n\nSee [the first](#quebec) link.\n\nAnd [the second](#quebec) link.\n";
+
+/// The cases PJ6 maps, each named after the text its range lies in.
+const HIDDEN: [Hidden; 12] = [
+    Hidden {
+        name: "a link's address mid-paragraph",
+        source: "See [delta echo](https://x.example/foxtrot) here.\n",
+        needle: "foxtrot",
+        nth: 0,
+        point_line: 1,
+        before: "See delta echo",
+        holder_line: 1,
+    },
+    Hidden {
+        name: "a link's address ending its paragraph",
+        source: "See [delta echo](https://x.example/foxtrot)\n",
+        needle: "foxtrot",
+        nth: 0,
+        point_line: 1,
+        before: "See delta echo",
+        holder_line: 1,
+    },
+    Hidden {
+        name: "an inline HTML comment",
+        source: "Golf <!-- foxtrot --> hotel.\n",
+        needle: "foxtrot",
+        nth: 0,
+        point_line: 1,
+        before: "Golf ",
+        holder_line: 1,
+    },
+    Hidden {
+        name: "a block that is one comment between paragraphs",
+        source: "Alpha one.\n\n<!-- foxtrot -->\n\nBravo two.\n",
+        needle: "foxtrot",
+        nth: 0,
+        point_line: 5,
+        before: "",
+        holder_line: 3,
+    },
+    Hidden {
+        name: "a comment block after the last paragraph",
+        source: "Alpha one.\n\n<!-- foxtrot -->\n",
+        needle: "foxtrot",
+        nth: 0,
+        point_line: 1,
+        before: "Alpha one.",
+        holder_line: 3,
+    },
+    Hidden {
+        name: "an opening `**`",
+        source: "Alpha **bravo** charlie.\n",
+        needle: "**",
+        nth: 0,
+        point_line: 1,
+        before: "Alpha ",
+        holder_line: 1,
+    },
+    Hidden {
+        name: "a closing `**`",
+        source: "Alpha **bravo** charlie.\n",
+        needle: "**",
+        nth: 1,
+        point_line: 1,
+        before: "Alpha bravo",
+        holder_line: 1,
+    },
+    Hidden {
+        name: "an image's alt text",
+        source: "Echo ![foxtrot alt](i.png) golf.\n",
+        needle: "foxtrot",
+        nth: 0,
+        point_line: 1,
+        before: "Echo ",
+        holder_line: 1,
+    },
+    Hidden {
+        name: "math",
+        source: "Charlie $x^2$ delta.\n",
+        needle: "x^2",
+        nth: 0,
+        point_line: 1,
+        before: "Charlie ",
+        holder_line: 1,
+    },
+    Hidden {
+        name: "a checkbox",
+        source: "- [ ] task item\n",
+        needle: "[ ]",
+        nth: 0,
+        point_line: 1,
+        before: "",
+        holder_line: 1,
+    },
+    Hidden {
+        name: "the first of two links' addresses",
+        source: TWO_LINKS,
+        needle: "quebec",
+        nth: 0,
+        point_line: 3,
+        before: "See the first",
+        holder_line: 3,
+    },
+    Hidden {
+        name: "the second of two links' addresses",
+        source: TWO_LINKS,
+        needle: "quebec",
+        nth: 1,
+        point_line: 5,
+        before: "And the second",
+        holder_line: 5,
+    },
+];
+
+/// What is wrong with where `case`'s range maps, or `None`.
+fn hidden_problem(case: &Hidden) -> Option<String> {
+    let rendered = render(case.source, |_| false);
+    let texts = unit_texts(&rendered.body);
+    let range = occurrence(case.source, case.needle, case.nth, case.name);
+    let ranges = std::slice::from_ref(&range);
+    let pages = rendered.projection.to_page(&rendered.units, ranges);
+    assert!(
+        pages.is_empty(),
+        "premise: case {}: {range:?} must cover no rendered text, and maps to {pages:?}",
+        case.name
+    );
+    let (first, last) = holding(&rendered.units, case.point_line, case.name);
+    let (source_first, source_last) = holding(&rendered.units, case.holder_line, case.name);
+    let text = texts
+        .iter()
+        .find(|unit| (unit.first, unit.last) == (first, last))
+        .map(|unit| unit.text.as_str())
+        .unwrap_or_else(|| {
+            panic!(
+                "premise: case {}: the body tags no unit {first}-{last}: {texts:?}",
+                case.name
+            )
+        });
+    assert!(
+        text.starts_with(case.before),
+        "premise: case {}: unit {first}-{last}'s rendered text {text:?} must open with {:?}",
+        case.name,
+        case.before
+    );
+    let want = PagePoint {
+        first,
+        last,
+        offset: u32::try_from(case.before.len()).expect("a test unit's text is short"),
+        source_first,
+        source_last,
+    };
+    let points = rendered.projection.to_points(&rendered.units, ranges);
+    (points != [want]).then(|| {
+        let read: Vec<Option<&str>> = points
+            .iter()
+            .map(|p| {
+                texts
+                    .iter()
+                    .find(|unit| (unit.first, unit.last) == (p.first, p.last))
+                    .and_then(|unit| unit.text.get(..p.offset as usize))
+            })
+            .collect();
+        format!(
+            "{range:?} maps to the points {points:?}, with {read:?} before each, where it must \
+             map to {want:?} alone, after {:?}; the units' rendered texts are {texts:?}",
+            case.before
+        )
+    })
+}
+
+/// PJ6. A range that covers no rendered text maps to one point, where its text would stand: in a
+/// link's address just after the link's text, in a comment, an image's alt text or math where it
+/// stands between the text around it, on `**` beside the bold word, on a checkbox at its item's
+/// start, and in a block that is one comment at the start of the next unit, or at the end of the
+/// last one when none follows, with the comment's own unit as the point's holder.
+#[test]
+fn hidden_ranges_map_to_where_their_text_would_stand() {
+    let failures: Vec<String> = HIDDEN
+        .iter()
+        .filter_map(|case| {
+            catch_unwind(AssertUnwindSafe(|| hidden_problem(case)))
+                .unwrap_or_else(|_| Some("a premise, the render or the projection panicked".into()))
+                .map(|problem| format!("{} ({:?}): {problem}", case.name, case.source))
+        })
+        .collect();
+    assert!(
+        failures.is_empty(),
+        "{} of the hidden cases map wrong, each line a case, its source, and the points it read \
+         against the one it must. No point means the marker is never drawn; another unit or \
+         offset draws it away from the hidden text; another holder hides it while the wrong unit \
+         is active:\n{}",
+        failures.len(),
+        failures.join("\n")
+    );
+}
+
+/// PJ7. A range that covers some rendered text maps to its page range and to no point, so the page
+/// paints its visible part and draws no marker beside it.
+#[test]
+fn a_partly_hidden_range_maps_to_no_point() {
+    let source = "Alpha **bravo** charlie.\n";
+    let rendered = render(source, |_| false);
+    for needle in ["**bravo**", "o**"] {
+        let range = occurrence(source, needle, 0, needle);
+        let ranges = std::slice::from_ref(&range);
+        let pages = rendered.projection.to_page(&rendered.units, ranges);
+        assert_eq!(
+            pages.len(),
+            1,
+            "premise: {needle:?} of {source:?}, {range:?}, covers rendered text in one unit, and \
+             maps to {pages:?}"
+        );
+        let points = rendered.projection.to_points(&rendered.units, ranges);
+        assert!(
+            points.is_empty(),
+            "{needle:?} of {source:?}, {range:?}, covers the rendered text {pages:?}, so it must \
+             map to no point, and maps to {points:?}: a marker would stand beside text the page \
+             already paints"
+        );
+    }
+}
+
+/// PJ8. Two hidden ranges at one point each map to it, so the string carries both and the page,
+/// which draws one marker at a point, draws one there.
+#[test]
+fn hidden_ranges_at_one_point_each_map_to_it() {
+    let source = "See [x](foxtrot-foxtrot) here.\n";
+    let rendered = render(source, |_| false);
+    let ranges = [0, 1].map(|nth| occurrence(source, "foxtrot", nth, "foxtrot"));
+    let pages = rendered.projection.to_page(&rendered.units, &ranges);
+    assert!(
+        pages.is_empty(),
+        "premise: both foxtrots of {source:?}, {ranges:?}, lie in the link's address, which \
+         renders no text, and they map to {pages:?}"
+    );
+    let (first, last) = holding(&rendered.units, 1, "foxtrot");
+    let want = PagePoint {
+        first,
+        last,
+        offset: u32::try_from("See x".len()).expect("a short text"),
+        source_first: first,
+        source_last: last,
+    };
+    let points = rendered.projection.to_points(&rendered.units, &ranges);
+    assert_eq!(
+        points,
+        [want, want],
+        "both foxtrots of {source:?}, {ranges:?}, must map to the point after `See x` in unit \
+         {first}-{last}, one point each; left is the points they map to. One point drops a \
+         match; two different points draw two markers where the text stands once"
     );
 }
