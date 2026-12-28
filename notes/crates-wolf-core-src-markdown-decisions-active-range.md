@@ -122,7 +122,7 @@ A presentation that answers a scroll must not scroll the page. The window is tal
 
 A count compared with the presentation drawn before, and not a flag, keeps a presentation drawn again from scrolling a second time. A front-end presents again after a re-render, a change of focus or a late highlight, and a flag set by the act would still be set then. The page drew nothing before the first presentation after `activate()` or `deactivate()`, so that one follows.
 
-A search line's landing follows whether or not its frame counts an act, since `<Esc>` moves no cursor, and it follows the cursor's row alone. The hold puts that row where the window shown whole drew it, and the rule that shows a short slot whole would move it from there, so the page scrolls further only to bring a row not wholly in view into it.
+A search line's landing follows whether or not its frame counts an act, since `<Esc>` moves no cursor, and it follows the cursor's row alone. The hold puts that row where Neovim's view drew it, and the rule that shows a short slot whole would move it from there, so the page scrolls further only to bring a row not wholly in view into it.
 
 ## The window shown whole
 
@@ -158,7 +158,9 @@ The units of the active range are left out of the boxes, since an active empty i
 
 ## The marker rows
 
-Neovim marks a view that starts inside a wrapped line, one whose `skipcol` is above `0`, with `<<<` in the first three cells of its first row. It ends with `@@@` a last row that shows a line below the view's first that the window's end cuts. Core gives a row no runs only where Neovim put a marker, rather than the page skipping rows, so wolf-core's suite checks the rule against a real Neovim.
+Neovim marks a view that starts inside a wrapped line, one whose `skipcol` is above `0`, with `<<<` in the first three cells of its first row. It ends with `@@@` a last row that shows a line below the view's first that the window's end cuts. Core gives a row of the range no runs only where Neovim put a marker, rather than the page skipping rows, so wolf-core's suite checks the rule against a real Neovim.
+
+A row above a range that starts below the window's first row has no runs either, and the page draws no row element for it, since one would stand above the slot, over rendered text, and take `elementFromPoint`, the caret position `hit()` reads and the press the rows' container cancels.
 
 The measurements are premises of [`edit_in_place_presentation.rs`](../crates/wolf-core/tests/edit_in_place_presentation.rs), which quote their commands: P3 for both markers, P6 and P7 for a cursor in a `<<<` row, and P8 for a line taller than the window.
 

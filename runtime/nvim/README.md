@@ -78,9 +78,9 @@ A user file that never returns fails the tab's start once core's time limit elap
 
 **[`wolf_show_slice`](../../specs/edit-in-place.md#the-slice) moves the cursor before it sets the view, and in a selection moves none** ([why](../../notes/runtime-nvim-decisions-edit-in-place.md#the-slice)).
 
-**Nothing pins a window [shown whole](../../specs/edit-in-place.md#a-search-command-line) for a search line between the refit that shows the window whole and the first after the line ran, and every refit between the two sends nothing** ([why](../../notes/runtime-nvim-decisions-edit-in-place.md#the-window-shown-whole)).
+**A `/` or `?` line frames the match its search would land on, and nothing pins a window a [search line](../../specs/edit-in-place.md#a-search-command-line) holds** ([why](../../notes/runtime-nvim-decisions-edit-in-place.md#the-landing-range)).
 
-**Wolf sets neither `'incsearch'` nor `'inccommand'`, and a `:` line shows its window whole only from the change at which it previews or moves the view beyond the lines of the active range that the window shows ([A colon line](../../specs/edit-in-place.md#a-colon-line))** ([why](../../notes/runtime-nvim-decisions-edit-in-place.md#a-colon-line)).
+**Wolf sets neither `'incsearch'` nor `'inccommand'`, and a `:` line shows its window whole only from the change at which it previews or moves the view beyond the lines of the active range that the window shows ([A colon line](../../specs/edit-in-place.md#a-colon-line)), and the window then sends no refit until it lands** ([why](../../notes/runtime-nvim-decisions-edit-in-place.md#the-window-shown-whole)).
 
 **The [remapped scroll commands](../../specs/edit-in-place.md#vims-scroll-commands) are global mappings, defined as `init.lua` loads, that decide by the current window** ([why](../../notes/runtime-nvim-decisions-scroll-commands.md#the-scroll-commands)).
 
