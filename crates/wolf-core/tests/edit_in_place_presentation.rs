@@ -863,10 +863,11 @@ fn slice_at(case: &Case, before: &InPlaceFrame, anchor: usize) -> (Snapshot, InP
     );
     let frame = frame_of_buf(&snap, case.win, case.buf).expect("frame_where returned its frame");
     assert_eq!(
-        frame.anchor as usize, anchor,
+        usize::try_from(frame.anchor).ok(),
+        Some(anchor),
         "premise: a view at top {top} lands the window's view at anchor {anchor}, as asked, \
-         since its cursor goes to a line below the view's first; left is the frame's anchor. \
-         The frame is {frame:?}"
+         since its cursor goes to a line below the view's first; left is the frame's anchor, \
+         None below 0. The frame is {frame:?}"
     );
     (snap, frame, rows)
 }
@@ -1238,7 +1239,11 @@ fn a_slice_neovim_moves_presents_the_rows_where_it_landed() {
              {landed}, the line's first range row, rather than the anchor {inside} the slice \
              asked for"
         ),
-        |f| f.top_line == long_line && f.skipcol == 0 && f.anchor as usize == landed,
+        |f| {
+            f.top_line == long_line
+                && f.skipcol == 0
+                && usize::try_from(f.anchor).ok() == Some(landed)
+        },
     );
     let sliced = frame_of_buf(&snap, case.win, case.buf).expect("frame_where returned its frame");
     let text = wrap_doc(cols);
@@ -1250,7 +1255,9 @@ fn a_slice_neovim_moves_presents_the_rows_where_it_landed() {
         .enumerate()
         .filter_map(|(k, t)| t.as_ref().map(|t| (k, t)))
         .filter_map(|(k, t)| {
-            let (line, _, line_rows) = map[sliced.anchor as usize + k];
+            let anchor =
+                usize::try_from(sliced.anchor).expect("frame_where waited for anchor landed");
+            let (line, _, line_rows) = map[anchor + k];
             let want = if line_rows > 1 {
                 "x".repeat(cols)
             } else {

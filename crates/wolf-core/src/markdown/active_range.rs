@@ -32,7 +32,8 @@ pub const OVERSCAN_ROWS: u32 = overscan_rows!();
 /// - `reapply(y)` applies the active range to a body a front-end swapped or patched in.
 /// - `present(presentation, y)` makes a presentation's range active and draws its rows, for a
 ///   presentation [`super::presentation::build`] answers, or draws the window whole over the
-///   viewport while its frame says so, and runs its frame's scroll commands.
+///   viewport while its frame says so, and runs its frame's scroll commands. It places a search
+///   line's frame by Neovim's view of its window.
 /// - `metrics()` answers the page's cell and the grid that fits the page.
 /// - `slot()` answers the slot's box in the document's coordinates.
 /// - `cell(row, col)` answers the box of a cell of the presented grid in the viewport's
@@ -289,6 +290,9 @@ pub const ACTIVE_RANGE_SCRIPT: &str = concat!(
   // While the page draws the window whole: the scroll position before it first did, and the
   // second slot it draws in. See specs/edit-in-place-page.md#page-rules
   let whole = null;
+  // While a search line holds the window, the scroll position before its first frame changed
+  // anything, which a landing back returns to. See specs/edit-in-place-page.md#page-rules
+  let searched = null;
   // The one live range the page keeps, set anew at each use: every live range makes a change to
   // the body's children dearer. See specs/edit-in-place-page.md#page-rules
   let kept = null;
@@ -549,6 +553,7 @@ pub const ACTIVE_RANGE_SCRIPT: &str = concat!(
     drawn = undrawn();
     presented = null;
     dropWhole();
+    searched = null;
   };
   // Places the second slot, fixed over the viewport, in the range's slot, so no node joins the
   // body's children. See specs/edit-in-place-page.md#page-rules
@@ -603,6 +608,31 @@ pub const ACTIVE_RANGE_SCRIPT: &str = concat!(
 
   const scrollMax = () =>
     Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
+  const shows = (y, top, height) => y <= top && top + height <= y + window.innerHeight;
+  // Where a search line's frame leaves the page from `y`: back at the record, held, or at
+  // Neovim's placement and then on the cursor's row. See specs/edit-in-place-page.md#page-rules
+  const searchAt = (p, cell, y) => {
+    const row = p.frame.search_row;
+    if (!Number.isFinite(row)) {
+      return searched.y;
+    }
+    const top = docBox(applied.slot).top;
+    const h = cell.height;
+    const at = top + (p.frame.anchor + row) * h;
+    const lacks = (from, to) => from < to && from < y + window.innerHeight && to > y;
+    const held = p.frame.anchor + p.lines.length;
+    const above = lacks(top, top + p.frame.anchor * h);
+    const below = lacks(top + held * h, top + p.frame.rows * h);
+    if (shows(y, at, h) && !above && !below) {
+      return y;
+    }
+    const fit = (v) => Math.min(Math.max(v, 0), scrollMax());
+    const placement = fit(Math.round(top + p.frame.anchor * h));
+    if (shows(placement, at, h)) {
+      return placement;
+    }
+    return fit(at < placement ? Math.floor(at) : Math.ceil(at + h - window.innerHeight));
+  };
   const baseline = () =>
     parseFloat(getComputedStyle(document.body).getPropertyValue('--wolf-baseline'));
   const unquote = (family) => family.trim().replace(/^["']|["']$/g, '');
@@ -1174,6 +1204,7 @@ pub const ACTIVE_RANGE_SCRIPT: &str = concat!(
       presented = p;
       shown = p.frame.version;
       if (p.frame.whole) {
+        searched = null;
         // The range, its slot's height and every unit stay as they stand, so the turn lays out
         // nothing of the document. See specs/edit-in-place-page.md#page-rules
         if (range !== null && !(applied.slot && applied.slot.isConnected)) {
@@ -1195,6 +1226,9 @@ pub const ACTIVE_RANGE_SCRIPT: &str = concat!(
       }
       const turned = whole;
       dropWhole();
+      // A search line's first frame records where the page stood, which its landing reads.
+      const record = turned ?? searched;
+      searched = p.frame.search ? (searched ?? { y }) : null;
       const { first, last } = p.frame;
       const height = p.frame.rows * cell.height;
       const same =
@@ -1233,15 +1267,17 @@ pub const ACTIVE_RANGE_SCRIPT: &str = concat!(
       // line gives it the keyboard's rule. See specs/edit-in-place-page.md#page-rules
       const clickFell = before !== null && p.frame.click.seq < before.frame.click.seq;
       const clicked = before !== null && p.frame.click.seq > (clickFell ? 0 : before.frame.click.seq);
-      // A search line's landing goes back to where the page stood, or holds the cursor's row where
-      // Neovim's view drew it. See specs/edit-in-place-page.md#page-rules
+      // A search line's landing goes back to where the page stood, holds while the cursor's row
+      // shows, or puts it where Neovim's view drew it. See specs/edit-in-place-page.md#page-rules
       const landFell = before !== null && p.frame.land.seq < before.frame.land.seq;
       const landed = before !== null && p.frame.land.seq > (landFell ? 0 : before.frame.land.seq);
       if (landed && p.frame.land.row === null) {
-        target = turned !== null ? turned.y : y;
+        target = record !== null ? record.y : y;
       } else if (landed && p.cursor && applied.slot) {
         const rowTop = docBox(applied.slot).top + (p.frame.anchor + p.cursor.row) * cell.height;
-        target = clamp(Math.round(rowTop - p.frame.land.row * cell.height));
+        if (turned !== null || !shows(clamp(y), rowTop, cell.height)) {
+          target = clamp(Math.round(rowTop - p.frame.land.row * cell.height));
+        }
       } else if (clicked && applied.slot) {
         target = clamp(Math.round(docBox(applied.slot).top - p.frame.click.top));
       }
@@ -1261,6 +1297,12 @@ pub const ACTIVE_RANGE_SCRIPT: &str = concat!(
           }
         }
         target = clamp(Math.round(target + cells * cell.height));
+      }
+      // A search line's frame stands where Neovim's view puts its rows, and its stale cursor
+      // follows nothing. See specs/edit-in-place-page.md#page-rules
+      if (p.frame.search && applied.slot) {
+        settle(searchAt(p, cell, clamp(target)), null);
+        return;
       }
       // Only a presentation that says the user acted, or lands, follows the cursor, a landing by
       // its row alone, and none after an alignment.

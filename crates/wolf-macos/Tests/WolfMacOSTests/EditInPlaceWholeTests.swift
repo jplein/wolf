@@ -10,8 +10,10 @@ import XCTest
 /// (`specs/page-search.md#the-landing-range`, `specs/edit-in-place-page.md#page-rules`), typing
 /// `/` and a prefix of a word far below leaves the page rendered and hides the match's unit behind
 /// the range's slot, whose rows are Neovim's own from the match's row down, none drawn above the
-/// range; `<Esc>` brings the page back to where it stood; and Return lands on the match's unit
-/// with the cursor's row where Neovim's window drew the match. A `:` substitute over the document
+/// range, and places those rows where Neovim's window shows them, each its window row's cells
+/// below the viewport's top; `<Esc>` brings the page back to where it stood; and Return lands on
+/// the match's unit and holds the page, the cursor's row where Neovim's window drew the match.
+/// A `:` substitute over the document
 /// shows the window whole, with Neovim's preview in a row, and one on the cursor's line previews in
 /// the range's rows with the page rendered around them (`specs/page-search.md#a-colon-line`).
 ///
@@ -195,8 +197,14 @@ final class EditInPlaceWholeTests: XCTestCase {
     /// How many points of the grid lie in the fixed slot.
     var covered: Int { points.filter { $0 }.count }
 
+    /// The first of the range's rows whose text holds the word.
+    var wordAt: RangeRow? { rangeAt.first { $0.text.contains(EditInPlaceWholeTests.word) } }
+
     /// The `data-row` of the first of the range's rows whose text holds the word.
-    var wordRow: Int? { rangeAt.first { $0.text.contains(EditInPlaceWholeTests.word) }?.row }
+    var wordRow: Int? { wordAt?.row }
+
+    /// The viewport top of the first of the range's rows whose text holds the word.
+    var wordTop: Double? { range.flatMap { edges in wordAt.map { edges.top + $0.offset } } }
 
     /// The index of the first row of the fixed slot whose text holds the replacement.
     var replacedRow: Int? {
@@ -256,9 +264,11 @@ final class EditInPlaceWholeTests: XCTestCase {
 
   /// EWM1. `/zeph` leaves the page with no fixed slot, the unit 89-90 alone hidden behind the
   /// range's slot and a rendered unit down the content column, and the range's rows are two, each
-  /// at or below the slot's top, the first holding `zephyr`, with no cursor; `<Esc>` brings
-  /// `scrollY` back to its value before the search, with no fixed slot, the unit 1-2 alone hidden
-  /// and the units rendered again.
+  /// at or below the slot's top, the first holding `zephyr`, with no cursor; the page stands at a
+  /// whole `scrollY` with that row, whose `data-row` is `r`, `r` of the cell before the search
+  /// below the viewport's top, where Neovim's window shows it; `<Esc>` brings `scrollY` back to its
+  /// value before the search, with no fixed slot, the unit 1-2 alone hidden and the units rendered
+  /// again.
   func testTypingASearchFramesTheMatchsUnitAndEscapeReturns() {
     guard let fixture = presented() else { return }
     defer { fixture.shutdown() }
@@ -291,6 +301,29 @@ final class EditInPlaceWholeTests: XCTestCase {
         + " \(Fixture.tolerance)px, the first holding \(Self.word), and no cursor; left is whether"
         + " it does, nil for no answer, of \(raw). A row above the slot's top is a row drawn above"
         + " the range")
+    if let cell = r0.cell, let r1, let row = r1.wordRow, let top = r1.wordTop {
+      let want = Double(row) * cell
+      if Double(row + 1) * cell > r1.innerHeight {
+        XCTFail(
+          "premise: after /\(Self.typed), \(Self.word)'s data-row \(row) and the row after it,"
+            + " \(Double(row + 1) * cell)px of the cell \(cell), must fit the innerHeight"
+            + " \(r1.innerHeight), so Neovim's placement shows the row; \(raw)")
+      }
+      XCTAssertEqual(
+        abs(top - want) <= Self.rounding + Fixture.tolerance, true,
+        "after /\(Self.typed), the range's row holding \(Self.word), data-row \(row), must stand"
+          + " \(row) times the cell \(cell), \(want)px, below the viewport's top, within"
+          + " \(Self.rounding)px and \(Fixture.tolerance)px, where Neovim's window shows it; it"
+          + " stands at \(top)px with scrollY \(r1.scrollY). A row far below the viewport is a page"
+          + " that stayed where the line opened")
+      XCTAssertEqual(
+        r1.scrollY, r1.scrollY.rounded(),
+        "after /\(Self.typed), scrollY must be a whole number of pixels; left is scrollY")
+    } else {
+      XCTFail(
+        "premise: before the search the page must answer its cell, and after /\(Self.typed) a"
+          + " range's row holding \(Self.word) with the slot's top; the readings are \(raw)")
+    }
 
     fixture.pressEscape()
     let r2 = whole(fixture, raw: &raw) { $0.fixed == nil && $0.hidden == [Self.firstUnit] }
@@ -311,7 +344,7 @@ final class EditInPlaceWholeTests: XCTestCase {
   /// EWM2. `/zeph` draws `zephyr` in the range's row whose `data-row` is `r`, the window row
   /// Neovim drew it on, and Return lands on the match's unit, raw behind the range's slot with no
   /// fixed slot, its cursor `r` cells below the viewport's top, and rendered units above and below
-  /// the slot.
+  /// the slot, holding the page at the `scrollY` it stood at after `/zeph`.
   func testReturnHoldsTheMatchsRowWhereNeovimsWindowDrewIt() {
     guard let fixture = presented() else { return }
     defer { fixture.shutdown() }
@@ -322,13 +355,14 @@ final class EditInPlaceWholeTests: XCTestCase {
     }
 
     fixture.type("/" + Self.typed)
-    guard let row = whole(fixture, raw: &raw, until: Self.framesMatch)?.wordRow else {
+    guard let r1 = whole(fixture, raw: &raw, until: Self.framesMatch), let row = r1.wordRow else {
       XCTFail(
         "premise: /\(Self.typed) must frame the match with a row of the range holding"
           + " \(Self.word); it read \(raw)")
       return
     }
-    print("EditInPlaceWholeTests readings: after /\(Self.typed), row \(row) of cell \(cell)")
+    print(
+      "EditInPlaceWholeTests readings: after /\(Self.typed), row \(row) of cell \(cell), \(raw)")
 
     fixture.pressReturn()
     let r3 = whole(fixture, raw: &raw) { $0.fixed == nil && $0.hidden == [Self.zephyrUnit] }
@@ -359,6 +393,11 @@ final class EditInPlaceWholeTests: XCTestCase {
         + " \(Fixture.tolerance)px; left is whether it does, nil for no cursor, at"
         + " \(String(describing: r3.cursor)). A cursor at the viewport's top is a hold that took"
         + " row 0")
+    XCTAssertEqual(
+      abs(r3.scrollY - r1.scrollY) <= Fixture.tolerance, true,
+      "after /\(Self.typed) and Return, the page must hold at the scrollY \(r1.scrollY) it stood at"
+        + " after /\(Self.typed), within \(Fixture.tolerance)px, since the cursor's row shows"
+        + " there; it stands at \(r3.scrollY). Another scrollY is a landing that scrolled")
     let around = r3.range.map { edges in
       r3.hitsUnit { $0 < edges.top } && r3.hitsUnit { $0 > edges.bottom }
     }

@@ -93,6 +93,8 @@ Core's [`markdown::presentation::build`](../crates/wolf-core/src/markdown/presen
 
   Its `whole` is whether the window is shown whole for a `:` line and its `search` whether a `/` or `?` line holds it, as [A search command line](page-search.md#a-search-command-line) says, and its `land` is `{seq, row}`, the frame's count of search lines that ended and the window row the cursor stood on after the last one ran, `null` when it stood where it stood as that line opened.
 
+  Its `search_row` is the window row the cursor stands on in Neovim's own view while a `/` or `?` line holds the window, `null` while the cursor stands where it stood as the line opened and while no such line holds it ([The landing range](page-search.md#the-landing-range)).
+
 - `lines`: row `k` of the window's grid for each `k` from `0` while `anchor + k` is below `rows` and the grid holds row `k`, so no row below the range. A row is a list of runs, each with `col`, the column it starts at, `cells`, the cells it covers, its `text`, its colours `fg`, `bg` and `sp`, and its `bold`, `italic`, `underline`, `undercurl` and `strikethrough`.
 
   A row has no runs only above the range, where `anchor + k` is below `0`, and where Neovim put a marker ([measurement](../notes/crates-wolf-core-src-markdown-decisions-active-range.md#the-marker-rows)): row `0` while the window's frame has a `skipcol` above `0`, since Neovim then draws `<<<` in its first three cells, and the last row while rows of the range lie below the window and the frame's `cut` is set, since Neovim then ends it with `@@@`.
@@ -166,7 +168,7 @@ A position that no unit's form holds, as between two blocks, is the first of the
 
 Each function that changes the page holds the scroll position across its change, scrolling back to it when the engine's scroll anchoring or clamping moved it. So the change scrolls nothing: everything above the range it changes, on a retarget above the upper of the range left and the range entered, keeps its place on screen, and a slot whose height changes grows or shrinks downward. Going down, a retarget's new slot therefore stands lower or higher than its rendered form stood, by the difference between the left range's rendered height and its slot's height.
 
-`activate()`, and `present()` given a cursor in a presentation that says the user acted, then scroll only when the slot is not wholly inside the viewport, `window.innerHeight` tall, and by the least whole number of pixels that shows it, with its top and bottom in the document's coordinates: to `ceil(bottom - innerHeight)` when it is below, and to `floor(top)` when it is above. Scrolling never changes the active range, and a slot scrolled out of view keeps its height.
+`activate()`, and `present()` given a cursor in a presentation that says the user acted and whose frame's `search` is unset, then scroll only when the slot is not wholly inside the viewport, `window.innerHeight` tall, and by the least whole number of pixels that shows it, with its top and bottom in the document's coordinates: to `ceil(bottom - innerHeight)` when it is below, and to `floor(top)` when it is above. Scrolling never changes the active range, and a slot scrolled out of view keeps its height.
 
 A slot that no whole scroll position shows whole, as one taller than the viewport, is scrolled by the least whole number of pixels that shows the cursor's row whole, and not at all while that row is in view; for `activate()`, which has no cursor, that row is the slot's first, one cell tall. A presentation with no cursor, which is a pane the user is not typing in, scrolls nothing, whatever the slot's size, so an edit in another pane never moves this pane's page.
 
@@ -180,9 +182,23 @@ It draws every row the presentation holds, row `k` `k` cells below the viewport'
 
 Before it first draws the window whole, the page records the scroll position. When no slot of the active range stands, as after a `swap()` or a `patch()`, `present()` first applies the range as `reapply()` does, and with no slot even then it draws nothing. `reapply()` keeps the window shown whole, and `activate()`, `deactivate()` and a presentation whose frame does not say the window is shown whole end it, removing the second slot and forgetting the position.
 
+A presentation whose frame's `search` is set, from a `/` or `?` line that holds the window ([The landing range](page-search.md#the-landing-range)), follows no cursor, since its cursor stands where it stood as the line opened. When `present()` draws the first such presentation since one whose `search` is unset, or since the last `activate()` or `deactivate()`, the page records the scroll position as it stood before that presentation changed anything. `activate()`, `deactivate()` and a presentation whose `search` is unset forget it, the last once its landing has read it.
+
+Neovim's placement of such a frame is the scroll position at which the window's first row stands at the viewport's top, `round(slotTop + anchor × cell)`, with `slotTop` the slot's top in the document's coordinates, clamped to `[0, max(0, scrollHeight - innerHeight)]`.
+
+Unclamped, it puts each row of the range that the window holds as far below the viewport's top as Neovim's window shows it below its first row, and every row that the window lacks outside the viewport. At the document's end the clamp can show the rows above the window's first ([measurement](../notes/edit-in-place-measurements-landing.md#neovims-placement-in-a-page)).
+
+While the frame's `search_row` is `null`, the cursor standing where it stood as the line opened, the page scrolls back to the position it recorded, exactly, so it scrolls nothing when it has not moved since. With a row, it holds its position when the cursor's row, `search_row` rows below the window's first, is wholly inside the viewport and no row of the range that the window lacks is in it: range rows `0` to `anchor - 1`, and those from `anchor` plus the count of `lines` to `rows - 1`.
+
+Otherwise it scrolls to Neovim's placement, and then, when the cursor's row is not wholly inside the viewport there, by the least whole number of pixels that shows it whole. The window's grid holds rows below the viewport ([The cell](#the-cell)), and Neovim puts a match just below its view on its last row ([measurement](../notes/edit-in-place-measurements-search.md#a-match-just-below-the-view)).
+
+These rules take the place of the cursor-follow rule for such a frame and apply from the position that a click's retarget and the scroll commands leave, and the whole runs in the task that draws the frame and ends in one `scrollTo`. Nothing draws a row of the range that the window lacks, so it shows empty when the user scrolls the page while the line is open, which nothing stops, and where the clamp at the document's end holds the page above Neovim's placement.
+
 A presentation whose frame's `land.seq` is above that of the presentation `present()` drew before, or below it and above `0`, follows a search line's landing, and the page draws it as it draws any.
 
-With a `land.row` of `null` it scrolls back to the position the page recorded, exactly, or holds its position when the window was not shown whole as the landing came. With a row, it scrolls so the cursor's row stands `land.row` cells below the viewport's top: to `round(rowTop - row × cell)`, with `rowTop` the row's top in the document's coordinates, clamped to `[0, max(0, scrollHeight - innerHeight)]`, unless the presentation has no cursor.
+With a `land.row` of `null` it scrolls back to the position the page recorded for the window shown whole or a search line, exactly, or holds its position when it recorded neither as the landing came. With a row, it scrolls so the cursor's row stands `land.row` cells below the viewport's top: to `round(rowTop - row × cell)`, with `rowTop` the row's top in the document's coordinates, clamped to `[0, max(0, scrollHeight - innerHeight)]`.
+
+It holds its position instead when the presentation has no cursor, and when the window was not shown whole as the landing came and the cursor's row is wholly inside the viewport once the presentation is drawn, as after a `/` or `?` line, whether or not it was typed and entered in one input.
 
 The scroll commands apply from the landing's position, and the cursor-follow rule then for the cursor's row alone, as for a slot no whole position shows whole, whether or not the presentation says the user acted.
 
@@ -226,7 +242,7 @@ The page shows body `v` from a `present()` whose frame names `v` until `swap()` 
 
 A range in a unit that shares a line with the active range is not painted, since that unit's rendered form is hidden, nor is one whose unit the page lacks or that runs past its unit's text. In the task of each `swap()`, `patch()`, `activate()`, `deactivate()`, `reapply()` and `present()`, the page paints the kept string again on the nodes it shows, so a released unit is painted with no new string and no frame shows a swapped body without its ranges.
 
-Core names one set, `wolf-search`, the search matches. The theme's `::highlight()` rule for it sets `color` and `background-color` alone, which both engines apply in such a rule, from the [colours](markdown-stylesheet.md#colours) of `Search` ([why](../notes/crates-wolf-core-src-markdown-decisions.md#the-projection)). Which string core answers for an `in_place` window's page, and when a front-end hands it over, is in [Search matches](page-search.md#search-matches).
+Core names one set, `wolf-search`, the search matches. The theme's `::highlight()` rule for it sets `color` and `background-color` alone, which both engines apply in such a rule, from the [colours](markdown-stylesheet.md#colours) of `Search` ([why](../notes/crates-wolf-core-src-markdown-decisions.md#the-projection)). Which string core answers for an `in_place` window's page is in [Search matches](page-search.md#search-matches), and when a front-end hands it over in [Presenting frames](edit-in-place.md#presenting-frames).
 
 ## Tests
 

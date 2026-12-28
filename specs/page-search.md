@@ -58,6 +58,8 @@ A buffer with no match answers the body's string with no range at any tick, so `
 
 A `/` or `?` command line entered from a window that shows its page, one that [`wolf_set_in_place`](edit-in-place.md#which-windows-edit-in-place) lists whose buffer took a [unit table](edit-in-place.md#the-unit-marks), frames the match the search would land on when `'incsearch'` is on as it opens ([The landing range](#the-landing-range)), and a `:` line entered from it shows the window whole from the change that [turns it](#a-colon-line). Each is a search line here.
 
+The page places a `/` or `?` line's range by Neovim's own view of the window, moves only when it has to, and goes back to where it stood when the search finds nothing or is abandoned, as [Page rules](edit-in-place-page.md#page-rules) says.
+
 Neovim's own incremental search and preview move the window's view and cursor and draw what they show, and Wolf sets neither `'incsearch'` nor `'inccommand'`, sets no view and adds no match, and for a typed key sends only the refits this section gives and each buffer's list of [the typed pattern's matches](#a-typed-pattern) ([why](../runtime/nvim/README.md#decisions)). A view set in `CmdlineEnter` would not stand, since `'incsearch'` puts back at each typed key the view it saved before `CmdlineEnter` ran ([measurement](../notes/edit-in-place-measurements-search.md#a-search-line-shown-whole)).
 
 A search line holds its window from the moment a `/` or `?` line opens, or a `:` line turns, to the first refit after it ran ([Where the line lands](#where-the-line-lands)). The state belongs to the line's `v:event.cmdlevel`: a line opened inside it, as by `<C-r>=`, neither ends it nor starts one. A `/` or `?` line entered from any other window, or while `'incsearch'` is off, changes nothing, and `<CR>` then retargets as any cursor move does. One entered in Visual or Operator-pending mode is framed the same way.
@@ -68,9 +70,13 @@ While a `/` or `?` line holds the window, nothing pins it, [`wolf_show_slice`](e
 
 A `SafeState` refit also follows the line's opening, and `<C-g>` and `<C-t>`, keys that move to another match with no `CmdlineChanged`. Neovim sends the rows its search draws for a key only after `CmdlineChanged` and `SafeState` run, so the key's frame reaches core before them, in the flush that carries them ([measurement](../notes/edit-in-place-measurements-landing.md#a-frame-and-the-rows-of-a-key)).
 
-Its active range is every unit that covers a line from the first line of the match the search would land on to the cursor's line, and for a line entered in Visual mode the selection's other end, `line("v")`, and every line between, as [The refit](edit-in-place.md#the-refit) reads a selection. At a key it searches at, Neovim puts the cursor at the end of that match, on its last line, and with no match, or at a key typed with others pending, the cursor stands where the line opened ([measurement](../notes/edit-in-place-measurements-landing.md#the-cursor-and-the-view-at-a-key)).
+Its active range is every unit that covers a line from the first line of the match the search would land on to the cursor's line, and for a line entered in Visual mode the selection's other end, `line("v")`, and every line between, as [The refit](edit-in-place.md#the-refit) reads a selection. At a key it searches at, Neovim puts the cursor at the end of that match, on its last line, and with no match where the line opened ([measurement](../notes/edit-in-place-measurements-landing.md#the-cursor-and-the-view-at-a-key)).
+
+Neovim searches at no key typed with others pending, so there the cursor and the view stand as the last key it searched at left them, on that key's match, or where the line opened before any. The refit sends nothing while the window stands as its last refit left it ([The refit](edit-in-place.md#the-refit)), so the range stands until a key Neovim searches at, or the line's end ([measurement](../notes/edit-in-place-measurements-landing.md#a-key-typed-with-others-pending)).
 
 The match's first line is that of the nearest match of the pattern [read in the line](#a-typed-pattern) that starts before the cursor, searching back from it. While the cursor stands where the line opened, or the line reads no pattern Neovim highlights, the range is the cursor's own, which with no match is the one the line opened from.
+
+The scalar `search_row` of such a frame is the window row the cursor stands on in Neovim's own view, `0` for the first, or `-1` while the cursor stands where it stood as the line opened, and every other frame's is `-1`. Core carries it in the frame and its [presentation](edit-in-place-page.md#the-presentation), and the page places the range by it ([Page rules](edit-in-place-page.md#page-rules)), since the presentation's cursor stands where it stood as the line opened.
 
 Neovim's view stands, so the range can start below the window's first row, its `anchor` then below `0`, and rows of it can lie outside the window, which the page leaves empty ([The rows](edit-in-place-page.md#the-rows)). Neovim draws its incremental match in the range's rows, and the page paints the typed pattern's matches on the units outside the range ([Painting](edit-in-place-page.md#painting)).
 
@@ -101,7 +107,7 @@ The refit that ends the state pins the window and sends its frame with `whole` a
 
 The scalars `land` and `land_row` are the window's running count of the search lines that ended, and the window row that the cursor stands on in Neovim's own view after the last one ran, read before the refit pins the window, or `-1` when the cursor stands where it stood as that line opened, so after `:%s/a/b/<CR>` the row of the last line the command changed.
 
-Core carries them in the frame and its [presentation](edit-in-place-page.md#the-presentation), and the page scrolls once for each ([Page rules](edit-in-place-page.md#page-rules)). Neovim itself puts the cursor back where the line opened before the line runs, so `<CR>` searches from there.
+Core carries them in the frame and its [presentation](edit-in-place-page.md#the-presentation), and the page follows each landing once ([Page rules](edit-in-place-page.md#page-rules)): back to the position it recorded for the line, or with the cursor's row where Neovim's own view puts it, which after a `/` or `?` line it does only when that row is not wholly in view. Neovim itself puts the cursor back where the line opened before the line runs, so `<CR>` searches from there.
 
 ### A preview's rows
 

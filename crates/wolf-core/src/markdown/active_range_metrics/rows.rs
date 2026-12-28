@@ -15,7 +15,7 @@ use crate::render::{CursorShape, PageClick, PageLand, PageScroll, RowAt};
 const RUN_TOLERANCE_PX: f64 = 0.1;
 
 /// A present step's options, in the order a step must give them.
-const OPTIONS: [&str; 11] = [
+const OPTIONS: [&str; 12] = [
     "anchor",
     "lines",
     "cursor",
@@ -26,6 +26,7 @@ const OPTIONS: [&str; 11] = [
     "click",
     "land",
     "whole",
+    "search",
     "version",
 ];
 
@@ -55,10 +56,12 @@ pub(super) struct Present {
 
 /// Parses the words of a `present` or `swap-present` step after its range: `<rows> [anchor <a>]
 /// [lines <n>] [cursor <row> <col> <shape> [<percent>]] [unfocused] [scrolled] [change <k>]
-/// [commands <seq> <cells> [<align> <to>]] [click <seq>] [land <seq> [hold <row>]] [whole] [version
-/// <v>] [<premise>]`, the options in that order. `click` sets the frame's click count, whose `top`
-/// the scenario sets, `land` its landing count and `hold` the landing's row, and `whole` says the
-/// window is shown whole.
+/// [commands <seq> <cells> [<align> <to>]] [click <seq>] [land <seq> [hold <row>]] [whole]
+/// [search [row <r>]] [version <v>] [<premise>]`, the options in that order. `<a>` is signed, and
+/// line `k` has no runs while `<a> + k` is below `0`. `click` sets the frame's click count, whose
+/// `top` the scenario sets, `land` its landing count and `hold` the landing's row, `whole` says
+/// the window is shown whole, and `search` that a search line holds it, with `row` the frame's
+/// `search_row`.
 /// `line` is the step's whole text, which an error quotes.
 pub(super) fn parse_present(
     first: u32,
@@ -78,7 +81,7 @@ pub(super) fn parse_present(
         }
     };
     let mut next = 0;
-    let mut anchor = 0;
+    let mut anchor: i64 = 0;
     let mut lines: Option<u32> = None;
     let mut cursor: Option<(usize, usize, CursorShape, u32)> = None;
     let mut focused = true;
@@ -88,6 +91,8 @@ pub(super) fn parse_present(
     let mut click = PageClick::default();
     let mut land = PageLand::default();
     let mut shown_whole = false;
+    let mut search = false;
+    let mut search_row: Option<u32> = None;
     let mut version: u64 = 1;
     let mut premise: Option<Premise> = None;
     while let Some((&word, after)) = rest.split_first() {
@@ -109,7 +114,7 @@ pub(super) fn parse_present(
         }
         next = at + 1;
         match word {
-            "anchor" => anchor = whole(&mut rest, word, line)?,
+            "anchor" => anchor = signed(&mut rest, word, line)?,
             "lines" => lines = Some(whole(&mut rest, word, line)?),
             "cursor" => {
                 let row = whole(&mut rest, word, line)?;
@@ -152,26 +157,43 @@ pub(super) fn parse_present(
                 }
             }
             "whole" => shown_whole = true,
+            "search" => {
+                search = true;
+                if let Some((&"row", after)) = rest.split_first() {
+                    rest = after;
+                    search_row = Some(whole(&mut rest, "row", line)?);
+                }
+            }
             "version" => version = u64::from(whole(&mut rest, word, line)?),
             _ => scroll = commands(&mut rest, line)?,
         }
     }
-    if anchor >= rows {
+    if anchor >= i64::from(rows) {
         return Err(format!(
             "the anchor {anchor} of `{line}` is not below its rows, {rows}"
         ));
     }
-    let lines = lines.unwrap_or(rows - anchor);
-    if lines > rows - anchor {
+    let anchor = i32::try_from(anchor)
+        .map_err(|_| format!("the anchor of `{line}` is outside i32's bounds"))?;
+    let below = u32::try_from(i64::from(rows) - i64::from(anchor))
+        .map_err(|_| format!("the rows below the anchor of `{line}` are more than u32::MAX"))?;
+    let lines = lines.unwrap_or(below);
+    if lines > below {
         return Err(format!(
-            "the lines {lines} of `{line}` are more than its rows below the anchor, {}",
-            rows - anchor
+            "the lines {lines} of `{line}` are more than its rows below the anchor, {below}"
         ));
     }
+    // Line `k` lies above the range, where the page draws no row, while this is below `0`.
+    let in_range = |k: u32| i64::from(anchor) + i64::from(k) >= 0;
     if let Some((row, ..)) = cursor {
         if row >= lines as usize {
             return Err(format!(
                 "the cursor's row {row} of `{line}` is not below its lines, {lines}"
+            ));
+        }
+        if !in_range(row as u32) {
+            return Err(format!(
+                "the cursor's row {row} of `{line}` lies above the range, its anchor {anchor}"
             ));
         }
     }
@@ -179,6 +201,20 @@ pub(super) fn parse_present(
         if k >= lines {
             return Err(format!(
                 "the change {k} of `{line}` is not below its lines, {lines}"
+            ));
+        }
+        if !in_range(k) {
+            return Err(format!(
+                "the change {k} of `{line}` lies above the range, its anchor {anchor}"
+            ));
+        }
+    }
+    if let Some(r) = search_row {
+        let at = i64::from(anchor) + i64::from(r);
+        if r >= lines || !(0..i64::from(rows)).contains(&at) {
+            return Err(format!(
+                "the search row {r} of `{line}` is not below its lines, {lines}, with the anchor \
+                 {anchor} and it from 0 to below its rows, {rows}"
             ));
         }
     }
@@ -192,9 +228,30 @@ pub(super) fn parse_present(
             "the premise of `{line}` is about the cursor's row, and it gives no cursor"
         ));
     }
+    if let Some(premise) = premise.filter(|p| p.is_search()) {
+        let landing = land.row.is_some() && matches!(premise, Premise::Stays | Premise::Moves);
+        if !(search_row.is_some() || landing) {
+            return Err(format!(
+                "the premise `{}` of `{line}` is about a search line's row, and it gives no \
+                 `search row`{}",
+                premise.word(),
+                if matches!(premise, Premise::Stays | Premise::Moves) {
+                    " and no `land` with `hold`"
+                } else {
+                    ""
+                }
+            ));
+        }
+    }
     let change = change.map(|k| k as usize);
-    let lines: Vec<Vec<Run>> = (0..lines as usize)
-        .map(|k| sample_row(k % 3, change == Some(k)))
+    let lines: Vec<Vec<Run>> = (0..lines)
+        .map(|k| {
+            if in_range(k) {
+                sample_row(k as usize % 3, change == Some(k as usize))
+            } else {
+                Vec::new()
+            }
+        })
         .collect();
     let cursor = cursor.map(|(row, col, shape, percentage)| {
         let (text, bold, italic) = cell_at(&lines[row], col);
@@ -217,14 +274,14 @@ pub(super) fn parse_present(
                 first,
                 last,
                 rows,
-                anchor: i32::try_from(anchor)
-                    .map_err(|_| format!("the anchor of `{line}` is above i32::MAX"))?,
+                anchor,
                 act: 0,
                 scroll,
                 click,
                 whole: shown_whole,
                 land,
-                search: false,
+                search,
+                search_row,
             },
             lines,
             cursor,
@@ -285,9 +342,22 @@ fn whole(rest: &mut &[&str], option: &str, line: &str) -> Result<u32, String> {
     Ok(read)
 }
 
+/// Takes the signed whole number that follows the option `option` from `rest`.
+fn signed(rest: &mut &[&str], option: &str, line: &str) -> Result<i64, String> {
+    let Some((word, after)) = rest.split_first() else {
+        return Err(format!("the option `{option}` of `{line}` gives no number"));
+    };
+    let read = word.parse().map_err(|_| {
+        format!("the option `{option}` of `{line}` gives `{word}`, not a signed whole number")
+    })?;
+    *rest = after;
+    Ok(read)
+}
+
 /// The canonical text of a present step's words after its range, as [`parse_present`] takes
 /// them, every option written out but `commands` and `click` with a `seq` of `0`, `land` with a
-/// `seq` of `0` and no `hold`, `whole` while unset, and `version` `1`.
+/// `seq` of `0` and no `hold`, `whole` and `search` while unset, `row` with no search row, and
+/// `version` `1`.
 pub(super) fn present_text(
     p: &Presentation,
     change: Option<usize>,
@@ -344,6 +414,12 @@ pub(super) fn present_text(
     }
     if p.frame.whole {
         text.push_str(" whole");
+    }
+    if p.frame.search {
+        text.push_str(" search");
+    }
+    if let Some(row) = p.frame.search_row {
+        text.push_str(&format!(" row {row}"));
     }
     if p.frame.version != 1 {
         text.push_str(&format!(" version {}", p.frame.version));
@@ -731,8 +807,9 @@ pub(super) fn check_grid_below(judge: &mut Judge, reading: &Reading, slot: Rect)
     }
 }
 
-/// `Rows`, while a presentation is in force: the rows' container, a row per line at its cell,
-/// each run at its column in its colours and attributes, and the cursor at its cell. With
+/// `Rows`, while a presentation is in force: the rows' container, a row per line in the range,
+/// line `k` at `data-row` `k` and its cell, each run at its column in its colours and
+/// attributes, and the cursor at its cell. With
 /// `change`, a present step's changed line, every mutation it made is that row's.
 pub(super) fn check_rows(
     judge: &mut Judge,
@@ -783,13 +860,15 @@ pub(super) fn check_rows(
     let slot = slot.rect;
     let width = reading.cell.map_or(reading.advance, |cell| cell.width);
     let anchor = f64::from(p.frame.anchor);
-    if rows.lines.len() != p.lines.len() {
+    // The page draws no row above the range, where `anchor + k` is below `0`.
+    let skip = usize::try_from(-i64::from(p.frame.anchor)).unwrap_or(0);
+    let drawn = p.lines.len().saturating_sub(skip);
+    if rows.lines.len() != drawn {
         judge.fail(
             rule,
             format!(
-                "{} row(s) read, wants one per line of the presentation, {}",
+                "{} row(s) read, wants one per line of the presentation in the range, {drawn}",
                 rows.lines.len(),
-                p.lines.len()
             ),
         );
     }
@@ -798,8 +877,11 @@ pub(super) fn check_rows(
         width,
         anchor,
     };
-    for (k, (line, runs)) in rows.lines.iter().zip(&p.lines).enumerate() {
-        check_line(judge, reading, place, k, line, runs);
+    for (k, runs) in p.lines.iter().enumerate().skip(skip) {
+        match rows.lines.iter().find(|line| line.row == k as f64) {
+            Some(line) => check_line(judge, reading, place, k, line, runs),
+            None => judge.fail(rule, format!("no row reads data-row {k}, wants line {k}")),
+        }
     }
     if let Some(cursor) = &p.cursor {
         match &rows.cursor {

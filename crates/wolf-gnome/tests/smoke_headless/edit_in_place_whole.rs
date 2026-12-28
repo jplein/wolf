@@ -1,8 +1,9 @@
 //! The edit-in-place search-line smokes: while a search pattern is typed in an edit pane that
 //! edits in place, its page stays rendered around a slot of the match's unit, whose rows are
-//! Neovim's own from the match's row down, none drawn above the range; `<Esc>` brings the page
-//! back to where it stood, and Return lands on the match's unit with the cursor's row where
-//! Neovim's window drew it (`specs/page-search.md#the-landing-range`,
+//! Neovim's own from the match's row down, none drawn above the range, each placed where Neovim's
+//! window shows it; `<Esc>` brings the page back to where it stood, and Return lands on the
+//! match's unit and holds the page, the cursor's row where Neovim's window drew it
+//! (`specs/page-search.md#the-landing-range`,
 //! `specs/edit-in-place-page.md#page-rules`). A `:` substitute over the document shows the window
 //! whole, and one on the cursor's line previews in the range's rows
 //! (`specs/page-search.md#a-colon-line`).
@@ -290,6 +291,16 @@ impl EwReading {
             .find(|(_, _, text)| text.contains(EW_WORD))
             .map(|(row, _, _)| *row)
     }
+
+    /// The `data-row` and viewport top of the first of the range's rows whose text holds
+    /// [`EW_WORD`], `None` with no such row or no slot.
+    fn word_at(&self) -> Option<(i64, f64)> {
+        let (top, _) = self.range?;
+        self.range_at
+            .iter()
+            .find(|(_, _, text)| text.contains(EW_WORD))
+            .map(|(row, offset, _)| (*row, top + offset))
+    }
 }
 
 /// Parses an [`EW_SCRIPT_TEMPLATE`] answer's raw JSON into an [`EwReading`], `None` when it holds
@@ -537,9 +548,10 @@ fn ew_parsed(smoke: &str, run: &EwRun, readings: &[(&str, String)], k: usize) ->
 
 /// **While a search pattern is typed in an edit pane that edits in place, its page stays rendered
 /// and hides the match's unit behind the range's slot, whose rows are Neovim's own from the
-/// match's row down, with none above the range and no cursor; `<Esc>` brings the page back to
-/// where it stood; and Return lands on the match's unit, rendered around it, with the cursor's row
-/// where Neovim's window drew the match (`specs/page-search.md#the-landing-range`,
+/// match's row down, with none above the range and no cursor, each where Neovim's window shows it;
+/// `<Esc>` brings the page back to where it stood; and Return lands on the match's unit, rendered
+/// around it, and holds the page, with the cursor's row where Neovim's window drew the match
+/// (`specs/page-search.md#the-landing-range`,
 /// `specs/edit-in-place-page.md#page-rules`).**
 ///
 /// ## The scenario
@@ -558,8 +570,9 @@ fn ew_parsed(smoke: &str, run: &EwRun, readings: &[(&str, String)], k: usize) ->
 /// a window; each marker is one whole line of the cage log, in order; every active-range and
 /// page-script line parses; and each reading has one answer from V's window, holding its numbers.
 ///
-/// Three premises are collected with the assertions: R0 holds a cell height; a row of R3a's range
-/// holds [`EW_WORD`], its `data-row` the word row; and R3's scroll lies more than a pixel above
+/// Four premises are collected with the assertions: R0 holds a cell height; R1's word row and the
+/// row after it fit the viewport at R0's cell; a row of R3a's range holds [`EW_WORD`], its
+/// `data-row` the word row; and R3's scroll lies more than a pixel above
 /// `0` and its cursor's top in the document, where a hold of row `0` scrolls to, more than a pixel
 /// below `scrollHeight - innerHeight`, so no clamp reaches the hold nor that one. The assertions
 /// are each evaluated and collected, and the test fails at the end listing every failed one by its
@@ -570,9 +583,11 @@ fn ew_parsed(smoke: &str, run: &EwRun, readings: &[(&str, String)], k: usize) ->
 /// | R0 | R0 has no fixed slot and the column hits a rendered unit | premise |
 /// | R1-range | R1 has no fixed slot, hides the `zephyr` unit alone, and the column hits a rendered unit | discriminator |
 /// | R1-rows | R1's range has two rows, each at or below its slot's top, the first holding [`EW_WORD`], and no cursor | discriminator |
+/// | R1-place | R1's word row stands its `data-row` times R0's cell below the viewport's top, and R1's `scrollY` is whole | discriminator |
 /// | R2 | R2's `scrollY` is R0's, it hides `1-2` alone, no fixed slot stands and the column hits a rendered unit | discriminator |
 /// | R3-range | R3's slot hides the `zephyr` unit alone and no fixed slot stands | discriminator |
 /// | R3-row | R3's cursor stands R3a's word row times R0's cell below the viewport's top | discriminator |
+/// | R3-hold | R3's `scrollY` is R3a's | discriminator |
 /// | R3-around | the column hits a rendered unit above R3's slot and one below it | discriminator |
 #[test]
 fn a_search_line_frames_its_match_and_lands_under_cage() {
@@ -673,6 +688,38 @@ fn a_search_line_frames_its_match_and_lands_under_cage() {
         },
     );
 
+    let placed = r1.word_at();
+    let fits = placed
+        .zip(r0.cell)
+        .is_some_and(|((row, _), cell)| (row + 1) as f64 * cell <= r1.inner_height);
+    pt_check(&mut failures, "premise", fits, || {
+        format!(
+            "premise: after /{EW_TYPED}, a row of R1's range must hold {EW_WORD:?}, and it and \
+                 the row after it must fit R1's innerHeight {} at R0's cell {:?}, so Neovim's \
+                 placement shows it; its (data-row, viewport top) is {placed:?}",
+            r1.inner_height, r0.cell
+        )
+    });
+    let place = placed
+        .zip(r0.cell)
+        .map(|((row, top), cell)| (top, row as f64 * cell));
+    pt_check(
+        &mut failures,
+        "R1-place",
+        place.is_some_and(|(top, want)| (top - want).abs() <= EW_ROUND_PX + FR_TOLERANCE_PX)
+            && r1.scroll_y == r1.scroll_y.round(),
+        || {
+            format!(
+                "after /{EW_TYPED}, R1's row holding {EW_WORD:?} must stand its data-row times \
+                 R0's cell {:?} below the viewport's top, where Neovim's window shows it, within \
+                 {EW_ROUND_PX}px and {FR_TOLERANCE_PX}px, at a whole scrollY; its (viewport top, \
+                 wanted top) is {place:?}, None for no such row or cell, and R1's scrollY {}. A \
+                 row far below the viewport is a page that stayed where the line opened",
+                r0.cell, r1.scroll_y
+            )
+        },
+    );
+
     pt_check(
         &mut failures,
         "R2",
@@ -743,6 +790,20 @@ fn a_search_line_frames_its_match_and_lands_under_cage() {
                  {FR_TOLERANCE_PX}px; it stands at {:?}, None for no cursor. A cursor at the \
                  viewport's top is a hold that took row 0",
                 r0.cell, r3.cursor
+            )
+        },
+    );
+
+    pt_check(
+        &mut failures,
+        "R3-hold",
+        near(r3.scroll_y, r3a.scroll_y),
+        || {
+            format!(
+                "after /{EW_TYPED} and Return, R3's scrollY must be R3a's {}, within \
+                 {FR_TOLERANCE_PX}px, since the cursor's row shows there; it is {}. Another \
+                 scrollY is a landing that scrolled",
+                r3a.scroll_y, r3.scroll_y
             )
         },
     );

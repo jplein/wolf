@@ -796,6 +796,10 @@ pub struct InPlaceFrame {
     /// Whether a `/` or `?` line entered from the window holds it, so the frame names the units
     /// of the match its search would land on (`specs/page-search.md#the-landing-range`).
     pub search: bool,
+    /// While [`InPlaceFrame::search`] is set, the window row the cursor stands on in Neovim's own
+    /// view, `0` for the first, or `None` when it stands where it stood as the line opened; `None`
+    /// while no such line holds the window (`specs/page-search.md#the-landing-range`).
+    pub search_row: Option<u32>,
 }
 
 /// Where an alignment of the z family puts the cursor's row in the page's viewport.

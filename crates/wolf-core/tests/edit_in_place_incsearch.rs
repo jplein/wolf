@@ -243,8 +243,10 @@ use std::time::Duration;
 
 use common::{
     count_notifications, ctrl, ex_command, feed, flip, hold_setting, key, notification_count,
-    pane_window, poll_layout, poll_synced, poll_until, probe_values, set_setting, start_panes,
-    sync_settle, FlushWaiter, Panes, DEFAULT_COLS,
+    pane_window, poll_layout, poll_synced, poll_until, probe_values, record_refits,
+    recorded_refits, set_setting, start_panes, sync_settle, zeta_text, FlushWaiter, Panes,
+    DEFAULT_COLS, HEADING, OPEN_LINE, OPEN_TEXT, OPEN_UNIT, ZETA, ZETA_LINE, ZETA_PARAGRAPHS,
+    ZETA_UNIT,
 };
 use wolf_core::markdown::presentation::{build, Presentation};
 use wolf_core::{CoreApi, EditMode, InPlaceFrame, Key};
@@ -264,51 +266,8 @@ const LINE_FILE: &str = "line.txt";
 const DOC_TEXT: &str = "# Search\n\nalpha one and alpha two\n\nThe second unit holds alpha.\n\n\
                         alpha three\n\nbeta nine\n\na/b and a?b stand here.\n\nalph bravo\n";
 
-/// The text of the heading every case's document opens with, which a body rendered from it holds.
-const HEADING: &str = "Search";
-
 /// Every `alp` of [`DOC_TEXT`], in buffer order, as `(line, start, end)`.
 const ALPS: [(u32, u32, u32); 5] = [(3, 0, 3), (3, 14, 17), (5, 22, 25), (7, 0, 3), (13, 0, 3)];
-
-/// How many paragraphs [`zeta_text`] writes.
-const ZETA_PARAGRAPHS: u32 = 30;
-
-/// The paragraph of [`zeta_text`] that holds the only `zeta`.
-const ZETA_PARAGRAPH: u32 = 25;
-
-/// The line of [`zeta_text`] that holds the only `zeta`, far below the default window's rows.
-const ZETA_LINE: u32 = 2 * ZETA_PARAGRAPH + 1;
-
-/// The unit of [`ZETA_LINE`] in [`zeta_text`].
-const ZETA_UNIT: (u32, u32) = (ZETA_LINE, ZETA_LINE + 1);
-
-/// The line most [`zeta_text`] cases put the cursor on before a line opens: `para 2`.
-const OPEN_LINE: u32 = 5;
-
-/// The unit of [`OPEN_LINE`] in [`zeta_text`].
-const OPEN_UNIT: (u32, u32) = (OPEN_LINE, OPEN_LINE + 1);
-
-/// The text of [`OPEN_LINE`].
-const OPEN_TEXT: &str = "para 2";
-
-/// What the cases type after `/` or `?` to reach the only match of [`zeta_text`].
-const ZETA: &str = "zeta";
-
-/// [`HEADING`], then [`ZETA_PARAGRAPHS`] one-line paragraphs, `para 1` on, each but the last with
-/// a blank line after it, so paragraph `k` is line `2k + 1` and its unit `(2k + 1)-(2k + 2)`;
-/// paragraph [`ZETA_PARAGRAPH`] alone holds [`ZETA`].
-fn zeta_text() -> String {
-    let paragraphs: Vec<String> = (1..=ZETA_PARAGRAPHS)
-        .map(|k| {
-            if k == ZETA_PARAGRAPH {
-                format!("para {k} {ZETA}")
-            } else {
-                format!("para {k}")
-            }
-        })
-        .collect();
-    format!("# {HEADING}\n\n{}\n", paragraphs.join("\n\n"))
-}
 
 /// A started case: its core, its waiter, its cwd holding [`DOC`] and its first pane's window.
 struct Case<C> {
@@ -691,44 +650,6 @@ fn start_zeta() -> (Case<wolf_core::WolfCore>, i64) {
     (case, b)
 }
 
-/// The `:lua` line [`record_refits`] types. The first run wraps `vim.rpcnotify`, keeping the
-/// original as `_G.wolf_test_refit_send`; every run empties `_G.wolf_test_refits`.
-const RECORD_REFITS_LUA: &str = "lua if not _G.wolf_test_refit_send then \
-     _G.wolf_test_refit_send = vim.rpcnotify; \
-     vim.rpcnotify = function(chan, name, ...) \
-     if name == 'wolf_refit' then local f = { ... }; \
-     table.insert(_G.wolf_test_refits, f[4] .. '-' .. f[5] .. ' ' .. tostring(f[20]) .. ' ' .. \
-     f[21] .. ' ' .. f[22] .. ' ' .. tostring(f[23])) end; \
-     return _G.wolf_test_refit_send(chan, name, ...) end end; \
-     _G.wolf_test_refits = {}";
-
-/// Starts recording, in order, every `wolf_refit` Neovim sends from here on, each as
-/// `"<table_first>-<table_last> <whole> <land.seq> <land.row> <search>"` with `-1` for no
-/// `land.row`.
-///
-/// It types a `:lua` line through [`ex_command`], so the record starts after every key sent
-/// before it, as [`count_notifications`]'s count does and on the same reliance on every emitter
-/// looking `vim.rpcnotify` up when it sends. A second call empties the record.
-/// [`recorded_refits`] reads it.
-fn record_refits<C: CoreApi>(case: &Case<C>) {
-    ex_command(&case.core, RECORD_REFITS_LUA);
-}
-
-/// The `wolf_refit` records since the last [`record_refits`], oldest first, read through a probe
-/// file in the case's cwd, so after every key sent before it.
-fn recorded_refits<C: CoreApi>(case: &Case<C>) -> Vec<String> {
-    let read = probe_values(
-        &case.core,
-        &["luaeval(\"table.concat(_G.wolf_test_refits, ';')\")"],
-        &case.cwd.join("refits.txt"),
-    );
-    read[0]
-        .split(';')
-        .filter(|record| !record.is_empty())
-        .map(String::from)
-        .collect()
-}
-
 /// IS5: from the blank line 6, `/alp<CR>` lands on line 7's `alp`, frames its unit and publishes
 /// every `alp`; from line 6 again, `/alp<CR>` lands there again and frames that unit, and from its
 /// `/` on Neovim sends one `wolf_search_matches` for each of the typed `a`, `al` and `alp`, and
@@ -999,7 +920,7 @@ fn escape_lands_back_on_the_range_the_line_opened_from() {
         .expect("start_zeta waited for the frame")
         .land
         .seq;
-    record_refits(&case);
+    record_refits(&case.core);
     forget_line(&case);
     feed(&case.core, &format!("/{ZETA}"));
     line_read(&case, &format!("/{ZETA}"));
@@ -1023,7 +944,7 @@ fn escape_lands_back_on_the_range_the_line_opened_from() {
          landing that took the cursor for moved"
     );
     sync_settle(&case.core, &case.waiter, NEGATIVE_SETTLE);
-    let refits = recorded_refits(&case);
+    let refits = recorded_refits(&case.core, &case.cwd);
     let landing = format!("{}-{} false {} -1 false", OPEN_UNIT.0, OPEN_UNIT.1, seq + 1);
     let zeta = format!("{}-{} ", ZETA_UNIT.0, ZETA_UNIT.1);
     let held = refits
@@ -1052,7 +973,7 @@ fn escape_lands_back_on_the_range_the_line_opened_from() {
 fn return_lands_on_the_matchs_unit_with_the_row_the_window_drew_it_on() {
     let _lock = hold_setting();
     let (case, b) = start_zeta();
-    record_refits(&case);
+    record_refits(&case.core);
     feed(&case.core, &format!("/{ZETA}"));
     let held = wait_frame(
         &case,
@@ -1101,7 +1022,7 @@ fn return_lands_on_the_matchs_unit_with_the_row_the_window_drew_it_on() {
         "/zeta<CR> must leave the cursor on the match's line {ZETA_LINE}; left is line('.')"
     );
     sync_settle(&case.core, &case.waiter, NEGATIVE_SETTLE);
-    let refits = recorded_refits(&case);
+    let refits = recorded_refits(&case.core, &case.cwd);
     let zeta = format!("{}-{} ", ZETA_UNIT.0, ZETA_UNIT.1);
     let opened = format!("{}-{} ", OPEN_UNIT.0, OPEN_UNIT.1);
     let first = refits.iter().position(|r| r.starts_with(&zeta));
@@ -1241,7 +1162,7 @@ fn a_visual_search_lands_once_on_the_selections_range() {
         .expect("start_zeta waited for the frame")
         .land
         .seq;
-    record_refits(&case);
+    record_refits(&case.core);
     feed(&case.core, &format!("v/{ZETA}"));
     // The selection's highlight covers the match and splits its runs; only its line holds zeta.
     let (held, _, row) = wait_zeta(&case, b, None, "after v/zeta from line 5");
@@ -1275,7 +1196,7 @@ fn a_visual_search_lands_once_on_the_selections_range() {
         (f.table_first, f.table_last) == ZETA_UNIT
     });
     sync_settle(&case.core, &case.waiter, NEGATIVE_SETTLE);
-    let refits = recorded_refits(&case);
+    let refits = recorded_refits(&case.core, &case.cwd);
     let selection = format!("{}-{} ", range.0, range.1);
     let opened = format!("{}-{} ", OPEN_UNIT.0, OPEN_UNIT.1);
     let first = refits.iter().position(|r| r.starts_with(&selection));
@@ -1313,7 +1234,7 @@ fn a_held_window_takes_no_slice_and_a_table_frames_its_match() {
     let _lock = hold_setting();
     let (case, b) = start_zeta();
     count_notifications(&case.core);
-    record_refits(&case);
+    record_refits(&case.core);
     let path = case.cwd.join(TIMER_FILE);
     let _ = std::fs::remove_file(&path);
     // Runs while the line is open, where a typed : line would close it; writes topline, the refit
@@ -1449,7 +1370,7 @@ fn a_nested_line_neither_ends_nor_starts_the_state() {
         .expect("start_zeta waited for the frame")
         .land
         .seq;
-    record_refits(&case);
+    record_refits(&case.core);
     forget_line(&case);
 
     feed(&case.core, "/a");
@@ -1470,7 +1391,7 @@ fn a_nested_line_neither_ends_nor_starts_the_state() {
     feed(&case.core, "<Esc>");
     wait_landing(&case, b, seq, "after /a1b<Esc>");
     sync_settle(&case.core, &case.waiter, NEGATIVE_SETTLE);
-    let refits = recorded_refits(&case);
+    let refits = recorded_refits(&case.core, &case.cwd);
     let landing = format!("{}-{} false {} -1 false", OPEN_UNIT.0, OPEN_UNIT.1, seq + 1);
     let landed: Vec<&String> = refits
         .iter()
@@ -1787,7 +1708,7 @@ const ZETA_SUBSTITUTED: &str = "para 25 X";
 fn return_lands_a_substitute_on_its_last_changed_line_with_its_row() {
     let _lock = hold_setting();
     let (case, b) = start_zeta();
-    record_refits(&case);
+    record_refits(&case.core);
     feed(&case.core, &format!(":%s/{ZETA}/X"));
     let substituted = |p: &Presentation| {
         line_texts(p)
@@ -1834,7 +1755,7 @@ fn return_lands_a_substitute_on_its_last_changed_line_with_its_row() {
         ":%s/zeta/X<CR> must leave the cursor on the changed line {ZETA_LINE}; left is line('.')"
     );
     sync_settle(&case.core, &case.waiter, NEGATIVE_SETTLE);
-    let refits = recorded_refits(&case);
+    let refits = recorded_refits(&case.core, &case.cwd);
     let land_row = |row: Option<u32>| row.map_or(-1, i64::from);
     let shown_whole = format!(
         "{}-{} true {} {} false",

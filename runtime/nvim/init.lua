@@ -1168,6 +1168,12 @@ local function refit(win, can_act)
 	local scroll = page_scrolls[win] or { seq = 0, cells = 0, align = 0, to = "" }
 	local click = page_clicks[win] or { seq = 0, top = 0 }
 	local land = page_lands[win] or { seq = 0, row = -1 }
+	-- The cursor's row in Neovim's own view while a / or ? line holds the window, -1 while it
+	-- stands where the line opened. See specs/page-search.md#the-landing-range
+	local search_row = -1
+	if open and not whole and not vim.deep_equal(cursor, line.cursor) then
+		search_row = cursor_row(win)
+	end
 	local frame = {
 		win,
 		buf,
@@ -1192,6 +1198,7 @@ local function refit(win, can_act)
 		land.seq,
 		land.row,
 		open and not whole,
+		search_row,
 	}
 	refit_sent[win] = { frame = frame, lines = vim.api.nvim_buf_line_count(buf) }
 	drawn_rows[win] = rows

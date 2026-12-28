@@ -139,9 +139,9 @@ const MARKDOWN_CURSOR_EVENT: &str = "wolf_markdown_cursor";
 /// move the window's active range (`specs/edit-in-place.md#the-refit`). The
 /// payload is flat scalars, `[win, buf, tick, table_first, table_last, first_line, last_line,
 /// rows, top_line, skipcol, anchor, act, seq, cells, align, to, click, click_top, cut, whole, land,
-/// land_row, search]`, `seq` to `to` the window's [`PageScroll`], `click` and `click_top` its
-/// [`PageClick`] and `land` and `land_row` its [`PageLand`], which the fold keeps as the window's
-/// [`InPlaceFrame`](crate::render::InPlaceFrame).
+/// land_row, search, search_row]`, `seq` to `to` the window's [`PageScroll`], `click` and
+/// `click_top` its [`PageClick`] and `land` and `land_row` its [`PageLand`], which the fold keeps
+/// as the window's [`InPlaceFrame`](crate::render::InPlaceFrame).
 const REFIT_EVENT: &str = "wolf_refit";
 
 /// Name of the out-of-band notification `init.lua` sends with the search matches of a buffer a
@@ -836,10 +836,11 @@ fn search_matches(args: &[Value]) -> Option<Event> {
 }
 
 /// Decodes a `wolf_refit` notification, or `None` when `win` or `buf` is no handle, `anchor`,
-/// `cells` or `land_row` no integer, `to` no string, `click_top` no number, `cut`, `whole` or
-/// `search` no boolean or another argument no unsigned integer. Each line and count saturates at
-/// `u32::MAX`, and `anchor` at `i32`'s bounds. `to` maps `"top"`, `"middle"` and `"bottom"`, and
-/// any other string to `None`, and a `land_row` below `0` or above `u32::MAX` gives no row.
+/// `cells`, `land_row` or `search_row` no integer, `to` no string, `click_top` no number, `cut`,
+/// `whole` or `search` no boolean or another argument no unsigned integer. Each line and count
+/// saturates at `u32::MAX`, and `anchor` at `i32`'s bounds. `to` maps `"top"`, `"middle"` and
+/// `"bottom"`, and any other string to `None`, and a `land_row` or `search_row` below `0` or above
+/// `u32::MAX` gives no row.
 fn refit(args: &[Value]) -> Option<Event> {
     let count = |at: usize| {
         args.get(at)
@@ -886,6 +887,7 @@ fn refit(args: &[Value]) -> Option<Event> {
                 row: u32::try_from(args.get(21).and_then(Value::as_i64)?).ok(),
             },
             search: args.get(22).and_then(Value::as_bool)?,
+            search_row: u32::try_from(args.get(23).and_then(Value::as_i64)?).ok(),
         },
     })
 }

@@ -714,6 +714,7 @@ fn frame_of(bufnr: i64) -> InPlaceFrame {
         whole: false,
         land: PageLand::default(),
         search: false,
+        search_row: None,
     }
 }
 

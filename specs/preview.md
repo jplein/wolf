@@ -52,7 +52,7 @@ Each field but `cursor` is read from the buffer the window shows, as a `PreviewI
 
 Core renders an entry's buffer as it renders a previewed source, on the same triggers, into the same `preview_bodies` entry, which a preview shows and `preview_body` and `preview_page` answer for. A body goes once neither shows its buffer: a `wolf_windows` report that changes the windows drops the bodies of buffers no page shows, as each publish does.
 
-[Edit in place](edit-in-place.md) specifies the rest of the contract of an `in_place` window, from its unit marks to its frames and the [search matches](page-search.md#search-matches) its page paints, whose string a front-end hands the page unread.
+[Edit in place](edit-in-place.md) specifies the rest of the contract of an `in_place` window, from its unit marks to its frames, and [Page search](page-search.md) the [search matches](page-search.md#search-matches) its page paints, whose string a front-end hands the page unread.
 
 ## Loading a page
 

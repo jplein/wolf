@@ -829,6 +829,23 @@ enum Premise {
     /// A present step's click: the slot's viewport top at the scroll position before the step
     /// lies more than a pixel from the top the latest text hit answered, so its retarget scrolls.
     Moved,
+    /// A search line's frame whose row shows, with no row its window lacks in view, from where
+    /// the step starts, more than a pixel from Neovim's placement; or a landing whose cursor's row
+    /// shows there, more than a pixel from where its row would put it.
+    Stays,
+    /// A search line's frame, or a landing, whose row does not show from where the step starts.
+    Moves,
+    /// A search line's frame whose row shows from where the step starts, with a row its window
+    /// lacks in view.
+    Lacks,
+    /// As [`Premise::Moves`] or [`Premise::Lacks`], with the row out of view at Neovim's placement.
+    Overscan,
+    /// As [`Premise::Moves`] or [`Premise::Lacks`], with Neovim's placement above the document's
+    /// start before the clamp.
+    Start,
+    /// As [`Premise::Moves`] or [`Premise::Lacks`], with Neovim's placement below the last scroll
+    /// position before the clamp.
+    End,
 }
 
 impl Premise {
@@ -842,6 +859,12 @@ impl Premise {
             "row-below" => Premise::RowBelow,
             "row-above" => Premise::RowAbove,
             "moved" => Premise::Moved,
+            "stays" => Premise::Stays,
+            "moves" => Premise::Moves,
+            "lacks" => Premise::Lacks,
+            "overscan" => Premise::Overscan,
+            "start" => Premise::Start,
+            "end" => Premise::End,
             _ => return None,
         })
     }
@@ -856,7 +879,26 @@ impl Premise {
             Premise::RowBelow => "row-below",
             Premise::RowAbove => "row-above",
             Premise::Moved => "moved",
+            Premise::Stays => "stays",
+            Premise::Moves => "moves",
+            Premise::Lacks => "lacks",
+            Premise::Overscan => "overscan",
+            Premise::Start => "start",
+            Premise::End => "end",
         }
+    }
+
+    /// Whether the premise is about a search line's frame or a landing, which `check_page` judges.
+    fn is_search(self) -> bool {
+        matches!(
+            self,
+            Premise::Stays
+                | Premise::Moves
+                | Premise::Lacks
+                | Premise::Overscan
+                | Premise::Start
+                | Premise::End
+        )
     }
 
     /// Whether the premise is about a row of the slot rather than the slot.
@@ -1064,10 +1106,11 @@ impl Fixture {
     ///   while an `activate`, `present` or `swap-present` is in force;
     /// - `present <range> <rows> [anchor <a>] [lines <n>] [cursor <row> <col> <shape>
     ///   [<percent>]] [unfocused] [scrolled] [change <k>] [commands <seq> <cells> [<align>
-    ///   <to>]] [click <seq>] [land <seq> [hold <row>]] [whole] [version <v>] [<premise>]`, the
-    ///   options in that order, which
+    ///   <to>]] [click <seq>] [land <seq> [hold <row>]] [whole] [search [row <r>]] [version <v>]
+    ///   [<premise>]`, the options in that order, which
     ///   presents the range as `activate` takes it, `<rows>` rows tall with `<a>` of them above
-    ///   the window, drawing `<n>` lines of sample rows, with the cursor at that line and column,
+    ///   the window, drawing `<n>` lines of sample rows, none on a line above the range while `<a>`
+    ///   is below `0`, with the cursor at that line and column,
     ///   of the shape `block`, `vertical` or `horizontal` and a bar `<percent>` of the cell, in a
     ///   pane that is not focused with
     ///   `unfocused`, answering a scroll with `scrolled`, with line `<k>` changed from the same
@@ -1075,7 +1118,8 @@ impl Fixture {
     ///   whole number and `<to>` `top`, `middle` or `bottom`, all `0` without it, with the frame's
     ///   click count `<seq>`, whose `top` is the latest text hit's, `0` without it, with the
     ///   frame's landing count `<seq>` and, with `hold`, the landing's row `<row>`, `0` and none
-    ///   without it, with `whole` a frame of the window shown whole, for the body version `<v>`,
+    ///   without it, with `whole` a frame of the window shown whole, with `search` a frame of a
+    ///   search line and `<r>` its `search_row`, none without `row`, for the body version `<v>`,
     ///   `1` without it. Its frame's `act` is one more than the largest a step composed before it,
     ///   or with `scrolled`, `click` or `whole` the latest present step's, `0` when there is none;
     /// - `swap-present`, with `present`'s words, which swaps the pushed body into the page and
@@ -1120,25 +1164,29 @@ impl Fixture {
     /// viewport at the scroll position before the step, or `row-in-view`, `row-below` or
     /// `row-above`, where a slot no whole position shows whole has the cursor's row, or for
     /// `activate` and `resize` its first row, or for a present step with `click` `moved`, where
-    /// the slot's top stands more than a pixel from the latest text hit's top before the step. A
-    /// view premise is `above-slot`, `in-slot` or
+    /// the slot's top stands more than a pixel from the latest text hit's top before the step, or
+    /// for a present step with `search row` `stays`, `moves`, `lacks`, `overscan`, `start` or
+    /// `end`, where [`Premise`] says its rows stand, `stays` and `moves` also for one with `land`
+    /// and `hold`. A view premise is `above-slot`, `in-slot` or
     /// `below-slot`: the viewport's top above the slot's top, from its top to its bottom, or
     /// below its bottom.
     ///
-    /// `<rows>` is at least 1, `<a>` defaults to 0 and is below `<rows>`, `<n>` defaults to
-    /// `<rows>` less `<a>` and is at most that, `<percent>` defaults to 25 and is 1 to 100, and
-    /// the cursor's row and `<k>` are below `<n>`.
+    /// `<rows>` is at least 1, `<a>` is signed, defaults to 0 and is below `<rows>`, `<n>`
+    /// defaults to `<rows>` less `<a>` and is at most that, `<percent>` defaults to 25 and is 1 to
+    /// 100, the cursor's row and `<k>` are below `<n>` and in the range, and `<r>` is below `<n>`
+    /// with `<a>` plus `<r>` from `0` to below `<rows>`.
     ///
     /// No step, an unknown word, a label on no line or on several, a first label whose unit
     /// comes after the last's, a bad height, `resize` with no range in force, a present option
     /// out of order or out of range, a `row-` premise of a present step with no cursor, `moved`
-    /// without `click` or anywhere else, a `click` with no text hit before it, a `whole` step whose
-    /// range is not the range in force, `hit cell` with no
-    /// present step in force, a hit needle that occurs other than once or maps to other than one
-    /// page range, `every-kind`, `watch`, `footnotes` or `highlight` given twice, `watch` with no
-    /// label or with an `@N` one, a bad count, a needle that occurs nowhere outside the block or
-    /// whose expected texts do not number the page ranges each of its occurrences maps to, a bad
-    /// escape, a second block or an unclosed one is an error naming it.
+    /// without `click` or anywhere else, a search line's premise on a present step with no
+    /// `search row`, but for `stays` and `moves` with `land` and `hold`, or on another step, a
+    /// `click` with no text hit before it, a `whole` step whose range is not the range in force,
+    /// `hit cell` with no present step in force, a hit needle that occurs other than once or maps
+    /// to other than one page range, `every-kind`, `watch`, `footnotes` or `highlight` given
+    /// twice, `watch` with no label or with an `@N` one, a bad count, a needle that occurs nowhere
+    /// outside the block or whose expected texts do not number the page ranges each of its
+    /// occurrences maps to, a bad escape, a second block or an unclosed one is an error naming it.
     pub fn parse(text: &str) -> Result<Fixture, String> {
         let mut outside: Vec<(u32, &str)> = Vec::new();
         let mut block: Vec<&str> = Vec::new();
@@ -1387,10 +1435,11 @@ impl Fixture {
     /// Each step's canonical text, in order: `activate F-L H[ premise]` for an `activate` or a
     /// `resize`, `F-L` the range's first and last line and `H` the height in Rust's `{}` form,
     /// `present F-L R anchor A lines N[ cursor ROW COL SHAPE P][ unfocused][ scrolled][ change
-    /// K][ commands SEQ CELLS[ ALIGN TO]][ click SEQ][ land SEQ[ hold ROW]][ whole][ version V][
-    /// premise]` for a `present`, every option written out but `commands` and `click`, each
-    /// written only with a `SEQ` above `0`, `land`, written only with a `SEQ` above `0` or a
-    /// `hold`, `whole`, written only when set, and `version`, written only when not `1`, the same
+    /// K][ commands SEQ CELLS[ ALIGN TO]][ click SEQ][ land SEQ[ hold ROW]][ whole][ search[ row
+    /// R]][ version V][ premise]` for a `present`, every option written out but `commands` and
+    /// `click`, each written only with a `SEQ` above `0`, `land`, written only with a `SEQ` above
+    /// `0` or a `hold`, `whole` and `search`, written only when set, `row`, written only with a
+    /// search row, and `version`, written only when not `1`, the same
     /// after `swap-present` for one,
     /// `scroll top`, `scroll F-L`, `scroll slot N`, `view[ premise]`, `swap`, `cut F-L`,
     /// `fail-face`, `hit` with its words as given, or `deactivate`. The scenario's readings name
@@ -1880,7 +1929,7 @@ fn parse_premise(word: Option<&str>) -> Result<Option<Premise>, String> {
     match word {
         None => Ok(None),
         Some(word) => Premise::parse(word)
-            .filter(|&premise| premise != Premise::Moved)
+            .filter(|&premise| premise != Premise::Moved && !premise.is_search())
             .map(Some)
             .ok_or_else(|| format!("the unknown premise `{word}`")),
     }
@@ -2462,6 +2511,8 @@ fn check_premise(
         Premise::RowAbove => lo > hi && rt < s0,
         // `check_page` judges a click's premise against the hit's top.
         Premise::Moved => true,
+        // `check_page` judges a search line's premise against its placement.
+        _ => true,
     };
     if !holds {
         judge.fail(
@@ -2556,6 +2607,8 @@ pub fn check(fixture: &Fixture, readings: &str) -> Result<Vec<Violation>, CheckE
     let mut shown_whole: Option<((u32, u32), &Presentation)> = None;
     // The scroll position before the window was first shown whole, forgotten as that state ends.
     let mut turned_from: Option<f64> = None;
+    // The scroll position before a search line's first frame, forgotten as its frames end.
+    let mut searched_from: Option<f64> = None;
     let asked = fixture.asked_cells();
     for (index, ((op, step), asked)) in fixture
         .ops
@@ -2570,7 +2623,7 @@ pub fn check(fixture: &Fixture, readings: &str) -> Result<Vec<Violation>, CheckE
         let left = in_force.map(|(first, last, _)| (first, last));
         let was_presented = presented;
         let was_whole = shown_whole;
-        let turn = turn_of(op, was_presented, turned_from);
+        let turn = turn_of(op, was_presented, turned_from, searched_from);
         let mut change = None;
         match op {
             Op::Activate {
@@ -2583,12 +2636,14 @@ pub fn check(fixture: &Fixture, readings: &str) -> Result<Vec<Violation>, CheckE
                 presented = None;
                 shown_whole = None;
                 turned_from = None;
+                searched_from = None;
             }
             Op::Deactivate => {
                 in_force = None;
                 presented = None;
                 shown_whole = None;
                 turned_from = None;
+                searched_from = None;
             }
             Op::Present {
                 swap,
@@ -2601,10 +2656,17 @@ pub fn check(fixture: &Fixture, readings: &str) -> Result<Vec<Violation>, CheckE
                     // The range and its slot's height stay as they stand under the window.
                     shown_whole = Some(((frame.first, frame.last), presentation));
                     turned_from = turned_from.or(Some(previous.scroll_y));
+                    searched_from = None;
                 } else {
                     in_force = Some((frame.first, frame.last, Height::Rows(frame.rows)));
                     shown_whole = None;
                     turned_from = None;
+                    // `turn` has read the record of the frames this one ends.
+                    searched_from = if frame.search {
+                        searched_from.or(Some(previous.scroll_y))
+                    } else {
+                        None
+                    };
                 }
                 cut &= !*swap;
                 painting.shown = Some(frame.version);
@@ -2654,7 +2716,7 @@ pub fn check(fixture: &Fixture, readings: &str) -> Result<Vec<Violation>, CheckE
         if let Some((_, whole)) = shown_whole {
             rows::check_whole_rows(&mut judge, reading, whole);
         }
-        let landing = matches!(turn, Turn::Back(_) | Turn::Hold(_));
+        let landing = matches!(turn, Turn::Back(_) | Turn::Hold(_) | Turn::Land(_));
         if let (true, Some((whole_range, _))) = (landing, was_whole) {
             if range == Some(whole_range) {
                 check_body_untouched(&mut judge, reading, "the landing on the range shown whole");
@@ -2685,7 +2747,7 @@ pub fn check(fixture: &Fixture, readings: &str) -> Result<Vec<Violation>, CheckE
             previous,
             reading,
             tags_kept,
-            (was_presented, click_top, turn),
+            (was_presented, click_top, turn, searched_from),
         );
         previous = reading;
     }
@@ -2699,17 +2761,27 @@ enum Turn {
     Stay,
     /// A present step of a frame that shows the window whole.
     Whole,
-    /// A landing with no row: back to the scroll position before the window was first shown whole,
-    /// or holding the position when the window was not shown whole as the landing came.
+    /// A landing with no row: back to the scroll position before the window was first shown whole
+    /// or a search line's first frame, or holding the position when there is neither.
     Back(Option<f64>),
-    /// A landing that holds the cursor's row this many cells below the viewport's top.
+    /// A landing after the window shown whole that holds the cursor's row this many cells below
+    /// the viewport's top.
     Hold(u32),
+    /// A landing with a row while the window was not shown whole: as [`Turn::Hold`], but holding
+    /// the position while the cursor's row is wholly in view there.
+    Land(u32),
 }
 
 /// The turn `op` makes: a present step of a whole frame draws the window whole, and one whose
 /// landing count rose over that of `before`, the presentation the page drew before, or fell below
-/// it to a count above `0`, as a restarted Neovim's, lands, without a row back to `turned_from`.
-fn turn_of(op: &Op, before: Option<&Presentation>, turned_from: Option<f64>) -> Turn {
+/// it to a count above `0`, as a restarted Neovim's, lands, without a row back to `turned_from`
+/// or else `searched_from`, and with one by [`Turn::Hold`] while `turned_from` is set.
+fn turn_of(
+    op: &Op,
+    before: Option<&Presentation>,
+    turned_from: Option<f64>,
+    searched_from: Option<f64>,
+) -> Turn {
     let Op::Present { presentation, .. } = op else {
         return Turn::Stay;
     };
@@ -2723,8 +2795,9 @@ fn turn_of(op: &Op, before: Option<&Presentation>, turned_from: Option<f64>) -> 
     });
     match (landed, frame.land.row) {
         (false, _) => Turn::Stay,
-        (true, None) => Turn::Back(turned_from),
-        (true, Some(row)) => Turn::Hold(row),
+        (true, None) => Turn::Back(turned_from.or(searched_from)),
+        (true, Some(row)) if turned_from.is_some() => Turn::Hold(row),
+        (true, Some(row)) => Turn::Land(row),
     }
 }
 
@@ -3925,11 +3998,14 @@ fn commanded(
 /// below it to a count above `0`, as a restarted Neovim's, first scrolls so the slot's top stands
 /// at `click_top`, the latest text hit's top, in the viewport.
 /// A landing `turn` instead first scrolls back to the position it carries, or holds with none, or
-/// scrolls the cursor's row to the row it holds below the viewport's top, clamped to the page.
+/// scrolls the cursor's row to the row it holds below the viewport's top, clamped to the page,
+/// which [`Turn::Land`] does only while that row is not wholly in view from `s0`.
 /// It then runs its frame's scroll commands against `before`, as [`commanded`] gives, and with a
 /// cursor then follows it only when it acted, its `act` differing from `before`'s or with none,
 /// or landed, and no alignment ran; otherwise it holds. A landing follows the cursor's row alone,
-/// as [`alone`] gives. A whole step's scroll and boxes are [`check_whole`]'s.
+/// as [`alone`] gives. A search line's frame follows no cursor, and stands as [`search_at`]
+/// gives from there, back at `searched_from` with no search row. A whole step's scroll and boxes
+/// are [`check_whole`]'s.
 fn check_page(
     judge: &mut Judge,
     op: &Op,
@@ -3937,7 +4013,12 @@ fn check_page(
     previous: &Reading,
     reading: &Reading,
     tags_kept: bool,
-    (before, click_top, turn): (Option<&Presentation>, Option<f64>, Turn),
+    (before, click_top, turn, searched_from): (
+        Option<&Presentation>,
+        Option<f64>,
+        Turn,
+        Option<f64>,
+    ),
 ) {
     let rule = Rule::PageRules;
     let s0 = previous.scroll_y;
@@ -3949,7 +4030,7 @@ fn check_page(
     // Math.round's half rounds up, where f64::round's rounds away from zero.
     let round = |v: f64| (v + 0.5).floor();
     let clamp = |v: f64| v.min(reading.scroll_max).max(0.0);
-    let landing = matches!(turn, Turn::Back(_) | Turn::Hold(_));
+    let landing = matches!(turn, Turn::Back(_) | Turn::Hold(_) | Turn::Land(_));
     let (from, aligned, acted) = match op {
         Op::Present { presentation, .. } => {
             let clicked = before.is_some_and(|was| {
@@ -3959,9 +4040,16 @@ fn check_page(
             let anchor = f64::from(presentation.frame.anchor);
             let start = match (turn, &presentation.cursor, slot, clicked, click_top) {
                 (Turn::Back(turned), ..) => turned.unwrap_or(s0),
-                (Turn::Hold(row), Some(cursor), Some(rect), ..) => {
+                (Turn::Hold(row) | Turn::Land(row), Some(cursor), Some(rect), ..) => {
                     let top = rect.top + (anchor + cursor.row as f64) * base;
-                    clamp(round(top - f64::from(row) * base))
+                    let placed = clamp(round(top - f64::from(row) * base));
+                    let held = clamp(s0);
+                    let shows = held <= top && top + base <= held + reading.inner_height;
+                    if matches!(turn, Turn::Land(_)) && shows {
+                        s0
+                    } else {
+                        placed
+                    }
                 }
                 (_, _, Some(rect), true, Some(top)) => clamp(round(rect.top - top)),
                 _ => s0,
@@ -4022,7 +4110,7 @@ fn check_page(
         (Op::Present { .. }, _, _) if turn == Turn::Whole => None,
         (_, Some((premise, row)), Some(rect)) => {
             let (want, lo, hi) = target(from, rect.top, rect.bottom, height, row);
-            if let Some(premise) = premise {
+            if let Some(premise) = premise.filter(|p| !p.is_search()) {
                 check_premise(judge, premise, s0, height, rect, row, (lo, hi));
             }
             if premise == Some(Premise::Moved) {
@@ -4055,6 +4143,29 @@ fn check_page(
         (Op::Deactivate, _, _) => Some(held),
         _ => None,
     };
+    let searching = match (op, slot) {
+        (Op::Present { presentation, .. }, Some(rect)) if presentation.frame.search => {
+            Some((presentation, rect))
+        }
+        _ => None,
+    };
+    let want = match searching {
+        Some((presentation, rect)) => Some(match presentation.frame.search_row {
+            None => searched_from.unwrap_or(held),
+            Some(row) => search_at(presentation, row, rect.top, from, reading).want,
+        }),
+        None => want,
+    };
+    if let Op::Present {
+        presentation,
+        premise: Some(premise),
+        ..
+    } = op
+    {
+        if premise.is_search() {
+            check_search_premise(judge, *premise, presentation, slot, s0, from, reading);
+        }
+    }
     if let Some(want) = want {
         if !eq(reading.scroll_y, want) {
             judge.fail(
@@ -4063,8 +4174,10 @@ fn check_page(
                     "scrollY reads {}, wants {want}, from {s0}, {from} after the scroll commands{}",
                     reading.scroll_y,
                     match turn {
+                        _ if searching.is_some() => " of a search line's frame",
                         Turn::Back(_) => " of the landing back",
                         Turn::Hold(_) => " of the landing that holds the cursor's row",
+                        Turn::Land(_) => " of the landing that holds while the cursor's row shows",
                         _ => "",
                     }
                 ),
@@ -4095,6 +4208,150 @@ fn check_page(
         return;
     }
     check_calls(judge, reading);
+}
+
+/// Where a search line's frame stands, judged from one starting position.
+struct SearchPlace {
+    /// Whether the search row is wholly in view at the starting position.
+    shows: bool,
+    /// Whether a row of the range that the window lacks is in view at the starting position.
+    lacks: bool,
+    /// Neovim's placement before the clamp: the window's first row at the viewport's top.
+    raw: f64,
+    /// Whether the search row is wholly in view at Neovim's placement, clamped.
+    shows_placed: bool,
+    /// How far the clamped placement lies from the starting position, clamped.
+    off: f64,
+    /// Where the page stands after the frame.
+    want: f64,
+}
+
+/// Where the page stands after `p`, a search line's frame whose search row is `row`, with its
+/// slot's top at `top`, from `from`, clamped: there while the row is wholly in view and no row the
+/// window lacks is, else at Neovim's placement while the row is wholly in view there, else by
+/// the least whole scroll from it that shows the row (specs/edit-in-place-page.md#page-rules).
+fn search_at(p: &Presentation, row: u32, top: f64, from: f64, reading: &Reading) -> SearchPlace {
+    let base = reading.baseline;
+    let height = reading.inner_height;
+    // Math.round's half rounds up, where f64::round's rounds away from zero.
+    let round = |v: f64| (v + 0.5).floor();
+    let clamp = |v: f64| v.min(reading.scroll_max).max(0.0);
+    let anchor = f64::from(p.frame.anchor);
+    let at = (anchor + f64::from(row)) * base;
+    let shows_at = |y: f64| y <= top + at && top + at + base <= y + height;
+    let t = clamp(from);
+    let lacked = |a: f64, b: f64| a < b && a < t + height && b > t;
+    let held = anchor + p.lines.len() as f64;
+    let lacks = lacked(top, top + anchor * base)
+        || lacked(top + held * base, top + f64::from(p.frame.rows) * base);
+    let raw = round(top + anchor * base);
+    let placement = clamp(raw);
+    let shows = shows_at(t);
+    let shows_placed = shows_at(placement);
+    let want = if shows && !lacks {
+        t
+    } else if shows_placed {
+        placement
+    } else {
+        clamp(alone(placement, top, height, (at, at + base)))
+    };
+    SearchPlace {
+        shows,
+        lacks,
+        raw,
+        shows_placed,
+        off: (placement - t).abs(),
+        want,
+    }
+}
+
+/// `Premise` of a search line's frame, judged from `from`, the position after its landing and
+/// commands, or of a landing with a row, judged from `s0`, as [`Premise`] gives each.
+fn check_search_premise(
+    judge: &mut Judge,
+    premise: Premise,
+    p: &Presentation,
+    slot: Option<Rect>,
+    s0: f64,
+    from: f64,
+    reading: &Reading,
+) {
+    let Some(rect) = slot else {
+        judge.fail(
+            Rule::Premise,
+            format!("no one slot stands to judge `{}` against", premise.word()),
+        );
+        return;
+    };
+    let base = reading.baseline;
+    let height = reading.inner_height;
+    let clamp = |v: f64| v.min(reading.scroll_max).max(0.0);
+    let round = |v: f64| (v + 0.5).floor();
+    let (holds, detail) =
+        match (p.frame.search_row, p.frame.land.row) {
+            (Some(row), _) => {
+                let at = search_at(p, row, rect.top, from, reading);
+                let shifted = !at.shows || at.lacks;
+                let holds = match premise {
+                    Premise::Stays => at.shows && !at.lacks && at.off > 1.0,
+                    Premise::Moves => !at.shows,
+                    Premise::Lacks => at.shows && at.lacks,
+                    Premise::Overscan => shifted && !at.shows_placed,
+                    Premise::Start => shifted && at.raw < 0.0,
+                    Premise::End => shifted && at.raw > reading.scroll_max,
+                    _ => true,
+                };
+                let detail =
+                    format!(
+                "the search row {row} {} wholly in view from {}, a row the window lacks {} in \
+                 view, and Neovim's placement reads {} before the clamp, {} px from there, the \
+                 row {} in view at it",
+                if at.shows { "is" } else { "is not" },
+                clamp(from),
+                if at.lacks { "is" } else { "is not" },
+                at.raw,
+                at.off,
+                if at.shows_placed { "wholly" } else { "not wholly" },
+            );
+                (holds, detail)
+            }
+            (None, Some(hold)) => {
+                let Some(cursor) = &p.cursor else {
+                    judge.fail(
+                        Rule::Premise,
+                        format!(
+                            "the landing has no cursor to judge `{}` against",
+                            premise.word()
+                        ),
+                    );
+                    return;
+                };
+                let t = clamp(s0);
+                let top = rect.top + (f64::from(p.frame.anchor) + cursor.row as f64) * base;
+                let shows = t <= top && top + base <= t + height;
+                let placed = clamp(round(top - f64::from(hold) * base));
+                let holds = match premise {
+                    Premise::Stays => shows && (placed - t).abs() > 1.0,
+                    Premise::Moves => !shows,
+                    _ => true,
+                };
+                let detail = format!(
+                    "the landing's cursor's row {}..{} {} wholly in view from {t}, and its row \
+                 would put the page at {placed}",
+                    top,
+                    top + base,
+                    if shows { "is" } else { "is not" },
+                );
+                (holds, detail)
+            }
+            (None, None) => (true, String::new()),
+        };
+    if !holds {
+        judge.fail(
+            Rule::Premise,
+            format!("{detail}, which is not `{}`", premise.word()),
+        );
+    }
 }
 
 /// `PageRules`: every scroll call of `reading` is a whole-pixel `window.scrollTo`.

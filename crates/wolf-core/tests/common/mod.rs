@@ -16,7 +16,8 @@
 //! [`shipped_en_spell_file`], the notification counter [`count_notifications`] and
 //! [`notification_count`], the terminal extras built on the shared session helpers, the pane-model
 //! steps from [`Panes`] to [`sync_settle`], the edit-in-place helpers from [`hold_setting`]
-//! to [`first_pane`], [`feed`], the unit-table hold [`HOLD`] and [`RELEASE`], the saved-state
+//! to [`first_pane`], [`feed`], the unit-table hold [`HOLD`] and [`RELEASE`], the search-line
+//! fixtures from [`HEADING`] to [`recorded_refits`], the saved-state
 //! helpers from [`STORE_FLUSH`] to [`leaf_index`], [`thread_names`] and
 //! [`child_labels`], the session helpers from [`Served`] to [`poll_replica_states_match`], among
 //! them the tests' own applier of a file-search change [`apply_raw_change`] and the check of a
@@ -1184,6 +1185,90 @@ pub const HOLD: &str = "lua _G.wolf_test_take = _G.wolf_test_take or wolf_set_un
 pub const RELEASE: &str = "lua wolf_set_unit_table = _G.wolf_test_take; \
      if _G.wolf_test_held then \
      wolf_set_unit_table((table.unpack or unpack)(_G.wolf_test_held)) end";
+
+// --- Search lines ----------------------------------------------------------------
+
+/// The text of the heading the search-line cases' documents open with, [`zeta_text`]'s among
+/// them, which a body rendered from one holds.
+pub const HEADING: &str = "Search";
+
+/// How many paragraphs [`zeta_text`] writes.
+pub const ZETA_PARAGRAPHS: u32 = 30;
+
+/// The paragraph of [`zeta_text`] that holds the only `zeta`.
+pub const ZETA_PARAGRAPH: u32 = 25;
+
+/// The line of [`zeta_text`] that holds the only `zeta`, far below the default window's rows.
+pub const ZETA_LINE: u32 = 2 * ZETA_PARAGRAPH + 1;
+
+/// The unit of [`ZETA_LINE`] in [`zeta_text`].
+pub const ZETA_UNIT: (u32, u32) = (ZETA_LINE, ZETA_LINE + 1);
+
+/// The line most [`zeta_text`] cases put the cursor on before a line opens: `para 2`.
+pub const OPEN_LINE: u32 = 5;
+
+/// The unit of [`OPEN_LINE`] in [`zeta_text`].
+pub const OPEN_UNIT: (u32, u32) = (OPEN_LINE, OPEN_LINE + 1);
+
+/// The text of [`OPEN_LINE`].
+pub const OPEN_TEXT: &str = "para 2";
+
+/// What the cases type after `/` or `?` to reach the only match of [`zeta_text`].
+pub const ZETA: &str = "zeta";
+
+/// [`HEADING`], then [`ZETA_PARAGRAPHS`] one-line paragraphs, `para 1` on, each but the last with
+/// a blank line after it, so paragraph `k` is line `2k + 1` and its unit `(2k + 1)-(2k + 2)`;
+/// paragraph [`ZETA_PARAGRAPH`] alone holds [`ZETA`].
+pub fn zeta_text() -> String {
+    let paragraphs: Vec<String> = (1..=ZETA_PARAGRAPHS)
+        .map(|k| {
+            if k == ZETA_PARAGRAPH {
+                format!("para {k} {ZETA}")
+            } else {
+                format!("para {k}")
+            }
+        })
+        .collect();
+    format!("# {HEADING}\n\n{}\n", paragraphs.join("\n\n"))
+}
+
+/// The `:lua` line [`record_refits`] types. The first run wraps `vim.rpcnotify`, keeping the
+/// original as `_G.wolf_test_refit_send`; every run empties `_G.wolf_test_refits`.
+pub const RECORD_REFITS_LUA: &str = "lua if not _G.wolf_test_refit_send then \
+     _G.wolf_test_refit_send = vim.rpcnotify; \
+     vim.rpcnotify = function(chan, name, ...) \
+     if name == 'wolf_refit' then local f = { ... }; \
+     table.insert(_G.wolf_test_refits, f[4] .. '-' .. f[5] .. ' ' .. tostring(f[20]) .. ' ' .. \
+     f[21] .. ' ' .. f[22] .. ' ' .. tostring(f[23])) end; \
+     return _G.wolf_test_refit_send(chan, name, ...) end end; \
+     _G.wolf_test_refits = {}";
+
+/// Starts recording, in order, every `wolf_refit` Neovim sends from here on, each as
+/// `"<table_first>-<table_last> <whole> <land.seq> <land.row> <search>"` with `-1` for no
+/// `land.row`.
+///
+/// It types a `:lua` line through [`ex_command`], so the record starts after every key sent
+/// before it, as [`count_notifications`]'s count does and on the same reliance on every emitter
+/// looking `vim.rpcnotify` up when it sends. A second call empties the record.
+/// [`recorded_refits`] reads it, and a Neovim autocommand can read `_G.wolf_test_refits` itself.
+pub fn record_refits(core: &impl CoreApi) {
+    ex_command(core, RECORD_REFITS_LUA);
+}
+
+/// The `wolf_refit` records since the last [`record_refits`], oldest first, read through a probe
+/// file in `cwd`, so after every key sent before it.
+pub fn recorded_refits(core: &impl CoreApi, cwd: &Path) -> Vec<String> {
+    let read = probe_values(
+        core,
+        &["luaeval(\"table.concat(_G.wolf_test_refits, ';')\")"],
+        &cwd.join("refits.txt"),
+    );
+    read[0]
+        .split(';')
+        .filter(|record| !record.is_empty())
+        .map(String::from)
+        .collect()
+}
 
 // --- The saved state -------------------------------------------------------------
 

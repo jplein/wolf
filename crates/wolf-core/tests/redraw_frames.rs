@@ -644,6 +644,7 @@ fn a_frame() -> InPlaceFrame {
         whole: false,
         land: PageLand::default(),
         search: false,
+        search_row: None,
     }
 }
 

@@ -245,3 +245,7 @@ nix develop --command tools/nvim-probe.sh --ex 'call setline(1, ["x Zeta", "x ze
 ```
 
 It printed `[[1,3],[2,3],""]`.
+
+## A key typed with others pending
+
+## Neovim's placement in a page

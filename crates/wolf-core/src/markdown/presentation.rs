@@ -68,6 +68,9 @@ pub struct PresentedFrame {
     /// The frame's [`InPlaceFrame::search`](crate::InPlaceFrame::search), whether a `/` or `?`
     /// line holds the window.
     pub search: bool,
+    /// The frame's [`InPlaceFrame::search_row`](crate::InPlaceFrame::search_row), the window row
+    /// the cursor stands on while a search line holds the window, by which `present()` places it.
+    pub search_row: Option<u32>,
 }
 
 /// Cells of one row that the page draws as one element, pinned to the column it starts at.
@@ -174,6 +177,7 @@ fn presentation(snapshot: &Snapshot, win: i64, focused: bool) -> Option<Presenta
             whole: frame.whole,
             land: frame.land,
             search: frame.search,
+            search_row: frame.search_row,
         },
         lines,
         cursor: on_grid.then(|| cursor(snapshot, grid)),

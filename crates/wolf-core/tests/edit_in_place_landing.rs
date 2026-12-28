@@ -3,9 +3,12 @@
 //! `specs/page-search.md#the-landing-range`: at each key the window's frame names every unit that
 //! covers a line of the match the search would land on, says `search` and not `whole`, and counts
 //! an act only when its range's lines change, for a match in the block the line opened from, one
-//! across two blocks, one an operator waits on and the ones `<C-g>` and `<C-t>` move to; and the
+//! across two blocks, one an operator waits on and the ones `<C-g>` and `<C-t>` move to; such a
+//! frame carries as `search_row` the window row Neovim's cursor stands on, and none while it stands
+//! where the line opened; a key typed with others pending sends no frame of another range; and the
 //! presentation of such a frame, by `specs/edit-in-place-page.md#the-presentation`, holds only the
-//! window's rows of its range, rows above a range that starts below the window's first row empty.
+//! window's rows of its range, rows above a range that starts below the window's first row empty,
+//! and carries its `search_row`.
 //!
 //! Every case writes the edit-in-place setting before it starts its core, so it holds
 //! [`hold_setting`]'s lock for its whole run, and every read is of the case's own buffer, since the
@@ -119,6 +122,22 @@
 //!   --keys 5G --eval '"open"' --keys '/' --eval '"done"' --keys '<Esc>'` printed after `"open"`
 //!   `probe_ev ["SafeState","n",1,5,1]` twice, then `flush`, `probe_ev ["SafeState","c",1,5,1]`,
 //!   `flush` and `probe_ev ["SafeState","c",1,5,1]` before `"done"`.
+//! - M11: Neovim searches at no key that comes with others pending, `state('m')` reading `m` at it
+//!   alone, so on [`pending_text`] from line 21 the cursor stands at `/tha`, whose `a` comes with
+//!   `t` pending, where `/th` left it, and `init.lua` sends no `wolf_refit` there (LR10). With
+//!   `pendmd.lua`, `pdoc.lua` and `ptable.lua` as `## A key typed with others pending` of
+//!   `notes/edit-in-place-measurements-landing.md` gives them, `pendmd.lua` writing
+//!   [`pending_text`]'s lines with the cursor on line 21 and recording the line, the cursor,
+//!   `state('m')` and the line a search back from the cursor finds at each `CmdlineChanged`,
+//!   `nix develop --command tools/nvim-probe.sh --ui 40x14 --only '' --lua "$p/pendmd.lua" --keys
+//!   '/' --keys 't' --keys 'h' --keys 'at' --eval 'luaeval("table.concat(_G.at, \" | \")")'
+//!   --eval '[line("w0"), line(".")]' --keys '<Esc>' --eval '[line("."), line("w0")]'` printed
+//!   `"t=23:2:[]:back 23 | th=23:3:[]:back 23 | tha=23:3:[m]:back 5 | that=27:5:[]:back 27"`,
+//!   `[15,27]` and `[21,15]`. `nix develop --command tools/nvim-probe.sh --ui 40x14 --wolf --only
+//!   wolf_refit --lua "$p/pdoc.lua" --lua "$p/ptable.lua" --keys 21G --eval '"open"' --keys '/'
+//!   --eval '"t"' --keys 't' --eval '"h"' --keys 'h' --eval '"at"' --keys 'at' --eval '"esc"'
+//!   --keys '<Esc>'` printed after `"t"` and after `"h"` a `wolf_refit` of table lines 23 to 24,
+//!   and after `"at"` only one of 27 to 28, `[1000,2,3,27,28,27,28,2,21,0,-6,3,…,-1,true]`.
 //!
 //! | ID | Test |
 //! | --- | --- |
@@ -129,6 +148,9 @@
 //! | LR5 | [`ctrl_g_and_ctrl_t_frame_the_match_they_move_to`] |
 //! | LR6 | [`a_range_that_starts_below_the_windows_first_row_presents_its_rows_there`] |
 //! | LR7 | [`a_range_that_starts_above_the_windows_first_row_presents_the_rows_the_window_holds`] |
+//! | LR8 | [`a_searched_key_carries_the_cursors_window_row`] |
+//! | LR9 | [`a_backward_line_carries_the_cursors_window_row`] |
+//! | LR10 | [`a_key_typed_with_others_pending_keeps_the_range`] |
 
 mod common;
 
@@ -137,10 +159,11 @@ use std::time::Duration;
 
 use common::{
     ctrl, ex_command, feed, hold_setting, pane_window, poll_layout, poll_synced, poll_until,
-    probe_values, set_setting, start_panes, sync_settle, FlushWaiter,
+    probe_values, record_refits, set_setting, start_panes, sync_settle, zeta_text, FlushWaiter,
+    HEADING, OPEN_LINE, OPEN_UNIT, ZETA, ZETA_LINE, ZETA_UNIT,
 };
 use wolf_core::markdown::presentation::{build, Presentation};
-use wolf_core::{EditMode, InPlaceFrame, Key, WolfCore};
+use wolf_core::{EditMode, InPlaceFrame, InputEvent, Key, WolfCore};
 
 /// How long a frame that may be in flight is given to arrive before it is read.
 const SETTLE: Duration = Duration::from_millis(1500);
@@ -150,46 +173,6 @@ const DOC: &str = "doc.md";
 
 /// The file [`watch_lines`]' autocommands write into the case's cwd.
 const LINE_FILE: &str = "line.txt";
-
-/// The text of the heading [`zeta_text`] opens with, which a body rendered from it holds.
-const HEADING: &str = "Search";
-
-/// How many paragraphs [`zeta_text`] writes.
-const ZETA_PARAGRAPHS: u32 = 30;
-
-/// The paragraph of [`zeta_text`] that holds the only `zeta`.
-const ZETA_PARAGRAPH: u32 = 25;
-
-/// The line of [`zeta_text`] that holds the only `zeta`, far below the default window's rows.
-const ZETA_LINE: u32 = 2 * ZETA_PARAGRAPH + 1;
-
-/// The unit of [`ZETA_LINE`] in [`zeta_text`].
-const ZETA_UNIT: (u32, u32) = (ZETA_LINE, ZETA_LINE + 1);
-
-/// The line every case puts the cursor on before a line opens: `para 2`.
-const OPEN_LINE: u32 = 5;
-
-/// The unit of [`OPEN_LINE`] in [`zeta_text`].
-const OPEN_UNIT: (u32, u32) = (OPEN_LINE, OPEN_LINE + 1);
-
-/// What the cases type after `/` to reach the only match of [`zeta_text`].
-const ZETA: &str = "zeta";
-
-/// [`HEADING`], then [`ZETA_PARAGRAPHS`] one-line paragraphs, `para 1` on, each but the last with a
-/// blank line after it, so paragraph `k` is line `2k + 1` and its unit `(2k + 1)-(2k + 2)`;
-/// paragraph [`ZETA_PARAGRAPH`] alone holds [`ZETA`].
-fn zeta_text() -> String {
-    let paragraphs: Vec<String> = (1..=ZETA_PARAGRAPHS)
-        .map(|k| {
-            if k == ZETA_PARAGRAPH {
-                format!("para {k} {ZETA}")
-            } else {
-                format!("para {k}")
-            }
-        })
-        .collect();
-    format!("# {HEADING}\n\n{}\n", paragraphs.join("\n\n"))
-}
 
 /// A started case: its core, its waiter, its cwd holding [`DOC`], its first pane's window and the
 /// document's buffer.
@@ -206,15 +189,21 @@ fn lines_of(f: &InPlaceFrame) -> (u32, u32) {
     (f.table_first, f.table_last)
 }
 
-/// Writes the setting on, starts a core, writes [`zeta_text`] into its cwd as [`DOC`], edits it in
-/// the first pane's window, which must edit in place, defines [`watch_lines`]' autocommands,
-/// records every `wolf_refit` from there by [`record_refits`], puts the cursor on [`OPEN_LINE`] and
-/// waits for its frame, pinned with no line holding the window. The caller holds [`hold_setting`]'s
-/// lock.
+/// [`start_case_on`] [`zeta_text`] from [`OPEN_LINE`].
 fn start_case() -> Case {
+    start_case_on(&zeta_text(), OPEN_LINE)
+}
+
+/// Writes the setting on, starts a core, writes `text` into its cwd as [`DOC`], edits it in the
+/// first pane's window, which must edit in place, defines [`watch_lines`]' autocommands, records
+/// every `wolf_refit` from there by [`record_refits`], puts the cursor on `open_line` and waits for
+/// its frame of `open_line` and the line after it, pinned with no line holding the window. `text`
+/// opens with [`HEADING`]'s heading, and `open_line` is a one-line paragraph with a blank line
+/// after it. The caller holds [`hold_setting`]'s lock.
+fn start_case_on(text: &str, open_line: u32) -> Case {
     set_setting(true);
     let (core, waiter, cwd, layout) = start_panes();
-    std::fs::write(cwd.join(DOC), zeta_text()).expect("failed to write doc.md");
+    std::fs::write(cwd.join(DOC), text).expect("failed to write doc.md");
     let pane = layout
         .active
         .expect("the starter returned only with an active first pane");
@@ -261,14 +250,34 @@ fn start_case() -> Case {
         buf,
     };
     watch_lines(&case);
-    record_refits(&case);
-    ex_command(&case.core, &format!("call cursor({OPEN_LINE}, 1)"));
+    record_refits(&case.core);
+    ex_command(&case.core, &format!("call cursor({open_line}, 1)"));
+    let open = (open_line, open_line + 1);
     wait_frame(
         &case,
-        &format!("to name {OPEN_UNIT:?} pinned, with the cursor on line {OPEN_LINE}"),
-        |f| lines_of(f) == OPEN_UNIT && f.anchor == 0 && !f.whole && !f.search,
+        &format!("to name {open:?} pinned, with the cursor on line {open_line}"),
+        |f| lines_of(f) == open && f.anchor == 0 && !f.whole && !f.search,
     );
     case
+}
+
+/// The line [`pending_text`]'s cases put the cursor on before a line opens: `filler 10`.
+const PENDING_OPEN_LINE: u32 = 21;
+
+/// [`HEADING`], then thirty one-line paragraphs, each but the last with a blank line after it, so
+/// paragraph `k` is line `2k + 1`: `that one` on line 5, `the middle` on line 23, `that two` on
+/// line 27 and `filler k` on every other, so from [`PENDING_OPEN_LINE`] `/t` and `/th` match first
+/// on line 23 and `/tha` and `/that` on line 27 (premise M11).
+fn pending_text() -> String {
+    let paragraphs: Vec<String> = (1..=30)
+        .map(|k| match k {
+            2 => "that one".to_owned(),
+            11 => "the middle".to_owned(),
+            13 => "that two".to_owned(),
+            _ => format!("filler {k}"),
+        })
+        .collect();
+    format!("# {HEADING}\n\n{}\n", paragraphs.join("\n\n"))
 }
 
 /// Defines the autocommands that record, at each change of a `/` or `?` command line, the line's
@@ -339,28 +348,6 @@ fn line_read(case: &Case, line: &str) -> LineRead {
         cursor: (read[1].clone(), read[2].clone()),
         refit: read[3].clone(),
     }
-}
-
-/// The `:lua` line [`record_refits`] types. The first run wraps `vim.rpcnotify`, keeping the
-/// original as `_G.wolf_test_refit_send`; every run empties `_G.wolf_test_refits`.
-const RECORD_REFITS_LUA: &str = "lua if not _G.wolf_test_refit_send then \
-     _G.wolf_test_refit_send = vim.rpcnotify; \
-     vim.rpcnotify = function(chan, name, ...) \
-     if name == 'wolf_refit' then local f = { ... }; \
-     table.insert(_G.wolf_test_refits, f[4] .. '-' .. f[5] .. ' ' .. tostring(f[20]) .. ' ' .. \
-     f[21] .. ' ' .. f[22] .. ' ' .. tostring(f[23])) end; \
-     return _G.wolf_test_refit_send(chan, name, ...) end end; \
-     _G.wolf_test_refits = {}";
-
-/// Starts recording, in order, every `wolf_refit` Neovim sends from here on, each as
-/// `"<table_first>-<table_last> <whole> <land.seq> <land.row> <search>"` with `-1` for no
-/// `land.row`, which [`watch_lines`] reads the last of.
-///
-/// It types a `:lua` line through [`ex_command`], so the record starts after every key sent before
-/// it, on the reliance `count_notifications` of `tests/common/` has on every emitter looking
-/// `vim.rpcnotify` up when it sends.
-fn record_refits(case: &Case) {
-    ex_command(&case.core, RECORD_REFITS_LUA);
 }
 
 /// Each line of `p`, its runs' text joined and trimmed at the end.
@@ -672,7 +659,9 @@ fn an_operator_pending_line_frames_its_match_and_lands_on_the_edit() {
 
 /// LR5: on [`zeta_text`] with the cursor on line 5, `/para` sends a frame of `7-8`, `<C-g>`, which
 /// moves to the next match with no `CmdlineChanged` (premise M6), one of `9-10`, and `<C-t>` one of
-/// `7-8` again (premise M8), each saying a search line holds the window.
+/// `7-8` again (premise M8), each saying a search line holds the window and carrying as its
+/// `search_row` the window row of the line the cursor moved to, `7` or `9`, less the frame's top
+/// line, one row a line.
 #[test]
 fn ctrl_g_and_ctrl_t_frame_the_match_they_move_to() {
     let _lock = hold_setting();
@@ -681,23 +670,33 @@ fn ctrl_g_and_ctrl_t_frame_the_match_they_move_to() {
     forget_line(&case);
     feed(&case.core, "/para");
     line_read(&case, "/para");
-    wait_frame(
-        &case,
-        "to name (7, 8) with a search line holding the window after /para",
-        |f| f.search && lines_of(f) == (7, 8),
-    );
-    case.core.send_input(ctrl(Key::Char('g')));
-    wait_frame(
-        &case,
-        "to name (9, 10) with a search line holding the window after /para<C-g>",
-        |f| f.search && lines_of(f) == (9, 10),
-    );
-    case.core.send_input(ctrl(Key::Char('t')));
-    wait_frame(
-        &case,
-        "to name (7, 8) again with a search line holding the window after /para<C-g><C-t>",
-        |f| f.search && lines_of(f) == (7, 8),
-    );
+    let steps: [(Option<InputEvent>, &str, u32); 3] = [
+        (None, "/para", 7),
+        (Some(ctrl(Key::Char('g'))), "/para<C-g>", 9),
+        (Some(ctrl(Key::Char('t'))), "/para<C-g><C-t>", 7),
+    ];
+    for (input, keys, line) in steps {
+        if let Some(input) = input {
+            case.core.send_input(input);
+        }
+        let unit = (line, line + 1);
+        let frame = wait_frame(
+            &case,
+            &format!("to name {unit:?} with a search line holding the window after {keys}"),
+            |f| f.search && lines_of(f) == unit,
+        );
+        let row = i64::from(line) - i64::from(frame.top_line);
+        assert_eq!(
+            (frame.search_row.map(i64::from), frame.skipcol),
+            (Some(row), 0),
+            "the frame of {unit:?} after {keys} from line {OPEN_LINE} must carry as search_row the \
+             window row of the cursor's line {line}, {row}, which is {line} less its top line {}, \
+             with no skipcol; left is its search_row and skipcol, a search_row one off being \
+             another row, and none the cursor read as standing where the line opened. The frame \
+             is {frame:?}",
+            frame.top_line
+        );
+    }
     feed(&case.core, "<Esc>");
     case.core.shutdown().expect("shutdown should be Ok");
 }
@@ -830,5 +829,201 @@ fn a_range_that_starts_above_the_windows_first_row_presents_the_rows_the_window_
     );
     feed(&case.core, "<Esc>");
     feed(&case.core, "<Esc>");
+    case.core.shutdown().expect("shutdown should be Ok");
+}
+
+/// The window row of [`ZETA_LINE`] in the frame `f` of [`ZETA_UNIT`], which a frame with no
+/// `skipcol` puts `ZETA_LINE - top_line` rows below the window's first, one row a line.
+fn zeta_row(f: &InPlaceFrame) -> i64 {
+    i64::from(ZETA_LINE) - i64::from(f.top_line)
+}
+
+/// LR8: on [`zeta_text`] with the cursor on line 5, the frame before `/` and the one `/` sends,
+/// whose cursor stands where the line opened, carry no `search_row`; the frame of `51-52` that
+/// `/zeta` sends carries the window row of line 51, where Neovim puts the cursor at the match's
+/// end (premise M2), and so does its presentation; the frame of `5-6` that `/zetaq`, which
+/// matches nothing, sends with a search line holding the window carries none, nor does the
+/// landing frame of its `<Esc>`.
+#[test]
+fn a_searched_key_carries_the_cursors_window_row() {
+    let _lock = hold_setting();
+    let case = start_case();
+    let before = buf_frame(&case).expect("start_case waited for the frame");
+    assert_eq!(
+        before.search_row, None,
+        "the frame before / from line {OPEN_LINE}, with no line holding the window, must carry no \
+         search_row; it carries {:?}. The frame is {before:?}",
+        before.search_row
+    );
+
+    feed(&case.core, "/");
+    let opened = wait_frame(
+        &case,
+        "to say a search line holds the window after /",
+        |f| f.search,
+    );
+    assert_eq!(
+        (lines_of(&opened), opened.search_row),
+        (OPEN_UNIT, None),
+        "the frame / sends from line {OPEN_LINE} must name {OPEN_UNIT:?} with no search_row, since \
+         the cursor stands where the line opened; left is its table lines and search_row. The \
+         frame is {opened:?}"
+    );
+
+    feed(&case.core, ZETA);
+    let read = wait_presented(
+        &case,
+        &format!("to name {ZETA_UNIT:?} with a search line holding the window after /zeta"),
+        |r| r.frame.search && lines_of(&r.frame) == ZETA_UNIT,
+    );
+    let frame = read.frame;
+    let row = zeta_row(&frame);
+    assert_eq!(
+        (frame.search_row.map(i64::from), frame.skipcol),
+        (Some(row), 0),
+        "the frame of {ZETA_UNIT:?} that /zeta sends from line {OPEN_LINE} must carry as \
+         search_row the window row of line {ZETA_LINE}, {row}, which is {ZETA_LINE} less its top \
+         line {}, with no skipcol; left is its search_row and skipcol, a search_row one off being \
+         another row and none the cursor read as standing where the line opened. The frame is \
+         {frame:?}",
+        frame.top_line
+    );
+    assert_eq!(
+        read.p.frame.search_row, frame.search_row,
+        "the presentation of the frame of {ZETA_UNIT:?} after /zeta must carry the frame's \
+         search_row; left is the presentation's, right the frame's"
+    );
+
+    feed(&case.core, "q");
+    let lost = wait_frame(
+        &case,
+        &format!("to name {OPEN_UNIT:?} with a search line holding the window after /zetaq"),
+        |f| f.search && lines_of(f) == OPEN_UNIT,
+    );
+    assert_eq!(
+        lost.search_row, None,
+        "the frame of {OPEN_UNIT:?} that /zetaq, which matches nothing, sends must carry no \
+         search_row, since the cursor stands where the line opened; it carries {:?}. The frame \
+         is {lost:?}",
+        lost.search_row
+    );
+
+    feed(&case.core, "<Esc>");
+    let landed = wait_frame(
+        &case,
+        &format!(
+            "to land with a land.seq above {} after /zetaq<Esc>",
+            before.land.seq
+        ),
+        |f| !f.search && f.land.seq > before.land.seq,
+    );
+    assert_eq!(
+        landed.search_row, None,
+        "the frame that lands /zetaq<Esc>, with no line holding the window, must carry no \
+         search_row; it carries {:?}. The frame is {landed:?}",
+        landed.search_row
+    );
+    case.core.shutdown().expect("shutdown should be Ok");
+}
+
+/// LR9: on [`zeta_text`] with the cursor on line 5, the frame of `51-52` that `?zeta` sends, its
+/// search wrapping past the buffer's start to line 51, carries the window row of line 51, where
+/// Neovim puts the cursor at the match's end (premise M2).
+#[test]
+fn a_backward_line_carries_the_cursors_window_row() {
+    let _lock = hold_setting();
+    let case = start_case();
+
+    feed(&case.core, &format!("?{ZETA}"));
+    let frame = wait_frame(
+        &case,
+        &format!("to name {ZETA_UNIT:?} with a search line holding the window after ?zeta"),
+        |f| f.search && lines_of(f) == ZETA_UNIT,
+    );
+    let row = zeta_row(&frame);
+    assert_eq!(
+        (frame.search_row.map(i64::from), frame.skipcol),
+        (Some(row), 0),
+        "the frame of {ZETA_UNIT:?} that ?zeta sends from line {OPEN_LINE} must carry as \
+         search_row the window row of line {ZETA_LINE}, {row}, which is {ZETA_LINE} less its top \
+         line {}, with no skipcol; left is its search_row and skipcol, a search_row one off being \
+         another row and none the cursor read as standing where the line opened. The frame is \
+         {frame:?}",
+        frame.top_line
+    );
+    feed(&case.core, "<Esc>");
+    case.core.shutdown().expect("shutdown should be Ok");
+}
+
+/// LR10: on [`pending_text`] with the cursor on line 21, `/` and then `t`, `h` and `at` as three
+/// inputs, each after the line reads the keys before: at `/tha`, which comes with `t` pending so
+/// that Neovim does not search at it (premise M11), the last `wolf_refit` Neovim has sent is the
+/// one it had sent at `/th`, of `23-24`, so no frame of another range came; and at `/that` it is
+/// one of `27-28`.
+#[test]
+fn a_key_typed_with_others_pending_keeps_the_range() {
+    let _lock = hold_setting();
+    let case = start_case_on(&pending_text(), PENDING_OPEN_LINE);
+    ex_command(
+        &case.core,
+        "let g:wolf_test_pending = [] | autocmd CmdlineChanged / call add(g:wolf_test_pending, \
+         getcmdline() .. '=' .. state('m') .. '=' .. \
+         luaeval(\"_G.wolf_test_refits[#_G.wolf_test_refits] or ''\"))",
+    );
+
+    feed(&case.core, "/");
+    wait_frame(
+        &case,
+        "to say a search line holds the window after /",
+        |f| f.search,
+    );
+    for (keys, line) in [("t", "/t"), ("h", "/th"), ("at", "/that")] {
+        forget_line(&case);
+        feed(&case.core, keys);
+        line_read(&case, line);
+    }
+    feed(&case.core, "<Esc>");
+    let read = probe_values(
+        &case.core,
+        &["join(g:wolf_test_pending, ';')"],
+        &case.cwd.join("pending.txt"),
+    );
+    let records: Vec<(String, String, String)> = read[0]
+        .split(';')
+        .filter_map(|record| {
+            let mut parts = record.splitn(3, '=');
+            Some((
+                parts.next()?.to_owned(),
+                parts.next()?.to_owned(),
+                parts.next()?.to_owned(),
+            ))
+        })
+        .collect();
+    let at = |text: &str| records.iter().find(|(line, _, _)| line == text);
+    let (Some(th), Some(tha), Some(that)) = (at("th"), at("tha"), at("that")) else {
+        panic!(
+            "premise: each of /th, /tha and /that must fire a CmdlineChanged that the case's \
+             autocommand records; its records are {records:?}, each the line, state('m') and the \
+             last wolf_refit record"
+        );
+    };
+    assert_eq!(
+        (th.1.as_str(), tha.1.as_str(), that.1.as_str()),
+        ("", "m", ""),
+        "premise M11: of the keys of /that, only the a of /tha comes with others pending, so \
+         state('m') reads m at it alone; left is state('m') at /th, /tha and /that. An empty \
+         reading at /tha means the at did not reach Neovim as one input. The records are \
+         {records:?}"
+    );
+    let unit = |record: &str| record.split(' ').next().unwrap_or_default().to_owned();
+    assert_eq!(
+        (unit(&th.2), tha.2.clone(), unit(&that.2)),
+        ("23-24".to_owned(), th.2.clone(), "27-28".to_owned()),
+        "from line {PENDING_OPEN_LINE}, the last wolf_refit at /th must name 23-24, the units of \
+         its match on line 23; the last at /tha, where Neovim did not search, must be that same \
+         record, so no frame came between; and the last at /that must name 27-28, the units of \
+         its match on line 27. Left is /th's units, /tha's record and /that's units; each record \
+         is table lines, whole, land.seq, land.row and search, and the records are {records:?}"
+    );
     case.core.shutdown().expect("shutdown should be Ok");
 }

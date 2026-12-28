@@ -608,7 +608,8 @@ fn row_misses(records: &[Record], win: i64, buf: i64, text: &str) -> Vec<String>
         }
         let shown = usize::try_from(i64::from(frame.rows) - i64::from(frame.anchor)).unwrap_or(0);
         for (k, row) in view.rows.iter().enumerate().take(shown) {
-            let line = frame.first_line as usize + frame.anchor as usize + k;
+            let top = i64::from(frame.first_line) + i64::from(frame.anchor);
+            let line = usize::try_from(top).expect("the window's first row shows a line") + k;
             let expected = line.checked_sub(1).and_then(|i| lines.get(i)).copied();
             if expected != Some(row.as_str()) {
                 misses.push(format!(
@@ -2143,8 +2144,11 @@ fn view_and_settle<C: CoreApi>(
         .get(&win)
         .copied()
         .unwrap_or_else(|| panic!("window {win}'s frame must stand after the settle"));
-    let row = (Some(snap.cursor.grid) == snap.grid_for_win(win))
-        .then(|| frame.anchor as usize + snap.cursor.row);
+    let row = (Some(snap.cursor.grid) == snap.grid_for_win(win)).then(|| {
+        let row =
+            i64::from(frame.anchor) + i64::try_from(snap.cursor.row).expect("a grid row fits i64");
+        usize::try_from(row).expect("the cursor's row lies at or below the range's first")
+    });
     (frame, row)
 }
 
@@ -2299,10 +2303,10 @@ fn the_cursor_rides_inside_the_viewport_to_the_ranges_last_line() {
     assert_eq!(
         (
             spans(&at_200).0,
-            at_200.anchor as usize + rows,
+            i64::from(at_200.anchor) + i64::try_from(rows).expect("a grid's rows fit i64"),
             line.first().map(String::as_str)
         ),
-        (BLOCK, at_200.rows as usize, Some("125")),
+        (BLOCK, i64::from(at_200.rows), Some("125")),
         "after a view at top 200, past the code block's {} rows, the frame must still name the \
          block, its window ending on the block's last row, and the cursor must stand on the \
          block's last line, 125; left is the frame's table lines, its anchor plus the grid's \
@@ -2924,7 +2928,8 @@ fn a_selection_of_the_whole_document_is_a_slice_that_follows_k() {
     let lines: Vec<&str> = text.lines().collect();
     let misses: Vec<(usize, Option<&str>, Option<&str>)> = (0..h)
         .map(|k| {
-            let line = 1 + frame.anchor as usize + k;
+            let line =
+                usize::try_from(1 + i64::from(frame.anchor)).expect("the anchor is at least 0") + k;
             (
                 k,
                 rows.get(k).map(String::as_str),

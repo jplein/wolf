@@ -44,7 +44,7 @@ Nothing pins a window a [search line](page-search.md#a-search-command-line) hold
 
 Wolf's stop of a window's scroll at its last screen ([`wolf_setup_scroll_rows`](init-lua-contract.md#wolf_setup_scroll_rowschan)) passes over a window that shows its page, whose view the refit sets, so its rows above can pass that stop.
 
-A refit then notifies **`wolf_refit`** with flat scalars `(win, buf, tick, table_first, table_last, first_line, last_line, rows, top_line, skipcol, anchor, act, seq, cells, align, to, click, click_top, cut, whole, land, land_row, search)`, every line 1-based: the tick of the table the range's marks came from, the range's first and last line in that table, which [Unit tags](preview.md#unit-tags) name, and as the buffer stands, its rows, and the view's `winsaveview()` `topline` and `skipcol`.
+A refit then notifies **`wolf_refit`** with flat scalars `(win, buf, tick, table_first, table_last, first_line, last_line, rows, top_line, skipcol, anchor, act, seq, cells, align, to, click, click_top, cut, whole, land, land_row, search, search_row)`, every line 1-based: the tick of the table the range's marks came from, the range's first and last line in that table, which [Unit tags](preview.md#unit-tags) name, and as the buffer stands, its rows, and the view's `winsaveview()` `topline` and `skipcol`.
 
 The scalar `anchor` is the count of the range's rows above the window's first row: `0` while the view is pinned, and below `0` while the range starts below that row, at window row `-anchor`.
 
@@ -56,7 +56,7 @@ The scalars `seq`, `cells`, `align` and `to` are the window's running counts of 
 
 The scalar `cut` is whether the window's end cuts a line below the view's first line, which Neovim then ends with `@@@` in the window's last row. The refit reads it from `nvim_win_text_height` from the view's top with the window's height as `max_height`: it is set when that answers more rows than the window holds and ends on a line below the view's first.
 
-The scalar `whole` is whether the window is shown whole for a `:` line, `search` whether a `/` or `?` line holds it, and `land` and `land_row` are its running count of the search lines that ended and where the last one landed, as [A search command line](page-search.md#a-search-command-line) says.
+The scalar `whole` is whether the window is shown whole for a `:` line, `search` whether a `/` or `?` line holds it and `search_row` the window row its cursor stands on then, and `land` and `land_row` are its running count of the search lines that ended and where the last one landed, as [A search command line](page-search.md#a-search-command-line) says.
 
 The helper refits the current window on `CursorMoved`, `CursorMovedI` and `ModeChanged`, each listed window showing the buffer on `TextChanged`, `TextChangedI` and `TextChangedP`, each window `WinScrolled` names, and on `SafeState` each listed window whose grid changed size since its last refit, since a resize through `nvim_ui_try_resize_grid` fires no `WinScrolled`. Each of these runs before Neovim draws the change that fired it, but `SafeState`'s, so leaving a selection collapses the range in the flush that draws the mode's end.
 
