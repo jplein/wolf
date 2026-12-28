@@ -354,6 +354,28 @@ After `"open"` it printed `wolf_refit [1000,2,3,21,22,21,22,2,21,0,0,1,0,0,0,"",
 
 So Neovim moves neither cursor nor view at a key typed with others pending, and the refit sends nothing then, since the line's window stands as its last refit left it.
 
+Two lines typed in one input, on 2026-12-27 on the macOS worker, over the same scripts:
+
+```sh
+nix develop --command tools/nvim-probe.sh --ui 40x14 --wolf --only wolf_refit --lua "$p/pdoc.lua" --lua "$p/ptable.lua" \
+  --keys 21G --eval '"go"' --keys '/that<CR>/the' --eval '"esc"' --keys '<Esc>'
+```
+
+```text
+wolf_refit [1000,2,3,1,2,1,2,2,1,0,0,0,0,0,0,"",0,0,false,false,0,-1,false,-1]
+true
+wolf_refit [1000,2,3,21,22,21,22,2,21,0,0,1,0,0,0,"",0,0,false,false,0,-1,false,-1]
+"go"
+wolf_refit [1000,2,3,21,22,21,22,2,21,0,0,1,0,0,0,"",0,0,false,false,0,-1,true,-1]
+wolf_refit [1000,2,3,27,28,27,28,2,27,0,0,2,0,0,0,"",0,0,false,false,1,6,false,-1]
+wolf_refit [1000,2,3,27,28,27,28,2,27,0,0,2,0,0,0,"",0,0,false,false,1,6,true,-1]
+wolf_refit [1000,2,3,23,24,23,24,2,23,0,0,3,0,0,0,"",0,0,false,false,1,6,true,0]
+"esc"
+wolf_refit [1000,2,3,27,28,27,28,2,27,0,0,3,0,0,0,"",0,0,false,false,2,-1,false,-1]
+```
+
+The first line opens with its search set, lands on line 27 with `land` 1 and row 6 and its search unset, and the second opens from there and types `the`, to line 23. So the first line's landing frame comes between the two lines, and a front-end that presents every frame draws that landing before the second line records its position. Only a presentation the front-end skipped leaves the page holding the first line's record as the second line opens, which is why a search frame that lands records anew ([Page rules](../specs/edit-in-place-page.md#page-rules)).
+
 ## Neovim's placement in a page
 
 Neovim's window does not always hold a whole block. `para.lua` writes eight paragraphs, `A` to `H`, each followed by a blank line, with `that` in `A` and `than` in `E`. With `g:probe_case` as `H<k>` each paragraph is twenty lines and `than` ends line `k` of `E`, and with `S<k>` each is one line of 150 words and `than` is word `k` of `E`. It records at each `CmdlineChanged` the cursor, the window's lines and the screen rows of `E`'s first and last lines:

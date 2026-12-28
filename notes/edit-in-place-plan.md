@@ -284,7 +284,7 @@ Inside the active range the matches are Neovim's own highlights in the grid, whi
 
 Both engines have the API. Run from the repository root, `nix develop --command tools/webview-probe.sh --markdown README.md --js "return 'highlights' in CSS"` prints `true` on the macOS worker, whose `WKWebView` is macOS 27.0.1's, and on the Linux worker, whose WebKitGTK is 2.54.1.
 
-A match with no rendered text, such as one inside a link's address or one covering only `**`, shows nothing on the page. `n` still reaches it, and the unit turns raw when the cursor lands.
+A match with no rendered text, such as one inside a link's address or one covering only `**`, gets a marker an em wide where its text would stand, as [A match with no rendered text](../specs/page-search.md#a-match-with-no-rendered-text) says. `n` still reaches it, and the unit turns raw when the cursor lands.
 
 ### Incremental search
 

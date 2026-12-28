@@ -182,7 +182,7 @@ return { rows: m.rows, median: t[20], max: t[39] };
 
 ## Search
 
-The measurements behind the search matches a page paints and the view while a search pattern is typed are in [Search on an edit-in-place page](edit-in-place-measurements-search.md), and those behind the matches of a typed pattern in [Typed search on an edit-in-place page](edit-in-place-measurements-typed-search.md).
+The measurements behind the search matches a page paints and the view while a search pattern is typed are in [Search on an edit-in-place page](edit-in-place-measurements-search.md), those behind the matches of a typed pattern in [Typed search on an edit-in-place page](edit-in-place-measurements-typed-search.md), and what the markers of a match with no rendered text cost in [A match's marker on an edit-in-place page](edit-in-place-measurements-marks.md).
 
 ## Commands typed in a focused float
 

@@ -205,6 +205,113 @@ It answered no error in any row.
 
 ## A match with no rendered text
 
+The marker of [a match with no rendered text](../specs/page-search.md#a-match-with-no-rendered-text) is a box out of flow in one layer inside the key's span, never an element among the unit's text. An element there would split the text nodes, could change the text's shaping and line breaks, and would stand among the nodes `patch()` replaces and the projection's offsets count. In the key's span no node joins the body's children, so the parts, the unit tags and a patch see none.
+
+The layer stacks below the text, at `z-index: -1`, so a glyph the marker overlaps paints over it and stays readable. The cost is that a background the document paints hides the marker: a code block's, a table header cell's, inline code's. A layer above the text would show those markers, and cover the characters they overlap.
+
+A marker is as tall as the caret, because that is the height WebKit paints a highlight's background over, not the line box, so it reads as the band a painted match shows. It takes its colour from the theme's `.wolf-mark` rule, the background `::highlight(wolf-search)` takes, and never from an inline style, as the slot takes its colour.
+
+On 2026-12-27 on the macOS worker, `hl.swift` lays out 16px Menlo at `line-height` 48px, paints line a under a highlight, and puts a `z-index: -1` box at a caret of line b and of a `pre`. In `p=$(mktemp -d "${TMPDIR:-/tmp}/p.XXXXXX")`, `xcrun swiftc -module-cache-path "$p/mc" -o "$p/hl" "$p/hl.swift" && "$p/hl"` printed:
+
+```text
+answer: b 62.6875 18.625 48 48; c 110.6875 18.625 96 48, scale 1.0
+red: y 15.0..33.0 x 0.0..96.0 count 988
+blue: y 63.0..81.0 x 19.0..35.0 count 170
+```
+
+The highlight paints 15 to 33, the caret's 18.625 px, not the 48 px line. The box at line b's caret shows 170 of its 288 pixels, the rest under the glyphs drawn over it, and the box at the `pre`'s caret shows none, under the `pre`'s background.
+
+`hl.swift`, which takes `Delegate` and `spin` from `late.swift` above:
+
+```swift
+// Scratch probe: the vertical extent WKWebView paints a ::highlight background over, against the
+// text's line box and its caret rect; and whether a z-index -1 box shows over a paragraph and a pre.
+import AppKit
+import WebKit
+
+let page = """
+<!doctype html><html><head><meta charset="utf-8"><style>
+html { margin: 0; }
+body { margin: 0; background: rgb(255, 255, 255); font: 16px Menlo; line-height: 48px; color: rgb(0, 0, 0); }
+p { margin: 0; }
+pre { margin: 0; background: rgb(200, 200, 200); font: 16px Menlo; line-height: 48px; }
+::highlight(h) { background-color: rgb(255, 0, 0); color: rgb(0, 0, 0); }
+.m { position: absolute; z-index: -1; background-color: rgb(0, 0, 255); }
+</style></head><body><p id="a">MMMMMMMMMM</p><p id="b">WWWWWWWWWW</p><pre id="c">MMMMMMMMMM</pre>
+<script>
+const a = document.getElementById('a').firstChild;
+const s = new StaticRange({ startContainer: a, startOffset: 0, endContainer: a, endOffset: 10 });
+CSS.highlights.set('h', new Highlight(s));
+</script></body></html>
+"""
+let marks = """
+const add = (id) => {
+  const t = document.getElementById(id).firstChild;
+  const r = document.createRange(); r.setStart(t, 2); r.setEnd(t, 2);
+  const c = r.getClientRects()[0];
+  const d = document.createElement('div'); d.className = 'm';
+  d.style.left = (c.left + scrollX) + 'px'; d.style.top = (c.top + scrollY) + 'px';
+  d.style.width = '16px'; d.style.height = c.height + 'px';
+  document.body.appendChild(d);
+  const line = document.getElementById(id).getBoundingClientRect();
+  return [id, c.top, c.height, line.top, line.height].join(' ');
+};
+return [add('b'), add('c')].join('; ');
+"""
+
+// Delegate and spin(_:) as late.swift above defines them.
+_ = NSApplication.shared
+MainActor.assumeIsolated {
+  let frame = NSRect(x: 0, y: 0, width: 400, height: 200)
+  let view = WKWebView(frame: frame, configuration: WKWebViewConfiguration())
+  let window = NSWindow(contentRect: frame, styleMask: .borderless, backing: .buffered, defer: false)
+  window.contentView = view
+  let delegate = Delegate()
+  view.navigationDelegate = delegate
+  view.loadHTMLString(page, baseURL: nil)
+  spin { delegate.loaded }
+  var answer: Any?
+  var answered = false
+  view.callAsyncJavaScript(marks, arguments: [:], in: nil, in: .page) { result in
+    answer = (try? result.get()) ?? "error"
+    answered = true
+  }
+  spin { answered }
+  RunLoop.main.run(until: Date().addingTimeInterval(0.5))
+  var image: NSImage?
+  var done = false
+  view.takeSnapshot(with: WKSnapshotConfiguration()) { snapshot, _ in image = snapshot; done = true }
+  spin { done }
+  guard let image, let tiff = image.tiffRepresentation, let rep = NSBitmapImageRep(data: tiff) else {
+    print("no snapshot"); return
+  }
+  let scale = Double(rep.pixelsHigh) / 200.0
+  print("answer: \(answer ?? "none"), scale \(scale)")
+  for (name, test) in [
+    ("red", { (c: NSColor) in c.redComponent > 0.8 && c.greenComponent < 0.3 && c.blueComponent < 0.3 }),
+    ("blue", { (c: NSColor) in c.blueComponent > 0.8 && c.greenComponent < 0.3 && c.redComponent < 0.3 }),
+  ] {
+    var ys: [Int] = []
+    var xs: [Int] = []
+    for y in 0..<rep.pixelsHigh {
+      for x in 0..<rep.pixelsWide {
+        guard let c = rep.colorAt(x: x, y: y)?.usingColorSpace(.sRGB) else { continue }
+        if test(c) { ys.append(y); xs.append(x) }
+      }
+    }
+    if ys.isEmpty { print("\(name): none"); continue }
+    print("\(name): y \(Double(ys.min()!) / scale)..\(Double(ys.max()! + 1) / scale) x \(Double(xs.min()!) / scale)..\(Double(xs.max()! + 1) / scale) count \(ys.count)")
+  }
+  _ = window
+}
+```
+
+The page draws only the markers of points in the parts from a viewport above the viewport to one below, because a caret read per point costs in proportion to the points. The checker requires a marker only from half a viewport above the viewport to half one below its bottom, which a scroll of half a viewport, the distance that places them again, leaves inside the band.
+
+Without the band, placing 5,000 markers cost 70 ms in `WKWebView` and about 110 ms in WebKitGTK, against a typed patch of 6 to 15 ms, and with it a paint of 5,000 points cost 1 to 3 ms and a typed presentation 1 to 2 ms. The readings, their commands and the scripts are in [A match's marker](edit-in-place-measurements-marks.md).
+
+Every caret is read before any marker is written, since writing each before reading the next lays the page out at each read: a prototype that did so took 1,702 ms after a slot change on the macOS worker on 2026-12-27.
+
 ## One swap
 
 Both front-ends bring a pushed body into an edit-in-place page, and the active-range check's scenario into its page, through the page logic's `swap()` or `patch()`, macOS's `__wolfUpdate` given a version and GNOME's `preview_swap_script` among them, because a parse per caller can part from the others with no test noticing, and a fixture proves a swap only when it swaps as the front-ends do. `swap()` and `patch()` also tell the page its body changed, so the version it shows resets until the next `present()`.
