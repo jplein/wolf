@@ -81,10 +81,10 @@ fn ew_zephyr_unit() -> String {
 /// cursor's viewport top, the fixed `.wolf-slot`'s viewport rect, whether its parent is a
 /// `.wolf-slot`, and its rows' viewport tops and texts, the texts of the range's slot's own rows
 /// outside the fixed slot and each one's `data-row`, top less the slot's top and text, whether
-/// each point of a 5 by 5 grid of the viewport, 1 px in from its edges, lies in the fixed slot, and the unit and slot of the element at each 4 px down the
-/// content column's centre. It then runs `@AFTER@`. An element is tagged when its
-/// `data-wolf-unit` carries the key the body's first node declares
-/// (`specs/preview.md#the-key`).
+/// each point of a 5 by 5 grid of the viewport, 1 px in from its edges, lies in the fixed slot,
+/// and the unit and slot of the element at each 4 px down the content column's centre. It then
+/// runs `@AFTER@`. An element is tagged when its `data-wolf-unit` carries the key the body's first
+/// node declares (`specs/preview.md#the-key`).
 const EW_SCRIPT_TEMPLATE: &str = r#"(function () {
   var logic = window.__wolfInPlace;
   var first = document.body.firstChild;
