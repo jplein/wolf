@@ -90,7 +90,13 @@ The write holds `undolevels` at `-1`, so it makes no undo entry and a `u` typed 
 
 A write sends the run of lines from the first that changed to the last, because a keystroke changes one block, and Neovim's own time for a write of one line is a small part of that of the whole text ([measurement](preview-navigation-measurements.md#the-writes-cost)).
 
-A run is right only against the text core last wrote, so the helper writes one only into the buffer at the `changedtick` its last write returned and refuses any other, which core then writes whole. That pair is another for a scratch edited after `:setlocal modifiable` and for one wiped and made again, since Neovim reuses no buffer number within its run and moves a buffer's tick at each change ([measurement](preview-navigation-measurements.md#the-helpers-guard)). A restarted Neovim numbers its buffers again, so core writes its scratch whole without a guard.
+A run is right only against the text core last wrote, so the helper writes one only into the buffer at the `changedtick` its last write returned and refuses any other, which core then writes whole.
+
+That buffer and tick are another pair for a scratch edited after `:setlocal modifiable`, for one `:edit` reloads and for one wiped and made again, since Neovim reuses no buffer number within its run and moves a buffer's tick at each change and each reload ([measurement](preview-navigation-measurements.md#the-helpers-guard), [reload](preview-navigation-measurements.md#a-deleted-or-reloaded-scratch)). A restarted Neovim numbers its buffers again, so core writes its scratch whole without a guard.
+
+A report that shows a source in a preview window when the report before showed it in none has core write the scratch whole, since while no window showed it `:bunload` may have emptied it, or `:bdelete` or `:bwipeout` had `wolf_ensure_preview_buf` make another, and none of them sends core anything ([measurement](preview-navigation-measurements.md#a-deleted-or-reloaded-scratch)).
+
+`wolf_ensure_preview_buf` wipes a scratch Neovim unloaded rather than reuse it, because after `:bdelete` it is a modifiable buffer with `swapfile` set and no `b:wolf_preview_source`, which no window scan reports as a preview, and it keeps the name the new scratch takes.
 
 The helper takes the source's buffer number, the key of `_G.wolf_preview_bufs`, rather than the scratch's, so core writes a scratch whose number it has never seen.
 

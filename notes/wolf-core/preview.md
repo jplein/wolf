@@ -92,6 +92,8 @@ A body is left out as having the table Neovim holds only while the renderer reco
 
 `Effects::perform` calls `PreviewRenderer::windows_reported` after it publishes each windows report, which forgets the offers of buffers no in-place window shows. `init.lua` clears a buffer's marks at exactly the window scan that report carried ([why](../runtime-nvim-decisions-edit-in-place.md#unit-tables)), so a buffer that leaves and comes back is offered again even when two reports land between two passes, which a pass reading only the latest snapshot would miss.
 
+It also counts a showing of each source a preview window shows that the report before showed in none, and a write of the source's scratch made before its latest showing gives the next pass no lines to diff against, so that pass writes the scratch whole ([The buffer](../../specs/preview-navigation.md#the-buffer)). That holds too when the source's previews close and open again between two passes.
+
 The offer lock is taken before a snapshot read and never while a snapshot guard is held, so a pass reads the windows and records its offers with no forget between them. The lock on the scratch texts core keeps for [its writes](../../specs/preview-navigation.md#the-buffer) is taken in the same order, so no path takes it and a snapshot guard the other way round.
 
 Taking a table sets one extmark per unit in Neovim's main loop. On an Apple M4 Pro, one `wolf_set_unit_table` call on a buffer of 20,000 lines in 5,000 units, with one listed window showing it, took 3.4 to 5.4 ms in each of 21 calls over three runs, timed inside Neovim and so without decoding the call's arguments. The probe, run from the repository root:

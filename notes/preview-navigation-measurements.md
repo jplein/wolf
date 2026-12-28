@@ -363,6 +363,101 @@ nix develop --command tools/nvim-probe.sh --ui 80x24 --wolf --only '' --lua "$p/
 
 It printed `{"next":3,"scratch_again":6,"wiped":2,"scratch":5}`: Neovim gives a wiped buffer's number to no later buffer, a scratch made again after a wipe included.
 
+## A deleted or reloaded scratch
+
+`bdelete.lua` writes a scratch, shows it in a window and deletes it with `:bdelete`:
+
+```sh
+cat > "$p/bdelete.lua" <<'LUA'
+local src = vim.api.nvim_get_current_buf()
+vim.api.nvim_buf_set_name(src, vim.fn.getcwd() .. "/doc.md")
+vim.bo[src].filetype = "markdown"
+local s = _G.wolf_ensure_preview_buf(src, vim.fn.getcwd() .. "/doc.md")
+_G.wolf_set_preview_text(src, 0, 0, 0, -1, { "one", "two" })
+local function state(b)
+  return { loaded = vim.api.nvim_buf_is_loaded(b), bt = vim.bo[b].buftype, bh = vim.bo[b].bufhidden, ma = vim.bo[b].modifiable, swf = vim.bo[b].swapfile, srcnr = vim.b[b].wolf_preview_source_bufnr or false, name = vim.fn.fnamemodify(vim.api.nvim_buf_get_name(b), ":t") }
+end
+vim.cmd("vsplit")
+vim.api.nvim_win_set_buf(0, s)
+local before = state(s)
+vim.cmd("bdelete " .. s)
+return { before = before, valid = vim.api.nvim_buf_is_valid(s), after = state(s) }
+LUA
+nix develop --command tools/nvim-probe.sh --ui 80x24 --wolf --only '' --lua "$p/bdelete.lua"
+```
+
+It printed `{"after":{"ma":true,"loaded":false,"swf":true,"bt":"","name":"Preview: doc.md","srcnr":false,"bh":""},"valid":true,"before":{"ma":false,"loaded":true,"swf":false,"bt":"nofile","name":"Preview: doc.md","srcnr":1,"bh":"hide"}}`: after `:bdelete` the scratch is still a buffer, unloaded, with Neovim's default `buftype`, `bufhidden`, `modifiable` and `swapfile`, no `b:wolf_preview_source_bufnr`, and its name.
+
+`reload.lua` writes a scratch and shows it, reloads it with `:edit` and then `:edit!`, unloads it with `:bunload` and shows it again with `:buffer`:
+
+```sh
+cat > "$p/reload.lua" <<'LUA'
+local src = vim.api.nvim_get_current_buf()
+vim.api.nvim_buf_set_name(src, vim.fn.getcwd() .. "/doc.md")
+vim.bo[src].filetype = "markdown"
+local s = _G.wolf_ensure_preview_buf(src, vim.fn.getcwd() .. "/doc.md")
+_G.wolf_set_preview_text(src, 0, 0, 0, -1, { "one", "two" })
+local function state(b)
+  return { valid = vim.api.nvim_buf_is_valid(b), loaded = vim.api.nvim_buf_is_loaded(b), bt = vim.bo[b].buftype, ma = vim.bo[b].modifiable, srcnr = vim.b[b].wolf_preview_source_bufnr, lines = vim.api.nvim_buf_is_loaded(b) and vim.api.nvim_buf_get_lines(b, 0, -1, false) or "unloaded", tick = vim.api.nvim_buf_get_changedtick(b), wins = #vim.fn.win_findbuf(b) }
+end
+vim.cmd("vsplit")
+vim.api.nvim_win_set_buf(0, s)
+local out = { before = state(s) }
+out.e_ok, out.e_err = pcall(vim.cmd, "edit")
+out.after_e = state(s)
+out.ebang_ok, out.ebang_err = pcall(vim.cmd, "edit!")
+out.after_ebang = state(s)
+vim.cmd("vsplit")
+vim.api.nvim_win_set_buf(0, s)
+out.bun_ok, out.bun_err = pcall(vim.cmd, "bunload " .. s)
+out.after_bunload = state(s)
+vim.cmd("vsplit")
+out.b_ok, out.b_err = pcall(vim.cmd, "buffer " .. s)
+out.after_b = state(s)
+return out
+LUA
+nix develop --command tools/nvim-probe.sh --ui 80x24 --wolf --only '' --lua "$p/reload.lua"
+```
+
+It printed:
+
+```text
+{"b_ok":true,"b_err":"","after_b":{"tick":8,"bt":"nofile","wins":1,"valid":true,"ma":false,"loaded":true,"lines":[""],"srcnr":1},"ebang_ok":true,"ebang_err":"","after_ebang":{"tick":6,"bt":"nofile","wins":1,"valid":true,"ma":false,"loaded":true,"lines":[""],"srcnr":1},"e_ok":true,"e_err":"","after_e":{"tick":4,"bt":"nofile","wins":1,"valid":true,"ma":false,"loaded":true,"lines":[""],"srcnr":1},"before":{"tick":2,"bt":"nofile","wins":1,"valid":true,"ma":false,"loaded":true,"lines":["one","two"],"srcnr":1},"bun_ok":true,"bun_err":"","after_bunload":{"tick":7,"bt":"nofile","wins":0,"valid":true,"ma":false,"loaded":false,"lines":"unloaded","srcnr":1}}
+```
+
+`:edit` and `:edit!` each leave the scratch one empty line in the window that shows it, and `:bunload` closes that window and leaves it unloaded, so `:buffer` shows it as one empty line. It stays a `nofile`, `nomodifiable` scratch with its variables, and its `changedtick` moves each time.
+
+`bd_setup.lua` writes a scratch and shows it in a window of its own, `:bd` is typed there, and `bd_again.lua` asks `wolf_ensure_preview_buf` for the source's scratch again, shows it and writes it whole:
+
+```sh
+cat > "$p/bd_setup.lua" <<'LUA'
+local src = vim.api.nvim_get_current_buf()
+vim.api.nvim_buf_set_name(src, vim.fn.getcwd() .. "/doc.md")
+vim.bo[src].filetype = "markdown"
+local s = _G.wolf_ensure_preview_buf(src, vim.fn.getcwd() .. "/doc.md")
+_G.wolf_set_preview_text(src, 0, 0, 0, -1, { "one", "two" })
+vim.cmd("vsplit")
+vim.api.nvim_win_set_buf(0, s)
+_G.T = { src = src, s = s }
+return { s = s, wins = #vim.api.nvim_tabpage_list_wins(0) }
+LUA
+cat > "$p/bd_again.lua" <<'LUA'
+local src, s = _G.T.src, _G.T.s
+local after = { valid = vim.api.nvim_buf_is_valid(s), loaded = vim.api.nvim_buf_is_loaded(s), wins = #vim.api.nvim_tabpage_list_wins(0), cur = vim.api.nvim_get_current_buf() }
+local again = _G.wolf_ensure_preview_buf(src, vim.fn.getcwd() .. "/doc.md")
+vim.cmd("vsplit")
+vim.api.nvim_win_set_buf(0, again)
+local b = again
+local shown = { same = again == s, old_valid = vim.api.nvim_buf_is_valid(s), bt = vim.bo[b].buftype, bh = vim.bo[b].bufhidden, ma = vim.bo[b].modifiable, swf = vim.bo[b].swapfile, bl = vim.bo[b].buflisted, srcnr = vim.b[b].wolf_preview_source_bufnr, name = vim.fn.fnamemodify(vim.api.nvim_buf_get_name(b), ":t"), lines = vim.api.nvim_buf_get_lines(b, 0, -1, false) }
+shown.held = _G.wolf_set_preview_text(src, 0, 0, 0, -1, { "one", "two" })
+shown.written = vim.api.nvim_buf_get_lines(b, 0, -1, false)
+return { after_bd = after, again = again, shown = shown }
+LUA
+nix develop --command tools/nvim-probe.sh --ui 80x24 --wolf --only '' --lua "$p/bd_setup.lua" --keys ':bd<CR>' --lua "$p/bd_again.lua"
+```
+
+It printed `{"wins":2,"s":3}` and `{"again":4,"shown":{"lines":[""],"swf":false,"srcnr":1,"written":["one","two"],"held":[4,2],"bt":"nofile","bl":false,"same":false,"name":"Preview: doc.md","old_valid":false,"bh":"hide","ma":false},"after_bd":{"cur":1,"loaded":false,"wins":1,"valid":true}}`: the typed `:bd` closed the scratch's window and left the scratch valid and unloaded, and the helper wiped it and made buffer 4, an unlisted `nofile` scratch that is `nomodifiable`, has no swap file and keeps the name, which held one empty line until the write.
+
 ## A unit's rendered text on the page
 
 `units.js` reads each keyed unit's element, its lines and its rendered text as [A unit's rendered text](../specs/edit-in-place-page.md#a-units-rendered-text) defines it:
