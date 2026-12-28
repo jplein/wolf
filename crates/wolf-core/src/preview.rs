@@ -9,7 +9,9 @@
 //! [`crate::markdown::preview_page`] composes around it. Core offers `init.lua` the unit table of
 //! each body of a buffer an edit-in-place window shows, but one rendered again at the tick of the
 //! table Neovim holds, and Neovim holds it as extmarks (specs/edit-in-place.md#the-unit-marks).
-//! A table Neovim took is recorded in [`Snapshot::in_place_bodies`].
+//! A table Neovim took is recorded in [`Snapshot::in_place_bodies`]. Core also writes the text of
+//! each scratch a preview window shows, its newest body's preview text
+//! (specs/preview-navigation.md#the-buffer).
 
 pub mod asset;
 pub mod coalescer;
@@ -24,7 +26,8 @@ use parking_lot::{Mutex, RwLock};
 use tokio::runtime::Handle;
 
 use crate::highlight_cache::HighlightCache;
-use crate::nvim::{offer_unit_table, render_source_body, RenderedSource};
+use crate::markdown::preview_text::line_change;
+use crate::nvim::{offer_unit_table, render_source_body, set_preview_text, RenderedSource};
 use crate::pump::PumpTarget;
 use crate::render::{InPlaceInfo, PreviewBody, SharedSnapshot, Snapshot};
 use crate::session::protocol::Published;
@@ -78,6 +81,32 @@ struct Inner {
     /// before a snapshot read and never while a snapshot guard is held, so that a pass reads the
     /// windows and records its offers with no [`PreviewRenderer::windows_reported`] between.
     unit_offers: Mutex<HashMap<i64, UnitOffer>>,
+    /// The text of each source's preview scratch, keyed by the source's bufnr. Taken before a
+    /// snapshot read and never while a snapshot guard is held, as `unit_offers` is.
+    scratch_texts: Mutex<HashMap<i64, ScratchText>>,
+}
+
+/// The text core keeps for one source's preview scratch: the newest body's, and what it last
+/// wrote there.
+#[derive(Default)]
+struct ScratchText {
+    /// The [`PreviewBody::version`] and the preview text's lines of the source's newest body,
+    /// while a page shows the source.
+    newest: Option<(u64, Arc<Vec<String>>)>,
+    /// Core's last write of the scratch.
+    written: Option<ScratchWrite>,
+}
+
+/// One write of a preview scratch.
+struct ScratchWrite {
+    /// The restart generation the write was made under.
+    generation: u64,
+    /// The [`PreviewBody::version`] of the body whose text it wrote.
+    version: u64,
+    /// The lines the scratch held after it, `None` when unknown.
+    lines: Option<Arc<Vec<String>>>,
+    /// The scratch's buffer number and `changedtick` the helper answered, `(0, 0)` for none.
+    held: (i64, i64),
 }
 
 /// What core offered the unit marks of one buffer an edit-in-place window shows.
@@ -123,6 +152,7 @@ impl PreviewRenderer {
                 attempts: Mutex::new(RenderAttempts::default()),
                 version: AtomicU64::new(0),
                 unit_offers: Mutex::new(HashMap::new()),
+                scratch_texts: Mutex::new(HashMap::new()),
             }),
         }
     }
@@ -134,13 +164,14 @@ impl PreviewRenderer {
         self.request();
     }
 
-    /// Renders the due sources and offers the unit tables Neovim is due, at once or on an armed
-    /// sleep as the coalescer decides, and does nothing when neither is due.
+    /// Renders the due sources, offers the unit tables Neovim is due and writes the scratches
+    /// that are due, at once or on an armed sleep as the coalescer decides, and does nothing when
+    /// none is due.
     pub(crate) fn request(&self) {
         let Some(generation) = self.target().map(|(_, generation)| generation) else {
             return;
         };
-        if self.due(generation).is_empty() && !self.offers_due() {
+        if self.due(generation).is_empty() && !self.offers_due() && !self.writes_due(generation) {
             return;
         }
         let decision = self.inner.coalescer.lock().request(Instant::now());
@@ -198,7 +229,8 @@ impl PreviewRenderer {
     }
 
     /// Renders each due source and publishes each success, offers Neovim the unit tables it is
-    /// due, then requests again for whatever an edit during the pass or a failure left due.
+    /// due, writes the scratches that are due, then requests again for whatever an edit during the
+    /// pass or a failure left due.
     async fn pass(&self) {
         let guard = self.inner.pass.lock().await;
         if let Some((nvim, generation)) = self.target() {
@@ -222,6 +254,7 @@ impl PreviewRenderer {
                 }
             }
             self.offer_tables(&nvim, generation).await;
+            self.write_texts(&nvim, generation).await;
         }
         self.inner.coalescer.lock().rendered(Instant::now());
         drop(guard);
@@ -299,10 +332,99 @@ impl PreviewRenderer {
         });
     }
 
+    /// Whether a scratch a preview window shows is due a write under restart `generation`.
+    fn writes_due(&self, generation: u64) -> bool {
+        let texts = self.inner.scratch_texts.lock();
+        let snap = self.inner.snapshot.read();
+        !due_writes(&snap, &texts, generation).is_empty()
+    }
+
+    /// Writes each scratch [`due_writes`] names with its source's newest text, and records each
+    /// write unless a restart has happened since restart `generation`. A write the helper refuses,
+    /// or one that fails, is recorded with no lines, so the scratch is due again only at a new
+    /// body, which it takes whole.
+    async fn write_texts(&self, nvim: &crate::input::Nvim, generation: u64) {
+        let due = {
+            let texts = self.inner.scratch_texts.lock();
+            let snap = self.inner.snapshot.read();
+            due_writes(&snap, &texts, generation)
+        };
+        for write in due {
+            let held = self.write_text(nvim, &write).await;
+            if self.target().map(|(_, current)| current) != Some(generation) {
+                return;
+            }
+            self.inner
+                .scratch_texts
+                .lock()
+                .entry(write.bufnr)
+                .or_default()
+                .written = Some(ScratchWrite {
+                generation,
+                version: write.version,
+                lines: held.map(|_| Arc::clone(&write.lines)),
+                held: held.unwrap_or((0, 0)),
+            });
+        }
+    }
+
+    /// Brings `write`'s scratch to its newest text: the run of lines that changed since the text
+    /// core last wrote there, or the whole text when that is unknown or the helper refuses the
+    /// run. Answers the scratch's buffer number and `changedtick` after it, `None` when the
+    /// helper wrote nothing or the call failed.
+    async fn write_text(&self, nvim: &crate::input::Nvim, write: &DueWrite) -> Option<(i64, i64)> {
+        if let Some(before) = &write.before {
+            let Some(change) = line_change(before, &write.lines) else {
+                return Some(write.held);
+            };
+            let first = i64::try_from(change.first).unwrap_or(i64::MAX);
+            let last = i64::try_from(change.last).unwrap_or(i64::MAX);
+            match self
+                .call_helper(nvim, write.bufnr, write.held, first, last, &change.lines)
+                .await?
+            {
+                (0, _) => {}
+                held => return Some(held),
+            }
+        }
+        match self
+            .call_helper(nvim, write.bufnr, (0, 0), 0, -1, &write.lines)
+            .await?
+        {
+            (0, _) => None,
+            held => Some(held),
+        }
+    }
+
+    /// [`set_preview_text`] of `lines` over `first` to `last` of source `bufnr`'s scratch under
+    /// `held`, bounded by the RPC timeout, or `None` when it fails or times out.
+    async fn call_helper(
+        &self,
+        nvim: &crate::input::Nvim,
+        bufnr: i64,
+        held: (i64, i64),
+        first: i64,
+        last: i64,
+        lines: &[String],
+    ) -> Option<(i64, i64)> {
+        let call = set_preview_text(nvim, bufnr, held, first, last, lines);
+        match tokio::time::timeout(self.inner.rpc_timeout, call).await {
+            Ok(Ok(answer)) => Some(answer),
+            Ok(Err(e)) => {
+                tracing::warn!("writing buffer {bufnr}'s preview text failed: {e}");
+                None
+            }
+            Err(_) => {
+                tracing::warn!("writing buffer {bufnr}'s preview text timed out");
+                None
+            }
+        }
+    }
+
     /// Publishes `rendered`, the body rendered for `source` under restart `generation` at
     /// highlight `epoch`, with its unit table and the tick of its text, unless a restart has
     /// happened since or no page, a preview's or an edit-in-place window's, shows the source any
-    /// more, then wakes the front-end.
+    /// more, then keeps its preview text as the source's newest and wakes the front-end.
     async fn publish(
         &self,
         generation: u64,
@@ -313,9 +435,9 @@ impl PreviewRenderer {
         if self.target().map(|(_, current)| current) != Some(generation) {
             return;
         }
-        {
+        let source_bufnr = source.bufnr;
+        let (version, shown) = {
             let mut snap = self.inner.snapshot.write_async().await;
-            let source_bufnr = source.bufnr;
             let shown = snap.page_sources();
             if !shown.contains(&source_bufnr) {
                 return;
@@ -329,6 +451,7 @@ impl PreviewRenderer {
                 units: Arc::new(rendered.units),
                 projection: Arc::new(rendered.projection),
                 parts: Arc::new(Some(rendered.parts)),
+                text_map: Arc::new(rendered.text.map),
             };
             snap.push_body(source_bufnr, body.clone(), &shown);
             self.inner
@@ -336,8 +459,19 @@ impl PreviewRenderer {
                 .tap_published(|| Published::PreviewBody {
                     source_bufnr,
                     body,
-                    kept: shown,
+                    kept: shown.clone(),
                 });
+            (version, shown)
+        };
+        {
+            let mut texts = self.inner.scratch_texts.lock();
+            for (bufnr, text) in texts.iter_mut() {
+                if !shown.contains(bufnr) {
+                    text.newest = None;
+                }
+            }
+            texts.entry(source_bufnr).or_default().newest =
+                Some((version, Arc::new(rendered.text.lines)));
         }
         (self.inner.wake)();
     }
@@ -398,6 +532,52 @@ fn due_offers(snap: &Snapshot, offers: &HashMap<i64, UnitOffer>) -> Vec<(i64, Pr
             let held = offer.is_some_and(|offer| offer.held.is_some());
             let has_table = held && marks == Some(body.version);
             (offered != Some(body.version) && !has_table).then(|| (bufnr, body.clone()))
+        })
+        .collect()
+}
+
+/// A scratch due a write: its source, and the newest body's version and text, with the lines and
+/// the guard of core's last write there when it was made under the same restart generation.
+struct DueWrite {
+    bufnr: i64,
+    version: u64,
+    lines: Arc<Vec<String>>,
+    /// The lines core last wrote, `None` when unknown.
+    before: Option<Arc<Vec<String>>>,
+    /// The buffer number and `changedtick` core's last write answered.
+    held: (i64, i64),
+}
+
+/// The scratches due a write under restart `generation`: of each source a preview window of
+/// `snap` shows, once and in buffer order, that has a newest text in `texts` and that core last
+/// wrote under another generation or from another body.
+fn due_writes(
+    snap: &Snapshot,
+    texts: &HashMap<i64, ScratchText>,
+    generation: u64,
+) -> Vec<DueWrite> {
+    let mut shown: Vec<i64> = snap.previews.values().map(|p| p.source_bufnr).collect();
+    shown.sort_unstable();
+    shown.dedup();
+    shown
+        .into_iter()
+        .filter_map(|bufnr| {
+            let text = texts.get(&bufnr)?;
+            let (version, lines) = text.newest.clone()?;
+            let written = text
+                .written
+                .as_ref()
+                .filter(|written| written.generation == generation);
+            if written.is_some_and(|written| written.version == version) {
+                return None;
+            }
+            Some(DueWrite {
+                bufnr,
+                version,
+                lines,
+                before: written.and_then(|written| written.lines.clone()),
+                held: written.map_or((0, 0), |written| written.held),
+            })
         })
         .collect()
 }

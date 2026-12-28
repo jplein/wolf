@@ -1547,11 +1547,13 @@ pub(crate) struct RenderedSource {
     pub(crate) projection: crate::markdown::projection::Projection,
     /// Where each of the body's parts starts.
     pub(crate) parts: crate::markdown::parts::PartTable,
+    /// The text of the source's preview scratch and its map to the body's page.
+    pub(crate) text: crate::markdown::preview_text::PreviewText,
 }
 
-/// Renders the Markdown SOURCE buffer `source_bufnr` to a preview body, its unit table and its
-/// projection ([`crate::markdown::render_body_with_projection`]) over the RPC handle `nvim`, with the
-/// `changedtick` of the text it renders.
+/// Renders the Markdown SOURCE buffer `source_bufnr` to a preview body, its unit table, its
+/// projection and its preview text ([`crate::markdown::render_body_with_projection`]) over the
+/// RPC handle `nvim`, with the `changedtick` of the text it renders.
 ///
 /// Reads the whole buffer and its `changedtick` in one request, [`BUFFER_TEXT_LUA`], so the
 /// tick is the text's own, ends every line, the last included, with `\n`, enumerates its code
@@ -1623,7 +1625,57 @@ pub(crate) async fn render_source_body(
         units: rendered.units,
         projection: rendered.projection,
         parts: rendered.parts,
+        text: rendered.text,
     })
+}
+
+/// Writes `lines` over the lines `first` to `last`, 0-based and end-exclusive, of the preview
+/// scratch of source buffer `source_bufnr`, through `init.lua`'s `wolf_set_preview_text`
+/// (specs/init-lua-helpers.md#wolf_set_preview_textsource_buf-buf-tick-first-last-lines).
+///
+/// `held` is the scratch's buffer number and `changedtick` that core's last write of it
+/// answered, under which alone the helper writes, or `(0, 0)` for a write with no guard. It
+/// answers the scratch's buffer number and `changedtick` after the write, `(0, 0)` when the
+/// helper wrote nothing.
+pub(crate) async fn set_preview_text(
+    nvim: &Nvim,
+    source_bufnr: i64,
+    held: (i64, i64),
+    first: i64,
+    last: i64,
+    lines: &[String],
+) -> Result<(i64, i64), NvimError> {
+    let lines = lines
+        .iter()
+        .map(|line| Value::from(line.as_str()))
+        .collect();
+    let reply = nvim
+        .call(
+            "nvim_exec_lua",
+            vec![
+                Value::from(LuaHelper::SetPreviewText.call_returning()),
+                Value::Array(vec![
+                    Value::from(source_bufnr),
+                    Value::from(held.0),
+                    Value::from(held.1),
+                    Value::from(first),
+                    Value::from(last),
+                    Value::Array(lines),
+                ]),
+            ],
+        )
+        .await
+        .map_err(|e| NvimError::Rpc(e.to_string()))?
+        .map_err(|e| NvimError::Rpc(format!("{e:?}")))?;
+    let pair = reply.as_array();
+    let buf = pair.and_then(|p| p.first()).and_then(Value::as_i64);
+    let tick = pair.and_then(|p| p.get(1)).and_then(Value::as_i64);
+    match (buf, tick) {
+        (Some(buf), Some(tick)) => Ok((buf, tick)),
+        _ => Err(NvimError::Rpc(format!(
+            "wolf_set_preview_text did not answer {{ buf, tick }}: {reply:?}"
+        ))),
+    }
 }
 
 /// Offers `init.lua`'s `wolf_set_unit_table` buffer `bufnr`'s unit table `units`, computed from

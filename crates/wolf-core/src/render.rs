@@ -912,6 +912,11 @@ pub struct PreviewBody {
     /// `units` is; a field map without it reads as no table, and a body with none gets no patch.
     #[serde(default, with = "crate::session::wire::arc")]
     pub parts: Arc<Option<crate::markdown::parts::PartTable>>,
+    /// The map from the text of the source's preview scratch to the rendered text of the body's
+    /// units (specs/preview-navigation.md#the-map). Behind an `Arc`, as `units` is; a field map
+    /// without it reads as the default map, which holds no line.
+    #[serde(default, with = "crate::session::wire::arc")]
+    pub text_map: Arc<crate::markdown::preview_text::TextMap>,
 }
 
 /// The cursor position in a SOURCE Markdown buffer, as reported by the

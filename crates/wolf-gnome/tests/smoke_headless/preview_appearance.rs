@@ -882,8 +882,8 @@ fn assert_preview_theme_launch(smoke: &str, launch: &ThemeLaunch<'_>, reading: &
         "{smoke}: {label}: the ink band {:?}, the preview columns above the sample band, carries \
          {} pixels that are not this appearance's Normal {} = {:?}, below the \
          {THEME_MIN_INK_PX} floor. Assertion 5 passed, so the pane shows Normal's background; \
-         this says nothing is drawn on it. An empty page, an editor grid over the preview \
-         scratch and a view that never painted all read so. Captures are retained.",
+         this says nothing is drawn on it. An empty page and a view that never painted both \
+         read so. Captures are retained.",
         bands.ink,
         reading.ink,
         launch.own_name,

@@ -217,7 +217,7 @@ Invoking a command's `:Wolf*` Ex-command or its Lua function `rpcnotify`s [`wolf
 
 ### Output: preview (core → front-end)
 
-[Preview](preview.md) specifies what core hands a front-end for a pane that shows a Markdown document rendered, a preview pane or an edit pane that edits in place: the `previews` and `in_place` entries of its windows, the bodies core renders into `preview_bodies`, the page a front-end loads around a body, the preview commands, the content width and the cursor a page follows.
+[Preview](preview.md) specifies what core hands a front-end for a pane that shows a Markdown document rendered, a preview pane or an edit pane that edits in place: the `previews` and `in_place` entries of its windows, the bodies core renders into `preview_bodies`, the page a front-end loads around a body, the preview commands, the content width and the cursor a page follows. A preview pane's scratch buffer holds its page's rendered text, which core writes into it as [Preview navigation](preview-navigation.md) specifies.
 
 ### Output: terminal sessions (core → front-end)
 

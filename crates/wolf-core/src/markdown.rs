@@ -305,6 +305,9 @@
 //! - the page logic leaves out of a unit's rendered text exactly what core does not record: text
 //!   under `math` or the slot, and the line ends between a table's rows.
 //!
+//! The [`preview_text::PreviewText`] the render builds beside it takes the same calls with the
+//! same lengths (specs/preview-navigation.md#the-map), so its map holds while those offsets do.
+//!
 //! ## Parts
 //!
 //! Every top-level block of a body stands in a part, with the markers flushed before it, as
@@ -349,6 +352,7 @@ pub mod parts;
 pub mod patch;
 pub mod patch_metrics;
 pub mod presentation;
+pub mod preview_text;
 pub mod projection;
 pub mod slice;
 pub mod swap_metrics;
@@ -1346,11 +1350,13 @@ pub struct RenderedBody {
     pub projection: projection::Projection,
     /// Where each of the body's parts starts.
     pub parts: parts::PartTable,
+    /// The preview's text and its map to the body's page (specs/preview-navigation.md#the-text).
+    pub text: preview_text::PreviewText,
 }
 
 /// [`render_body`]'s body of `source` with [`unit_table`]`(source)`, the units its tags name,
-/// its [`projection::Projection`] and its [`parts::PartTable`], from one walk of the source and
-/// the render's own events.
+/// its [`projection::Projection`], its [`parts::PartTable`] and its
+/// [`preview_text::PreviewText`], from one walk of the source and the render's own events.
 #[must_use]
 pub fn render_body_with_projection(
     source: &str,
@@ -1359,6 +1365,7 @@ pub fn render_body_with_projection(
     let walk = unit_walk(source);
     let markers = desired_markers(source);
     let mut builder = projection::Builder::new(source, walk.units.len());
+    let mut text = preview_text::Builder::new(walk.units.len());
 
     let options = markdown_options();
 
@@ -1369,7 +1376,7 @@ pub fn render_body_with_projection(
     // no marker is injected inside a math element.
     let with_math = MathRenderer::new(with_ids);
     // After MathRenderer and before CodeHighlighter: see `render_body`'s pipeline.
-    let projected = Projector::new(with_math, source, &walk, &mut builder);
+    let projected = Projector::new(with_math, source, &walk, &mut builder, &mut text);
     // Before MarkerInjector, which still sees the real `Start(CodeBlock)` it flushes on: the
     // highlighter swaps only interior `Text`.
     let with_code = CodeHighlighter::new(projected, code_highlights);
@@ -1397,6 +1404,7 @@ pub fn render_body_with_projection(
         units: walk.units,
         projection: builder.finish(),
         parts,
+        text: text.finish(),
     }
 }
 
@@ -2167,7 +2175,8 @@ where
 
 /// An iterator adapter that passes [`MathRenderer`]'s events through unchanged and records in a
 /// [`projection::Builder`] the rendered text each yields and the source bytes it comes from, as
-/// specs/edit-in-place-page.md#mapping says.
+/// specs/edit-in-place-page.md#mapping says, and in a [`preview_text::Builder`] the same text with
+/// the same lengths.
 ///
 /// It steps a [`LeafWalk`] through the events, as [`UnitBounds`] does, so each stretch's unit is
 /// that of the leaf whose tags carry it. It records nothing inside an image, whose text becomes an
@@ -2187,6 +2196,7 @@ struct Projector<'p, 's, I> {
     html_block: bool,
     footnotes: FootnoteNumbers,
     builder: &'p mut projection::Builder,
+    text: &'p mut preview_text::Builder,
 }
 
 impl<'p, 's, 'a, I> Projector<'p, 's, I>
@@ -2198,6 +2208,7 @@ where
         source: &'s str,
         walk: &UnitWalk,
         builder: &'p mut projection::Builder,
+        text: &'p mut preview_text::Builder,
     ) -> Self {
         Self {
             inner,
@@ -2209,6 +2220,7 @@ where
             html_block: false,
             footnotes: FootnoteNumbers::default(),
             builder,
+            text,
         }
     }
 
@@ -2222,6 +2234,7 @@ where
                 } else {
                     self.builder.whole(unit, range.clone(), text.len());
                 }
+                self.text.text(unit, text);
             }
             Event::Code(code) => {
                 // The content is its source's bytes after the opening backticks, or not at all.
@@ -2236,11 +2249,25 @@ where
                     }
                     _ => self.builder.whole(unit, range.clone(), code.len()),
                 }
+                self.text.text(unit, code);
             }
-            Event::SoftBreak if slice == Some("\n") => self.builder.exact(unit, range.clone()),
-            Event::SoftBreak | Event::HardBreak => self.builder.whole(unit, range.clone(), 1),
+            Event::SoftBreak => {
+                if slice == Some("\n") {
+                    self.builder.exact(unit, range.clone());
+                } else {
+                    self.builder.whole(unit, range.clone(), 1);
+                }
+                self.text.soft_break(unit);
+            }
+            Event::HardBreak => {
+                self.builder.whole(unit, range.clone(), 1);
+                self.text.hard_break(unit);
+            }
             // The writer puts a line feed after the checkbox, which no byte renders.
-            Event::TaskListMarker(_) => self.builder.whole(unit, range.end..range.end, 1),
+            Event::TaskListMarker(_) => {
+                self.builder.whole(unit, range.end..range.end, 1);
+                self.text.skip(unit, 1);
+            }
             _ => {}
         }
     }
@@ -2259,8 +2286,15 @@ where
                 .leaves
                 .pop_front()
                 .and_then(|(kind, unit)| (kind != LeafKind::Untagged).then_some(unit));
+            self.text.block();
         }
         let shown = self.images == 0 && !self.html_block;
+        match &event {
+            Event::Start(Tag::TableCell) => self.text.block(),
+            Event::Start(Tag::CodeBlock(_)) => self.text.code(true),
+            Event::End(TagEnd::CodeBlock) => self.text.code(false),
+            _ => {}
+        }
         match &event {
             Event::Start(Tag::Image { .. }) => self.images += 1,
             Event::End(TagEnd::Image) => self.images = self.images.saturating_sub(1),
@@ -2272,8 +2306,9 @@ where
             Event::FootnoteReference(label) => {
                 let number = self.footnotes.number(label);
                 if let (true, Some(unit)) = (shown, self.unit) {
-                    let len = number.to_string().len();
-                    self.builder.whole(unit, range.clone(), len);
+                    let number = number.to_string();
+                    self.builder.whole(unit, range.clone(), number.len());
+                    self.text.text(unit, &number);
                 }
             }
             _ => {

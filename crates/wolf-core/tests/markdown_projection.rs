@@ -1,9 +1,11 @@
 //! Tests of `wolf_core::markdown::projection`, the map a body carries from ranges of its source
-//! to the rendered text of its page and back (specs/edit-in-place-page.md#the-projection).
+//! to the rendered text of its page and back (specs/edit-in-place-page.md#the-projection), and of
+//! `wolf_core::markdown::preview_text`, a preview scratch's text and its map to that page
+//! (specs/preview-navigation.md).
 //!
 //! Each test reads a unit's rendered text from the body's HTML alone, through [`unit_texts`],
-//! which applies the spec's definition, and never from the projection under test, so an offset
-//! the projection gives is judged against the characters the page counts.
+//! which applies the spec's definition, and never from the projection or the map under test, so
+//! an offset either gives is judged against the characters the page counts.
 //!
 //! PJ1 runs over seeded documents beside `markdown_units.rs`'s partition test, with
 //! pulldown-cmark's own events as the oracle; PJ2 maps named cases; PJ3 pins the string the page
@@ -11,6 +13,11 @@
 //! named carets back to the source, as a click on the page does; PJ6 maps named ranges that
 //! cover no rendered text to their points, PJ7 a partly hidden range to none, and PJ8 two hidden
 //! ranges at one point to it twice.
+//!
+//! PJ9 pins a preview's text for the fixtures under `testdata/preview-text/`, whose lines are
+//! the rendered text a web view read off each block of their pages; PJ10 maps every line of
+//! those fixtures and of PJ1's documents, and each character of it, onto the page; PJ11 asks the
+//! map for each unit's first line and each line's unit; PJ12 diffs two texts as a write does.
 //!
 //! `paint.markdown`, the page's paint fixture, paints a range over a footnote reference on both
 //! engines, on the grid specs/markdown-stylesheet.md#superscript-leading keeps.
@@ -27,6 +34,10 @@
 //! | PJ6 | [`hidden_ranges_map_to_where_their_text_would_stand`] |
 //! | PJ7 | [`a_partly_hidden_range_maps_to_no_point`] |
 //! | PJ8 | [`hidden_ranges_at_one_point_each_map_to_it`] |
+//! | PJ9 | [`a_previews_text_holds_each_block_as_its_page_shows_it`] |
+//! | PJ10 | [`each_line_of_a_previews_text_covers_its_text_on_the_page`] |
+//! | PJ11 | [`a_unit_answers_the_line_its_text_starts_at`] |
+//! | PJ12 | [`a_line_change_spans_the_lines_from_the_first_that_differs_to_the_last`] |
 
 use std::collections::HashMap;
 use std::io::Write as _;
@@ -34,6 +45,7 @@ use std::ops::Range;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 
 use pulldown_cmark::{Event, Parser, Tag, TagEnd};
+use wolf_core::markdown::preview_text::{line_change, TextRange};
 use wolf_core::markdown::projection::{
     paint_string, PagePoint, PageRange, PaintSet, Side, SourcePosition, SourceRange, SEARCH_SET,
 };
@@ -1630,4 +1642,381 @@ fn hidden_ranges_at_one_point_each_map_to_it() {
          {first}-{last}, one point each; left is the points they map to. One point drops a \
          match; two different points draw two markers where the text stands once"
     );
+}
+
+/// A fixture of every block kind a preview's text holds or leaves out: front matter in `---`, a
+/// link, inline markup, a soft break, hard breaks of both kinds, a quote, lists with a task item,
+/// a table with an empty cell, a code block with an empty line, a footnote, a raw-markup block,
+/// an image, comments, math and a rule.
+const BLOCKS: &str = include_str!("testdata/preview-text/blocks.markdown");
+
+/// A fixture of front matter in `+++` and a paragraph.
+const TOML_FRONT_MATTER: &str = include_str!("testdata/preview-text/toml-front-matter.markdown");
+
+/// A source whose one block is raw markup, which has no line.
+const RAW_ONLY: &str = "<div>x</div>\n";
+
+/// [`BLOCKS`]'s text: the rendered text a web view read off each block of its page, split into
+/// lines by specs/preview-navigation.md#the-text.
+const BLOCKS_LINES: [&str; 30] = [
+    "---",
+    "title: Front",
+    "tags: [a, b]",
+    "---",
+    "Heading one",
+    "click this link and more",
+    "press x now",
+    "soft break here",
+    "hard",
+    "break",
+    "twice",
+    "quoted para",
+    "item one",
+    "item two",
+    "nested",
+    "task item",
+    "first",
+    "second",
+    "a",
+    "b",
+    "c",
+    "d",
+    "f",
+    "fn main() {",
+    "",
+    "}",
+    "Text with a note1 and & entity.",
+    "The footnote text.",
+    "an inline  comment",
+    "Math  inline.",
+];
+
+/// [`TOML_FRONT_MATTER`]'s text, read as [`BLOCKS_LINES`] is.
+const TOML_LINES: [&str; 4] = ["+++", "title = \"Front\"", "+++", "Body."];
+
+/// PJ9. A preview's text is one line per block of rendered text, as the page shows that block: a
+/// soft break a space, each hard break and each line end of a code block, front matter's among
+/// them, ending a line, each table cell a line of its own, the checkbox's line feed and every
+/// block with no rendered text left out. A text with no line is one empty line.
+#[test]
+fn a_previews_text_holds_each_block_as_its_page_shows_it() {
+    let cases: [(&str, &str, &[&str]); 3] = [
+        ("blocks.markdown", BLOCKS, &BLOCKS_LINES),
+        ("toml-front-matter.markdown", TOML_FRONT_MATTER, &TOML_LINES),
+        ("a raw-markup block alone", RAW_ONLY, &[""]),
+    ];
+    for (name, source, want) in cases {
+        let lines = render_body_with_projection(source, &[]).text.lines;
+        assert_eq!(
+            lines, want,
+            "{name}'s preview text, left, must be the lines its page shows, right. `soft` and \
+             `break here` apart mean a soft break ended a line; `hard break twice` as one line \
+             that a hard break did not; the cells run together that a cell started no line; no \
+             empty line between `fn main() {{` and `}}` that the code block's empty line was \
+             dropped; a space or a line feed before `task item` that the checkbox's line feed \
+             was kept; no line at all for the raw-markup block that a text with no line holds no \
+             line"
+        );
+    }
+}
+
+/// What is wrong with how `rendered`'s preview text maps onto its page, a line each: every whole
+/// line and every character of it, as a range of the text, must map to one page range in the
+/// unit the map gives the line, whose text, with each line feed read as a space, is the bytes
+/// the range covers; an empty line maps to none.
+fn text_problems(rendered: &RenderedBody) -> Vec<String> {
+    let texts = unit_texts(&rendered.body);
+    let (units, map) = (&rendered.units, &rendered.text.map);
+    let mut problems = Vec::new();
+    for (index, line) in rendered.text.lines.iter().enumerate() {
+        let number = u32::try_from(index + 1).expect("a test text has few lines");
+        let owner = map.unit_of(units, number);
+        let chars = line.char_indices().map(|(at, c)| at..at + c.len_utf8());
+        for span in std::iter::once(0..line.len()).chain(chars) {
+            let offset = |at: usize| u32::try_from(at).expect("a test line is short");
+            let range = TextRange {
+                line: number,
+                start: offset(span.start),
+                end: offset(span.end),
+            };
+            let pages = map.to_page(units, std::slice::from_ref(&range));
+            let what = format!("line {number} {line:?}, bytes {span:?}");
+            if span.is_empty() {
+                if !pages.is_empty() {
+                    problems.push(format!("{what} covers no byte and maps to {pages:?}"));
+                }
+                continue;
+            }
+            let Some(unit) = owner else {
+                problems.push(format!(
+                    "{what}: the line has no unit, and maps to {pages:?}"
+                ));
+                break;
+            };
+            let [page] = pages.as_slice() else {
+                problems.push(format!(
+                    "{what} maps to {} page ranges {pages:?}, where it must give one",
+                    pages.len()
+                ));
+                continue;
+            };
+            if (page.first, page.last) != (unit.first_line, unit.last_line) {
+                problems.push(format!(
+                    "{what} maps to {page:?}, outside unit {}-{}, which the map gives the line",
+                    unit.first_line, unit.last_line
+                ));
+                continue;
+            }
+            match page_text(&texts, page) {
+                Err(why) => problems.push(format!("{what} maps to {page:?}, which reads {why}")),
+                Ok(shown) if shown.replace('\n', " ") != line[span.clone()] => {
+                    problems.push(format!(
+                        "{what} maps to {page:?}, which reads {shown:?} on the page"
+                    ));
+                }
+                Ok(_) => {}
+            }
+        }
+    }
+    problems
+}
+
+/// PJ10. Every line of a preview's text, and every character of it, maps through the text's map
+/// to one page range of the line's unit that reads, on the page, exactly the text the line shows
+/// there, a soft break's line feed where the line shows a space; an empty line maps to none.
+///
+/// It runs over the fixtures and over PJ1's generated documents, highlighted as PJ1 highlights
+/// them, and writes how many lines it judged to stderr.
+#[test]
+fn each_line_of_a_previews_text_covers_its_text_on_the_page() {
+    for (name, source) in [
+        ("blocks.markdown", BLOCKS),
+        ("toml-front-matter.markdown", TOML_FRONT_MATTER),
+        ("a raw-markup block alone", RAW_ONLY),
+    ] {
+        let rendered = render_body_with_projection(source, &[]);
+        let problems = text_problems(&rendered);
+        assert!(
+            problems.is_empty(),
+            "{name}'s preview text must map each line and each of its characters onto the text \
+             the page shows for it; {} ranges map wrong, a line each, with the page range each \
+             gives and what that reads. Units' rendered texts {:?}:\n{}",
+            problems.len(),
+            unit_texts(&rendered.body),
+            problems.join("\n")
+        );
+    }
+    let mut failures: Vec<(u64, String)> = Vec::new();
+    let mut judged = 0usize;
+    for seed in 0..DOCUMENTS {
+        let source = document(seed);
+        let highlight_all = seed % 2 == 0;
+        let outcome = catch_unwind(|| {
+            let rendered = render(&source, |index| highlight_all || index % 3 == 0);
+            let problems = text_problems(&rendered);
+            (rendered.text.lines.len(), problems)
+        });
+        let Ok((lines, problems)) = outcome else {
+            failures.push((
+                seed,
+                format!("seed {seed}, source {source:?}: the render or the map panicked"),
+            ));
+            continue;
+        };
+        judged += lines;
+        failures.extend(
+            problems
+                .into_iter()
+                .map(|problem| (seed, format!("seed {seed}, source {source:?}: {problem}"))),
+        );
+    }
+    // Straight to stderr, which libtest does not capture, so a passing run prints it too.
+    let _ = writeln!(
+        std::io::stderr(),
+        "PJ10: {DOCUMENTS} generated documents give {judged} lines of preview text"
+    );
+    assert!(
+        judged > DOCUMENTS as usize,
+        "premise: the {DOCUMENTS} generated documents give {judged} lines of preview text, so \
+         PJ10 judges almost none"
+    );
+    let mut seeds: Vec<u64> = failures.iter().map(|&(seed, _)| seed).collect();
+    seeds.dedup();
+    seeds.truncate(20);
+    let shortest = failures
+        .iter()
+        .map(|(_, failure)| failure)
+        .min_by_key(|failure| failure.len());
+    assert!(
+        failures.is_empty(),
+        "{} ranges of the preview texts of {DOCUMENTS} generated documents map wrong; failing \
+         seeds, at most 20: {seeds:?}. The failure with the shortest report:\n{}",
+        failures.len(),
+        shortest.map_or("", String::as_str)
+    );
+}
+
+/// PJ11. The map answers each unit's first line, the first line it gives that unit, and none for
+/// a unit whose rendered text is empty or that has none; and it gives every line of a text a unit
+/// but the empty line of a text with no line.
+#[test]
+fn a_unit_answers_the_line_its_text_starts_at() {
+    let rendered = render_body_with_projection(BLOCKS, &[]);
+    let (units, map) = (&rendered.units, &rendered.text.map);
+    let count = u32::try_from(rendered.text.lines.len()).expect("a test text has few lines");
+    let owners: Vec<Option<Unit>> = (1..=count).map(|line| map.unit_of(units, line)).collect();
+    let orphans: Vec<u32> = (1..=count)
+        .filter(|&line| owners[line as usize - 1].is_none())
+        .collect();
+    assert!(
+        orphans.is_empty(),
+        "every line of blocks.markdown's preview text must have a unit; these lines have none: \
+         {orphans:?}, of the units {owners:?}"
+    );
+    let texts = unit_texts(&rendered.body);
+    let mut wrong = Vec::new();
+    for unit in units {
+        let first = owners
+            .iter()
+            .position(|owner| *owner == Some(*unit))
+            .map(|index| u32::try_from(index + 1).expect("a test text has few lines"));
+        let answered = map.line_of(units, unit.first_line, unit.last_line);
+        let has_text = texts.iter().any(|text| {
+            (text.first, text.last) == (unit.first_line, unit.last_line) && !text.text.is_empty()
+        });
+        if answered != first || answered.is_some() != has_text {
+            wrong.push(format!(
+                "unit {}-{} answers line {answered:?}, where the first line the map gives it is \
+                 {first:?} and its rendered text is {}",
+                unit.first_line,
+                unit.last_line,
+                if has_text {
+                    "not empty"
+                } else {
+                    "empty or none"
+                }
+            ));
+        }
+    }
+    assert!(
+        wrong.is_empty(),
+        "each unit of blocks.markdown must answer the first line of the preview text the map \
+         gives it, and none exactly when its rendered text is empty or absent; these do not:\n{}",
+        wrong.join("\n")
+    );
+    let source_lines: Vec<&str> = BLOCKS.lines().collect();
+    let lineless: Vec<&str> = units
+        .iter()
+        .filter(|unit| {
+            map.line_of(units, unit.first_line, unit.last_line)
+                .is_none()
+        })
+        .map(|unit| source_lines[unit.first_line as usize - 1])
+        .collect();
+    assert_eq!(
+        lineless,
+        [
+            "<div>foxtrot</div>",
+            "![alt text](img.png)",
+            "<!-- comment -->",
+            "***"
+        ],
+        "the units of blocks.markdown with no line, left by their first source line, must be the \
+         raw-markup block, the image's paragraph, the comment and the rule, right"
+    );
+    for (what, source_line, want) in [
+        ("the front matter", 1, 1),
+        ("the hard-break paragraph", 15, 9),
+        ("the table", 29, 19),
+        ("the code block", 34, 24),
+    ] {
+        let (first, last) = holding(units, source_line, what);
+        assert_eq!(
+            map.line_of(units, first, last),
+            Some(want),
+            "{what}, unit {first}-{last} of blocks.markdown, must answer the line its text starts \
+             at, right; left is the line it answers"
+        );
+    }
+    let raw = render_body_with_projection(RAW_ONLY, &[]);
+    assert_eq!(
+        raw.text.map.unit_of(&raw.units, 1),
+        None,
+        "the one empty line of {RAW_ONLY:?}'s preview text, which holds no unit's text, must have \
+         no unit; left is the unit the map gives it"
+    );
+}
+
+/// [`line_change`] from `old` to `new`, as `(first, last, lines)`.
+fn change(old: &[&str], new: &[&str]) -> Option<(usize, usize, Vec<String>)> {
+    let owned = |lines: &[&str]| {
+        lines
+            .iter()
+            .map(|line| (*line).to_string())
+            .collect::<Vec<_>>()
+    };
+    line_change(&owned(old), &owned(new)).map(|change| (change.first, change.last, change.lines))
+}
+
+/// The change PJ12 wants of a case, as `(first, last, lines)`, or none.
+type WantedChange = Option<(usize, usize, &'static [&'static str])>;
+
+/// PJ12. The change between two texts is the run of lines from the first that differs to the
+/// last, which replaces `old[first..last]`, and none for equal texts; a common suffix never runs
+/// into the common prefix in either text.
+#[test]
+fn a_line_change_spans_the_lines_from_the_first_that_differs_to_the_last() {
+    let cases: [(&str, &[&str], &[&str], WantedChange); 7] = [
+        ("equal texts", &["a", "b"], &["a", "b"], None),
+        (
+            "one line replaced",
+            &["a", "b", "c"],
+            &["a", "B", "c"],
+            Some((1, 2, &["B"])),
+        ),
+        (
+            "one line inserted",
+            &["a", "b"],
+            &["a", "x", "b"],
+            Some((1, 1, &["x"])),
+        ),
+        (
+            "one line removed",
+            &["a", "b", "c"],
+            &["a", "c"],
+            Some((1, 2, &[])),
+        ),
+        (
+            "a repeated line added",
+            &["a", "a"],
+            &["a", "a", "a"],
+            Some((2, 2, &["a"])),
+        ),
+        (
+            "a line between repeats removed",
+            &["a", "b", "a"],
+            &["a", "a"],
+            Some((1, 2, &[])),
+        ),
+        (
+            "the only line replaced",
+            &["a"],
+            &["b"],
+            Some((0, 1, &["b"])),
+        ),
+    ];
+    for (name, old, new, want) in cases {
+        let want = want.map(|(first, last, lines)| {
+            let lines: Vec<String> = lines.iter().map(|line| (*line).to_string()).collect();
+            (first, last, lines)
+        });
+        assert_eq!(
+            change(old, new),
+            want,
+            "{name}: the change from {old:?} to {new:?}, left as (first, last, lines), must be \
+             right. Some for equal texts writes when nothing changed; a run past the changed \
+             lines rewrites lines that did not change; a first past last for a repeated line \
+             means the suffix ran into the prefix"
+        );
+    }
 }

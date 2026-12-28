@@ -3,8 +3,9 @@
 //! unchanged; an unattached connection's messages carry their contract names; the frozen messages,
 //! the broker's hello among them, are the bytes the contract spells out; a frame's length is
 //! checked before its body is read; a preview image's reply carries its bytes as a binary; a
-//! preview body's parts table survives a round trip and reads as none from a map without it; and
-//! a message of an unknown name is an error.
+//! preview body's parts table survives a round trip and reads as none from a map without it, and
+//! its text map survives one and reads as the empty map from a map without it; and a message of
+//! an unknown name is an error.
 //!
 //! No Neovim and no server run: each case builds its messages and reads them back from bytes in
 //! memory. The values are chosen where a conversion would lose them: a non-ASCII key and path,
@@ -29,6 +30,7 @@ use wolf_core::app_state::{
     TabContent, TabTerminals, TerminalLabel,
 };
 use wolf_core::files::ListChange;
+use wolf_core::markdown::preview_text::TextMap;
 use wolf_core::markdown::{render_body_with_projection, Unit};
 use wolf_core::preview::asset::PreviewAsset;
 use wolf_core::redraw::{Event, WindowReport, WindowShows};
@@ -1428,7 +1430,7 @@ fn frozen_messages_are_the_contracts_bytes() {
     .concat();
 
     assert_eq!(
-        PROTOCOL_VERSION, 33,
+        PROTOCOL_VERSION, 34,
         "the frozen bytes below are unchanged since protocol 1; another PROTOCOL_VERSION needs no \
          change to them, only to this check"
     );
@@ -1565,6 +1567,56 @@ fn a_preview_bodys_parts_table_round_trips_and_reads_none_without_it() {
         bare.parts.is_none(),
         "a body read from a field map with no parts must carry no table; it carries {:?}",
         bare.parts
+    );
+}
+
+/// SP2. A preview body whose field map holds a render's text map reads with that map and comes
+/// back from a server's round trip as it was sent, and one whose map has no `text_map` reads as a
+/// body with the empty map.
+#[test]
+fn a_preview_bodys_text_map_round_trips_and_reads_empty_without_it() {
+    let rendered = render_body_with_projection("# T\n\nOne.\n\nTwo\nthree.\n", &[]);
+    assert_ne!(
+        rendered.text.map,
+        TextMap::default(),
+        "premise: a render of three blocks of text carries a map that holds their lines, so a \
+         body read with the empty map differs from one read with it"
+    );
+    let map = wire::to_value(&rendered.text.map)
+        .unwrap_or_else(|e| panic!("a text map did not convert to a value: {e:?}"));
+    let fields = Value::Map(vec![
+        (Value::from("version"), Value::from(3)),
+        (Value::from("tick"), Value::from(4)),
+        (Value::from("body"), Value::from(rendered.body.as_str())),
+        (Value::from("epoch"), Value::from(2)),
+        (Value::from("units"), Value::Array(Vec::new())),
+        (Value::from("text_map"), map),
+    ]);
+    let body: PreviewBody = wire::from_value(fields).unwrap_or_else(|e| {
+        panic!("a preview body's field map with a text map did not convert: {e:?}")
+    });
+    assert_eq!(
+        *body.text_map, rendered.text.map,
+        "a body read from a field map holding a render's text map, left, must carry that map, \
+         right; the empty map is the field not read"
+    );
+    let message = ServerMessage::Published(Published::PreviewBody {
+        source_bufnr: 8,
+        body,
+        kept: vec![8],
+    });
+    let back = server_round_trip(&message);
+    assert_eq!(
+        &back, &message,
+        "a published body with a text map must come back from encode, a frame and decode as it \
+         was sent; the left is what came back, the right what was sent"
+    );
+    let bare = preview_body(1, "<p>x</p>");
+    assert_eq!(
+        *bare.text_map,
+        TextMap::default(),
+        "a body read from a field map with no text_map must carry the empty map, right; left is \
+         the map it carries"
     );
 }
 

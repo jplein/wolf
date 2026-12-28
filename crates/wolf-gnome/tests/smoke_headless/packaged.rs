@@ -1262,19 +1262,18 @@ const PACKAGED_PREVIEW_WINS_NAME: &str = "wolf_gnome_packaged_preview_wins.txt";
 /// What the floor rules out is a web view that is ALIVE and showing a background which is
 /// not `Normal`'s: WebKit's white, or the page's palette's own colour, so either reads as
 /// approximately zero here rather than as a near miss. It does NOT rule out a pane showing
-/// `Normal`'s background and nothing on it, as an empty page, a view that never painted and
-/// an editor grid over the empty preview scratch all do; that is what
-/// [`PACKAGED_PREVIEW_MIN_DOC_INK_PX`] is for, and neither half stands alone.
+/// `Normal`'s background and nothing on it, as an empty page and a view that never painted
+/// both do; that is what [`PACKAGED_PREVIEW_MIN_DOC_INK_PX`] is for, and neither half stands
+/// alone.
 const PACKAGED_PREVIEW_MIN_DOC_BG_FRACTION: f64 = 0.90;
 
 /// The fewest pixels that are not [`packaged_lighthouse_normal_bg`] [`preview_theme_ink_band`]
 /// must carry.
 ///
 /// The other half of "the right pane renders the document": a pane that shows `Normal`'s
-/// background and nothing on it reads zero here. That is what an empty page, a view that never
-/// painted and an editor grid over the empty preview scratch buffer all look like, so without
-/// this count the background floor above would be satisfied by a launch whose web view never
-/// rendered anything at all.
+/// background and nothing on it reads zero here. That is what an empty page and a view that
+/// never painted both look like, so without this count the background floor above would be
+/// satisfied by a launch whose web view never rendered anything at all.
 ///
 /// ACCEPTANCE CRITERION rather than a tuned number: it must sit far above stray
 /// antialiasing at a band edge and far below what real body text draws. This smoke's own
@@ -1575,8 +1574,8 @@ fn the_packaged_binary_opens_a_preview_under_cage() {
          down to the document band — carries only {ink_pixels} pixels that are not Normal's \
          {normal_bg:?}, fewer than the {PACKAGED_PREVIEW_MIN_DOC_INK_PX} floor. Assertion 4 is \
          green, so the pane shows Normal's background; this says nothing is drawn ON it. An empty \
-         page, a view that never painted and an editor grid over the empty preview scratch buffer \
-         all read so, and assertion 4 alone would accept each. A package `fonts.conf` whose rules \
+         page and a view that never painted both read so, and assertion 4 alone would accept \
+         either. A package `fonts.conf` whose rules \
          give no generic family an installed face, as on a host with no `/etc/fonts`, leaves the \
          web process painting nothing: when the checkout binary's preview smokes pass, check the \
          last-resort `<match>` in `flake.nix` first. Two other readings are possible from the \

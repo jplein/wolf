@@ -2,17 +2,17 @@
 
 This spec owns what core hands a front-end for a pane that shows a Markdown document rendered, a preview pane or an edit pane that edits in place: the snapshot entries of its windows, the bodies core renders for them with their [unit tags](#unit-tags) and [key](#the-key), the page a front-end loads and the preview's patch rule that brings a pushed body into it, a pane's preview mode and the commands and routes that set it, the content width, and the cursor a page follows and the scroll it restores. A difference between this file and the code is a bug in one of the two.
 
-It links what it does not own. What a previewed document may do is in [Preview trust](preview-trust.md), the rest of the contract of an `in_place` window in [Edit in place](edit-in-place.md), and its page logic in [Edit-in-place page](edit-in-place-page.md). It is one part of [the core↔front-end contract](architecture.md#the-corefront-end-contract).
+It links what it does not own. What a previewed document may do is in [Preview trust](preview-trust.md), the rest of the contract of an `in_place` window in [Edit in place](edit-in-place.md), its page logic in [Edit-in-place page](edit-in-place-page.md), and what a preview's scratch buffer holds in [Preview navigation](preview-navigation.md). It is one part of [the core↔front-end contract](architecture.md#the-corefront-end-contract).
 
 ## Previews and their bodies
 
-A preview pane is a real Neovim scratch buffer carrying [`b:wolf_preview_source`](init-lua-helpers.md#wolf_ensure_preview_bufsource_buf-source_path), so the shell invents no document type of its own. Core reports one `PreviewInfo { source_bufnr, source_path, source_full_width }` per preview window in `Snapshot.previews`.
+A preview pane is a real Neovim scratch buffer carrying [`b:wolf_preview_source`](init-lua-helpers.md#wolf_ensure_preview_bufsource_buf-source_path), so the shell invents no document type of its own, and it holds its page's rendered text, as [Preview navigation](preview-navigation.md#the-text) specifies. Core reports one `PreviewInfo { source_bufnr, source_path, source_full_width }` per preview window in `Snapshot.previews`.
 
 Core renders each previewed source's body itself whenever the source's `changedtick` or the code highlights' colours change, and publishes it in `Snapshot.preview_bodies`, keyed by `source_bufnr`, with a `version` that rises with every publish. Each body carries the unit table of the text it renders, `units`, and its page tags every unit as [Unit tags](#unit-tags) specifies, so a reader of one body holds the table its tags name.
 
 A document's front matter, a first line of `---` or `+++` through the line that closes it, renders as a code block of its lines, its delimiter lines inside, in `yaml` for `---` and `toml` for `+++`, as a fence of those lines would. It is never parsed, and its block is the unit of its lines.
 
-Each body also carries its [`projection`](edit-in-place-page.md#the-projection), which maps ranges of that text to the rendered text of its page and back, and its parts table, where each of its [parts](markdown-stylesheet.md#parts) starts in its HTML, from which core answers the [patch](edit-in-place-page.md#the-patch) from one body to a later one.
+Each body also carries its [`projection`](edit-in-place-page.md#the-projection), which maps ranges of that text to the rendered text of its page and back, the [map](preview-navigation.md#the-map) from a preview scratch's text to that page, and its parts table, where each of its [parts](markdown-stylesheet.md#parts) starts in its HTML, from which core answers the [patch](edit-in-place-page.md#the-patch) from one body to a later one.
 
 ## Unit tags
 

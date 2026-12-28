@@ -4132,6 +4132,25 @@ function _G.wolf_ensure_preview_buf(source_buf, source_path)
 	return preview_buf
 end
 
+-- See specs/init-lua-helpers.md#wolf_set_preview_textsource_buf-buf-tick-first-last-lines.
+function _G.wolf_set_preview_text(source_buf, buf, tick, first, last, lines)
+	local scratch = _G.wolf_preview_bufs[source_buf]
+	if not scratch or not vim.api.nvim_buf_is_valid(scratch) then
+		return { 0, 0 }
+	end
+	if buf ~= 0 and (scratch ~= buf or vim.api.nvim_buf_get_changedtick(scratch) ~= tick) then
+		return { 0, 0 }
+	end
+	vim.bo[scratch].undolevels = -1
+	vim.bo[scratch].modifiable = true
+	local ok = pcall(vim.api.nvim_buf_set_lines, scratch, first, last, false, lines)
+	vim.bo[scratch].modifiable = false
+	if not ok then
+		return { 0, 0 }
+	end
+	return { scratch, vim.api.nvim_buf_get_changedtick(scratch) }
+end
+
 -- See specs/init-lua-helpers.md#wolf_open_preview.
 function _G.wolf_open_preview()
 	if vim.bo.filetype ~= "markdown" then

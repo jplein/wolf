@@ -506,6 +506,7 @@ fn body(source: &str, version: u64) -> PreviewBody {
         units: Arc::new(rendered.units),
         projection: Arc::new(rendered.projection),
         parts: Arc::new(Some(rendered.parts)),
+        text_map: Arc::new(rendered.text.map),
     }
 }
 

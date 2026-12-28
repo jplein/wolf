@@ -163,11 +163,17 @@ It exists because coalescing cannot fix a multi-step window build: a `botright s
 
 ### `wolf_ensure_preview_buf(source_buf, source_path)`
 
-Creates or reuses the preview scratch buffer for `source_buf` and returns its bufnr, memoized in `_G.wolf_preview_bufs` keyed by source buffer number. The buffer is an unlisted scratch, is named `Preview: <cwd-relative path>`, is `nomodifiable`, and carries `b:wolf_preview_source` (the source's absolute path) and `b:wolf_preview_source_bufnr`. Those two variables are what the path-based trackers skip on and what the preview window scan reads.
+Creates or reuses the preview scratch buffer for `source_buf` and returns its bufnr, memoized in `_G.wolf_preview_bufs` keyed by source buffer number. The buffer is an unlisted scratch, is named `Preview: <cwd-relative path>`, is `nomodifiable`, holds its page's rendered text, which core writes through [`wolf_set_preview_text`](#wolf_set_preview_textsource_buf-buf-tick-first-last-lines), and carries `b:wolf_preview_source` (the source's absolute path) and `b:wolf_preview_source_bufnr`. Those two variables are what the path-based trackers skip on and what the preview window scan reads.
 
 A rename of the source, as `:saveas`, rewrites the scratch's `b:wolf_preview_source` and its name, through a `BufFilePost` autocmd [`wolf_setup_preview`](init-lua-contract.md#wolf_setup_previewchan) installs.
 
 Unlisted is deliberate: the buffer picker lists one row per file, the source buffer, which [`wolf_preview_file`](#wolf_preview_filewin-path) lists on success, so the scratch contributes no `Preview: ` row and its name serves only the window title. Two sources sharing a cwd-relative path get a bufnr-disambiguated name, so the second preview still opens.
+
+### `wolf_set_preview_text(source_buf, buf, tick, first, last, lines)`
+
+Writes `lines` over the lines `first` to `last` of the preview scratch of `source_buf`, 0-based and end-exclusive as `nvim_buf_set_lines` takes them, and returns the scratch's buffer number and its `changedtick` after the write as `{ buf, tick }`. Unless `buf` is `0`, it writes only while the scratch is buffer `buf` at changedtick `tick`, the pair core's last write of it returned, and otherwise writes nothing and returns `{ 0, 0 }`, as it does for a source with no valid scratch and for a write Neovim refuses.
+
+It sets the scratch's `undolevels` to `-1` and lifts its `modifiable` for the write, and sets `nomodifiable` after it whether or not the write took, so a write leaves the scratch as [The buffer](preview-navigation.md#the-buffer) says. Core's preview renderer calls it for each scratch a preview window shows whose text is behind its source's newest body, with a `buf` of `0`, a `first` of `0` and a `last` of `-1` for the whole text.
 
 ### `wolf_open_preview()`
 
