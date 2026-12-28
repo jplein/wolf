@@ -2,7 +2,9 @@
 
 Last verified at commit `9dd1894869378b620dcacea8f321ec80da7d8c7e`.
 
-It holds what the scroll of a preview's page, as [Preview navigation](../specs/preview-navigation.md) specifies it, rests on. Each command runs from the repository root on the macOS worker, through `nix develop --command`, with Neovim as `tools/nvim-probe.sh` resolves it, unless it names the Linux worker. Each was run again on the macOS worker on 2026-12-28 at the commit above and printed the same, but for [A wheel's scroll](#a-wheels-scroll), which only the Linux worker runs.
+It holds what the scroll of a preview's page, as [Preview navigation](../specs/preview-navigation.md) specifies it, rests on. Each command runs from the repository root on the macOS worker, through `nix develop --command`, with Neovim as `tools/nvim-probe.sh` resolves it, unless it names the Linux worker.
+
+On the macOS worker on 2026-12-28, at the commit above, these were run again and printed the same: the first two commands of [Neovim's scroll rule](#neovims-scroll-rule), its both-sides loop with `rows` 13 alone, the probe of [A line feed's box](#a-line-feeds-box) and both of [A scratch's mappings](#a-scratchs-mappings).
 
 ## Neovim's scroll rule
 
@@ -73,7 +75,7 @@ wolf-pager: win=1000 line=9 col=0 pager={"follow":0,"place":[17,18,0,1],"edge":n
 PW_M2_BEFORE_NOTCH
 ```
 
-Run alone, as `regina on linux -- sh -c 'cargo build -p wolf-core --bin wolf && TMPDIR=$(mktemp -d /tmp/w.XXXXXX) cargo test -p wolf-gnome --test smoke_headless -- --exact preview_pager::preview_pager_wheel_moves_the_cursor_under_cage --nocapture'`, it logged one `wolf-pager:` line for each cursor line from 2 to 9 in every run recorded, and printed these readings, the same line for line in each:
+Run alone, as `regina on linux -- sh -c 'cargo build -p wolf-core --bin wolf && TMPDIR=$(mktemp -d /tmp/w.XXXXXX) cargo test -p wolf-gnome --test smoke_headless -- --exact preview_pager::preview_pager_wheel_moves_the_cursor_under_cage'`, it logged one `wolf-pager:` line for each cursor line from 2 to 9 in every run recorded. The runs made with `--nocapture` added printed these readings, the same line for line in each:
 
 ```text
 preview_pager_wheel_moves_the_cursor_under_cage readings: window 1000: W0 {scrollY 0, innerHeight 537, scrollHeight 2920, cell 24, n 22, 120 places, calls None}
