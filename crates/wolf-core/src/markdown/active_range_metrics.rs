@@ -4287,22 +4287,25 @@ fn check_search_premise(
     let height = reading.inner_height;
     let clamp = |v: f64| v.min(reading.scroll_max).max(0.0);
     let round = |v: f64| (v + 0.5).floor();
-    let (holds, detail) =
-        match (p.frame.search_row, p.frame.land.row) {
-            (Some(row), _) => {
-                let at = search_at(p, row, rect.top, from, reading);
-                let shifted = !at.shows || at.lacks;
-                let holds = match premise {
-                    Premise::Stays => at.shows && !at.lacks && at.off > 1.0,
-                    Premise::Moves => !at.shows,
-                    Premise::Lacks => at.shows && at.lacks,
-                    Premise::Overscan => shifted && !at.shows_placed,
-                    Premise::Start => shifted && at.raw < 0.0,
-                    Premise::End => shifted && at.raw > reading.scroll_max,
-                    _ => true,
-                };
-                let detail =
-                    format!(
+    let (holds, detail) = match (p.frame.search_row, p.frame.land.row) {
+        (Some(row), _) => {
+            let at = search_at(p, row, rect.top, from, reading);
+            let shifted = !at.shows || at.lacks;
+            let holds = match premise {
+                Premise::Stays => at.shows && !at.lacks && at.off > 1.0,
+                Premise::Moves => !at.shows,
+                Premise::Lacks => at.shows && at.lacks,
+                Premise::Overscan => shifted && !at.shows_placed,
+                Premise::Start => shifted && at.raw < 0.0,
+                Premise::End => shifted && at.raw > reading.scroll_max,
+                _ => true,
+            };
+            let whole = if at.shows_placed {
+                "wholly"
+            } else {
+                "not wholly"
+            };
+            let detail = format!(
                 "the search row {row} {} wholly in view from {}, a row the window lacks {} in \
                  view, and Neovim's placement reads {} before the clamp, {} px from there, the \
                  row {} in view at it",
@@ -4311,41 +4314,41 @@ fn check_search_premise(
                 if at.lacks { "is" } else { "is not" },
                 at.raw,
                 at.off,
-                if at.shows_placed { "wholly" } else { "not wholly" },
+                whole,
             );
-                (holds, detail)
-            }
-            (None, Some(hold)) => {
-                let Some(cursor) = &p.cursor else {
-                    judge.fail(
-                        Rule::Premise,
-                        format!(
-                            "the landing has no cursor to judge `{}` against",
-                            premise.word()
-                        ),
-                    );
-                    return;
-                };
-                let t = clamp(s0);
-                let top = rect.top + (f64::from(p.frame.anchor) + cursor.row as f64) * base;
-                let shows = t <= top && top + base <= t + height;
-                let placed = clamp(round(top - f64::from(hold) * base));
-                let holds = match premise {
-                    Premise::Stays => shows && (placed - t).abs() > 1.0,
-                    Premise::Moves => !shows,
-                    _ => true,
-                };
-                let detail = format!(
-                    "the landing's cursor's row {}..{} {} wholly in view from {t}, and its row \
-                 would put the page at {placed}",
-                    top,
-                    top + base,
-                    if shows { "is" } else { "is not" },
+            (holds, detail)
+        }
+        (None, Some(hold)) => {
+            let Some(cursor) = &p.cursor else {
+                judge.fail(
+                    Rule::Premise,
+                    format!(
+                        "the landing has no cursor to judge `{}` against",
+                        premise.word()
+                    ),
                 );
-                (holds, detail)
-            }
-            (None, None) => (true, String::new()),
-        };
+                return;
+            };
+            let t = clamp(s0);
+            let top = rect.top + (f64::from(p.frame.anchor) + cursor.row as f64) * base;
+            let shows = t <= top && top + base <= t + height;
+            let placed = clamp(round(top - f64::from(hold) * base));
+            let holds = match premise {
+                Premise::Stays => shows && (placed - t).abs() > 1.0,
+                Premise::Moves => !shows,
+                _ => true,
+            };
+            let detail = format!(
+                "the landing's cursor's row {}..{} {} wholly in view from {t}, and its row \
+                 would put the page at {placed}",
+                top,
+                top + base,
+                if shows { "is" } else { "is not" },
+            );
+            (holds, detail)
+        }
+        (None, None) => (true, String::new()),
+    };
     if !holds {
         judge.fail(
             Rule::Premise,
