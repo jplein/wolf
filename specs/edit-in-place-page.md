@@ -115,7 +115,7 @@ A presentation carries every row of its range that the grid holds, never only th
 
 The rows are set in the face and at the size of a code block's text in the page's theme, with no ligatures and no kerning and with white space kept, and each row is one unit of the theme's baseline grid, `--wolf-baseline`, tall. The page's own text selection does not select them, and a press on them starts none, since a selection in raw source is Neovim's Visual mode. The pointer over them is the text cursor.
 
-In Traditional and Modern the rows are in Source Code Pro at the size `base.css` sets on `pre`, and in Manuscript in iA Writer Mono S at the editor's font size, on lines of its cell height ([Manuscript](markdown-stylesheet.md#manuscript)).
+The rows are in iA Writer Mono S, in Traditional and Modern at the size `base.css` sets on `pre`, and in Manuscript at the editor's font size, on lines of its cell height ([Manuscript](markdown-stylesheet.md#manuscript)).
 
 The slot holds one `div.wolf-rows`, and it holds a `div.wolf-row` for each row of `lines` in the range, row `k` at `anchor + k` cells below the slot's top, with a `span` for each run. A row of the range that `lines` does not hold, as when the range is taller than the window or starts above it, is left empty, and so is each row above `anchor`.
 
@@ -131,13 +131,15 @@ The cell is the page's own: its width is the advance of one character of the row
 
 `metrics()` answers `{width, height, columns, rows}`: the cell's size in CSS pixels, the whole cells that fit the content column, and the rows of cells that cover `window.innerHeight` plus core's `OVERSCAN_ROWS`. It answers `null` while the code face's load has not settled, since the cell would then measure a fallback face, and asking starts the load, so a caller asks again once `document.fonts.ready` settles.
 
-The code face is the family a code block's `font-family` names first in the page's theme, Source Code Pro in Traditional and Modern and iA Writer Mono S in Manuscript, and its load has settled once every upright face of that family has.
+The code face is the family a code block's `font-family` names first in the page's theme, iA Writer Mono S in every theme, and its load has settled once every upright face of that family has.
 
 A code face whose load failed has settled, and the cell is then that of the face the engine draws the rows in. Since an engine may report `error` for a face that still loads, a face reading `error` counts as failed only while `document.fonts.status` reads `loaded`. `present()` measures the cell as `metrics()` does, for a presentation drawn whole too.
 
-The page measures the cell in a probe it keeps in the key's span: a code block's `pre > code` holding a hundred characters, in a holder positioned out of flow, of no size and clipping what it holds, so the probe lays out nothing and adds no node among the body's children. The holder is a `wolf-src` element, of font size 0, so every theme sets a code block's size on `pre` itself, never by inheritance.
+The page measures the cell in a probe it keeps in the key's span: a code block's `pre > code` holding a hundred characters and one more at weight 700, in a holder positioned out of flow, of no size and clipping what it holds, so the probe lays out nothing and adds no node among the body's children. The holder is a `wolf-src` element, of font size 0, so every theme sets a code block's size on `pre` itself, never by inheritance.
 
 The page places it the first time it measures a body, and in each body `swap()` swaps in, and the preview's patch rule keeps the key's span, and the probe in it, when the new body declares the same key, so no later measurement changes a node of the document, and each reads the cell as the page stands ([why](../notes/crates-wolf-core-src-markdown-decisions-active-range.md#measuring-the-cell)). A body with no key's span keeps no probe: a measurement there adds one and removes it.
+
+The character at weight 700 keeps the code face's bold upright face in use beside its regular one, since an engine that rebuilds the page's styles, as when a sheet leaves the page, unloads each face no text uses, and `metrics()` would then answer `null` again. So while the probe stands, `metrics()` goes on answering a cell once the code face's load has settled.
 
 `cell(row, col)` answers where the page draws the cell at row `row` and column `col` of the window's grid, as `{left, top, width, height}` in CSS pixels: one cell wide and tall, `col` cells right of the slot's left edge and `anchor + row` cells below its top, as [The rows](#the-rows) places a run. Its coordinates are the viewport's, so a cell scrolled out of the viewport answers a box outside it. It answers `null` when no slot stands or the page drew no row `row`, as for every row after `activate()` and for a row below the last of `lines`.
 

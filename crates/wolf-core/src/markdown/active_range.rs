@@ -673,6 +673,11 @@ pub const ACTIVE_RANGE_SCRIPT: &str = concat!(
     const span = document.createElement('span');
     span.textContent = '0'.repeat(100);
     code.appendChild(span);
+    // A bold character keeps the bold face in use, which a rebuild of the page's styles unloads.
+    const bold = document.createElement('span');
+    bold.style.setProperty('font-weight', '700');
+    bold.textContent = '0';
+    code.appendChild(bold);
     pre.appendChild(code);
     holder.appendChild(pre);
     return holder;

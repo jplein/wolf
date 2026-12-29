@@ -40,7 +40,8 @@ import XCTest
 /// - P3: each theme's sheet names its body face first: Traditional's `Source Serif 4`
 ///   (`crates/wolf-core/src/markdown/base.css`), Modern's `Source Sans 3`
 ///   (`crates/wolf-core/src/markdown/themes/modern.css`) and Manuscript's `iA Writer Mono S`
-///   (`crates/wolf-core/src/markdown/themes/manuscript.css`), and no sheet names another's.
+///   (`crates/wolf-core/src/markdown/themes/manuscript.css`), and no theme's body `font-family`
+///   names another's.
 /// - P4: a split of a pane that edits in place edits in place on the same file, as core's IT2 in
 ///   `crates/wolf-core/tests/in_place_theme.rs` asserts. ET1 and ET5 check it first.
 ///

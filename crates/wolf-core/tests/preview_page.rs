@@ -379,8 +379,9 @@ fn face_rule(family: &str) -> String {
 
 /// H9. Each theme's head ends with its own CSS, Modern's and Manuscript's CSS open with
 /// Traditional's, and each head inlines the faces of the families its theme sets and no other
-/// text face: Source Serif 4, Source Sans 3 and Source Code Pro for Traditional, Sans and Code
-/// Pro for Modern, and iA Writer Mono S for Manuscript, beside the math face every head carries.
+/// text face: Source Serif 4, Source Sans 3 and iA Writer Mono S for Traditional, Sans and iA
+/// Writer Mono S for Modern, and iA Writer Mono S for Manuscript, beside the math face every head
+/// carries.
 ///
 /// It writes each head's length to stderr, which a run shows on a pass with
 /// `--test_output=all`.
@@ -388,7 +389,6 @@ fn face_rule(family: &str) -> String {
 fn each_theme_carries_its_own_sheet_and_faces() {
     const SERIF: &str = "Source Serif 4";
     const SANS: &str = "Source Sans 3";
-    const CODE: &str = "Source Code Pro";
     const MONO: &str = "iA Writer Mono S";
     const MATH: &str = "Latin Modern Math";
     let traditional_css = theme_css(PreviewTheme::Traditional);
@@ -417,9 +417,9 @@ fn each_theme_carries_its_own_sheet_and_faces() {
                 .collect::<String>()
         );
         let (carried, absent): (&[&str], &[&str]) = match theme {
-            PreviewTheme::Traditional => (&[SERIF, SANS, CODE], &[MONO]),
-            PreviewTheme::Modern => (&[SANS, CODE], &[SERIF, MONO]),
-            PreviewTheme::Manuscript => (&[MONO], &[SERIF, SANS, CODE]),
+            PreviewTheme::Traditional => (&[SERIF, SANS, MONO], &[]),
+            PreviewTheme::Modern => (&[SANS, MONO], &[SERIF]),
+            PreviewTheme::Manuscript => (&[MONO], &[SERIF, SANS]),
         };
         for &family in carried.iter().chain(&[MATH]) {
             assert!(

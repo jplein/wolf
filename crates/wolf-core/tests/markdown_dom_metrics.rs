@@ -630,7 +630,7 @@ fn conforming_page() -> Value {
                     "left": 60.0,
                     "right": 100.0,
                     "fontSize": 14.0,
-                    "fontFamily": "Source Code Pro",
+                    "fontFamily": "iA Writer Mono S",
                     "fontStyle": "normal",
                 },
                 "lines": [line(429.0, 452.0, 20.0, 300.0)],
@@ -1082,8 +1082,8 @@ fn an_every_face_page_missing_a_face_breaks_the_faces() {
     page["used"]
         .as_array_mut()
         .expect("used is an array")
-        .retain(|u| !(u["family"] == "Source Code Pro" && u["style"] == "italic"));
-    assert_breaks("K19", &page, &[(Rule::Faces, "Source Code Pro italic")]);
+        .retain(|u| !(u["family"] == "iA Writer Mono S" && u["style"] == "italic"));
+    assert_breaks("K19", &page, &[(Rule::Faces, "iA Writer Mono S italic")]);
 }
 
 /// K20: a heading two lines below the block before it breaks the baseline grid, though its
@@ -1979,12 +1979,12 @@ fn an_element_off_the_face_breaks_manuscript() {
     page["used"]
         .as_array_mut()
         .expect("used is an array")
-        .push(json!({ "family": "Source Code Pro", "style": "normal" }));
+        .push(json!({ "family": "Source Serif 4", "style": "normal" }));
     assert_breaks_in(
         &manuscript_fixture(),
-        "K46 (d), Source Code Pro normal used",
+        "K46 (d), Source Serif 4 normal used",
         &page,
-        &[(Rule::Manuscript, "Source Code Pro normal")],
+        &[(Rule::Manuscript, "Source Serif 4 normal")],
     );
 }
 

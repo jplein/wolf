@@ -20,9 +20,9 @@ Never write an element name in angle brackets anywhere in an embedded stylesheet
 
 ## Faces
 
-The body is set in Source Serif 4, the headings h1 to h6 in Source Sans 3 at weight 600, and code in Source Code Pro, inline and in a code block, whose text is a code element. Each family leads a fallback stack: serif for the body, the system sans-serif stack for headings and the system monospace stack for code. The body also declares `text-wrap: pretty`, and `-webkit-font-smoothing: antialiased`, so that on macOS a face reads at the weight the grid panes paint it, which smooth no font either.
+The body is set in Source Serif 4, the headings h1 to h6 in Source Sans 3 at weight 600, and code in iA Writer Mono S, inline and in a code block, whose text is a code element. Each family leads a fallback stack: serif for the body, the system sans-serif stack for headings and the system monospace stack for code. The body also declares `text-wrap: pretty`, and `-webkit-font-smoothing: antialiased`, so that on macOS a face reads at the weight the grid panes paint it, which smooth no font either.
 
-Each family is a variable font that Traditional's head inlines as an upright and an italic face, `data:font/woff2` URIs over weights 200 to 900, and Source Serif 4 keeps its optical-size axis. They are one superfamily, chosen for legibility. Each file's source is in [the decisions of `src/markdown/`](../notes/crates-wolf-core-src-markdown-decisions.md).
+Source Serif 4 and Source Sans 3 are one superfamily, chosen for legibility. Each is a variable font that Traditional's head inlines as an upright and an italic face, `data:font/woff2` URIs over weights 200 to 900, and Source Serif 4 keeps its optical-size axis. iA Writer Mono S is the four static files at weights 400 and 700 that [Manuscript](#manuscript) gives, which every theme's head inlines. Each file's source is in [the decisions of `src/markdown/`](../notes/crates-wolf-core-src-markdown-decisions.md).
 
 ## Baseline grid
 
@@ -85,7 +85,7 @@ No compensation is needed for `blockquote`, which has no border and no vertical 
 
 Inline code costs the grid through font metrics, not padding. The inherited 24px line-height makes the code box 24px tall, but an inline box distributes its leading as half-leading around its own face's metrics: with line-height L, ascent A and descent D, it extends (L + A − D) / 2 above its baseline and (L − A + D) / 2 below. The line box is the union of the boxes present, L + (max(A − D) − min(A − D)) / 2, which exceeds L whenever the body and monospace faces disagree on A − D.
 
-Every later block shifts with a line that grew, so the error accumulates. With the bundled faces, A − D is 0.701em for Source Serif 4 and 0.711em for Source Code Pro, about 11.2px at the body's 16px against 10.0px at the code's 14px before WebKit rounds them. Without the zero, a line carrying code is taller than one without on Linux WebKitGTK and on macOS WebKit, and the [DOM tests](#tests) report that line and every block below it off the grid.
+Every later block shifts with a line that grew, so the error accumulates. With the bundled faces, A − D is 0.701em for Source Serif 4 and 0.750em for iA Writer Mono S, about 11.2px at the body's 16px against 10.5px at the code's 14px before WebKit rounds them. Without the zero, a line carrying code is taller than one without on Linux WebKitGTK and on macOS WebKit, and the [DOM tests](#tests) report that line and every block below it off the grid.
 
 `line-height: 0` on the code element removes that union term, so a block carrying inline code keeps the body's line height and stays on the grid. The [DOM tests](#tests) assert the resulting grid against a real render. Overriding the code element's `font-family` to `inherit` instead is rejected: it loses the monospace face, and it falls short anyway, because the code element's `0.875em` size still gives its box an A − D different from the body's.
 
@@ -242,7 +242,7 @@ Each front-end puts the properties, as `preview_colour_properties` in [`markdown
 
 Modern is Traditional with its body text set as its headings are, in Source Sans 3 and the system sans-serif stack, and with no first-line indent on any paragraph. Every paragraph is followed by one line of space, B, two regular paragraphs included, so `wolf-precedes-p` takes the bottom margin of a scene end alone: a scene end's blank line is its line of space, as [Scene breaks](#scene-breaks) has it. A scene end therefore reads as the end of any paragraph, and a scene marker is what shows a break.
 
-Modern's head inlines Source Sans 3 and Source Code Pro, and not Source Serif 4, which no element of Modern is set in.
+Modern's head inlines Source Sans 3 and iA Writer Mono S, and not Source Serif 4, which no element of Modern is set in.
 
 Its code blocks are Traditional's, so an edit-in-place page's rows and [cell](edit-in-place-page.md#the-cell) are too, and it sets no rule of its own for the slot, the rows or the cursor.
 
@@ -263,7 +263,7 @@ The defaults are the macOS editor's own, iA Writer Mono S at 14pt with a line he
 
 Headings are body size at weight 700, told apart by weight and by their colours, and keep a line above and below each. Every vertical margin, padding and border-box height but a table's is a whole number of lines: a paragraph, a list, a quote and a code block have B below them, a code block has B of padding above and below its text, and the rule is a box of B with B above it. Paragraphs and scene breaks follow [Paragraphs](#paragraphs) and [Scene breaks](#scene-breaks) with Manuscript's B, and a centred line, such as a scene marker, may fall off the grid's columns but stays on its lines.
 
-A code block takes that size from a declaration on `pre` itself, never by inheritance, since the probe of an edit-in-place page's [cell](edit-in-place-page.md#the-cell) stands in a holder of no font size. That page's rows and cell are therefore iA Writer Mono S at the editor's font size and B tall, and Manuscript sets no rule of its own for the slot, the rows or the cursor.
+A code block takes that size from a declaration on `pre` itself, never by inheritance, since the probe of an edit-in-place page's [cell](edit-in-place-page.md#the-cell) stands in a holder of no font size. That page's rows and cell are therefore at the editor's font size and B tall, and Manuscript sets no rule of its own for the slot, the rows or the cursor.
 
 A footnote definition's label stands as [Footnote labels](#footnote-labels) places it, at the editor's cells: its gap is one cell, `calc(4ch / 3)` at the label's `0.75em`, and its `::before` strut is the editor's line, its font size and B, lowered by `0.2625` times that font size, a reference's `0.35em` shift at its `0.75em` size.
 

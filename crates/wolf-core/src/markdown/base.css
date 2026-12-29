@@ -184,8 +184,8 @@ body.wolf-markdown .footnote-definition > .footnote-definition-label::before {
 
 body.wolf-markdown code {
   font-family:
-    "Source Code Pro", ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas,
-    "Liberation Mono", monospace;
+    "iA Writer Mono S", ui-monospace, SFMono-Regular, "SF Mono", Menlo,
+    Consolas, "Liberation Mono", monospace;
   font-size: 0.875em;
   /* Zero, not 24px and not absent: any leading here pushes lines carrying inline code off the grid.
    * See specs/markdown-stylesheet.md#inline-code-leading */

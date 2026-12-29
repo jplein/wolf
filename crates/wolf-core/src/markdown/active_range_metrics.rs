@@ -855,6 +855,7 @@ let hitTop = 0;
 for (const step of STEPS) {
   calls.length = 0;
   let unsettled = null;
+  let restyled = null;
   let views = null;
   let paintMutations = null;
   let hit = null;
@@ -928,6 +929,22 @@ for (const step of STEPS) {
       fonts: document.fonts.status,
     };
     await document.fonts.ready;
+  } else if (step.op === 'restyle') {
+    const loads = () =>
+      Array.from(document.fonts, (f) => ({
+        face: unquote(f.family) + ' ' + f.style + ' ' + f.weight,
+        status: f.status,
+      }));
+    // Every face loaded first, so that the rebuild can unload one no text uses.
+    await Promise.all(Array.from(document.fonts, (f) => f.load().catch(() => {})));
+    const before = loads();
+    const sheet = document.createElement('style');
+    sheet.textContent = 'p {}';
+    document.head.appendChild(sheet);
+    void document.body.offsetHeight;
+    sheet.remove();
+    void document.body.offsetHeight;
+    restyled = { before, after: loads() };
   } else if (step.op === 'paint') {
     const watcher = new MutationObserver(() => {});
     watcher.observe(document.body, {
@@ -970,6 +987,9 @@ for (const step of STEPS) {
   const reading = read(mutated, step.cells, unsettled, views);
   if (paintMutations !== null) {
     reading.paintMutations = paintMutations;
+  }
+  if (restyled !== null) {
+    reading.restyled = restyled;
   }
   if (body !== null) {
     reading.body = body;
@@ -1151,6 +1171,9 @@ enum Op {
     },
     /// `fail-face`: the code blocks' face becomes one whose load fails.
     FailFace,
+    /// `restyle`: every face loaded, then a sheet holding a rule added to the page's head and
+    /// removed, which rebuilds the page's styles.
+    Restyle,
     /// `paint`: `paint()` of the string the step builds against the pushed body.
     Paint(Paint),
     /// `hit`: `hit(x, y)` at the point the step names.
@@ -1326,6 +1349,8 @@ impl Fixture {
     ///   pushed body in again;
     /// - `fail-face`, which gives the code blocks a face whose load fails, for the steps after it
     ///   too;
+    /// - `restyle`, which loads every face, then adds a sheet holding a rule to the page's head
+    ///   and removes it, as a sheet that leaves the page does, which rebuilds the page's styles;
     /// - `paint [version <v>] [<needle>…]`, which passes `paint()` the string [`paint_string`]
     ///   writes for body version `<v>`, `1` without it, with the `wolf-search` set from the
     ///   needles, or the empty string with no needle. A needle is a word in which `\n` stands for a
@@ -1650,6 +1675,7 @@ impl Fixture {
                 ("swap", []) => Op::Swap,
                 ("cut", [label]) => Op::Cut(labels.unit(label)?),
                 ("fail-face", []) => Op::FailFace,
+                ("restyle", []) => Op::Restyle,
                 (HIGHLIGHT, []) => continue,
                 ("paint", words) => Op::Paint(needles.paint(words)?),
                 ("hit", ["cell", row, col]) => {
@@ -1728,8 +1754,8 @@ impl Fixture {
     /// `0` or a `hold`, `whole` and `search`, written only when set, `row`, written only with a
     /// search row, and `version`, written only when not `1`, the same after `swap-present` for one,
     /// `scroll top`, `scroll F-L`, `scroll slot N`, `view[ premise]`, `swap`, `cut F-L`,
-    /// `fail-face`, `hit` with its words as given, `read`, `open F-L`, or `deactivate`. The
-    /// scenario's readings name their steps by these texts.
+    /// `fail-face`, `restyle`, `hit` with its words as given, `read`, `open F-L`, or `deactivate`.
+    /// The scenario's readings name their steps by these texts.
     pub fn steps(&self) -> &[String] {
         &self.steps
     }
@@ -1764,11 +1790,12 @@ impl Fixture {
     /// `paintMutations`. A `fail-face`
     /// appends a style giving code an `@font-face` with `font-display: swap` whose `data:` URL
     /// holds no font, calls `metrics()`, which starts the face's load, asks it again in the same
-    /// task, and awaits `document.fonts.ready`. A `scroll` or a `scroll slot` scrolls through the
-    /// page's own `scrollTo`, waits 100 ms, never an animation frame, and dispatches a `scroll`
-    /// event on the window; every other step runs and is read in one task. A `scroll slot` reads
-    /// the slot's top from `slot()` and the cell's height from `metrics()`, and a `view` asks
-    /// `view()` twice, whose answers its reading holds.
+    /// task, and awaits `document.fonts.ready`. A `restyle` loads every face and awaits the loads,
+    /// then appends a style holding a rule to the head, removes it and is read in one task. A
+    /// `scroll` or a `scroll slot` scrolls through the page's own `scrollTo`, waits 100 ms, never
+    /// an animation frame, and dispatches a `scroll` event on the window; every other step runs
+    /// and is read in one task. A `scroll slot` reads the slot's top from `slot()` and the cell's
+    /// height from `metrics()`, and a `view` asks `view()` twice, whose answers its reading holds.
     ///
     /// Each reading also holds `metrics()`'s answer, a code block's advance and face measured by
     /// a probe of the scenario's own, the statuses of the loaded faces of that face's first
@@ -1778,7 +1805,8 @@ impl Fixture {
     /// answers for the first column of each run of each line of the latest presentation the
     /// steps composed up to it, and for the row below its last line, column 0; before any
     /// present step, for row 0, column 0. A `fail-face` step's reading also holds what its second
-    /// ask answered, with the code face's load statuses and `document.fonts.status` then.
+    /// ask answered, with the code face's load statuses and `document.fonts.status` then, and a
+    /// `restyle` step's the load status of each face before the style came and after it went.
     ///
     /// A `read` step hands the page logic's `read()` its two questions in one task and its reading
     /// holds what the first answered under `read`. An `open` step sets `open` on the first
@@ -1855,6 +1883,7 @@ impl Fixture {
                 Op::FailFace => {
                     serde_json::json!({ "text": text, "op": "fail-face", "cells": cells })
                 }
+                Op::Restyle => serde_json::json!({ "text": text, "op": "restyle", "cells": cells }),
                 Op::Paint(paint) => serde_json::json!({
                     "text": text, "op": "paint", "string": paint.string, "cells": cells,
                 }),
@@ -2351,6 +2380,7 @@ fn step_text(op: &Op) -> String {
         Op::Deactivate => "deactivate".to_string(),
         Op::Cut((first, last)) => format!("cut {first}-{last}"),
         Op::FailFace => "fail-face".to_string(),
+        Op::Restyle => "restyle".to_string(),
         Op::Hit(hit) => format!("hit {}", hit.words),
         Op::Read { .. } => "read".to_string(),
         Op::Open((first, last)) => format!("open {first}-{last}"),
@@ -2574,6 +2604,9 @@ struct Reading {
     /// A paint step's count of the body's mutation records; absent at any other step.
     #[serde(default)]
     paint_mutations: Option<u32>,
+    /// What a restyle step read of the faces; absent at any other step.
+    #[serde(default)]
+    restyled: Option<Restyled>,
     /// What a hit step asked `hit()` and what it answered; absent at any other step.
     #[serde(default)]
     hit: Option<HitReading>,
@@ -2731,6 +2764,21 @@ struct Unsettled {
     cell: Option<rows::Cell>,
     code_faces: Vec<String>,
     fonts: String,
+}
+
+/// What a `restyle` step read of every face of `document.fonts`: before its style joined the
+/// page's head, once each face had loaded, and after the style left.
+#[derive(Deserialize)]
+struct Restyled {
+    before: Vec<FaceLoad>,
+    after: Vec<FaceLoad>,
+}
+
+/// One face of `document.fonts`, named by its family, style and weight, and its load status.
+#[derive(Deserialize)]
+struct FaceLoad {
+    face: String,
+    status: String,
 }
 
 /// Where the document's origin lies in the viewport.
@@ -3170,6 +3218,7 @@ pub fn check(fixture: &Fixture, readings: &str) -> Result<Vec<Violation>, CheckE
             }
             Op::Scroll(_) | Op::ScrollSlot(_) | Op::View(_) | Op::Hit(_) | Op::Open(_) => {}
             Op::FailFace => check_failed_face(&mut judge, reading),
+            Op::Restyle => check_restyled(&mut judge, reading),
             Op::Paint(paint) => painting.latest = Some(paint),
             // `read(q, 1)` takes 1 as the version of the body the page shows.
             Op::Read { .. } => {
@@ -3854,6 +3903,45 @@ fn check_failed_face(judge: &mut Judge, reading: &Reading) {
             format!(
                 "metrics() asked in the task that started the code face's load reads {cell:?}, \
                  wants null while that load is in progress"
+            ),
+        );
+    }
+}
+
+/// `Premise`: a face that read `loaded` before a `restyle` step's style joined the page reads
+/// `unloaded` after it left, so the engine rebuilt the page's faces.
+fn check_restyled(judge: &mut Judge, reading: &Reading) {
+    let Some(restyled) = &reading.restyled else {
+        judge.fail(
+            Rule::Premise,
+            "the restyle read no face before and after its style".to_string(),
+        );
+        return;
+    };
+    let unloaded = |face: &FaceLoad| {
+        restyled
+            .after
+            .iter()
+            .any(|after| after.face == face.face && after.status == "unloaded")
+    };
+    let dropped = restyled
+        .before
+        .iter()
+        .any(|before| before.status == "loaded" && unloaded(before));
+    if !dropped {
+        let read = |faces: &[FaceLoad]| -> Vec<String> {
+            faces
+                .iter()
+                .map(|f| format!("{} {}", f.face, f.status))
+                .collect()
+        };
+        judge.fail(
+            Rule::Premise,
+            format!(
+                "no face read `loaded` before the restyle and `unloaded` after it: before {:?}, \
+                 after {:?}",
+                read(&restyled.before),
+                read(&restyled.after)
             ),
         );
     }
@@ -4830,7 +4918,8 @@ fn check_page(
         | Op::ScrollSlot(_)
         | Op::View(_)
         | Op::Hit(_)
-        | Op::Read { .. } => Some(u32::MAX),
+        | Op::Read { .. }
+        | Op::Restyle => Some(u32::MAX),
         // A `details` opened moves only what stands below its unit's first line.
         Op::Open((first, _)) => Some(*first),
         // `Painting` judges a paint step's boxes.
@@ -4902,7 +4991,11 @@ fn check_page(
             })
         }
         (Op::Present { .. }, _, None) => Some(held),
-        (Op::Swap | Op::View(_) | Op::Hit(_) | Op::Paint(_) | Op::Read { .. }, _, _) => Some(s0),
+        (
+            Op::Swap | Op::View(_) | Op::Hit(_) | Op::Paint(_) | Op::Read { .. } | Op::Restyle,
+            _,
+            _,
+        ) => Some(s0),
         (Op::Deactivate, _, _) => Some(held),
         _ => None,
     };
@@ -4963,6 +5056,7 @@ fn check_page(
             | Op::Paint(_)
             | Op::Read { .. }
             | Op::Open(_)
+            | Op::Restyle
     ) {
         if !reading.calls.is_empty() {
             let names: Vec<&str> = reading.calls.iter().map(|c| c.name.as_str()).collect();
@@ -4970,7 +5064,7 @@ fn check_page(
                 rule,
                 format!(
                     "the page logic made the scroll call(s) {names:?} on a scroll, a view, a hit, \
-                     a paint, a read or an open, wants none"
+                     a paint, a read, an open or a restyle, wants none"
                 ),
             );
         }

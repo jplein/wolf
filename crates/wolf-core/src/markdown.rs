@@ -499,22 +499,9 @@ const SOURCE_SANS_FACES: &str = concat!(
     "') format('woff2')}"
 );
 
-/// Source Code Pro's `@font-face` rules, upright and italic, inlined as [`SOURCE_SERIF_FACES`]
-/// inlines its family's: the code face of Traditional and Modern.
-const SOURCE_CODE_FACES: &str = concat!(
-    "@font-face{font-family:'Source Code Pro';font-weight:200 900;font-style:normal;\
-     font-display:swap;src:url('data:font/woff2;base64,",
-    include_str!("markdown/assets/source-code-pro-upright.woff2.b64"),
-    "') format('woff2')}",
-    "@font-face{font-family:'Source Code Pro';font-weight:200 900;font-style:italic;\
-     font-display:swap;src:url('data:font/woff2;base64,",
-    include_str!("markdown/assets/source-code-pro-italic.woff2.b64"),
-    "') format('woff2')}"
-);
-
-/// iA Writer Mono S's `@font-face` rules, Manuscript's one face, inlined as
-/// [`SOURCE_SERIF_FACES`] inlines its family's: each of its four static files is one weight and
-/// one style, 400 and 700, upright and italic.
+/// iA Writer Mono S's `@font-face` rules, every theme's code face and Manuscript's one face,
+/// inlined as [`SOURCE_SERIF_FACES`] inlines its family's: each of its four static files is one
+/// weight and one style, 400 and 700, upright and italic.
 const IA_WRITER_MONO_FACES: &str = concat!(
     "@font-face{font-family:'iA Writer Mono S';font-weight:400;font-style:normal;\
      font-display:swap;src:url('data:font/woff2;base64,",
@@ -537,8 +524,8 @@ const IA_WRITER_MONO_FACES: &str = concat!(
 /// The `@font-face` rules of the families `theme` sets, in the order its head carries them.
 fn text_faces(theme: PreviewTheme) -> &'static [&'static str] {
     match theme {
-        PreviewTheme::Traditional => &[SOURCE_SERIF_FACES, SOURCE_SANS_FACES, SOURCE_CODE_FACES],
-        PreviewTheme::Modern => &[SOURCE_SANS_FACES, SOURCE_CODE_FACES],
+        PreviewTheme::Traditional => &[SOURCE_SERIF_FACES, SOURCE_SANS_FACES, IA_WRITER_MONO_FACES],
+        PreviewTheme::Modern => &[SOURCE_SANS_FACES, IA_WRITER_MONO_FACES],
         PreviewTheme::Manuscript => &[IA_WRITER_MONO_FACES],
     }
 }
@@ -3672,7 +3659,6 @@ mod tests {
         let source = [
             ("SOURCE_SERIF_FACES", SOURCE_SERIF_FACES, "Source Serif 4"),
             ("SOURCE_SANS_FACES", SOURCE_SANS_FACES, "Source Sans 3"),
-            ("SOURCE_CODE_FACES", SOURCE_CODE_FACES, "Source Code Pro"),
         ];
         let mut heads = Vec::new();
         for (name, faces, family) in source {
@@ -5010,7 +4996,6 @@ mod tests {
             ),
             ("the SOURCE_SERIF_FACES rules", SOURCE_SERIF_FACES),
             ("the SOURCE_SANS_FACES rules", SOURCE_SANS_FACES),
-            ("the SOURCE_CODE_FACES rules", SOURCE_CODE_FACES),
             ("the IA_WRITER_MONO_FACES rules", IA_WRITER_MONO_FACES),
             ("the MATH_FONT_FACE rule", MATH_FONT_FACE),
         ];

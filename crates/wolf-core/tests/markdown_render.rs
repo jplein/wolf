@@ -3601,17 +3601,16 @@ fn theme_text_faces(theme: PreviewTheme) -> Vec<(&'static str, &'static str, &'s
             })
             .collect()
     };
+    let mono = vec![
+        (MONO_FACE_FAMILY, "normal", "400"),
+        (MONO_FACE_FAMILY, "italic", "400"),
+        (MONO_FACE_FAMILY, "normal", "700"),
+        (MONO_FACE_FAMILY, "italic", "700"),
+    ];
     match theme {
-        PreviewTheme::Traditional => {
-            source(&["Source Serif 4", "Source Sans 3", "Source Code Pro"])
-        }
-        PreviewTheme::Modern => source(&["Source Sans 3", "Source Code Pro"]),
-        PreviewTheme::Manuscript => vec![
-            (MANUSCRIPT_FACE_FAMILY, "normal", "400"),
-            (MANUSCRIPT_FACE_FAMILY, "italic", "400"),
-            (MANUSCRIPT_FACE_FAMILY, "normal", "700"),
-            (MANUSCRIPT_FACE_FAMILY, "italic", "700"),
-        ],
+        PreviewTheme::Traditional => [source(&["Source Serif 4", "Source Sans 3"]), mono].concat(),
+        PreviewTheme::Modern => [source(&["Source Sans 3"]), mono].concat(),
+        PreviewTheme::Manuscript => mono,
     }
 }
 
@@ -3619,8 +3618,8 @@ fn theme_text_faces(theme: PreviewTheme) -> Vec<(&'static str, &'static str, &'s
 /// whose `wght` axis spans this range.
 const SOURCE_FACE_WEIGHTS: &str = "200 900";
 
-/// The family Manuscript sets every element in, the editor's default face.
-const MANUSCRIPT_FACE_FAMILY: &str = "iA Writer Mono S";
+/// The family every theme sets code in and Manuscript every element in, the editor's default face.
+const MONO_FACE_FAMILY: &str = "iA Writer Mono S";
 
 /// The family of the bundled math face, whose rule declares neither a style nor a weight.
 const MATH_FACE_FAMILY: &str = "Latin Modern Math";
@@ -3735,7 +3734,7 @@ type FaceFile = (
 
 /// Each bundled face's committed woff2, read at compile time from the files the sidecars are made
 /// from.
-const INLINED_FACE_FILES: [FaceFile; 11] = [
+const INLINED_FACE_FILES: [FaceFile; 9] = [
     (
         "Source Serif 4",
         Some("normal"),
@@ -3765,42 +3764,28 @@ const INLINED_FACE_FILES: [FaceFile; 11] = [
         include_bytes!("../src/markdown/assets/source-sans-3-italic.woff2"),
     ),
     (
-        "Source Code Pro",
-        Some("normal"),
-        Some(SOURCE_FACE_WEIGHTS),
-        "source-code-pro-upright.woff2",
-        include_bytes!("../src/markdown/assets/source-code-pro-upright.woff2"),
-    ),
-    (
-        "Source Code Pro",
-        Some("italic"),
-        Some(SOURCE_FACE_WEIGHTS),
-        "source-code-pro-italic.woff2",
-        include_bytes!("../src/markdown/assets/source-code-pro-italic.woff2"),
-    ),
-    (
-        MANUSCRIPT_FACE_FAMILY,
+        MONO_FACE_FAMILY,
         Some("normal"),
         Some("400"),
         "ia-writer-mono-s-regular.woff2",
         include_bytes!("../src/markdown/assets/ia-writer-mono-s-regular.woff2"),
     ),
     (
-        MANUSCRIPT_FACE_FAMILY,
+        MONO_FACE_FAMILY,
         Some("italic"),
         Some("400"),
         "ia-writer-mono-s-italic.woff2",
         include_bytes!("../src/markdown/assets/ia-writer-mono-s-italic.woff2"),
     ),
     (
-        MANUSCRIPT_FACE_FAMILY,
+        MONO_FACE_FAMILY,
         Some("normal"),
         Some("700"),
         "ia-writer-mono-s-bold.woff2",
         include_bytes!("../src/markdown/assets/ia-writer-mono-s-bold.woff2"),
     ),
     (
-        MANUSCRIPT_FACE_FAMILY,
+        MONO_FACE_FAMILY,
         Some("italic"),
         Some("700"),
         "ia-writer-mono-s-bold-italic.woff2",
@@ -3961,10 +3946,10 @@ fn manuscript_indents_by_a_named_whole_number_of_cells() {
 }
 
 /// The body is set in Source Serif 4 over a serif fallback, wraps with `text-wrap: pretty` and
-/// turns font smoothing off, headings are in Source Sans 3 at weight 600, and code in Source Code
-/// Pro ahead of a monospace stack, as specs/markdown-stylesheet.md#faces says.
+/// turns font smoothing off, headings are in Source Sans 3 at weight 600, and code in iA Writer
+/// Mono S ahead of a monospace stack, as specs/markdown-stylesheet.md#faces says.
 #[test]
-fn body_headings_and_code_are_set_in_the_source_families() {
+fn body_headings_and_code_are_set_in_their_families() {
     let css = rendered_stylesheet();
 
     let body = rule_decls(&css, "body.wolf-markdown");
@@ -4013,8 +3998,8 @@ fn body_headings_and_code_are_set_in_the_source_families() {
     let code = rule_decls(&css, "body.wolf-markdown code");
     let code_family = code.get("font-family").map_or("", String::as_str);
     assert!(
-        code_family.starts_with("\"Source Code Pro\""),
-        "`body.wolf-markdown code`'s `font-family` must open with \"Source Code Pro\"; it is \
+        code_family.starts_with("\"iA Writer Mono S\""),
+        "`body.wolf-markdown code`'s `font-family` must open with \"iA Writer Mono S\"; it is \
          `{code_family}`"
     );
     assert!(
@@ -4284,11 +4269,6 @@ fn the_scene_marker_rule_centres_it_between_two_lines() {
 const LICENCE_PHRASE_SOURCE_SERIF: &str = "Copyright 2014 - 2023 Adobe";
 /// Source Sans 3's distinctive phrase, from its copyright line.
 const LICENCE_PHRASE_SOURCE_SANS: &str = "Copyright 2010-2022 Adobe";
-/// Source Code Pro's distinctive phrase, from its copyright line. It runs on to the
-/// ASCII-quoted `'Source'`, because up to the name it also matches Source Serif 4's
-/// line, which quotes the name in curly quotes.
-const LICENCE_PHRASE_SOURCE_CODE: &str =
-    "2023 Adobe (http://www.adobe.com/), with Reserved Font Name 'Source'";
 /// Latin Modern Math's distinctive phrase. Shaped unlike the others because
 /// the GUST file carries no copyright line — this is the only line naming the
 /// rights holder.
@@ -4305,10 +4285,9 @@ const LICENCE_PHRASE_NERD_FONTS: &str = "Ryan L McIntyre";
 
 /// Each bundled font paired with the phrase that identifies its licence text, so a
 /// failure message names which font lost its attribution.
-const LICENCE_PHRASES: [(&str, &str); 7] = [
+const LICENCE_PHRASES: [(&str, &str); 6] = [
     ("Source Serif 4", LICENCE_PHRASE_SOURCE_SERIF),
     ("Source Sans 3", LICENCE_PHRASE_SOURCE_SANS),
-    ("Source Code Pro", LICENCE_PHRASE_SOURCE_CODE),
     ("Latin Modern Math", LICENCE_PHRASE_LATIN_MODERN),
     ("JetBrains Mono", LICENCE_PHRASE_JETBRAINS),
     ("iA Writer Mono S", LICENCE_PHRASE_IA_WRITER),

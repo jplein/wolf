@@ -4,16 +4,18 @@
 //! its place in its note, and a reading short of the labels its fixture counts. It tests that a
 //! present step parses only with its rows inside its range, that `check` judges each marker
 //! of a match with no rendered text against the latest paint step's points, and that it judges a
-//! `read` step's answer against the fixture's `raw` lines.
+//! `read` step's answer against the fixture's `raw` lines, and a `restyle` step's faces against
+//! its premise.
 //!
 //! Pure: no Neovim and no web view. What a real page does under `ACTIVE_RANGE_SCRIPT` is the
 //! front-ends' tests', which run these fixtures' scenarios and judge the readings with `check`
 //! against specs/edit-in-place-page.md#active-range.
 //!
-//! A fixture's present steps draw sample rows the checker composes. Source Code Pro has no glyph
-//! for `ა` (U+10D0), which a CoreText probe of
-//! `crates/wolf-core/src/markdown/assets/source-code-pro-upright.woff2` found, so a run of it is
-//! drawn from a fallback face.
+//! A fixture's present steps draw sample rows the checker composes. iA Writer Mono S has no glyph
+//! for `ა` (U+10D0): `fc-query` of
+//! `crates/wolf-core/src/markdown/assets/ia-writer-mono-s-regular.woff2` lists none, as
+//! notes/build-recipes.md#whether-a-bundled-face-has-a-glyph runs it, so a run of it is drawn
+//! from a fallback face.
 //!
 //! | ID | Test |
 //! | --- | --- |
@@ -30,6 +32,7 @@
 //! | AR-R | [`a_present_step_parses_only_with_its_rows_inside_its_range`] |
 //! | AR-M | [`check_judges_each_marker_against_the_paint_steps_points`] |
 //! | RA1 | [`check_fails_a_read_answer_that_is_not_the_fixtures`] |
+//! | AR11 | [`a_restyle_that_unloads_no_face_breaks_its_premise`] |
 
 use std::path::{Path, PathBuf};
 
@@ -89,7 +92,7 @@ fn fixtures() -> Vec<(String, String)> {
 
 /// A reading of a page with no unit, no list item, no footnote label, no watched word, no slot and
 /// no rows, in the shape of the scenario script's reading.
-const EMPTY_READING: &str = r#"{"scrollX":0,"scrollY":0,"innerHeight":600,"scrollMax":0,"column":{"left":0,"right":800},"background":"rgb(27, 27, 27)","slots":[],"reported":null,"units":[],"markers":[],"labels":[],"watched":[],"calls":[],"cell":null,"advance":8.4,"baseline":24,"bodyTop":0,"bodyColor":"rgb(212, 212, 212)","codeFace":{"family":"Source Code Pro, monospace","size":"14px"},"rows":null,"mutated":[],"cells":[],"origin":{"left":0,"top":0},"codeFaces":[],"unsettled":null}"#;
+const EMPTY_READING: &str = r#"{"scrollX":0,"scrollY":0,"innerHeight":600,"scrollMax":0,"column":{"left":0,"right":800},"background":"rgb(27, 27, 27)","slots":[],"reported":null,"units":[],"markers":[],"labels":[],"watched":[],"calls":[],"cell":null,"advance":8.4,"baseline":24,"bodyTop":0,"bodyColor":"rgb(212, 212, 212)","codeFace":{"family":"iA Writer Mono S, monospace","size":"14px"},"rows":null,"mutated":[],"cells":[],"origin":{"left":0,"top":0},"codeFaces":[],"unsettled":null}"#;
 
 /// [`EMPTY_READING`] with each of `watched`, `(label, shown, total)`, standing in `total` places
 /// of the body's text outside the slot, of which a box shows `shown`.
@@ -967,4 +970,64 @@ fn check_fails_a_read_answer_that_is_not_the_fixtures() {
          raw-markup-text.md#what-the-page-reads; the lines naming that spec were {found:?}, and \
          none means check never judged the answer"
     );
+}
+
+/// The fixture AR11 checks: a paragraph, a code block and a `restyle` step.
+const RESTYLE: &str = "Alpha.\n\n```text\ncode\n```\n\n<!-- expect\nrestyle\n-->\n";
+
+/// [`EMPTY_READING`] holding a `restyle` step's faces, each a (face, load status) pair, read
+/// before its style joined the page and after it left.
+fn reading_restyled(before: &[(&str, &str)], after: &[(&str, &str)]) -> String {
+    let faces = |faces: &[(&str, &str)]| -> Value {
+        faces
+            .iter()
+            .map(|&(face, status)| serde_json::json!({ "face": face, "status": status }))
+            .collect()
+    };
+    let restyled = serde_json::json!({ "before": faces(before), "after": faces(after) });
+    EMPTY_READING.replacen(
+        r#""unsettled":null}"#,
+        &format!(r#""unsettled":null,"restyled":{restyled}}}"#),
+        1,
+    )
+}
+
+/// AR11: a `restyle` step's reading breaks its premise unless a face that read `loaded` before
+/// its style joined the page reads `unloaded` after the style left, so a page whose engine
+/// rebuilt no face fails as a premise rather than passing the step's cell unjudged.
+#[test]
+fn a_restyle_that_unloads_no_face_breaks_its_premise() {
+    let fixture = Fixture::parse(RESTYLE)
+        .unwrap_or_else(|e| panic!("premise: the restyle fixture must parse: {e}"));
+    let loaded = ("iA Writer Mono S italic 400", "loaded");
+    let unloaded = ("iA Writer Mono S italic 400", "unloaded");
+    for (case, reading, flagged) in [
+        (
+            "a face loaded before and unloaded after",
+            reading_restyled(&[loaded], &[unloaded]),
+            false,
+        ),
+        (
+            "a face loaded before and after",
+            reading_restyled(&[loaded], &[loaded]),
+            true,
+        ),
+        (
+            "a face unloaded before and after",
+            reading_restyled(&[unloaded], &[unloaded]),
+            true,
+        ),
+        ("no face read", EMPTY_READING.to_string(), true),
+    ] {
+        let violations = check(&fixture, &readings_of(&fixture, EMPTY_READING, &[reading]))
+            .unwrap_or_else(|e| panic!("{case}: check must judge the readings, but said: {e}"));
+        let found = violations
+            .iter()
+            .any(|v| v.rule == Rule::Premise && v.step == Some(0) && v.detail.contains("restyle"));
+        assert_eq!(
+            found, flagged,
+            "{case}: whether a premise violation at the restyle step names the restyle, left, \
+             among the violations {violations:?}"
+        );
+    }
 }

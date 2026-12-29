@@ -569,7 +569,7 @@ fn the_pushed_body_carries_math_and_the_page_the_fonts() {
         page.len()
     );
     // On the rule's quoted family: a quote never occurs in base64, so no payload can match it.
-    for family in ["Source Serif 4", "Source Sans 3", "Source Code Pro"] {
+    for family in ["Source Serif 4", "Source Sans 3", "iA Writer Mono S"] {
         assert!(
             page.contains(&format!("font-family:'{family}'")),
             "the pushed body's page must inline an `@font-face` rule for the `{family}` text \

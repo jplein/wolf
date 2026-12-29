@@ -347,8 +347,8 @@ pub const MANUSCRIPT_FONT_SIZE_PX: f64 = 14.0;
 /// `themes/manuscript.css`, never read from it.
 pub const MANUSCRIPT_CELL_HEIGHT_PX: f64 = 25.0;
 
-/// The family Manuscript sets every element in.
-const MANUSCRIPT_FAMILY: &str = "iA Writer Mono S";
+/// The family every theme sets code in, and Manuscript every element.
+const MONO_FAMILY: &str = "iA Writer Mono S";
 
 /// The math face's family, which every theme's head inlines and its math elements use.
 const MATH_FAMILY: &str = "Latin Modern Math";
@@ -363,16 +363,16 @@ pub fn bundled_faces(theme: PreviewTheme) -> &'static [(&'static str, &'static s
             ("Source Serif 4", "italic"),
             ("Source Sans 3", "normal"),
             ("Source Sans 3", "italic"),
-            ("Source Code Pro", "normal"),
-            ("Source Code Pro", "italic"),
+            (MONO_FAMILY, "normal"),
+            (MONO_FAMILY, "italic"),
         ],
         PreviewTheme::Modern => &[
             ("Source Sans 3", "normal"),
             ("Source Sans 3", "italic"),
-            ("Source Code Pro", "normal"),
-            ("Source Code Pro", "italic"),
+            (MONO_FAMILY, "normal"),
+            (MONO_FAMILY, "italic"),
         ],
-        PreviewTheme::Manuscript => &[(MANUSCRIPT_FAMILY, "normal"), (MANUSCRIPT_FAMILY, "italic")],
+        PreviewTheme::Manuscript => &[(MONO_FAMILY, "normal"), (MONO_FAMILY, "italic")],
     }
 }
 
@@ -1003,7 +1003,7 @@ impl Wants {
             size: 16.0,
             body: "Source Serif 4",
             heading: ("Source Sans 3", 600.0),
-            code: "Source Code Pro",
+            code: MONO_FAMILY,
             row_lines: 2.0,
         };
         match theme {
@@ -1015,9 +1015,8 @@ impl Wants {
             PreviewTheme::Manuscript => Wants {
                 line: root_px(root, EDITOR_CELL_HEIGHT).unwrap_or(MANUSCRIPT_CELL_HEIGHT_PX),
                 size: root_px(root, EDITOR_FONT_SIZE).unwrap_or(MANUSCRIPT_FONT_SIZE_PX),
-                body: MANUSCRIPT_FAMILY,
-                heading: (MANUSCRIPT_FAMILY, 700.0),
-                code: MANUSCRIPT_FAMILY,
+                body: MONO_FAMILY,
+                heading: (MONO_FAMILY, 700.0),
                 row_lines: 1.0,
                 ..traditional
             },
