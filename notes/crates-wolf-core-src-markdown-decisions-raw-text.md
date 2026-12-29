@@ -24,7 +24,7 @@ The page never reads a block that shares a line with its active range, and keeps
 
 A reading is kept with the block's opening comment, in a `WeakMap`, and holds while every node it read is in the document. Reading again at each call would let a node the engine shows or hides after the read, as a `details` the reader opens, shift every range after it in the block, while core's text, and so its ranges, stay as first answered. So text such a click reveals is not counted until the block's source changes, a limit the spec states.
 
-The page keeps no record of the blocks it answered. A live preview's own front-end hands the question for its first body before a test's scenario hands its own, and a record per body made the scenario's `read` answer `null`. A repeat is harmless: a front-end hands a question again only when its pair changes, and core refuses a block whose bytes it holds text for.
+The page keeps no record of the blocks it answered. A live preview's own front-end hands the question for its first body before a test's scenario hands its own, and with a record per body the scenario's `read` would answer `null`. A repeat is harmless: a front-end hands a question again only when its pair changes, and core refuses a block whose bytes it holds text for.
 
 ## The first answer stands
 
