@@ -214,7 +214,8 @@ pub const PAGE_GRID_HANDLER: &str = "wolfPageGrid";
 
 /// The user script each page's view injects into its top frame at document start, after
 /// `ACTIVE_RANGE_SCRIPT`: it defines `window.__wolfReportGrid`, which posts the JSON
-/// `[columns, rows]` of `metrics()` to [`PAGE_GRID_HANDLER`], and calls it on every `resize`.
+/// `[columns, rows]` of `metrics()` to [`PAGE_GRID_HANDLER`], and calls it on every `resize` and
+/// on every `wolfgrid`, the event the page logic sends when the columns that fit its slot change.
 ///
 /// A `metrics()` of `null`, while the code face loads, is asked again once
 /// `document.fonts.ready` settles, and posts nothing when it is still `null`.
@@ -232,6 +233,7 @@ pub const PAGE_GRID_JS: &str = "(function () {
   }
   window.__wolfReportGrid = function () { report(true); };
   window.addEventListener('resize', function () { report(true); });
+  window.addEventListener('wolfgrid', function () { report(true); });
 })();";
 
 /// The page reading the active-range log carries, a JSON string with these keys:

@@ -802,7 +802,10 @@ extension PaneContainerView {
       askMenuCellAgain(win: win)
     }
     handRawQuestion(win: win, question: frame.question().toString(), preview: false, to: web)
-    askPageView(win: win)
+    // The grid fits the slot of the frame just presented, so the page is asked it again, and its
+    // view once the answer is in (`askPageGrid(win:)`).
+    pageShapesAsked[win] = nil
+    askPageGrid(win: win)
   }
 
   /// Hands window `win`'s page `web`, a preview's when `preview`, `question`, core's question

@@ -282,6 +282,7 @@ pub(super) fn parse_present(
                 land,
                 search,
                 search_row,
+                columns: 0,
             },
             lines,
             cursor,
