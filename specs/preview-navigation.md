@@ -12,7 +12,7 @@ A line is what its block adds to its unit's [rendered text](edit-in-place-page.m
 
 What no unit's rendered text holds is in no line: a link's address, an image's alt text, a list's bullets and numbers, an HTML comment, the hidden `.wolf-src` spans, a footnote definition's label and math. Inline markup adds no text of its own, so `press <kbd>x</kbd> now` is the line `press x now`, and a `<br>` in a paragraph ends no line.
 
-A raw-markup block, such as `<div>foxtrot</div>`, has no line, though its page shows its text, since that text is no unit's rendered text. Nor does a block whose rendered text is empty, such as a thematic break, an empty list item, a table cell with no text or a paragraph that holds only an image. A body with no line of text leaves the scratch one empty line, as Neovim holds an empty buffer.
+A raw-markup block, such as `<div>foxtrot</div>`, holds a line for each line its shown text makes on the page once core holds that text, and none before, as [A preview's lines](raw-markup-text.md#a-previews-lines) says. A block whose rendered text is empty has no line, such as a thematic break, an empty list item, a table cell with no text or a paragraph that holds only an image. A body with no line of text leaves the scratch one empty line, as Neovim holds an empty buffer.
 
 ## The buffer
 
@@ -34,7 +34,7 @@ Each body carries, in `PreviewBody.text_map`, the map from the text of its sourc
 
 A range of the scratch is a 1-based line and a start and an end byte offset from that line's first byte, the end past the line's end for a range that runs on into later lines, each line end one byte. [`TextMap::to_page`](../crates/wolf-core/src/markdown/preview_text.rs) maps it to a page range for each line whose text it covers, in order, as [Mapping](edit-in-place-page.md#mapping) defines a page range, so [`paint()`](edit-in-place-page.md#painting) paints a range of the scratch with no change to the page logic.
 
-A line's text is one run of its unit's rendered text, from the offset the map holds for the line, and a soft break's space and its line feed are one byte each. So a byte of a line maps to the byte of that run at the same distance from the run's start, and what the scratch leaves out lies between two lines' runs, never inside one.
+A line's text is one run of its unit's rendered text, from the offset the map holds for the line, and a soft break's space and its line feed are one byte each. So a byte of a line maps to the byte of that run at the same distance from the run's start. In a raw-markup block's line, a space can stand for a run of white space, which it maps to whole, and each byte after it maps that much further on ([A preview's lines](raw-markup-text.md#a-previews-lines)). What the scratch leaves out lies between two lines' runs, never inside one.
 
 A line's end maps to the line feed after its run where its unit's rendered text holds one, as after a hard break and after each line of a code block, and to nothing elsewhere, such as at the end of a table cell or of a paragraph. A range of the scratch therefore covers, on the page, exactly the text the scratch shows for it, a soft break's line feed where the scratch shows a space.
 

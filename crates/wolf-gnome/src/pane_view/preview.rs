@@ -54,7 +54,8 @@ use webkit6::prelude::{PolicyDecisionExt, WebViewExt};
 
 use wolf_core::markdown::active_range::ACTIVE_RANGE_SCRIPT;
 use wolf_core::markdown::{
-    editor_cell_properties, pager, patch, presentation, preview_page, projection, PREVIEW_PATCH_JS,
+    editor_cell_properties, pager, patch, presentation, preview_page, projection, raw_text,
+    PREVIEW_PATCH_JS,
 };
 use wolf_core::preview::link::{self, PreviewLink};
 use wolf_core::preview::PREVIEW_SCHEME;
@@ -952,7 +953,8 @@ impl PaneInner {
     /// the version of the body the view holds ([`page_presentation::pager_paint_js`]) when the
     /// pair differs from the one last handed, the string being the one last handed while
     /// [`projection::search_paint`] answers none, as specs/preview-navigation.md#a-previews-page
-    /// says, and logs it ([`page_presentation::pager_paint_log_line`]).
+    /// says, and logs it ([`page_presentation::pager_paint_log_line`]), then core's question about
+    /// its raw-markup blocks ([`Self::hand_raw_question`]).
     fn present_pager(&self, pane_id: PaneId) {
         let target = self.panes.borrow().get(&pane_id).and_then(|p| {
             let preview = p.page.borrow().as_ref().map(|page| page.kind) == Some(PageKind::Preview);
@@ -971,9 +973,9 @@ impl PaneInner {
             let paint = projection::search_paint(&snap, win);
             let presentation =
                 pager::build(&snap, win).zip(snap.pagers.get(&win).map(|p| (p.line, p.col)));
-            (paint, presentation)
+            (paint, presentation, raw_text::question(&snap, win))
         });
-        let Some((paint, presentation)) = read else {
+        let Some((paint, presentation, question)) = read else {
             return;
         };
         let paint = paint.or_else(|| painted.as_ref().map(|(s, _)| s.clone()));
@@ -993,6 +995,9 @@ impl PaneInner {
                     }
                 });
             }
+        }
+        if let Some(question) = question {
+            self.hand_raw_question(pane_id, &view, PageKind::Preview, question, version);
         }
         let Some((presentation, (line, col))) = presentation else {
             return;
@@ -1022,11 +1027,11 @@ impl PaneInner {
     /// drops the kept body ([`super::PaneWidgets::drop_page_records`]), and the last load's
     /// finish presents the frame ([`Self::on_preview_load_finished`]).
     fn present_refused_page(&self, pane_id: PaneId) {
-        let ready = self
-            .panes
-            .borrow()
-            .get(&pane_id)
-            .is_some_and(|p| preview_ui::page_settled(p.loaded.get(), p.full_load.get()));
+        let ready = self.panes.borrow().get(&pane_id).is_some_and(|p| {
+            // The question was handed for a body the page refused, so it goes again after the swap.
+            *p.raw_handed.borrow_mut() = None;
+            preview_ui::page_settled(p.loaded.get(), p.full_load.get())
+        });
         if ready {
             self.present_page_frame(pane_id, true);
         }
@@ -1049,6 +1054,8 @@ impl PaneInner {
     ///
     /// The string goes after the present or the swap in the same script when
     /// [`page_presentation::paint_due`] says so against the one last handed, and alone otherwise.
+    /// Once the page holds the frame's body, it is handed core's question about its raw-markup
+    /// blocks, from the same snapshot read ([`Self::hand_raw_question`]).
     fn present_page_frame(&self, pane_id: PaneId, swap: bool) {
         let focused =
             page_presentation::is_focused(self.tab_focused.get(), pane_id, self.active_pane());
@@ -1077,9 +1084,10 @@ impl PaneInner {
                 body.clone(),
                 presentation::build(&snap, win, focused)?,
                 paint,
+                raw_text::question(&snap, win),
             ))
         });
-        let Some((named, body, p, paint)) = read else {
+        let Some((named, body, p, paint, question)) = read else {
             return;
         };
         let due = page_presentation::paint_due(held.as_deref(), paint.as_deref());
@@ -1166,9 +1174,64 @@ impl PaneInner {
                 *widgets.page_paint.borrow_mut() = Some(due.to_owned());
             }
         }
+        if let Some(question) = question.filter(|_| handed) {
+            let version = named.body_version;
+            self.hand_raw_question(pane_id, &view, PageKind::EditInPlace, question, version);
+        }
         if step != Step::None {
             self.ask_page_view(pane_id);
         }
+    }
+
+    /// Hands pane `pane_id`'s page `view`, of `kind`, `question`, core's question about its
+    /// raw-markup blocks, with `version` the body version the page shows
+    /// ([`page_presentation::raw_read_js`]), when the pair differs from the one last handed, and
+    /// records it. A string answer goes to core unread as an `InputEvent::RawText`, as
+    /// specs/raw-markup-text.md#front-ends says.
+    fn hand_raw_question(
+        &self,
+        pane_id: PaneId,
+        view: &webkit6::WebView,
+        kind: PageKind,
+        question: String,
+        version: u64,
+    ) {
+        let fresh = self.panes.borrow().get(&pane_id).is_some_and(|p| {
+            let record = match kind {
+                PageKind::EditInPlace => &p.raw_handed,
+                PageKind::Preview => &p.pager_raw_handed,
+            };
+            let pair = (question.clone(), version);
+            let fresh = record.borrow().as_ref() != Some(&pair);
+            if fresh {
+                *record.borrow_mut() = Some(pair);
+            }
+            fresh
+        });
+        let Some(inner) = registered_pane(view).filter(|_| fresh) else {
+            return;
+        };
+        let win = self.panes.borrow().get(&pane_id).map(|p| p.win);
+        let Some(win) = win else {
+            return;
+        };
+        let script = page_presentation::raw_read_js(&question, version);
+        view.evaluate_javascript(&script, None, None, gio::Cancellable::NONE, move |result| {
+            let answer = match result {
+                Ok(answer) if answer.is_string() => answer.to_str().to_string(),
+                Ok(_) => return,
+                Err(err) => {
+                    stderr_line!("wolf-gnome: page raw read failed: {err}");
+                    return;
+                }
+            };
+            let Some(inner) = inner.upgrade() else {
+                return;
+            };
+            if let Some(core) = inner.core.borrow().as_ref() {
+                core.send_input(InputEvent::RawText { win, answer });
+            };
+        });
     }
 
     /// Asks pane `pane_id`'s page its grid ([`page_presentation::ASK_GRID_JS`]), which it posts

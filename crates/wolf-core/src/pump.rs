@@ -31,6 +31,7 @@ use crate::input::{self, CallResult, InputEvent, Nvim, PageGesture, Rpc};
 use crate::liveness;
 use crate::nav_history::HistoryStep;
 use crate::nvim::decode_waits_on_user;
+use crate::preview::PreviewRenderer;
 use crate::recency::{RecencyWrite, RecencyWriter};
 use crate::render::{SharedSnapshot, Snapshot};
 use crate::shared::{NavHistoryCell, SharedFocusLedger, TrackedCwd, WakeFn};
@@ -133,6 +134,9 @@ pub(crate) struct Pump {
     pub(crate) nav_history: NavHistoryCell,
     /// The pointer's gesture over a page that edits in place, from a press to its release.
     pub(crate) page_gesture: PageGesture,
+    /// The preview renderer, which takes each [`RawText`](InputEvent::RawText) as the pump
+    /// drains it, against the snapshot published then.
+    pub(crate) previews: PreviewRenderer,
 }
 
 impl Pump {
@@ -175,6 +179,7 @@ impl Pump {
             let mut batch: Vec<InputEvent> = Vec::with_capacity(queued_len);
             let mut turn = None;
             let mut history = None;
+            let mut answers = 0;
             for q in queued {
                 let stale = q.generation != target.generation;
                 if stale && q.event.is_typing() {
@@ -185,12 +190,19 @@ impl Pump {
                     Queued::Input(InputEvent::SaveBufferAs { .. }) if stale => {
                         batch.push(refused_save_as());
                     }
+                    Queued::Input(InputEvent::RawText { win, answer }) => {
+                        self.previews.answered(win, &answer);
+                        answers += 1;
+                    }
                     Queued::Input(event) => batch.push(event),
                     Queued::Turn(tx) => turn = Some(tx),
                     Queued::History { win, step } => history = Some((win, step)),
                 }
             }
-            let kept = batch.len() + usize::from(turn.is_some()) + usize::from(history.is_some());
+            let kept = batch.len()
+                + answers
+                + usize::from(turn.is_some())
+                + usize::from(history.is_some());
             if kept < queued_len {
                 tracing::debug!(
                     dropped = queued_len - kept,

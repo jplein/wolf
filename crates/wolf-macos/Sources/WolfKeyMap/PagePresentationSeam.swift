@@ -96,6 +96,16 @@ public enum PagePresentationSeam {
   /// to `window.__wolfPager.paint` unread (`specs/preview-navigation.md#a-previews-page`).
   public static let pagerPaintJS = "window.__wolfPager&&window.__wolfPager.paint(s,v);"
 
+  /// The key of the `callAsyncJavaScript` argument holding core's question about a page's
+  /// raw-markup blocks, which ``readJS`` hands the page logic's `read()`.
+  public static let questionArgumentName = "a"
+
+  /// The `callAsyncJavaScript` function body that hands core's question, ``questionArgumentName``,
+  /// with the version of the body the page shows, ``versionArgumentName``, to the page logic's
+  /// `read()` unread, and answers what it answers: a string, or `null` when the page reads no
+  /// block (`specs/raw-markup-text.md#front-ends`).
+  public static let readJS = "return window.__wolfInPlace?window.__wolfInPlace.read(a,v):null;"
+
   /// Whether a page last handed the match string `held`, `nil` for none since its kind changed or
   /// it loaded, is handed `answer`, core's string for it, `""` for none: when core answers one and
   /// it differs from `held`.

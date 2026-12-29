@@ -1836,6 +1836,14 @@ extension WolfCoreHandleRef {
         RustString(ptr: __swift_bridge__$WolfCoreHandle$preview_paint(ptr, win))
     }
 
+    public func raw_question(_ win: Int64) -> RustString {
+        RustString(ptr: __swift_bridge__$WolfCoreHandle$raw_question(ptr, win))
+    }
+
+    public func raw_text<GenericIntoRustString: IntoRustString>(_ win: Int64, _ answer: GenericIntoRustString) {
+        __swift_bridge__$WolfCoreHandle$raw_text(ptr, win, { let rustString = answer.intoRustString(); rustString.isOwned = false; return rustString.ptr }())
+    }
+
     public func page_mouse<GenericIntoRustString: IntoRustString>(_ win: Int64, _ hit: GenericIntoRustString, _ ev: FfiPageMouse) {
         __swift_bridge__$WolfCoreHandle$page_mouse(ptr, win, { let rustString = hit.intoRustString(); rustString.isOwned = false; return rustString.ptr }(), ev.intoFfiRepr())
     }
@@ -2754,6 +2762,10 @@ extension FfiInPlaceFrameRef {
 
     public func paint() -> RustString {
         RustString(ptr: __swift_bridge__$FfiInPlaceFrame$paint(ptr))
+    }
+
+    public func question() -> RustString {
+        RustString(ptr: __swift_bridge__$FfiInPlaceFrame$question(ptr))
     }
 
     public func html() -> RustString {

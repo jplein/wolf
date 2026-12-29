@@ -161,6 +161,11 @@ final class PaneContainerView: NSView {
   /// (`PagePresentationSeam.pagerPaintJS`), which `forgetPagerRecords(win:)` drops with the
   /// presentation.
   var pagerPaints: [Int64: (paint: String, version: UInt64)] = [:]
+  /// Core's question about its raw-markup blocks and the body version each edit-in-place page was
+  /// last handed with it (`PagePresentationSeam.readJS`), which `forgetPageRecords(win:)` drops.
+  var rawQuestions: [Int64: (question: String, version: UInt64)] = [:]
+  /// The same for each preview page, which `forgetPagerRecords(win:)` drops.
+  var pagerRawQuestions: [Int64: (question: String, version: UInt64)] = [:]
   /// The asks of each edit-in-place page's `hit()` and the presses, drags and releases that wait
   /// for them, which the web view's teardown drops.
   var pageHits: [Int64: PagePresentationSeam.HitAsks] = [:]

@@ -30,6 +30,10 @@ import XCTest
 /// whose place changes with it, at every wake, and reads the cursor itself through
 /// `readback`.
 ///
+/// PN43 and PN44 preview a document of their own, `tallImageSource` or `tallBlockSource`, whose
+/// tall box holds no character in the viewport they scroll to, and read what `view()` answers
+/// there by the rule for a viewport that holds no character.
+///
 /// ## Premises about the components
 ///
 /// - In `WKWebView`, a page of `source` at 960 by 600 CSS pixels puts each paragraph one cell,
@@ -62,6 +66,8 @@ import XCTest
 /// | PN27 | `testAScrollThatKeepsTheCursorInViewMovesNone` |
 /// | PN28 | `testAPreviewFollowingItsSourcesCursorMovesTheScratchCursor` |
 /// | PN29 | `testAKeysScrollThatLeavesTheCursorOutMovesItWithNoScrollReport` |
+/// | PN43 | `testAViewInAnImageTallerThanTheViewportNamesTheNextUnit` |
+/// | PN44 | `testAViewBelowARawBlockTallerThanTheViewportNamesTheBlock` |
 @MainActor
 final class PreviewPagerTests: XCTestCase {
   typealias Key = PreviewViewFixture.Key
@@ -677,5 +683,164 @@ final class PreviewPagerTests: XCTestCase {
         + " scratch's cursor to the start of paragraph \(first), the first wholly in view, with no"
         + " scroll report; it stands at \(String(describing: at)), and the presentation places"
         + " it on paragraph \(String(describing: placed))")
+  }
+
+  // MARK: - PN43 and PN44
+
+  /// Paragraphs around an image 3000 px tall, whose own paragraph has no rendered text: units
+  /// 1-2, the image's 3-4, `bravo paragraph`'s 5-6 and 7-7.
+  static let tallImageSource: String = {
+    let svg = "<svg xmlns='http://www.w3.org/2000/svg' width='100' height='3000'/>"
+    let image = "data:image/svg+xml;base64," + Data(svg.utf8).base64EncodedString()
+    return "alpha paragraph\n\n![](\(image))\n\nbravo paragraph\n\nlast paragraph\n"
+  }()
+
+  /// Two paragraphs, then last a raw-markup block 3000 px tall whose one word, `charlie`, stands
+  /// at its top: units 1-2, 3-4 and the block's 5-5.
+  static let tallBlockSource =
+    "alpha paragraph\n\nbravo paragraph\n\n<div style=\"height:3000px\">charlie</div>\n"
+
+  /// The script that answers the box of the first element `selector` matches, in the document's
+  /// coordinates, with the viewport's height and the page's furthest scroll, as JSON, or `none`.
+  private static let boxScript = """
+    const e = document.querySelector(selector);
+    if (!e) { return 'none'; }
+    const b = e.getBoundingClientRect();
+    return JSON.stringify({ top: b.top + window.scrollY, height: b.height,
+      inner: window.innerHeight,
+      scrollMax: document.documentElement.scrollHeight - window.innerHeight });
+    """
+
+  /// The script that scrolls the page to `y` and answers the `scrollY` it reached and what
+  /// `window.__wolfPager.view()` answers there, `null` for none, as JSON.
+  private static let viewAtScript = """
+    window.scrollTo(0, y);
+    const view = window.__wolfPager ? window.__wolfPager.view() : null;
+    return JSON.stringify({ y: window.scrollY, view: view });
+    """
+
+  /// A box `boxScript` answers.
+  struct Box: Decodable {
+    let top: Double
+    let height: Double
+    let inner: Double
+    let scrollMax: Double
+  }
+
+  /// What `viewAtScript` answers.
+  struct ViewAt: Decodable {
+    let y: Double
+    let view: String?
+  }
+
+  /// The box of `selector`'s element in `web`'s page, or `nil` when it cannot be read.
+  private func box(of selector: String, in web: WKWebView) -> Box? {
+    guard
+      case .success(let answer) = runInPage(
+        Self.boxScript, in: web, arguments: ["selector": selector])
+    else { return nil }
+    return try? JSONDecoder().decode(Box.self, from: Data(answer.utf8))
+  }
+
+  /// `web`'s page scrolled to `y`, with its view there, or `nil` when it cannot be read.
+  private func view(at y: Double, in web: WKWebView) -> ViewAt? {
+    guard case .success(let answer) = runInPage(Self.viewAtScript, in: web, arguments: ["y": y])
+    else { return nil }
+    return try? JSONDecoder().decode(ViewAt.self, from: Data(answer.utf8))
+  }
+
+  /// The `first` and `last` positions a view names, each as `[first line, last line, offset]`.
+  private func positions(_ view: String?) -> [[Int]]? {
+    guard let view,
+      let object = (try? JSONSerialization.jsonObject(with: Data(view.utf8))) as? [String: Any],
+      let first = object["first"] as? [Int], let last = object["last"] as? [Int]
+    else { return nil }
+    return [first, last]
+  }
+
+  // MARK: - PN43
+
+  /// PN43. Scrolled into the middle of `tallImageSource`'s image, so that no character lies in
+  /// the viewport, `view()` names `bravo paragraph`, the unit below the image, whole.
+  func testAViewInAnImageTallerThanTheViewportNamesTheNextUnit() {
+    guard let fixture = PreviewViewFixture(split: false, source: Self.tallImageSource) else {
+      return
+    }
+    defer { fixture.shutdown() }
+    guard fixture.waitForPage() else { return }
+    let web = fixture.web
+    var image: Box?
+    _ = fixture.base.wake(until: {
+      image = box(of: "img", in: web)
+      return (image?.height ?? 0) >= 3000
+    })
+    guard let image, image.height >= 2 * image.inner else {
+      XCTFail(
+        "premise: the image lays out 3000 px tall, past twice the viewport; its box is"
+          + " \(String(describing: image))")
+      return
+    }
+    let y = (image.top + (image.height - image.inner) / 2).rounded()
+    let seen = view(at: y, in: web)
+    guard let seen, seen.y == y else {
+      XCTFail(
+        "premise: the page scrolls to \(y), inside the image; it read \(String(describing: seen))")
+      return
+    }
+    let bravo = "bravo paragraph"
+    XCTAssertEqual(
+      positions(seen.view), [[5, 6, 0], [5, 6, bravo.utf8.count - 1]],
+      "scrolled to \(y), inside the image from \(image.top) to \(image.top + image.height), the"
+        + " view must name the unit below it, \(bravo)'s 5-6, from its first character to its"
+        + " last; left is its first and last positions of the view \(seen.view ?? "null"). 3-4"
+        + " or 1-2 means it named a unit above")
+  }
+
+  // MARK: - PN44
+
+  /// PN44. Once its scratch holds the block's `charlie` and its page counts the block's text,
+  /// `tallBlockSource`'s page scrolled to its end, where no character lies in the viewport and no
+  /// unit below it, has `view()` name the block, whole.
+  func testAViewBelowARawBlockTallerThanTheViewportNamesTheBlock() {
+    guard let fixture = PreviewViewFixture(split: false, source: Self.tallBlockSource) else {
+      return
+    }
+    defer { fixture.shutdown() }
+    guard fixture.waitForPage() else { return }
+    let web = fixture.web
+    let lineOf =
+      "(vim.api.nvim_buf_get_lines(vim.api.nvim_win_get_buf(\(fixture.previewWin)), 2, 3,"
+      + " false)[1] or '')"
+    var held: [String]?
+    let taken = fixture.base.wake(until: {
+      held = fixture.readback([lineOf])
+      return held == ["charlie"]
+    })
+    var block: Box?
+    _ = fixture.base.wake(until: {
+      block = box(of: "div[style*='3000px']", in: web)
+      return (block?.height ?? 0) >= 3000
+    })
+    guard let block, block.scrollMax - block.top > block.inner else {
+      XCTFail(
+        "premise: the block lays out 3000 px tall, its top more than a viewport above the page's"
+          + " end; its box is \(String(describing: block))")
+      return
+    }
+    let y = block.scrollMax.rounded(.down)
+    let charlie = [[5, 5, 0], [5, 5, "charlie".utf8.count - 1]]
+    var seen: ViewAt?
+    _ = fixture.base.wake(until: {
+      seen = view(at: y, in: web)
+      return seen?.y == y && positions(seen?.view) == charlie
+    })
+    XCTAssertEqual(
+      positions(seen?.view), charlie,
+      "scrolled to the page's end, \(y), inside the block from \(block.top), the view must name"
+        + " the block, 5-5, from charlie's first character to its last, as the nearest unit with"
+        + " rendered text; left is its first and last positions of the view"
+        + " \(seen?.view ?? "null") at scrollY \(String(describing: seen?.y)), the scratch's line"
+        + " 3 reading \(String(describing: held)), charlie taken \(taken). 3-4 means the page"
+        + " counted no text in the block")
   }
 }

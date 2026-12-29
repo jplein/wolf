@@ -20,6 +20,7 @@ The page of an edit pane that edits in place shows the active range, the units u
 - `view()` answers where the page is scrolled against the presented slot, and what it shows at each row around the viewport, as [The view](#the-view) says.
 - `hit(x, y)` answers what the page draws at a point in the viewport's coordinates, a cell of the presented grid or a position in a unit's rendered text, as one string, as [What is under a point](#what-is-under-a-point) says.
 - `paint(s)` paints core's ranges of the source on the rendered text, as [Painting](#painting) says.
+- `read(q, v)` answers what core's question `q` asks of the raw-markup blocks of the body of version `v`, as [The answer](raw-markup-text.md#the-answer) says.
 
 A caller passes whole units, as the [unit table](preview.md#unit-tags) gives them. A range that shares a line with no unit hides nothing, places no slot and draws nothing.
 
@@ -222,9 +223,9 @@ The page paints ranges of the source, such as search matches, on the rendered te
 
 ### A unit's rendered text
 
-A unit's rendered text is the text of the text nodes of its tags' rendered forms, in document order: the subtree of a leaf's own element, and the nodes between a run's spans as [Hidden units](#hidden-units) bounds them. A raw-markup block and an empty item have none. A text node under a `math` element or the slot does not count, nor does a child of a `table`, `thead`, `tbody`, `tfoot` or `tr` element, which holds only the line ends pulldown-cmark writes between rows.
+A unit's rendered text is the text of the text nodes of its tags' rendered forms, in document order: the subtree of a leaf's own element, and the nodes between a run's spans as [Hidden units](#hidden-units) bounds them. A text node under a `math` element or the slot does not count, nor does a child of a `table`, `thead`, `tbody`, `tfoot` or `tr` element, which holds only the line ends pulldown-cmark writes between rows.
 
-Text the stylesheet generates, such as a list's bullets, is in no text node. An offset into the rendered text counts its UTF-8 bytes.
+A raw-markup block's rendered text is the text of its shown text nodes as the page read them, once core holds that text ([Raw-markup text](raw-markup-text.md#what-the-page-counts)), and an empty item has none. Text the stylesheet generates, such as a list's bullets, is in no text node. An offset into the rendered text counts its UTF-8 bytes.
 
 ### Mapping
 

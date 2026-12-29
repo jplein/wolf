@@ -6,7 +6,9 @@
 //! before. Its marker scenario checks that a match in a link's
 //! address, which renders no text, is marked after the link's text in a unit outside the active
 //! range, and that the marker follows `n` and a resize
-//! (`specs/page-search.md#a-match-with-no-rendered-text`).
+//! (`specs/page-search.md#a-match-with-no-rendered-text`). Its raw-markup scenario checks that a
+//! match on a raw-markup block's text is painted there, with no marker
+//! (`specs/raw-markup-text.md#lining-up`).
 //!
 //! The observables are the cage log's lines and readbacks the captive Neovim writes, as in
 //! `edit_in_place_view`: the page answers each reading through the test-only page-script action,
@@ -855,6 +857,241 @@ fn edit_in_place_pages_mark_a_match_with_no_rendered_text_under_cage() {
                  stand at 3-4's new caret {:?}; it stands off it by {off:?}, None for no such \
                  marker or caret, among the markers {:?}, the caret before being {:?}",
                 r3.1, r3.0, r2.1
+            )
+        },
+    );
+
+    assert!(
+        failures.is_empty(),
+        "{SMOKE}: {} of the assertions failed. The cage log is at {}.\n{}",
+        failures.len(),
+        log.fr.path.display(),
+        failures.join("\n")
+    );
+}
+
+/// The Markdown buffer the raw-markup smoke edits in place. Its name carries no asserted term.
+const RW_DOC_FILE: &str = "rwdoc.md";
+
+/// [`RW_DOC_FILE`]'s text: a paragraph, the raw-markup block `<div>foxtrot</div>` and a
+/// paragraph, whose units are [`RW_UNITS`].
+const RW_BODY_TEXT: &str = "Alpha paragraph.\n\n<div>foxtrot</div>\n\nBravo paragraph.\n";
+
+/// [`RW_BODY_TEXT`]'s units, written out by hand; the block's is the second.
+const RW_UNITS: [(u32, u32); 3] = [(1, 2), (3, 4), (5, 5)];
+
+/// The page script of the reading `@LABEL@`, which answers as one JSON string the registry of
+/// the `wolf-search` highlight, each range as its text and `in` when its start lies between the
+/// opening and the closing comment of unit `3-4`, the block's, else `out`, sorted, since no
+/// tagged element holds a raw-markup block's text; how many `div.wolf-mark`s stand; and whether
+/// the page holds each of the block's comments.
+const RW_SCRIPT_TEMPLATE: &str = r#"(function () {
+  var keyed = document.querySelector('[data-wolf-key]');
+  var key = keyed ? keyed.getAttribute('data-wolf-key') : '';
+  var walker = document.createTreeWalker(document.body, NodeFilter.SHOW_COMMENT);
+  var open = null;
+  var close = null;
+  for (var c = walker.nextNode(); c; c = walker.nextNode()) {
+    if (c.data === 'wolf-unit 3-4 ' + key) { open = c; }
+    if (c.data === '/wolf-unit 3-4 ' + key) { close = c; }
+  }
+  var inside = function (n) {
+    return open !== null && close !== null
+      && (open.compareDocumentPosition(n) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0
+      && (close.compareDocumentPosition(n) & Node.DOCUMENT_POSITION_PRECEDING) !== 0;
+  };
+  var reader = document.createRange();
+  var textOf = function (r) {
+    reader.setStart(r.startContainer, r.startOffset);
+    reader.setEnd(r.endContainer, r.endOffset);
+    return reader.toString();
+  };
+  var h = window.CSS && CSS.highlights ? CSS.highlights.get('wolf-search') : undefined;
+  var registry = h ? Array.from(h, function (r) {
+    return [textOf(r), inside(r.startContainer) ? 'in' : 'out'];
+  }).sort() : [];
+  return JSON.stringify({ label: '@LABEL@', target: null,
+    reading: { registry: registry, markers: document.querySelectorAll('.wolf-mark').length,
+      comments: [open !== null, close !== null] } });
+})()"#;
+
+/// The marker [`RW_BODY`] writes to stderr once its reading has run after `:let @/`.
+const RW_MARKERS: [&str; 1] = ["RW_M1_SEARCHED"];
+
+/// Body of [`an_edit_in_place_page_paints_a_raw_blocks_match_with_no_marker_under_cage`],
+/// appended to [`POINTER_PREAMBLE`], [`EXTRAS_HELPERS`], [`FR_HELPERS`] and [`SL_HELPERS`].
+///
+/// Open [`RW_DOC_FILE`] on line 1 and toggle it in place; have Neovim write V. `:let @/ =
+/// 'foxtrot'`; R1, M1. Each step follows a settle.
+///
+/// ## Exit codes it adds to [`POINTER_PREAMBLE`]'s 11-15
+///
+/// | code | meaning |
+/// | --- | --- |
+/// | `16` | a page script did not run, as [`SL_HELPERS`]' `page_script` exits |
+const RW_BODY: &str = r#"
+if ! command -v gdbus >/dev/null 2>&1; then
+    echo "wolf-gnome raw smoke: gdbus is not on PATH; the dev shell's pkgs.glib installs it." >&2
+    exit 16
+fi
+
+nvim_ex "e $RW_DOC"
+nvim_ex "WolfToggleEditInPlace"
+sleep "$FR_PAGE_SETTLE"
+nvim_ex "call writefile([win_getid(), line('.')], '$RW_V')"
+
+nvim_ex "let @/ = 'foxtrot'"
+sleep "$MOVE_SETTLE"
+page_script "$RW_R1"
+echo "$RW_M1" >&2
+
+hsend quit
+exit 0
+"#;
+
+/// **An edit-in-place page, its cursor outside a raw-markup block, paints a search match on the
+/// block's text, which its page read and core lined up with the block's source, and stands no
+/// marker for it (`specs/raw-markup-text.md#lining-up`).**
+///
+/// ## The scenario
+///
+/// One launch in a lone pane at the default font, with `ACTIVE_RANGE_LOG_ENV` and
+/// [`SMOKE_PAGE_SCRIPT_ENV`] set. [`RW_BODY`] walks [`RW_DOC_FILE`] through its steps, the page
+/// answering R1 and [`RW_MARKERS`] splitting the cage log. V reads `[win_getid(), line('.')]`.
+/// "The registry" is R1's `wolf-search` ranges as (text, `in` or `out` of the block's comments).
+///
+/// ## Assertions
+///
+/// Preconditions panic first. The assertions are each evaluated and collected, and the test fails
+/// at the end listing every failed one by its ID.
+///
+/// | ID | assertion | kind |
+/// | --- | --- | --- |
+/// | — | [`RW_BODY_TEXT`]'s unit table is [`RW_UNITS`]; the scenario ran; V names a window and line 1; the marker is one whole line of the cage log; every active-range and page-script line parses; R1 has one answer from V's window, holding the registry and a marker count | precondition |
+/// | RQ2 | R1's registry is the one range `foxtrot`, `in`, and no marker stands | discriminator |
+///
+/// ## Premises
+///
+/// - `:let @/` with no search before it leaves `v:hlsearch` at 1 under Wolf's runtime, as
+///   wolf-core's `preview_raw_text.rs` measures, so Neovim sends the buffer's match.
+/// - The buffer holds `foxtrot` only in the block, so a range reading `foxtrot` between the
+///   block's comments is the block's match.
+/// - With the cursor on line 1, the active range is `1-2`, so the point the match maps to while
+///   core holds no text of the block, the start of `5-5`, is drawn as a marker, which R1 reads as
+///   `markers: 1` then, and the marker count tells the block's text lined up from its absence.
+#[test]
+fn an_edit_in_place_page_paints_a_raw_blocks_match_with_no_marker_under_cage() {
+    const SMOKE: &str = "an_edit_in_place_page_paints_a_raw_blocks_match_with_no_marker_under_cage";
+
+    let table: Vec<(u32, u32)> = unit_table(RW_BODY_TEXT)
+        .iter()
+        .map(|unit| (unit.first_line, unit.last_line))
+        .collect();
+    assert_eq!(
+        table, RW_UNITS,
+        "{SMOKE}: premise: {RW_DOC_FILE}'s unit table must be the units the assertions name"
+    );
+    let runtime_dir = require_smoke_env();
+    let cwd = make_temp_cwd();
+    // The writer ends the file in a newline of its own; one more would be an empty last line.
+    write_relaunch_fixtures(
+        SMOKE,
+        &cwd,
+        &[(RW_DOC_FILE, RW_BODY_TEXT.trim_end_matches('\n'))],
+    );
+    let out_png = runtime_dir.join("wolf_gnome_rw_unused.png");
+    let v_path = runtime_dir.join("wolf_gnome_rw_v.txt");
+    clear_evidence(&v_path, SMOKE);
+    let r1_path = runtime_dir.join("wolf_gnome_rw_R1.js");
+    std::fs::write(&r1_path, RW_SCRIPT_TEMPLATE.replace("@LABEL@", "R1")).unwrap_or_else(|e| {
+        panic!(
+            "{SMOKE}: failed to write the script {}: {e}",
+            r1_path.display()
+        )
+    });
+
+    let script = format!("{EXTRAS_HELPERS}\n{FR_HELPERS}\n{SL_HELPERS}\n{RW_BODY}");
+    let mut cmd = pointer_command(&script, &cwd, &runtime_dir, &out_png);
+    cmd.env(ACTIVE_RANGE_LOG_ENV, "1")
+        .env(SMOKE_PAGE_SCRIPT_ENV, "1")
+        .env("SL_APP_ID", TM_APP_ID)
+        .env("SL_APP_PATH", TM_APP_PATH)
+        .env("SL_ACTION", SMOKE_PAGE_SCRIPT_ACTION)
+        .env("SL_PREFIX", SL_SCRIPT_PREFIX)
+        .env("SL_LOG", runtime_dir.join(CAGE_LOG_NAME))
+        .env("RW_DOC", RW_DOC_FILE)
+        .env("FR_PAGE_SETTLE", FR_PAGE_SETTLE)
+        .env("RW_V", &v_path)
+        .env("RW_R1", &r1_path)
+        .env("RW_M1", RW_MARKERS[0]);
+    let status = cmd
+        .status()
+        .expect("failed to spawn `cage` for the headless raw-markup edit-in-place scenario");
+    if status.code() != Some(GK_PAGE_SCRIPT_EXIT) {
+        assert_pointer_scenario_succeeded(SMOKE, status, &cwd, &out_png);
+    }
+
+    // --- Preconditions ----------------------------------------------------------------
+    let evidence = Evidence {
+        smoke: SMOKE,
+        status,
+        files: &[&v_path],
+        codes: SH_CODES,
+    };
+    evidence.require(&[&v_path], "V");
+    let v = read_readback(&v_path, SMOKE);
+    let v_lines: Vec<&str> = v.lines().collect();
+    let win: Option<i64> = v_lines.first().and_then(|w| w.parse().ok());
+    let (Some(win), Some(&"1")) = (win, v_lines.get(1)) else {
+        panic!(
+            "{SMOKE}: precondition: V must hold a window handle and the cursor's line 1, one a \
+             line; V holds {v:?}"
+        );
+    };
+    let log = SlLog::read(SMOKE, &runtime_dir, &RW_MARKERS);
+    log.print(SMOKE);
+    eprintln!("{SMOKE} readings: V {v_lines:?}; window {win}");
+    let answer = log.answer(SMOKE, "R1");
+    assert_eq!(
+        answer.win, win,
+        "{SMOKE}: precondition: R1 must run in window {win}'s page, V's, in a lone pane"
+    );
+    let value: Value = serde_json::from_str(&answer.raw).unwrap_or_else(|e| {
+        panic!(
+            "{SMOKE}: precondition: R1's answer must be JSON; it is {}: {e}",
+            answer.raw
+        )
+    });
+    let reading = &value["reading"];
+    let registry: Option<Vec<(String, String)>> =
+        reading["registry"].as_array().and_then(|ranges| {
+            ranges
+                .iter()
+                .map(|r| Some((r[0].as_str()?.to_owned(), r[1].as_str()?.to_owned())))
+                .collect()
+        });
+    let (Some(registry), Some(markers)) = (registry, reading["markers"].as_u64()) else {
+        panic!(
+            "{SMOKE}: precondition: R1 must answer the registry and a marker count; it answered \
+             {}",
+            answer.raw
+        );
+    };
+
+    // --- The assertions, collected ------------------------------------------------------
+    let mut failures = Vec::new();
+    let want = vec![("foxtrot".to_owned(), "in".to_owned())];
+    pt_check(
+        &mut failures,
+        "RQ2",
+        registry == want && markers == 0,
+        || {
+            format!(
+                "after :let @/ = 'foxtrot' with the cursor on line 1, R1's registry must be \
+                 {want:?}, the block's foxtrot between its comments, with no marker; it is \
+                 {registry:?} with {markers} marker(s), the block's comments found {}. A marker \
+                 and an empty registry mean the block's text never lined up with its source",
+                reading["comments"]
             )
         },
     );

@@ -222,6 +222,8 @@ Invoking a command's `:Wolf*` Ex-command or its Lua function `rpcnotify`s [`wolf
 
 [Preview](preview.md) specifies what core hands a front-end for a pane that shows a Markdown document rendered, a preview pane or an edit pane that edits in place: the `previews` and `in_place` entries of its windows, the bodies core renders into `preview_bodies`, the page a front-end loads around a body, the preview commands, the content width and the cursor a page follows. A preview pane's scratch buffer holds its page's rendered text, which core writes into it as [Preview navigation](preview-navigation.md) specifies.
 
+Each page reads the text its raw-markup blocks show when core asks, its front-end carrying the question and the answer unread, as [Raw-markup text](raw-markup-text.md) specifies.
+
 ### Output: terminal sessions (core → front-end)
 
 Terminals emulated in core by libghostty-vt, with Neovim keeping the layout through a placeholder window per terminal pane, are specified in [Terminal panes](terminal-panes.md). A window whose `win_buffers` entry carries a session is a terminal pane: the front-end paints it from `terminal_frame` and sends its input to the session API, never to the input channel. A session's publish fires the wake without bumping `seq`.
@@ -242,7 +244,7 @@ The front-end pushes `InputEvent`s onto an ordered FIFO channel that a single co
 - Directory — `Chdir { path }`, which applies `:tcd`. Every tab runs its own Neovim, which holds one tabpage, so `:tcd` moves that tab alone.
 - Toggles — `SetBackground { dark }`, `ToggleTerminal { id }`, `ToggleFullWidth`, `SetUiFocus { gained }`.
 - Terminals — `BindTerminal { id, target }`, which shows a running session in a window behind the input queued before it.
-- Pages — `PageView { win, view }`, the view of an edit-in-place window's page, forwarded unread; a run of one window's is fused into the last ([The slice](edit-in-place.md#the-slice)). `PageMouse { win, hit, … }`, a mouse event over such a page with what the page answers is under the pointer, forwarded unread ([Clicks](edit-in-place.md#clicks)).
+- Pages — `PageView { win, view }`, the view of an edit-in-place window's page, forwarded unread; a run of one window's is fused into the last ([The slice](edit-in-place.md#the-slice)). `PageMouse { win, hit, … }`, a mouse event over such a page with what the page answers is under the pointer, forwarded unread ([Clicks](edit-in-place.md#clicks)). `RawText { win, answer }`, a page's answer to core's question about its raw-markup blocks, forwarded unread, which core takes and Neovim never sees ([The answer](raw-markup-text.md#the-answer)).
 
 Key translation happens in core, not the front-end: `key_to_notation` is the single source of Neovim notation, and a front-end delivers the already-shifted glyph for a printable character.
 

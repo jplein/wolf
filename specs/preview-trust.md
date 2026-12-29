@@ -29,6 +29,8 @@ Each in-app preview web view runs no script the document carries:
 
 The app's own scripts keep running: its document-start user scripts, its script message handlers, and every script it evaluates. On macOS they all live in the private content world named `PreviewSeam.contentWorldName`, which page script cannot reach, so a document cannot post to the app's handlers. On GNOME they run in the default world, and markup off stops a document's script elements and handler attributes there.
 
+The page logic reads the text each raw-markup block shows from the engine's DOM and hands it to core, which takes it as the document's content: it checks and bounds every answer, as [What core takes](raw-markup-text.md#what-core-takes) says.
+
 ## 3. Navigation
 
 A front-end lets a navigation of a preview view through only when it answers a load the front-end issued into that view. Such a navigation has type `Other` and the URL of that load's base, or `about:blank` for a load with none, and each issued load admits one navigation. A load's base is the preview's `wolf-preview:` URI of [section 5](#5-the-image-url-scheme). Each front-end loads into a preview view only the page core composes, through its one recording path: `loadPreviewDocument` on macOS, `load_preview_document` on GNOME.

@@ -11,8 +11,9 @@ import XCTest
 /// matches in `wolf-search` and the one at the cursor in `wolf-cur-search`, `n` scrolls to a far
 /// match and centres it, a pattern typed alone scrolls the page to the match its line would land
 /// on, and the page stands exactly where it stood when the line opened once the typed text
-/// matches nothing and after `<Esc>`; and a preview beside an editor pane paints a pattern typed
-/// there and scrolls nothing.
+/// matches nothing and after `<Esc>`; a view the page answered under the line moves no cursor
+/// after it closes; and a preview beside an editor pane paints a pattern typed there and scrolls
+/// nothing.
 ///
 /// Each test builds a `PreviewViewFixture` over `source`, 120 one-line paragraphs, so paragraph
 /// `k` is source lines `2k − 1` to `2k`, the unit `[data-wolf-unit^="2k−1-"]`, and line `k` of
@@ -40,6 +41,7 @@ import XCTest
 /// | QM3 | `testATypedPatternScrollsToItsLandingMatchAndEscapeReturnsExactly` |
 /// | QM4 | `testATypedTextThatComesToMatchNothingReturnsExactly` |
 /// | QM5 | `testAPreviewBesideAnEditorPanePaintsATypedPatternAndStays` |
+/// | QM6 | `testAViewTakenUnderASearchLineMovesNoCursorAfterEscape` |
 @MainActor
 final class PreviewSearchTests: XCTestCase {
   /// How many paragraphs `source` holds.
@@ -153,6 +155,13 @@ final class PreviewSearchTests: XCTestCase {
         + " n \(cells), wolf-search \(search), wolf-cur-search \(cur)}"
     }
   }
+
+  /// The script that answers what `window.__wolfPager.view()` answers, as `view:` and the view,
+  /// or `null` for none.
+  private static let viewScript = """
+    const view = window.__wolfPager ? window.__wolfPager.view() : null;
+    return view === null ? 'null' : 'view:' + view;
+    """
 
   // MARK: - Helpers
 
@@ -462,5 +471,51 @@ final class PreviewSearchTests: XCTestCase {
         + " stood before the line; the reading is \(typed?.summary ?? "none"). An empty"
         + " wolf-search means the scratch took no typed list")
     send(fixture, .esc)
+  }
+
+  // MARK: - QM6
+
+  /// QM6. With the page `down` cells off its top, `/` then `q`, each alone, scroll the page to
+  /// paragraph 100's match, far below; the view the page answers then, under the open line, is
+  /// handed to core through `page_view` once `<Esc>` has closed the line and settled, when it is
+  /// one, and the scratch's cursor stays on the line it stood on before the line opened.
+  func testAViewTakenUnderASearchLineMovesNoCursorAfterEscape() {
+    guard let fixture = searchable() else { return }
+    defer { fixture.shutdown() }
+    guard let down = scrolledDown(fixture) else { return }
+    let win = fixture.previewWin
+    let cursorLine = "vim.api.nvim_win_get_cursor(\(win))[1]"
+    guard let before = fixture.readback([cursorLine]) else { return }
+    let want = down.centred(Self.quokkas[1])
+    guard typeAlone(fixture, "q") else { return }
+    guard readUntil(fixture, { $0.scrollY == want })?.scrollY == want else {
+      XCTFail(
+        "premise: a typed `q` scrolls the page to \(want), centring paragraph"
+          + " \(Self.quokkas[1]), so a view taken there names that paragraph's place")
+      return
+    }
+    guard fixture.handle.cmdline().active(),
+      let view = evaluateInLoadedPage(
+        Self.viewScript, in: fixture.web, file: #filePath, line: #line)
+    else {
+      XCTFail("premise: the / line is still open when the page's view is taken")
+      return
+    }
+    send(fixture, .esc)
+    let closed = fixture.base.wake(until: { !fixture.handle.cmdline().active() })
+    settle(fixture)
+    let forwarded = view.hasPrefix("view:")
+    if forwarded {
+      fixture.handle.page_view(win, String(view.dropFirst("view:".count)))
+    }
+    settle(fixture)
+    let after = fixture.readback([cursorLine])
+    XCTAssertEqual(
+      after, before,
+      "a view the page answered under the open line, \(view), handed to core after <Esc>"
+        + " \(closed ? "closed" : "did not close") the line, must leave the scratch's cursor on"
+        + " line \(before), where it stood before the line; left is its line a settle later, the"
+        + " view \(forwarded ? "handed" : "not handed, since it was none"). Paragraph"
+        + " \(Self.quokkas[1])'s line means the view taken under the line moved it")
   }
 }

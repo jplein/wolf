@@ -127,8 +127,9 @@ fn decode(text: &str) -> String {
 
 /// Each unit's rendered text in `body`, in document order, read as the page reads it: the text of
 /// the text nodes under a leaf's keyed element, or between a run's keyed start and end spans, with
-/// none for a raw-markup block, and no text under `math` or directly under a table's structure.
-/// Tags whose key is not the one the body's first node declares are no tags.
+/// none for a raw-markup block, as `render_body_with_projection` renders it with no text core
+/// holds for it, and no text under `math` or directly under a table's structure. Tags whose key
+/// is not the one the body's first node declares are no tags.
 fn unit_texts(body: &str) -> Vec<UnitText> {
     let key_attr = "data-wolf-key=\"";
     let key = body
@@ -1656,7 +1657,7 @@ const BLOCKS: &str = include_str!("testdata/preview-text/blocks.markdown");
 /// A fixture of front matter in `+++` and a paragraph.
 const TOML_FRONT_MATTER: &str = include_str!("testdata/preview-text/toml-front-matter.markdown");
 
-/// A source whose one block is raw markup, which has no line.
+/// A source whose one block is raw markup, which has no line with no text core holds for it.
 const RAW_ONLY: &str = "<div>x</div>\n";
 
 /// [`BLOCKS`]'s text: the rendered text a web view read off each block of its page, split into
@@ -1717,8 +1718,8 @@ fn a_previews_text_holds_each_block_as_its_page_shows_it() {
              that a hard break did not; the cells run together that a cell started no line; no \
              empty line between `fn main() {{` and `}}` that the code block's empty line was \
              dropped; a space or a line feed before `task item` that the checkbox's line feed \
-             was kept; no line at all for the raw-markup block that a text with no line holds no \
-             line"
+             was kept; no line at all for the raw-markup block, with no text core holds for it, \
+             that a text with no line holds no line"
         );
     }
 }

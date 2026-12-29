@@ -1550,11 +1550,14 @@ pub(crate) struct RenderedSource {
     pub(crate) parts: crate::markdown::parts::PartTable,
     /// The text of the source's preview scratch and its map to the body's page.
     pub(crate) text: crate::markdown::preview_text::PreviewText,
+    /// Each raw-markup block of the body, by its unit's lines and its source bytes.
+    pub(crate) raw: Vec<crate::markdown::raw_text::BlockBytes>,
 }
 
 /// Renders the Markdown SOURCE buffer `source_bufnr` to a preview body, its unit table, its
-/// projection and its preview text ([`crate::markdown::render_body_with_projection`]) over the
-/// RPC handle `nvim`, with the `changedtick` of the text it renders.
+/// projection, its preview text and its raw-markup blocks
+/// ([`crate::markdown::render_body_with_raw`], with `raw` the texts core holds) over the RPC
+/// handle `nvim`, with the `changedtick` of the text it renders.
 ///
 /// Reads the whole buffer and its `changedtick` in one request, [`BUFFER_TEXT_LUA`], so the
 /// tick is the text's own, ends every line, the last included, with `\n`, enumerates its code
@@ -1582,6 +1585,7 @@ pub(crate) async fn render_source_body(
     nvim: &Neovim<Compat<ChildStdin>>,
     source_bufnr: i64,
     highlights: &HighlightCache,
+    raw: crate::markdown::raw_text::RawTexts,
 ) -> Result<RenderedSource, NvimError> {
     let value = nvim
         .call(
@@ -1615,8 +1619,21 @@ pub(crate) async fn render_source_body(
     let blocks = crate::markdown::code_blocks(&source);
     let highlights = highlights.highlights(nvim, &blocks).await;
 
-    let rendered = tokio::task::spawn_blocking(move || {
-        crate::markdown::render_body_with_projection(&source, &highlights)
+    let (rendered, raw) = tokio::task::spawn_blocking(move || {
+        let rendered = crate::markdown::render_body_with_raw(&source, &highlights, &raw);
+        let blocks = rendered
+            .raw
+            .iter()
+            .filter_map(|block| {
+                let unit = rendered.units.get(block.unit)?;
+                Some(crate::markdown::raw_text::BlockBytes {
+                    first: unit.first_line,
+                    last: unit.last_line,
+                    bytes: source.get(block.source.clone())?.to_owned(),
+                })
+            })
+            .collect::<Vec<_>>();
+        (rendered, blocks)
     })
     .await
     .map_err(|e| NvimError::Rpc(format!("the preview render did not finish: {e}")))?;
@@ -1627,6 +1644,7 @@ pub(crate) async fn render_source_body(
         projection: rendered.projection,
         parts: rendered.parts,
         text: rendered.text,
+        raw,
     })
 }
 

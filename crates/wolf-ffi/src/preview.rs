@@ -301,6 +301,14 @@ impl FfiInPlaceFrame {
         guarded(None, String::new(), || self.paint.clone())
     }
 
+    /// The question core answers the frame's page about its raw-markup blocks, as
+    /// [`wolf_core::markdown::raw_text::question`] answers it, for the page's `read(q, v)`; `""`
+    /// for none.
+    #[must_use]
+    pub fn question(&self) -> String {
+        guarded(None, String::new(), || self.question.clone())
+    }
+
     /// The HTML of the body the frame names; `""` for none.
     #[must_use]
     pub fn html(&self) -> String {

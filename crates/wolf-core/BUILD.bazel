@@ -625,6 +625,15 @@ rust_test(
 )
 
 rust_test(
+    name = "raw_markup_text",
+    srcs = ["tests/raw_markup_text.rs"],
+    crate_root = "tests/raw_markup_text.rs",
+    size = "small",
+    edition = "2021",
+    deps = [":wolf_core"] + all_crate_deps(normal = True, normal_dev = True),
+)
+
+rust_test(
     name = "markdown_key",
     srcs = ["tests/markdown_key.rs"],
     crate_root = "tests/markdown_key.rs",
@@ -779,6 +788,12 @@ wolf_nvim_test(
     name = "preview_text",
     compile_data = glob(["tests/testdata/preview-text/*.markdown"]),
     # Medium: a case renders the long document.
+    size = "medium",
+)
+
+wolf_nvim_test(
+    name = "preview_raw_text",
+    # Medium: each case starts a core, and the served cases a server.
     size = "medium",
 )
 

@@ -708,6 +708,12 @@ mod ffi {
         // The match string of preview window `win`, for its page's `__wolfPager.paint`; "" while
         // core answers none or when the core is gone.
         fn preview_paint(&self, win: i64) -> String;
+        // Core's question to preview window `win`'s page about its raw-markup blocks, for its
+        // page's `__wolfInPlace.read`; "" while it shows no body or when the core is gone.
+        fn raw_question(&self, win: i64) -> String;
+        // Hands core `answer`, what window `win`'s page answered to `read()`, unread; a no-op
+        // when the core is gone.
+        fn raw_text(&self, win: i64, answer: String);
         // Hands core `hit`, what window `win`'s edit-in-place page answered to `hit()` at the
         // pointer, unread with `ev`; a no-op on an unknown discriminant or a gone core.
         fn page_mouse(&self, win: i64, hit: String, ev: FfiPageMouse);
@@ -944,6 +950,8 @@ mod ffi {
         fn presentation(&self) -> String;
         // The string `paint()` takes for the frame's page; "" while core has none.
         fn paint(&self) -> String;
+        // Core's question to the frame's page about its raw-markup blocks; "" for none.
+        fn question(&self) -> String;
         // The HTML of the body the frame names; "" for none.
         fn html(&self) -> String;
         // The body the frame names, which a front-end keeps for the page it swaps it into.
@@ -4096,6 +4104,10 @@ const ACTIVE_RANGE_FIXTURES: &[(&str, &str)] = &[
         include_str!("../../wolf-core/tests/testdata/active-range/paint.markdown"),
     ),
     (
+        "raw-text",
+        include_str!("../../wolf-core/tests/testdata/active-range/raw-text.markdown"),
+    ),
+    (
         "rows",
         include_str!("../../wolf-core/tests/testdata/active-range/rows.markdown"),
     ),
@@ -4745,14 +4757,16 @@ pub struct FfiPushedBody {
 
 /// One edit-in-place window's frame, as
 /// [`WolfCoreHandle::in_place_frame`](WolfCoreHandle::in_place_frame) read it in one snapshot
-/// read: the body the frame names, the frame's presentation and the window's match string, so the
-/// presentation's rows are those the frame describes and the body is the one whose unit tags its
-/// range names. Empty while the window has no frame, and once the core is shut down.
+/// read: the body the frame names, the frame's presentation, the window's match string and core's
+/// question about its raw-markup blocks, so the presentation's rows are those the frame describes
+/// and the body is the one whose unit tags its range names. Empty while the window has no frame,
+/// and once the core is shut down.
 #[derive(Default)]
 pub struct FfiInPlaceFrame {
     body: Option<wolf_core::PreviewBody>,
     presentation: String,
     paint: String,
+    question: String,
 }
 
 // --- FfiPreviewAsset: one image served to a preview (opaque to Swift) ---

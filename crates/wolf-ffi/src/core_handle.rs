@@ -20,7 +20,7 @@ use crate::{
     FfiWinInfo, FfiWindowCursor, HandleCore, WolfCoreHandle,
 };
 use wolf_core::app_state as app;
-use wolf_core::markdown::{pager, presentation, preview_colour_properties, projection};
+use wolf_core::markdown::{pager, presentation, preview_colour_properties, projection, raw_text};
 #[cfg(doc)]
 use wolf_core::WolfCore;
 use wolf_core::{
@@ -1914,9 +1914,10 @@ impl WolfCoreHandle {
 
     /// Window `win`'s frame ([`wolf_core::render::Snapshot::in_place_frame`]): the body it names,
     /// its presentation, which [`presentation::build`] makes with `focused` the focus of the
-    /// window's pane, and the string [`projection::search_paint`] answers for its page, all from
-    /// one snapshot read, so the presentation's rows are the rows the frame describes and the body
-    /// is the one whose unit tags its range names.
+    /// window's pane, the string [`projection::search_paint`] answers for its page and the
+    /// question [`raw_text::question`] answers it, all from one snapshot read, so the
+    /// presentation's rows are the rows the frame describes and the body is the one whose unit
+    /// tags its range names.
     ///
     /// A snapshot read with no Neovim call. Holds no frame while the window has none, and once the
     /// core has been shut down; the presentation is empty too while the window has no grid.
@@ -1932,6 +1933,7 @@ impl WolfCoreHandle {
                 body: snap.in_place_frame(win).map(|(_, body)| body.clone()),
                 presentation: presentation::build(&snap, win, focused).unwrap_or_default(),
                 paint: projection::search_paint(&snap, win).unwrap_or_default(),
+                question: raw_text::question(&snap, win).unwrap_or_default(),
             }
         })
     }
@@ -1979,6 +1981,34 @@ impl WolfCoreHandle {
                 return String::new();
             };
             projection::search_paint(&core.read_snapshot(), win).unwrap_or_default()
+        })
+    }
+
+    /// The question core answers preview window `win`'s page about its raw-markup blocks, which
+    /// [`raw_text::question`] answers from one snapshot read, for its page's
+    /// `window.__wolfInPlace.read`, as specs/raw-markup-text.md#front-ends says.
+    ///
+    /// A snapshot read with no Neovim call. `""` while the window shows no body, and once the core
+    /// has been shut down.
+    #[must_use]
+    pub fn raw_question(&self, win: i64) -> String {
+        guarded(Some(self), String::new(), || {
+            let borrow = self.core.borrow();
+            let Some(core) = borrow.as_ref() else {
+                return String::new();
+            };
+            raw_text::question(&core.read_snapshot(), win).unwrap_or_default()
+        })
+    }
+
+    /// Hands core `answer`, what window `win`'s page answered to `read(q, v)`, unread as
+    /// [`InputEvent::RawText`], as specs/raw-markup-text.md#front-ends says. A no-op once the core
+    /// is shut down.
+    pub fn raw_text(&self, win: i64, answer: String) {
+        guarded(Some(self), (), || {
+            if let Some(core) = self.core.borrow().as_ref() {
+                core.send_input(InputEvent::RawText { win, answer });
+            }
         })
     }
 

@@ -11,7 +11,9 @@
 //! table Neovim holds, and Neovim holds it as extmarks (specs/edit-in-place.md#the-unit-marks).
 //! A table Neovim took is recorded in [`Snapshot::in_place_bodies`]. Core also writes the text of
 //! each scratch a preview window shows, its newest body's preview text
-//! (specs/preview-navigation.md#the-buffer).
+//! (specs/preview-navigation.md#the-buffer). It holds the text a page answers for each
+//! raw-markup block, checked against the question core asked, and renders the block's source
+//! again with it (specs/raw-markup-text.md#what-core-takes).
 
 pub mod asset;
 pub mod coalescer;
@@ -27,6 +29,7 @@ use tokio::runtime::Handle;
 
 use crate::highlight_cache::HighlightCache;
 use crate::markdown::preview_text::line_change;
+use crate::markdown::raw_text::{self, BlockBytes, RawTexts};
 use crate::nvim::{offer_unit_table, render_source_body, set_preview_text, RenderedSource};
 use crate::pump::PumpTarget;
 use crate::render::{
@@ -89,6 +92,27 @@ struct Inner {
     /// The sources a preview window showed at the last windows report. Taken only by
     /// [`PreviewRenderer::windows_reported`], before `scratch_texts`.
     previewed: Mutex<HashSet<i64>>,
+    /// The raw-markup texts core holds for each source, keyed by the source's bufnr. Taken before
+    /// a snapshot read and never while a snapshot guard is held, as `unit_offers` is.
+    raw: Mutex<HashMap<i64, RawHeld>>,
+}
+
+/// How many of a source's latest bodies core keeps the raw-markup blocks of, so that an answer
+/// for the body published just before the newest is still judged against its own blocks.
+const RAW_BODIES: usize = 2;
+
+/// The raw-markup texts core holds for one source (specs/raw-markup-text.md#what-core-takes).
+#[derive(Default)]
+struct RawHeld {
+    /// The texts, by each block's source bytes, which a render takes whole.
+    texts: RawTexts,
+    /// How many answers brought a block text with a node.
+    accepted: u64,
+    /// The count of [`RawHeld::accepted`] the newest body was rendered with.
+    rendered: u64,
+    /// The [`PreviewBody::version`] and the raw-markup blocks of the source's latest bodies,
+    /// the newest last.
+    bodies: Vec<(u64, Vec<BlockBytes>)>,
 }
 
 /// The text core keeps for one source's preview scratch: the newest body's, and what it last
@@ -164,6 +188,7 @@ impl PreviewRenderer {
                 unit_offers: Mutex::new(HashMap::new()),
                 scratch_texts: Mutex::new(HashMap::new()),
                 previewed: Mutex::new(HashSet::new()),
+                raw: Mutex::new(HashMap::new()),
             }),
         }
     }
@@ -215,9 +240,79 @@ impl PreviewRenderer {
     /// The sources due under restart `generation`, from one snapshot read.
     fn due(&self, generation: u64) -> Vec<DueSource> {
         let epoch = self.inner.highlights.epoch();
+        let texted: HashSet<i64> = self
+            .inner
+            .raw
+            .lock()
+            .iter()
+            .filter(|(_, held)| held.accepted > held.rendered)
+            .map(|(bufnr, _)| *bufnr)
+            .collect();
         let snap = self.inner.snapshot.read();
         let attempts = self.inner.attempts.lock();
-        due_sources(&snap, &attempts, generation, epoch)
+        due_sources(&snap, &attempts, generation, epoch, &texted)
+    }
+
+    /// Takes `answer`, what window `win`'s page answered to core's question about its raw-markup
+    /// blocks, when the input pump reaches it, as specs/raw-markup-text.md#what-core-takes says.
+    ///
+    /// It is checked against the question [`raw_text::question`] answers in the published
+    /// snapshot: an answer that does not parse or names another body's version is refused whole,
+    /// and each block is refused on its own when the body lacks it, the question did not ask it,
+    /// core holds text for its bytes or it is past a bound. A block that passes is held, and one
+    /// with a node marks its source due for a render. Each refusal is logged at `debug`.
+    pub(crate) fn answered(&self, win: i64, answer: &str) {
+        let Some(parsed) = raw_text::parse_answer(answer) else {
+            tracing::debug!("window {win}'s raw-markup answer is not the spec's JSON");
+            return;
+        };
+        let texted = {
+            let mut raw = self.inner.raw.lock();
+            let snap = self.inner.snapshot.read();
+            let Some(asked) = raw_text::asked(&snap, win) else {
+                tracing::debug!("window {win} shows no body to answer about");
+                return;
+            };
+            drop(snap);
+            if parsed.version != asked.version {
+                tracing::debug!(
+                    "window {win}'s raw-markup answer names body {}, and its question body {}",
+                    parsed.version,
+                    asked.version
+                );
+                return;
+            }
+            let held = raw.entry(asked.source_bufnr).or_default();
+            let blocks: &[BlockBytes] = held
+                .bodies
+                .iter()
+                .find(|(version, _)| *version == asked.version)
+                .map_or(&[], |(_, blocks)| blocks.as_slice());
+            let mut texts = held.texts.clone();
+            let mut texted = false;
+            for (first, last, nodes) in parsed.blocks {
+                match raw_text::check_block((first, last, &nodes), blocks, &asked.asks, &texts) {
+                    Ok(bytes) => {
+                        texted |= !nodes.is_empty();
+                        let bytes = bytes.to_owned();
+                        texts.insert(&bytes, nodes);
+                    }
+                    Err(why) => {
+                        tracing::debug!(
+                            "window {win}'s raw-markup answer for {first}-{last} refused: {why:?}"
+                        );
+                    }
+                }
+            }
+            held.texts = texts;
+            if texted {
+                held.accepted += 1;
+            }
+            texted
+        };
+        if texted {
+            self.request();
+        }
     }
 
     /// Forgets the offers of each buffer no window of `in_place` shows, since `init.lua` cleared
@@ -261,12 +356,21 @@ impl PreviewRenderer {
         if let Some((nvim, generation)) = self.target() {
             for source in self.due(generation) {
                 let epoch = self.inner.highlights.epoch();
-                let render = render_source_body(&nvim, source.bufnr, &self.inner.highlights);
+                let (texts, accepted) = {
+                    let raw = self.inner.raw.lock();
+                    let held = raw.get(&source.bufnr);
+                    (
+                        held.map(|held| held.texts.clone()).unwrap_or_default(),
+                        held.map_or(0, |held| held.accepted),
+                    )
+                };
+                let render = render_source_body(&nvim, source.bufnr, &self.inner.highlights, texts);
                 let key = (generation, source.tick, epoch);
                 match tokio::time::timeout(self.inner.rpc_timeout, render).await {
                     Ok(Ok(rendered)) => {
                         self.inner.attempts.lock().succeeded(source.bufnr);
-                        self.publish(generation, source, epoch, rendered).await;
+                        self.publish(generation, source, epoch, rendered, accepted)
+                            .await;
                     }
                     Ok(Err(e)) => {
                         tracing::warn!("preview render of buffer {} failed: {e}", source.bufnr);
@@ -477,27 +581,43 @@ impl PreviewRenderer {
     }
 
     /// Publishes `rendered`, the body rendered for `source` under restart `generation` at
-    /// highlight `epoch`, with its unit table and the tick of its text, unless a restart has
-    /// happened since or no page, a preview's or an edit-in-place window's, shows the source any
-    /// more, then keeps its preview text as the source's newest and wakes the front-end.
+    /// highlight `epoch` with the raw-markup texts of `accepted` answers, with its unit table and
+    /// the tick of its text, unless a restart has happened since or no page, a preview's or an
+    /// edit-in-place window's, shows the source any more, then keeps its preview text as the
+    /// source's newest and wakes the front-end.
+    ///
+    /// Before the body is published, the renderer records its raw-markup blocks, so an answer the
+    /// pump reaches meanwhile is judged against them, and keeps only the texts of the blocks the
+    /// body holds (specs/raw-markup-text.md#what-core-takes).
     async fn publish(
         &self,
         generation: u64,
         source: DueSource,
         epoch: u64,
         rendered: RenderedSource,
+        accepted: u64,
     ) {
         if self.target().map(|(_, current)| current) != Some(generation) {
             return;
         }
         let source_bufnr = source.bufnr;
-        let (version, shown) = {
+        let version = self.inner.version.fetch_add(1, Ordering::SeqCst) + 1;
+        {
+            let mut raw = self.inner.raw.lock();
+            let held = raw.entry(source_bufnr).or_default();
+            held.rendered = accepted;
+            let kept: HashSet<&str> = rendered.raw.iter().map(|b| b.bytes.as_str()).collect();
+            held.texts.retain(|bytes| kept.contains(bytes));
+            held.bodies.push((version, rendered.raw.clone()));
+            let extra = held.bodies.len().saturating_sub(RAW_BODIES);
+            held.bodies.drain(..extra);
+        }
+        let shown = {
             let mut snap = self.inner.snapshot.write_async().await;
             let shown = snap.page_sources();
             if !shown.contains(&source_bufnr) {
                 return;
             }
-            let version = self.inner.version.fetch_add(1, Ordering::SeqCst) + 1;
             let body = PreviewBody {
                 version,
                 tick: rendered.tick,
@@ -516,8 +636,12 @@ impl PreviewRenderer {
                     body,
                     kept: shown.clone(),
                 });
-            (version, shown)
+            shown
         };
+        self.inner
+            .raw
+            .lock()
+            .retain(|bufnr, _| shown.contains(bufnr));
         {
             let mut texts = self.inner.scratch_texts.lock();
             for (bufnr, text) in texts.iter_mut() {
@@ -533,8 +657,9 @@ impl PreviewRenderer {
 }
 
 /// The sources of `snap`'s pages that are due: no body is published for one, or its body
-/// renders an older `changedtick` than the snapshot reports or another highlight `epoch`, and
-/// [`RenderAttempts`] still allows a render under restart `generation`.
+/// renders an older `changedtick` than the snapshot reports or another highlight `epoch`, or
+/// `texted` names it, since an answer brought raw-markup text its newest body was not rendered
+/// with, and [`RenderAttempts`] still allows a render under restart `generation`.
 ///
 /// A body's tick is its text's own, which runs ahead of the report when an edit lands in a
 /// buffer that is not current, since Neovim reports the edit only once the buffer is current.
@@ -545,6 +670,7 @@ fn due_sources(
     attempts: &RenderAttempts,
     generation: u64,
     epoch: u64,
+    texted: &HashSet<i64>,
 ) -> Vec<DueSource> {
     let mut due: Vec<DueSource> = Vec::new();
     for bufnr in snap.page_sources() {
@@ -554,7 +680,7 @@ fn due_sources(
         let tick = snap.markdown_ticks.get(&bufnr).copied().unwrap_or(0);
         let stale = match snap.preview_bodies.get(&bufnr) {
             None => true,
-            Some(body) => body.tick < tick || body.epoch != epoch,
+            Some(body) => body.tick < tick || body.epoch != epoch || texted.contains(&bufnr),
         };
         if stale && attempts.allows(bufnr, (generation, tick, epoch)) {
             due.push(DueSource { bufnr, tick });

@@ -48,6 +48,11 @@ pub const OVERSCAN_ROWS: u32 = overscan_rows!();
 /// - `paint(s)` paints the ranges of a string [`super::projection::paint_string`] writes on the
 ///   rendered text, with the CSS Custom Highlight API, and draws a marker at each of its points
 ///   near the viewport, placed again as the page scrolls or the viewport resizes.
+/// - `read(q, v)` takes `v` as the version of the body the page shows and `q` as core's question
+///   about its raw-markup blocks, which [`super::raw_text::question`] answers, reads the shown text
+///   of each block it asks, and answers it as one string, or `null` when it reads none, as
+///   specs/raw-markup-text.md#the-answer specifies. Until a question for the body shown leaves a
+///   block out, the page counts no rendered text in it.
 ///
 /// A range made active hides its units, and the bullet of each list item and the label of each
 /// footnote definition whose first unit it holds, as specs/edit-in-place-page.md#hidden-units
@@ -936,12 +941,123 @@ pub const ACTIVE_RANGE_SCRIPT: &str = concat!(
       }
     }
   };
+  // Core's latest question, its blocks by `F-L` with whether it asks the page to read each, and
+  // the readings by opening comment. See specs/raw-markup-text.md#what-the-page-counts
+  let question = null;
+  const readings = new WeakMap();
+  // A raw-markup block's reading counts while the question for the body shown leaves it out.
+  // See specs/raw-markup-text.md#what-the-page-counts
+  const countsRaw = (tag) =>
+    question !== null && question.version === shown && !question.asks.has(tag.unit);
+  const sharesRange = (tag) =>
+    range !== null && tag.lines[0] <= range.last && tag.lines[1] >= range.first;
+  const HIDDEN = 'script, style, template, noscript';
+  // Whether a closed `details` holds a text node outside its first `summary`.
+  const closedOver = (t) => {
+    for (let e = t.parentElement; e !== null; e = e.parentElement) {
+      if (e.tagName === 'DETAILS' && !e.open) {
+        const summary = Array.from(e.children).find((c) => c.tagName === 'SUMMARY');
+        if (!summary || !summary.contains(t)) {
+          return true;
+        }
+      }
+    }
+    return false;
+  };
+  const laysOut = (t) => {
+    const r = keptRange();
+    r.selectNodeContents(t);
+    return Array.from(r.getClientRects()).some((q) => q.width > 0 || q.height > 0);
+  };
+  // Whether a raw-markup block's text node is shown. See specs/raw-markup-text.md#what-the-page-reads
+  const shownText = (t) =>
+    counts(t) && t.parentElement.closest(HIDDEN) === null && !closedOver(t) && laysOut(t);
+  const lineBox = (e) => {
+    if (e.getClientRects().length === 0) {
+      return false;
+    }
+    if (e.tagName === 'BR') {
+      return true;
+    }
+    const d = getComputedStyle(e).display;
+    return !(d.startsWith('inline') || d === 'contents' || d.startsWith('ruby') || d === 'none');
+  };
+  // Whether a `br` or a block's box stands between two text nodes, so a line starts at the second.
+  // See specs/raw-markup-text.md#what-the-page-reads
+  const breaks = (prev, t) => {
+    for (let e = prev.parentElement; e !== null && !e.contains(t); e = e.parentElement) {
+      if (lineBox(e)) {
+        return true;
+      }
+    }
+    const w = document.createTreeWalker(document.body, NodeFilter.SHOW_ELEMENT);
+    w.currentNode = prev;
+    for (let e = w.nextNode(); e && e.compareDocumentPosition(t) & Node.DOCUMENT_POSITION_FOLLOWING; e = w.nextNode()) {
+      if (lineBox(e)) {
+        return true;
+      }
+    }
+    return false;
+  };
+  const keepsSpace = (t) => {
+    const s = getComputedStyle(t.parentElement);
+    return (
+      ['pre', 'pre-wrap', 'break-spaces'].includes(s.whiteSpace) ||
+      ['preserve', 'break-spaces'].includes(s.whiteSpaceCollapse)
+    );
+  };
+  // A raw-markup block's shown text nodes among the nodes `formOf` bounds, and its answer.
+  const readBlock = (tag, key) => {
+    const isEnd = formEnd(tag, key);
+    const nodes = [];
+    for (let n = tag.node.nextSibling; n && !isEnd(n) && !holdsOther(n, tag.unit); n = n.nextSibling) {
+      if (n.nodeType === Node.TEXT_NODE) {
+        if (shownText(n)) {
+          nodes.push(n);
+        }
+        continue;
+      }
+      const walker = document.createTreeWalker(n, NodeFilter.SHOW_TEXT);
+      for (let t = walker.nextNode(); t; t = walker.nextNode()) {
+        if (shownText(t)) {
+          nodes.push(t);
+        }
+      }
+    }
+    const answer = nodes.map((t, i) => [t.data, i === 0 || breaks(nodes[i - 1], t), keepsSpace(t)]);
+    return { nodes, answer };
+  };
+  // A reading holds while its nodes do, and a block that shares a line with the range is not read.
+  // See specs/raw-markup-text.md#what-the-page-counts
+  const readingOf = (tag, key) => {
+    const kept = readings.get(tag.node);
+    if (kept !== undefined && kept.nodes.every((n) => n.isConnected)) {
+      return kept;
+    }
+    if (sharesRange(tag)) {
+      return null;
+    }
+    const fresh = readBlock(tag, key);
+    readings.set(tag.node, fresh);
+    return fresh;
+  };
   // The text nodes of each unit `wanted` names in `scope`'s parts, in document order, by `F-L`.
   const unitTexts = (wanted, scope) => {
     const key = keyOf();
     const texts = new Map();
     visit(scope, (tag) => {
-      if (!wanted.has(tag.unit) || tag.kind === 'raw') {
+      if (!wanted.has(tag.unit)) {
+        return;
+      }
+      if (tag.kind === 'raw') {
+        const reading = countsRaw(tag) ? readingOf(tag, key) : null;
+        if (reading !== null) {
+          const nodes = texts.get(tag.unit) ?? [];
+          texts.set(tag.unit, nodes);
+          for (const n of reading.nodes) {
+            nodes.push(n);
+          }
+        }
         return;
       }
       const nodes = texts.get(tag.unit) ?? [];
@@ -1708,6 +1824,45 @@ pub const ACTIVE_RANGE_SCRIPT: &str = concat!(
       repaint();
       mark();
     },
+    read(q, v) {
+      shown = Number.isFinite(v) ? v : null;
+      let parsed = null;
+      try {
+        parsed = typeof q === 'string' ? JSON.parse(q) : q;
+      } catch (e) {
+        parsed = null;
+      }
+      const fits = parsed !== null && Number.isFinite(parsed.version) && Array.isArray(parsed.asks);
+      const asks = fits ? parsed.asks.filter((a) => Array.isArray(a) && a.length === 3) : [];
+      question = fits
+        ? { version: parsed.version, asks: new Map(asks.map(([f, l, r]) => [f + '-' + l, r === true])) }
+        : null;
+      // Every block the question asks to read is answered, from its reading when one holds.
+      // See specs/raw-markup-text.md#the-answer
+      const blocks = [];
+      const key = keyOf();
+      if (question !== null && question.version === shown && key !== null) {
+        const wanted = new Set();
+        for (const [unit, asked] of question.asks) {
+          if (asked) {
+            wanted.add(unit);
+          }
+        }
+        visit(wanted.size === 0 ? [] : partsHolding(wanted), (tag) => {
+          if (tag.kind !== 'raw' || !wanted.has(tag.unit) || sharesRange(tag)) {
+            return;
+          }
+          wanted.delete(tag.unit);
+          const reading = readingOf(tag, key);
+          if (reading !== null) {
+            blocks.push([tag.lines[0], tag.lines[1], reading.answer]);
+          }
+        });
+      }
+      repaint();
+      mark();
+      return blocks.length === 0 ? null : JSON.stringify({ version: question.version, blocks });
+    },
   };
 
   // A preview's page logic: its keys' scrolls, its scratch's cursor followed, and its view.
@@ -1809,7 +1964,7 @@ pub const ACTIVE_RANGE_SCRIPT: &str = concat!(
     const order = [];
     const wanted = new Set();
     visit(scope, (tag) => {
-      if (tag.kind !== 'raw' && !wanted.has(tag.unit)) {
+      if ((tag.kind !== 'raw' || countsRaw(tag)) && !wanted.has(tag.unit)) {
         wanted.add(tag.unit);
         order.push(tag);
       }

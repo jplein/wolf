@@ -1,17 +1,18 @@
 //! The preview search smokes: a search in a preview pane paints its scratch's matches on the
 //! page, the current one in `wolf-cur-search`, `n` centres a far match, a typed pattern scrolls
 //! the page to the match its line would land on and the page goes back exactly where it stood
-//! when the typed text matches nothing and at `<Esc>`; and a preview beside an editor pane paints
-//! a pattern typed in the editor and scrolls nothing (`specs/preview-navigation.md#search`).
+//! when the typed text matches nothing and at `<Esc>`; a preview beside an editor pane paints
+//! a pattern typed in the editor and scrolls nothing (`specs/preview-navigation.md#search`); and
+//! a search finds and paints a raw-markup block's text (`specs/raw-markup-text.md`).
 //!
-//! Each smoke previews [`QG_DOC_FILE`], [`PG_PARAGRAPHS`] one-line paragraphs, so paragraph `k`
-//! is source lines `2k − 1` to `2k`, the unit `[data-wolf-unit^="2k−1-"]`, and line `k` of the
-//! scratch. Paragraphs [`QG_QUOKKA`] alone hold `quokka`, the document's only `q`s, and
-//! paragraphs [`QG_ALPHA`] alone hold `alpha`. It reads the page through the test-only
-//! [`SMOKE_PAGE_SCRIPT_ACTION`], which answers only the active pane's page, with scripts that
-//! `preview_pager`'s `pg_script` builds, each answering `scrollY`, `innerHeight`, `scrollHeight`,
-//! the cell, each paragraph's place and, through [`QG_REGISTRIES`], the ranges of the
-//! `wolf-search` and `wolf-cur-search` highlights as (unit, text), sorted. `n` is
+//! Each smoke but the raw-markup one, which previews [`QR_DOC_FILE`], previews [`QG_DOC_FILE`],
+//! [`PG_PARAGRAPHS`] one-line paragraphs, so paragraph `k` is source lines `2k − 1` to `2k`, the
+//! unit `[data-wolf-unit^="2k−1-"]`, and line `k` of the scratch. Paragraphs [`QG_QUOKKA`] alone
+//! hold `quokka`, the document's only `q`s, and paragraphs [`QG_ALPHA`] alone hold `alpha`. It
+//! reads the page through the test-only [`SMOKE_PAGE_SCRIPT_ACTION`], which answers only the active
+//! pane's page, with scripts that `preview_pager`'s `pg_script` builds, each answering `scrollY`,
+//! `innerHeight`, `scrollHeight`, the cell, each paragraph's place and, through [`QG_REGISTRIES`],
+//! the ranges of the `wolf-search` and `wolf-cur-search` highlights as (unit, text), sorted. `n` is
 //! `max(1, floor(innerHeight / cell))`, and every expected scroll is worked out from a reading by
 //! the follow rule of `specs/preview-navigation.md#the-cursor-and-the-page`.
 //!
@@ -46,7 +47,7 @@ use super::*;
 
 use serde_json::Value;
 use wolf_core::markdown::preview_text::TextRange;
-use wolf_core::markdown::render_body_with_projection;
+use wolf_core::markdown::{render_body_with_projection, unit_table};
 
 /// The Markdown buffer the smokes here preview. Its name carries no asserted term.
 const QG_DOC_FILE: &str = "qgdoc.md";
@@ -980,6 +981,186 @@ fn a_preview_beside_an_editor_pane_paints_a_typed_pattern_under_cage() {
             )
         },
     );
+
+    assert!(
+        failures.is_empty(),
+        "{SMOKE}: {} assertion(s) failed:\n{}",
+        failures.len(),
+        failures.join("\n")
+    );
+}
+
+// --- QR: a raw-markup block's text in a lone preview ------------------------------------------
+
+/// The Markdown buffer [`a_preview_finds_and_paints_a_raw_blocks_text_under_cage`] previews. Its
+/// name carries no asserted term.
+const QR_DOC_FILE: &str = "qrdoc.md";
+
+/// [`QR_DOC_FILE`]'s text: a paragraph, the raw-markup block `<div>foxtrot</div>` and a
+/// paragraph, whose units are [`QR_UNITS`].
+const QR_BODY_TEXT: &str = "Alpha paragraph.\n\n<div>foxtrot</div>\n\nBravo paragraph.\n";
+
+/// [`QR_BODY_TEXT`]'s units, written out by hand; the block's is the second.
+const QR_UNITS: [(u32, u32); 3] = [(1, 2), (3, 4), (5, 5)];
+
+/// What a reading's script does after it reads: names the ranges of the `wolf-search` and the
+/// `wolf-cur-search` highlights, each as its text and `in` when its start lies between the
+/// opening and the closing comment of unit `3-4`, the block's, else `out`, as `search` and `cur`,
+/// since no tagged element holds a raw-markup block's text.
+const QR_REGISTRIES: &str = r#"var keyed = document.querySelector('[data-wolf-key]');
+  var key = keyed ? keyed.getAttribute('data-wolf-key') : '';
+  var walker = document.createTreeWalker(document.body, NodeFilter.SHOW_COMMENT);
+  var open = null;
+  var close = null;
+  for (var c = walker.nextNode(); c; c = walker.nextNode()) {
+    if (c.data === 'wolf-unit 3-4 ' + key) { open = c; }
+    if (c.data === '/wolf-unit 3-4 ' + key) { close = c; }
+  }
+  var inside = function (n) {
+    return open !== null && close !== null
+      && (open.compareDocumentPosition(n) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0
+      && (close.compareDocumentPosition(n) & Node.DOCUMENT_POSITION_PRECEDING) !== 0;
+  };
+  var reader = document.createRange();
+  var textOf = function (r) {
+    reader.setStart(r.startContainer, r.startOffset);
+    reader.setEnd(r.endContainer, r.endOffset);
+    return reader.toString();
+  };
+  var registry = function (name) {
+    var h = window.CSS && CSS.highlights ? CSS.highlights.get(name) : undefined;
+    return h ? Array.from(h, function (r) {
+      return [textOf(r), inside(r.startContainer) ? 'in' : 'out'];
+    }).sort() : [];
+  };
+  reading.search = registry('wolf-search');
+  reading.cur = registry('wolf-cur-search');
+  reading.comments = [open !== null, close !== null];"#;
+
+/// The readings [`QR_BODY`] has the page answer, in order.
+const QR_READINGS: [&str; 2] = ["R0", "R1"];
+
+/// Body of [`a_preview_finds_and_paints_a_raw_blocks_text_under_cage`], appended to
+/// [`POINTER_PREAMBLE`], [`EXTRAS_HELPERS`] and [`PG_HELPERS`].
+///
+/// Open [`QR_DOC_FILE`], preview it in place and click its page; R0. `/foxtrot` and Return; R1.
+/// Each step follows a settle.
+///
+/// ## Exit codes it adds to [`POINTER_PREAMBLE`]'s 11-15
+///
+/// | code | meaning |
+/// | --- | --- |
+/// | `214` | `gdbus` is not on `PATH` |
+/// | `215` | the page answered no reading |
+const QR_BODY: &str = r#"
+nvim_ex "e $QR_DOC"
+nvim_ex "WolfPreview"
+sleep "$FR_PAGE_SETTLE"
+pg_click
+pg_read "$QG_R0" 215
+
+wtype -- /foxtrot
+wtype -k Return
+sleep "$KEY_SETTLE"
+pg_read "$QG_R1" 215
+
+hsend quit
+exit 0
+"#;
+
+/// **A preview pane's search finds a word in a raw-markup block's text, which its page read and
+/// its scratch holds, and its page paints the word there
+/// (`specs/raw-markup-text.md#a-previews-lines`).**
+///
+/// ## The scenario
+///
+/// One launch in a lone pane at the default font, with `ACTIVE_RANGE_LOG_ENV` and
+/// [`SMOKE_PAGE_SCRIPT_ENV`] set. [`QR_BODY`] previews [`QR_DOC_FILE`], its page answering
+/// [`QR_READINGS`] in turn, each with [`QR_REGISTRIES`] after it. The window is the one R0's
+/// answer names. "The registry" is a reading's `wolf-search` ranges as (text, `in` or `out` of the
+/// block's comments).
+///
+/// ## Assertions
+///
+/// Preconditions panic first. The assertions are each evaluated and collected, and the test fails
+/// at the end listing every failed one by its ID.
+///
+/// | ID | assertion | kind |
+/// | --- | --- | --- |
+/// | — | [`QR_BODY_TEXT`]'s unit table is [`QR_UNITS`]; the scenario ran; every page-script, pager and paint line parses; each reading has one answer, both from one window | precondition |
+/// | RQ1 | R1's registry is the one range `foxtrot`, `in` | discriminator |
+///
+/// ## Premises
+///
+/// - Those of the module's doc.
+/// - The page's text holds `foxtrot` only in the block, so a range reading `foxtrot` between the
+///   block's comments is the block's match.
+#[test]
+fn a_preview_finds_and_paints_a_raw_blocks_text_under_cage() {
+    const SMOKE: &str = "a_preview_finds_and_paints_a_raw_blocks_text_under_cage";
+
+    let table: Vec<(u32, u32)> = unit_table(QR_BODY_TEXT)
+        .iter()
+        .map(|unit| (unit.first_line, unit.last_line))
+        .collect();
+    assert_eq!(
+        table, QR_UNITS,
+        "{SMOKE}: premise: {QR_DOC_FILE}'s unit table must be the units the assertions name"
+    );
+    let runtime_dir = require_smoke_env();
+    let cwd = make_temp_cwd();
+    // The writer ends the file in a newline of its own; one more would be an empty last line.
+    write_relaunch_fixtures(
+        SMOKE,
+        &cwd,
+        &[(QR_DOC_FILE, QR_BODY_TEXT.trim_end_matches('\n'))],
+    );
+    let out_png = runtime_dir.join("wolf_gnome_qr_unused.png");
+    let scripts: Vec<(&str, PathBuf)> = QR_READINGS
+        .iter()
+        .map(|&label| {
+            let script = pg_script(label, "", QR_REGISTRIES);
+            (
+                label,
+                write_pg_script(SMOKE, &runtime_dir, "wolf_gnome_qr", label, &script),
+            )
+        })
+        .collect();
+
+    let script = format!("{EXTRAS_HELPERS}\n{PG_HELPERS}\n{QG_GDBUS}\n{QR_BODY}");
+    let mut cmd = pointer_command(&script, &cwd, &runtime_dir, &out_png);
+    pg_env(&mut cmd, &runtime_dir);
+    cmd.env("QR_DOC", QR_DOC_FILE);
+    for (label, path) in &scripts {
+        cmd.env(format!("QG_{label}"), path);
+    }
+    let status = cmd
+        .status()
+        .expect("failed to spawn `cage` for the headless raw-markup preview scenario");
+
+    // --- Preconditions ----------------------------------------------------------------
+    let log = QgLog::read(SMOKE, &runtime_dir, &[]);
+    log.print(SMOKE);
+    pg_require_success(SMOKE, status, &QG_EXITS, QG_CODES, &cwd, &out_png);
+    let (r0, r1) = (log.reading(SMOKE, "R0"), log.reading(SMOKE, "R1"));
+    assert_eq!(
+        r1.win, r0.win,
+        "{SMOKE}: precondition: R1 must come from window {}'s page, R0's; it came from {}",
+        r0.win, r1.win
+    );
+
+    // --- The assertions, collected ------------------------------------------------------
+    let mut failures = Vec::new();
+    let want = vec![("foxtrot".to_owned(), "in".to_owned())];
+    pt_check(&mut failures, "RQ1", r1.search == want, || {
+        format!(
+            "after /foxtrot and Return in the preview, R1's registry must be {want:?}, the \
+             block's foxtrot between its comments; it is {:?}, and R0's was {:?}. Empty means \
+             the scratch holds no line for the block or the page was handed no match string; \
+             `out`, a range on other text",
+            r1.search, r0.search
+        )
+    });
 
     assert!(
         failures.is_empty(),

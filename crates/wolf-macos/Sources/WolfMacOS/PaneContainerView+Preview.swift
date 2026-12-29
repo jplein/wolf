@@ -715,9 +715,11 @@ extension PaneContainerView {
   /// `specs/preview-navigation.md#the-cursor-and-the-page` says.
   ///
   /// Before it, it hands the page its window's match string with the version of the body it
-  /// shows (`handPagerPaint(win:to:)`).
+  /// shows (`handPagerPaint(win:to:)`), then core's question about its raw-markup blocks
+  /// (`handRawQuestion(win:question:preview:to:)`).
   private func presentPager(win: Int64, in web: WKWebView) {
     handPagerPaint(win: win, to: web)
+    handRawQuestion(win: win, question: handle.raw_question(win).toString(), preview: true, to: web)
     let presentation = handle.preview_pager(win).toString()
     guard !presentation.isEmpty, presentation != pagerPresentations[win] else { return }
     pagerPresentations[win] = presentation
@@ -733,7 +735,8 @@ extension PaneContainerView {
   /// the one last handed (`pagePaints`), in the patch's or the swap's script when one runs. The
   /// body comes by core's patch from the one the page holds (`pageBodies`) where
   /// `PagePresentationSeam.delivery(kept:patch:)` says so, and by a swap with its version
-  /// otherwise.
+  /// otherwise. Then the page is handed core's question about its raw-markup blocks from the same
+  /// read (`handRawQuestion(win:question:preview:to:)`).
   private func presentPageFrame(
     win: Int64, page: PageHostSeam.Page, focused: Bool, in web: WKWebView
   ) {
@@ -754,6 +757,7 @@ extension PaneContainerView {
       if paints {
         handPaint(paint, to: web)
       }
+      handRawQuestion(win: win, question: frame.question().toString(), preview: false, to: web)
       return
     case .present:
       presentedFrames[win] = presentation
@@ -797,7 +801,38 @@ extension PaneContainerView {
       }
       askMenuCellAgain(win: win)
     }
+    handRawQuestion(win: win, question: frame.question().toString(), preview: false, to: web)
     askPageView(win: win)
+  }
+
+  /// Hands window `win`'s page `web`, a preview's when `preview`, `question`, core's question
+  /// about its raw-markup blocks, `""` for none, with the version of the body the page shows
+  /// (`pageBodyVersions`), through `PagePresentationSeam.readJS`, when the pair differs from the
+  /// one last handed (`rawQuestions`, `pagerRawQuestions`). A string answer goes to core unread
+  /// (`handle.raw_text`), as `specs/raw-markup-text.md#front-ends` says.
+  private func handRawQuestion(win: Int64, question: String, preview: Bool, to web: WKWebView) {
+    guard !question.isEmpty, let version = pageBodyVersions[win] else { return }
+    let held = preview ? pagerRawQuestions[win] : rawQuestions[win]
+    guard held?.question != question || held?.version != version else { return }
+    if preview {
+      pagerRawQuestions[win] = (question, version)
+    } else {
+      rawQuestions[win] = (question, version)
+    }
+    web.callAsyncJavaScript(
+      PagePresentationSeam.readJS,
+      arguments: [
+        PagePresentationSeam.questionArgumentName: question,
+        PagePresentationSeam.versionArgumentName: NSNumber(value: version),
+      ],
+      in: nil, in: Self.previewWorld
+    ) { [weak self, weak web] result in
+      // A record goes with its web view, so a late answer for one that went is dropped.
+      guard let self, let web, self.previewWebViews[win] === web else { return }
+      if case .success(let value) = result, let answer = value as? String {
+        self.handle.raw_text(win, answer)
+      }
+    }
   }
 
   /// Hands window `win`'s preview page `web` core's match string for the window with the version
@@ -829,23 +864,26 @@ extension PaneContainerView {
   }
 
   /// Forgets what window `win`'s page was handed beside its presentation: the match string
-  /// (`pagePaints`), the body it holds (`pageBodies`) and the asks of its view with the view last
-  /// forwarded (`pageViews`). A kind change, a full load and the web view's teardown call it, so
-  /// a page that comes back is handed both strings again
-  /// (`specs/edit-in-place.md#presenting-frames`).
+  /// (`pagePaints`), the raw-markup question (`rawQuestions`), the body it holds (`pageBodies`)
+  /// and the asks of its view with the view last forwarded (`pageViews`). A kind change, a full
+  /// load and the web view's teardown call it, so a page that comes back is handed each string
+  /// again (`specs/edit-in-place.md#presenting-frames`).
   func forgetPageRecords(win: Int64) {
     pagePaints[win] = nil
+    rawQuestions[win] = nil
     pageBodies[win] = nil
     pageViews[win] = nil
   }
 
   /// Forgets what window `win`'s preview page was handed for its pager: the presentation
-  /// (`pagerPresentations`), the match string (`pagerPaints`) and the asks of its view with the
-  /// view last forwarded (`pagerViews`). A full load, the web view's teardown and a wake that finds
-  /// an edit-in-place page call it, so a preview page that comes back is handed both strings again.
+  /// (`pagerPresentations`), the match string (`pagerPaints`), the raw-markup question
+  /// (`pagerRawQuestions`) and the asks of its view with the view last forwarded (`pagerViews`). A
+  /// full load, the web view's teardown and a wake that finds an edit-in-place page call it, so a
+  /// preview page that comes back is handed each string again.
   func forgetPagerRecords(win: Int64) {
     pagerPresentations[win] = nil
     pagerPaints[win] = nil
+    pagerRawQuestions[win] = nil
     pagerViews[win] = nil
   }
 
@@ -959,6 +997,7 @@ extension PaneContainerView {
         else { return }
         self.pageBodies[win] = nil
         self.pageBodyVersions[win] = nil
+        self.rawQuestions[win] = nil
         self.presentPageFrames(self.hostedPages().filter { $0.key == win })
       default:
         self.previewInPlaceUpdateFailed(win: win)

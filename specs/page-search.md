@@ -60,7 +60,9 @@ An `in_place` window with no frame has none, and a preview window's string is [i
 
 ### A match with no rendered text
 
-A match of the list the page paints that covers no rendered text, as one wholly in a link's address, an HTML comment, markup such as `**`, an image's alt text, math or a checkbox does, maps to a point ([Mapping](edit-in-place-page.md#mapping)) that the string carries, and the page draws a marker there. A match that covers any rendered text gets none, since that text is painted. Nor does one while the unit that holds it shares a line with the active range, whose rows show it, or while the unit its point lies in does, whose text the slot hides.
+A match of the list the page paints that covers no rendered text, as one wholly in a link's address, an HTML comment, markup such as `**`, an image's alt text, math or a checkbox does, maps to a point ([Mapping](edit-in-place-page.md#mapping)) that the string carries, and the page draws a marker there.
+
+A match that covers any rendered text gets none, since that text is painted, the text core [lines up](raw-markup-text.md#lining-up) in a raw-markup block included. Nor does one while the unit that holds it shares a line with the active range, whose rows show it, or while the unit its point lies in does, whose text the slot hides.
 
 The marker starts at the caret before the first character after the point, or after the last one when none follows. It is one em wide, the computed `font-size` of the element whose text holds that character, and as tall as the caret the engine draws there. Its background is the search matches' ([Colours](markdown-stylesheet.md#colours)). The page draws one marker at a point, however many matches stand there.
 

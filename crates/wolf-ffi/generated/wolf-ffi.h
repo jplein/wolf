@@ -817,6 +817,8 @@ void* __swift_bridge__$WolfCoreHandle$in_place_frame(void* self, int64_t win, bo
 void __swift_bridge__$WolfCoreHandle$page_view(void* self, int64_t win, void* view);
 void* __swift_bridge__$WolfCoreHandle$preview_pager(void* self, int64_t win);
 void* __swift_bridge__$WolfCoreHandle$preview_paint(void* self, int64_t win);
+void* __swift_bridge__$WolfCoreHandle$raw_question(void* self, int64_t win);
+void __swift_bridge__$WolfCoreHandle$raw_text(void* self, int64_t win, void* answer);
 void __swift_bridge__$WolfCoreHandle$page_mouse(void* self, int64_t win, void* hit, struct __swift_bridge__$FfiPageMouse ev);
 bool __swift_bridge__$WolfCoreHandle$history_can_back(void* self, int64_t win);
 bool __swift_bridge__$WolfCoreHandle$history_can_forward(void* self, int64_t win);
@@ -914,6 +916,7 @@ void* __swift_bridge__$FfiPushedBody$patch(void* self, void* older);
 uint64_t __swift_bridge__$FfiInPlaceFrame$body_version(void* self);
 void* __swift_bridge__$FfiInPlaceFrame$presentation(void* self);
 void* __swift_bridge__$FfiInPlaceFrame$paint(void* self);
+void* __swift_bridge__$FfiInPlaceFrame$question(void* self);
 void* __swift_bridge__$FfiInPlaceFrame$html(void* self);
 void* __swift_bridge__$FfiInPlaceFrame$body(void* self);
 void* __swift_bridge__$FfiInPlaceFrame$patch(void* self, void* older);

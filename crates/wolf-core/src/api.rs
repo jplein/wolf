@@ -653,6 +653,7 @@ impl WolfCore {
             focus_ledger: focus_ledger.clone(),
             nav_history: nav_history.clone(),
             page_gesture: Default::default(),
+            previews: previews.clone(),
         };
         runtime.spawn(pump.run());
 

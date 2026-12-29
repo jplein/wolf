@@ -2,8 +2,10 @@
 //! the source, so that a range of the source maps to the text of the page that shows it, and back
 //! (specs/edit-in-place-page.md#the-projection).
 //!
-//! [`super::render_body_with_projection`] builds a [`Projection`] from the events of the render
-//! that builds the body and its unit table, so the three never disagree. [`Projection::to_page`]
+//! [`super::render_body_with_raw`] builds a [`Projection`] from the events of the render that
+//! builds the body and its unit table, so the three never disagree, and from the text core holds
+//! for each raw-markup block, lined up with the block's source by content, the rest mapping from
+//! no byte (specs/raw-markup-text.md#lining-up). [`Projection::to_page`]
 //! maps source ranges to [`PageRange`]s, [`Projection::to_points`] maps each that covers no
 //! rendered text to a [`PagePoint`], [`Projection::to_source`] maps an offset of a unit's rendered
 //! text back to a [`SourcePosition`], and [`paint_string`] writes the string the page logic's
@@ -116,6 +118,41 @@ pub struct Projection {
     lines: Vec<u32>,
     /// The stretches of rendered text, in document order, so in source order and unit order.
     stretches: Vec<Stretch>,
+    /// The units of the raw-markup blocks core asks a page about, in order
+    /// (specs/raw-markup-text.md#the-question).
+    #[serde(default)]
+    pending: Vec<u32>,
+    /// The runs of rendered text that map from no byte, in document order: a raw-markup block's
+    /// text that did not line up with its source (specs/raw-markup-text.md#lining-up).
+    #[serde(default)]
+    unmapped: Vec<Unmapped>,
+}
+
+/// A run of a unit's rendered text that maps from no byte.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(from = "UnmappedWire", into = "UnmappedWire")]
+struct Unmapped {
+    /// The unit's index in the body's unit table.
+    unit: u32,
+    /// The run's offset into the unit's rendered text.
+    at: u32,
+    /// The run's length.
+    len: u32,
+}
+
+/// An [`Unmapped`] on the wire, as `[unit, at, len]`.
+type UnmappedWire = (u32, u32, u32);
+
+impl From<UnmappedWire> for Unmapped {
+    fn from((unit, at, len): UnmappedWire) -> Self {
+        Unmapped { unit, at, len }
+    }
+}
+
+impl From<Unmapped> for UnmappedWire {
+    fn from(u: Unmapped) -> Self {
+        (u.unit, u.at, u.len)
+    }
 }
 
 /// One stretch of a unit's rendered text and the source bytes it comes from.
@@ -229,10 +266,12 @@ impl Projection {
 
     /// Maps each of `ranges` that covers no rendered text, as [`Projection::to_page`] judges it,
     /// to the point where its text would stand, in order: in the unit of `units` that holds its
-    /// line, before the first rendered text after it, or after the last when none follows. In a
-    /// unit with no rendered text the point is the start of the next unit that has some, or the
-    /// end of the last one when none follows. A range on a line past the source or past the unit
-    /// table, one that covers rendered text, and every range of a body with none maps to nothing.
+    /// line, before the first rendered text after it, or after the last when none follows, by the
+    /// text that maps from source bytes. A unit whose rendered text maps from no byte at all puts
+    /// the point at its start. In a unit with no rendered text the point is the start of the next
+    /// unit that has some, or the end of the last one when none follows. A range on a line past
+    /// the source or past the unit table, one that covers rendered text, and every range of a body
+    /// with none maps to nothing.
     #[must_use]
     pub fn to_points(&self, units: &[Unit], ranges: &[SourceRange]) -> Vec<PagePoint> {
         let mut points = Vec::new();
@@ -262,13 +301,16 @@ impl Projection {
             let from = self.stretches.partition_point(|s| s.unit < unit);
             let own = &self.stretches[from..];
             let own = &own[..own.partition_point(|s| s.unit == unit)];
+            let runs = self.unmapped.partition_point(|r| r.unit < unit);
             let (at, offset) = if let Some(tail) = own.last() {
                 let after = own.partition_point(|s| u64::from(s.end) <= a);
                 (unit, own.get(after).map_or(tail.at + tail.len, |s| s.at))
-            } else if let Some(next) = self.stretches.get(from) {
-                (next.unit, next.at)
-            } else if let Some(tail) = self.stretches.last() {
-                (tail.unit, tail.at + tail.len)
+            } else if self.unmapped.get(runs).is_some_and(|r| r.unit == unit) {
+                (unit, 0)
+            } else if let Some(next) = self.first_text(from, runs) {
+                next
+            } else if let Some(last) = self.last_text() {
+                last
             } else {
                 continue;
             };
@@ -283,6 +325,47 @@ impl Projection {
             }
         }
         points
+    }
+
+    /// The units of the raw-markup blocks core asks a page about, in order: those with no text
+    /// core holds, but a block of HTML comments and white space alone
+    /// (specs/raw-markup-text.md#the-question).
+    #[must_use]
+    pub fn pending(&self) -> &[u32] {
+        &self.pending
+    }
+
+    /// The start of the first unit with rendered text from the stretch at `stretch` and the
+    /// unmapped run at `run` on, as `(unit, offset)`, or `None` past both.
+    fn first_text(&self, stretch: usize, run: usize) -> Option<(u32, u32)> {
+        let s = self.stretches.get(stretch).map(|s| (s.unit, s.at));
+        let r = self.unmapped.get(run).map(|r| (r.unit, r.at));
+        match (s, r) {
+            (Some(s), Some(r)) if s.0 == r.0 => Some((s.0, s.1.min(r.1))),
+            (Some(s), Some(r)) => Some(s.min(r)),
+            (s, r) => s.or(r),
+        }
+    }
+
+    /// The end of the last unit with rendered text, as `(unit, offset)`: the greater of its last
+    /// stretch's end and its unmapped runs' ends, or `None` for a body with no rendered text.
+    fn last_text(&self) -> Option<(u32, u32)> {
+        let s = self.stretches.last().map(|s| (s.unit, s.at + s.len));
+        let r = self.unmapped.last().map(|r| r.unit).map(|unit| {
+            let end = self
+                .unmapped
+                .iter()
+                .filter(|run| run.unit == unit)
+                .map(|run| run.at + run.len)
+                .max()
+                .unwrap_or(0);
+            (unit, end)
+        });
+        match (s, r) {
+            (Some(s), Some(r)) if s.0 == r.0 => Some((s.0, s.1.max(r.1))),
+            (Some(s), Some(r)) => Some(s.max(r)),
+            (s, r) => s.or(r),
+        }
     }
 
     /// Maps `offset` into the rendered text of the unit of `units` whose lines are `first` to
@@ -509,11 +592,12 @@ pub(crate) fn preview_matches(snap: &Snapshot, win: i64) -> Option<PreviewMatche
     })
 }
 
-/// The projection [`super::render_body_with_projection`]'s render fills, one stretch at a time in
+/// The projection [`super::render_body_with_raw`]'s render fills, one stretch at a time in
 /// document order.
 pub(super) struct Builder {
     lines: Vec<u32>,
     stretches: Vec<Stretch>,
+    unmapped: Vec<Unmapped>,
     /// The length of each unit's rendered text so far.
     lens: Vec<u32>,
 }
@@ -531,6 +615,7 @@ impl Builder {
         Builder {
             lines,
             stretches: Vec::new(),
+            unmapped: Vec::new(),
             lens: vec![0; units],
         }
     }
@@ -545,6 +630,29 @@ impl Builder {
     /// as a whole, or from no byte when `source` is empty.
     pub(super) fn whole(&mut self, unit: usize, source: Range<usize>, len: usize) {
         self.push(unit, source, len, false);
+    }
+
+    /// Records `len` bytes of rendered text of unit `unit` that map from no byte, so that no
+    /// source range covers them: a raw-markup block's text that did not line up.
+    pub(super) fn unmapped(&mut self, unit: usize, len: usize) {
+        let Some(at) = self.lens.get_mut(unit) else {
+            return;
+        };
+        if len == 0 {
+            return;
+        }
+        let run = Unmapped {
+            unit: narrow(unit),
+            at: *at,
+            len: narrow(len),
+        };
+        *at = at.saturating_add(run.len);
+        match self.unmapped.last_mut() {
+            Some(last) if last.unit == run.unit && last.at + last.len == run.at => {
+                last.len += run.len;
+            }
+            _ => self.unmapped.push(run),
+        }
     }
 
     fn push(&mut self, unit: usize, source: Range<usize>, len: usize, exact: bool) {
@@ -578,11 +686,14 @@ impl Builder {
         self.stretches.push(stretch);
     }
 
-    /// The projection the recorded stretches make.
-    pub(super) fn finish(self) -> Projection {
+    /// The projection the recorded stretches and runs make, with `pending` the units of the
+    /// raw-markup blocks core asks a page about.
+    pub(super) fn finish(self, pending: Vec<u32>) -> Projection {
         Projection {
             lines: self.lines,
             stretches: self.stretches,
+            pending,
+            unmapped: self.unmapped,
         }
     }
 }

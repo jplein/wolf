@@ -438,6 +438,17 @@ pub enum InputEvent {
         /// The page's view, as `view()` answered it.
         view: String,
     },
+    /// What the page of preview or edit-in-place window `win` answers to core's question about
+    /// its raw-markup blocks, which a front-end forwards unread. It is not typing and never
+    /// reaches Neovim: when the input pump reaches it, the preview renderer checks it against the
+    /// question in the published snapshot and holds the text it brings, as
+    /// specs/raw-markup-text.md#what-core-takes says.
+    RawText {
+        /// The window the page shows.
+        win: i64,
+        /// The page's answer, as `read(q, v)` answered it.
+        answer: String,
+    },
     /// A mouse event over the page of edit-in-place window `win`, with what the page's
     /// `hit(x, y)` answers is under the pointer, which a front-end forwards unread. It is typing,
     /// so a restart drops it and a session counts it as input. When the input pump reaches it,
@@ -530,7 +541,8 @@ impl InputEvent {
             | InputEvent::EchoError { .. }
             | InputEvent::Echo { .. }
             | InputEvent::SetInPlace { .. }
-            | InputEvent::PageView { .. } => false,
+            | InputEvent::PageView { .. }
+            | InputEvent::RawText { .. } => false,
         }
     }
 
@@ -574,7 +586,8 @@ impl InputEvent {
             | InputEvent::EchoError { .. }
             | InputEvent::Echo { .. }
             | InputEvent::SetInPlace { .. }
-            | InputEvent::PageView { .. } => false,
+            | InputEvent::PageView { .. }
+            | InputEvent::RawText { .. } => false,
         }
     }
 }
@@ -809,6 +822,8 @@ pub(crate) async fn apply(
             }
         }
         InputEvent::PageMouse { .. } => apply_page_mouse(nvim, snapshot, gesture, event).await,
+        // The input pump hands it to the preview renderer and never into a batch.
+        InputEvent::RawText { .. } => Ok(()),
     }
 }
 

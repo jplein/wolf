@@ -1,9 +1,11 @@
 //! A preview's text: the lines a preview pane's scratch buffer holds, the rendered text of its
 //! page, and the map from those lines to the page (specs/preview-navigation.md).
 //!
-//! [`super::render_body_with_projection`] builds a [`PreviewText`] from the same events and the
-//! same lengths it records in the body's [`super::projection::Projection`], so a line's offset into
-//! its unit's rendered text holds while the projection's do. [`TextMap::to_page`] maps ranges of
+//! [`super::render_body_with_raw`] builds a [`PreviewText`] from the same events and the same
+//! lengths it records in the body's [`super::projection::Projection`], so a line's offset into its
+//! unit's rendered text holds while the projection's do. A raw-markup block's lines are those its
+//! page shows, a space standing for each run of white space the page collapses
+//! (specs/raw-markup-text.md#a-previews-lines). [`TextMap::to_page`] maps ranges of
 //! the text to [`PageRange`]s and [`TextMap::from_page`] a position of the page back to one of the
 //! text, [`TextMap::line_of`] answers the line a unit's text starts at and [`TextMap::unit_of`]
 //! the unit a line belongs to. [`line_change`] answers the run of lines a
@@ -26,12 +28,46 @@ pub struct PreviewText {
 /// each line of the text, its unit, the run of that unit's rendered text the line shows, and
 /// whether the line's end is the line feed of that text after the run.
 ///
+/// A space of a raw-markup block's line can stand for a run of white space of its unit's rendered
+/// text, which the map records as a squeeze: such a space maps to its whole run, and each byte
+/// after it on its line that much further on.
+///
 /// The default map holds no line, so it maps every range to nothing: what a body read from a
 /// field map with no text map carries.
 #[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct TextMap {
     /// Each line of the text, in order.
     lines: Vec<TextLine>,
+    /// Each space that stands for a run of more than one byte, in line order.
+    #[serde(default)]
+    squeezes: Vec<Squeeze>,
+}
+
+/// A space of a line of the text that stands for a run of white space of more than one byte.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(from = "SqueezeWire", into = "SqueezeWire")]
+struct Squeeze {
+    /// The line's 0-based index.
+    line: u32,
+    /// The space's byte offset in the line.
+    at: u32,
+    /// The run's length in the unit's rendered text.
+    len: u32,
+}
+
+/// A [`Squeeze`] on the wire, as `[line, at, len]`.
+type SqueezeWire = (u32, u32, u32);
+
+impl From<SqueezeWire> for Squeeze {
+    fn from((line, at, len): SqueezeWire) -> Self {
+        Squeeze { line, at, len }
+    }
+}
+
+impl From<Squeeze> for SqueezeWire {
+    fn from(q: Squeeze) -> Self {
+        (q.line, q.at, q.len)
+    }
 }
 
 /// One line of a preview's text, as a run of its unit's rendered text.
@@ -92,9 +128,10 @@ impl TextMap {
     /// Maps each of `ranges` against the body whose unit table is `units`, in order, to a page
     /// range for each line of the text whose bytes it covers, each line end one byte, in line
     /// order: the line's unit, and the line's offset into that unit's rendered text plus the
-    /// offsets of the bytes it covers. A line's end covers the line feed after its run where the
-    /// unit's rendered text holds one, and nothing elsewhere. A range on no line of the text, or
-    /// that covers no byte of a line that the page holds, maps to nothing there.
+    /// offsets of the bytes it covers, each squeezed space covering its whole run. A line's end
+    /// covers the line feed after its run where the unit's rendered text holds one, and nothing
+    /// elsewhere. A range on no line of the text, or that covers no byte of a line that the page
+    /// holds, maps to nothing there.
     #[must_use]
     pub fn to_page(&self, units: &[Unit], ranges: &[TextRange]) -> Vec<PageRange> {
         let mut pages = Vec::new();
@@ -105,7 +142,7 @@ impl TextMap {
             let (a, b) = (u64::from(range.start), u64::from(range.end));
             // The offset of the line's first byte from the range's line's first byte.
             let mut base = 0u64;
-            for line in self.lines.iter().skip(first as usize) {
+            for (index, line) in self.lines.iter().enumerate().skip(first as usize) {
                 if base >= b {
                     break;
                 }
@@ -116,11 +153,14 @@ impl TextMap {
                 let to = b.min(base + held) - base;
                 if from < to {
                     if let Some(unit) = units.get(line.unit as usize) {
+                        let squeezed = self.squeezes_of(index);
+                        let start = narrow(from as usize);
+                        let end = narrow(to as usize);
                         pages.push(PageRange {
                             first: unit.first_line,
                             last: unit.last_line,
-                            start: line.at.saturating_add(narrow(from as usize)),
-                            end: line.at.saturating_add(narrow(to as usize)),
+                            start: line.at.saturating_add(page_offset(squeezed, start)),
+                            end: line.at.saturating_add(page_offset(squeezed, end)),
                         });
                     }
                 }
@@ -128,6 +168,14 @@ impl TextMap {
             }
         }
         pages
+    }
+
+    /// The squeezes of the line at 0-based `index`, in order.
+    fn squeezes_of(&self, index: usize) -> &[Squeeze] {
+        let line = narrow(index);
+        let from = self.squeezes.partition_point(|q| q.line < line);
+        let to = from + self.squeezes[from..].partition_point(|q| q.line == line);
+        &self.squeezes[from..to]
     }
 
     /// The 1-based first line of the text whose unit is the unit of `units` from source line
@@ -170,8 +218,9 @@ impl TextMap {
             if line.unit != unit || offset < line.at {
                 return Some((at, 0));
             }
-            if offset <= line.at.saturating_add(line.len) {
-                return Some((at, offset - line.at));
+            let squeezed = self.squeezes_of(i);
+            if offset <= line.at.saturating_add(page_offset(squeezed, line.len)) {
+                return Some((at, line_offset(squeezed, offset - line.at)));
             }
         }
         Some((narrow(self.lines.len()), tail.len))
@@ -195,6 +244,33 @@ pub struct LineChange {
     pub last: usize,
     /// The lines written in their place.
     pub lines: Vec<String>,
+}
+
+/// The offset into a line's run on the page of byte `col` of the line, whose squeezes are
+/// `squeezed`: `col` plus, for each squeezed space before it, its run's length less one.
+fn page_offset(squeezed: &[Squeeze], col: u32) -> u32 {
+    squeezed
+        .iter()
+        .filter(|q| q.at < col)
+        .fold(col, |at, q| at.saturating_add(q.len.saturating_sub(1)))
+}
+
+/// The byte of a line, whose squeezes are `squeezed`, that offset `page` into its run on the page
+/// maps back to: a byte inside a squeezed space's run maps to the space.
+fn line_offset(squeezed: &[Squeeze], page: u32) -> u32 {
+    let mut col = page;
+    for q in squeezed {
+        // Where the space's run starts on the page.
+        let start = page_offset(squeezed, q.at);
+        if page < start + 1 {
+            break;
+        }
+        if page < start + q.len {
+            return q.at;
+        }
+        col = col.saturating_sub(q.len - 1);
+    }
+    col
 }
 
 /// The run of lines that takes `old` to `new`, from the first line that differs to the last, or
@@ -228,11 +304,17 @@ struct Pending {
     text: String,
 }
 
-/// The preview text [`super::render_body_with_projection`]'s render fills, one stretch at a time
+/// Whether `c` is white space a page collapses outside a block that keeps it.
+fn collapsible(c: char) -> bool {
+    matches!(c, ' ' | '\t' | '\n' | '\r')
+}
+
+/// The preview text [`super::render_body_with_raw`]'s render fills, one stretch at a time
 /// in document order, from the same calls and lengths as its [`super::projection::Builder`].
 pub(super) struct Builder {
     lines: Vec<String>,
     map: Vec<TextLine>,
+    squeezes: Vec<Squeeze>,
     /// The length of each unit's rendered text so far.
     lens: Vec<u32>,
     /// Whether the walk is inside a code block, whose line ends end lines.
@@ -246,6 +328,7 @@ impl Builder {
         Builder {
             lines: Vec::new(),
             map: Vec::new(),
+            squeezes: Vec::new(),
             lens: vec![0; units],
             code: false,
             pending: None,
@@ -303,6 +386,79 @@ impl Builder {
         self.skip(unit, 1);
     }
 
+    /// Records `nodes`, the text core holds for raw-markup block `unit`, as the lines its page
+    /// shows (specs/raw-markup-text.md#a-previews-lines): a node that starts a line ends the line
+    /// before; a kept node's text stands, each `\n` ending its line at a line feed; collapsed white
+    /// space is one space between text on its line, across nodes, and none at a line's ends; and a
+    /// line with no byte is no line.
+    pub(super) fn raw(&mut self, unit: usize, nodes: &[super::raw_text::RawNode]) {
+        if unit >= self.lens.len() {
+            return;
+        }
+        self.flush();
+        // The length of the run of collapsed white space since the line's last byte.
+        let mut space: Option<u32> = None;
+        for node in nodes {
+            if node.starts_line {
+                self.flush();
+                space = None;
+            }
+            for c in node.text.chars() {
+                let at = self.lens[unit];
+                let width = narrow(c.len_utf8());
+                if node.kept && c == '\n' {
+                    if let Some(line) = self.pending.take() {
+                        self.push(line, true);
+                    }
+                    space = None;
+                    self.skip(unit, 1);
+                    continue;
+                }
+                if !node.kept && collapsible(c) {
+                    space = Some(space.map_or(width, |len| len + width));
+                    self.skip(unit, c.len_utf8());
+                    continue;
+                }
+                if let Some(len) = space.take() {
+                    self.raw_space(unit, len);
+                }
+                self.raw_char(unit, at, c);
+            }
+        }
+        self.flush();
+    }
+
+    /// Puts one space for a run of `len` bytes of collapsed white space of `unit`'s rendered text
+    /// on the current line, unless the line has no byte yet.
+    fn raw_space(&mut self, unit: usize, len: u32) {
+        let index = narrow(self.lines.len());
+        let Some(line) = self.pending.as_mut().filter(|line| line.unit == unit) else {
+            return;
+        };
+        if len > 1 {
+            self.squeezes.push(Squeeze {
+                line: index,
+                at: narrow(line.text.len()),
+                len,
+            });
+        }
+        line.text.push(' ');
+    }
+
+    /// Puts `c`, at offset `at` of `unit`'s rendered text, on the current line, which it starts
+    /// when there is none, and passes over it.
+    fn raw_char(&mut self, unit: usize, at: u32, c: char) {
+        self.pending
+            .get_or_insert_with(|| Pending {
+                unit,
+                at,
+                text: String::new(),
+            })
+            .text
+            .push(c);
+        self.skip(unit, c.len_utf8());
+    }
+
     /// Records `len` bytes of rendered text of `unit` that no line shows.
     pub(super) fn skip(&mut self, unit: usize, len: usize) {
         if let Some(at) = self.lens.get_mut(unit) {
@@ -318,7 +474,10 @@ impl Builder {
         }
         PreviewText {
             lines: self.lines,
-            map: TextMap { lines: self.map },
+            map: TextMap {
+                lines: self.map,
+                squeezes: self.squeezes,
+            },
         }
     }
 

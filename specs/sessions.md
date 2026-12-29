@@ -119,6 +119,8 @@ The session takes its sizes and appearance from the driver: the server drops tho
 
 The server drops a page's view, the `send_input` of a `PageView`, from a client that does not drive too, since a page sends its view with no act of the user's, which must not take the drive. A client keeps no view to send again as it becomes the driver, so Neovim holds the view the last driver's page sent until the new driver's page sends one ([The slice](edit-in-place.md#the-slice)).
 
+A page's answer about the text of its raw-markup blocks, the `send_input` of a `RawText`, claims nothing and is applied from any client, so the client's page answers and the server's core holds the text, the first answer for a block's text standing ([Front-ends](raw-markup-text.md#front-ends)).
+
 A tab whose client does not drive paints the session at the driver's sizes, clipped or padded, and its client sends `drive` when the tab gains focus, its window main in the active application on macOS and active on GNOME.
 
 ## The client

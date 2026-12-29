@@ -38,7 +38,7 @@ const SOURCE: &str = "Alpha first paragraph.\n\nHard  \nbreak line.\n\n- [ ] tas
 /// A source of one line of text.
 const ONE_LINE: &str = "Only line.\n";
 
-/// A source whose text has no line: a raw-markup block alone.
+/// A source whose text has no line: a raw-markup block alone, with no text core holds for it.
 const RAW_ONLY: &str = "<div>foxtrot</div>\n";
 
 /// The preview's window.
@@ -310,9 +310,9 @@ fn resolved(snap: &Snapshot, view: &str) -> Option<Positions> {
 /// offset in a line's run, its end included, to that line at its distance from the run's start,
 /// a hard break's line feed as the end of the line before it; an offset before a unit's first
 /// run, as the checkbox's line feed, to that line at 0; one in a unit with no line, as the raw
-/// block, to the next unit's first line at 0; and one past every run to the last line's end. A
-/// unit the body's table lacks, a view that does not parse and a window no preview holds
-/// resolve to nothing.
+/// block with no text core holds for it, to the next unit's first line at 0; and one past every
+/// run to the last line's end. A unit the body's table lacks, a view that does not parse and a
+/// window no preview holds resolve to nothing.
 #[test]
 fn a_pages_view_resolves_to_positions_of_the_scratch() {
     let snap = snapshot(Some(body_of(SOURCE)), None);
@@ -335,7 +335,8 @@ fn a_pages_view_resolves_to_positions_of_the_scratch() {
             (4, 0, 5, 21),
         ),
         (
-            "the raw block, which has no line, and the end of the task item's run",
+            "the raw block, which has no line with no text core holds for it, and the end of \
+             the task item's run",
             view([8, 9, 0], [6, 7, 10]),
             (5, 0, 4, 9),
         ),

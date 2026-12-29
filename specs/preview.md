@@ -12,7 +12,7 @@ Core renders each previewed source's body itself whenever the source's `changedt
 
 A document's front matter, a first line of `---` or `+++` through the line that closes it, renders as a code block of its lines, its delimiter lines inside, in `yaml` for `---` and `toml` for `+++`, as a fence of those lines would. It is never parsed, and its block is the unit of its lines.
 
-Each body also carries its [`projection`](edit-in-place-page.md#the-projection), which maps ranges of that text to the rendered text of its page and back, the [map](preview-navigation.md#the-map) from a preview scratch's text to that page, and its parts table, where each of its [parts](markdown-stylesheet.md#parts) starts in its HTML, from which core answers the [patch](edit-in-place-page.md#the-patch) from one body to a later one.
+Each body also carries its [`projection`](edit-in-place-page.md#the-projection), which maps ranges of that text to the rendered text of its page and back, the [map](preview-navigation.md#the-map) from a preview scratch's text to that page, and its parts table, where each of its [parts](markdown-stylesheet.md#parts) starts in its HTML, from which core answers the [patch](edit-in-place-page.md#the-patch) from one body to a later one. Its projection also names the raw-markup blocks whose text core asks the page for ([The question](raw-markup-text.md#the-question)).
 
 ## Unit tags
 

@@ -2,8 +2,9 @@
 //! `testdata/active-range/` parse into steps, `check` refuses readings of a scenario other than
 //! the fixture's, and it fails a watched word the page took out of the body, a footnote label off
 //! its place in its note, and a reading short of the labels its fixture counts. It tests that a
-//! present step parses only with its rows inside its range, and that `check` judges each marker
-//! of a match with no rendered text against the latest paint step's points.
+//! present step parses only with its rows inside its range, that `check` judges each marker
+//! of a match with no rendered text against the latest paint step's points, and that it judges a
+//! `read` step's answer against the fixture's `raw` lines.
 //!
 //! Pure: no Neovim and no web view. What a real page does under `ACTIVE_RANGE_SCRIPT` is the
 //! front-ends' tests', which run these fixtures' scenarios and judge the readings with `check`
@@ -28,6 +29,7 @@
 //! | AR10 | [`the_footnotes_word_takes_one_count_once`] |
 //! | AR-R | [`a_present_step_parses_only_with_its_rows_inside_its_range`] |
 //! | AR-M | [`check_judges_each_marker_against_the_paint_steps_points`] |
+//! | RA1 | [`check_fails_a_read_answer_that_is_not_the_fixtures`] |
 
 use std::path::{Path, PathBuf};
 
@@ -903,4 +905,66 @@ fn check_judges_each_marker_against_the_paint_steps_points() {
             found.len()
         );
     }
+}
+
+/// The fixture RA1 checks: a paragraph, the raw-markup block `<div>bravo</div>`, whose page shows
+/// the one node `bravo` at the start of a line, and a `read` step.
+const READ: &str = "Alpha.\n\n<div>bravo</div>\n\n<!-- expect\nraw bravo l:bravo\nread\n-->\n";
+
+/// RA1: `check` judges a `read` step's answer against the fixture's `raw` lines, so a reading
+/// whose answer holds the block's declared node breaks no rule of
+/// specs/raw-markup-text.md, and one whose answer lacks it breaks
+/// specs/raw-markup-text.md#what-the-page-reads at the read step.
+///
+/// A `read` step's reading holds `read`, the string the page's `read(q, 1)` answered for the
+/// step's first question, or `null`.
+#[test]
+fn check_fails_a_read_answer_that_is_not_the_fixtures() {
+    let fixture = Fixture::parse(READ)
+        .unwrap_or_else(|e| panic!("premise: the read fixture must parse: {e}"));
+    let [read] = fixture.steps() else {
+        panic!(
+            "premise: the read fixture declares one step, read, and parsed into {:?}",
+            fixture.steps()
+        );
+    };
+    let block = unit_holding(READ, 3);
+    assert_eq!(
+        block, "3-4",
+        "premise: the raw-markup block is unit 3-4, which the answers name"
+    );
+    let raw_rules = |nodes: &str| -> Vec<String> {
+        let answer = format!(r#"{{"version":1,"blocks":[[3,4,[{nodes}]]]}}"#);
+        let reading = EMPTY_READING.replacen(
+            r#""unsettled":null}"#,
+            &format!(r#""unsettled":null,"read":{}}}"#, Value::String(answer)),
+            1,
+        );
+        let readings = format!(
+            r#"{{"before":{EMPTY_READING},"steps":[{{"step":{},"reading":{reading}}}]}}"#,
+            Value::String(read.clone()),
+        );
+        check(&fixture, &readings)
+            .unwrap_or_else(|e| panic!("check must judge the hand-built readings, but said: {e}"))
+            .into_iter()
+            .map(|v| v.to_string())
+            .filter(|line| line.contains("raw-markup-text.md"))
+            .collect()
+    };
+
+    let found = raw_rules(r#"["bravo",true,false]"#);
+    assert!(
+        found.is_empty(),
+        "a read answer holding exactly the declared node of block {block}, bravo starting a line, \
+         must break no rule of raw-markup-text.md, and broke: {found:?}"
+    );
+    let found = raw_rules("");
+    assert!(
+        found
+            .iter()
+            .any(|line| line.contains("raw-markup-text.md#what-the-page-reads")),
+        "a read answer whose block {block} lacks its declared node bravo must break \
+         raw-markup-text.md#what-the-page-reads; the lines naming that spec were {found:?}, and \
+         none means check never judged the answer"
+    );
 }

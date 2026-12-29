@@ -22,10 +22,11 @@ use serde_json::Value;
 use super::active_range::ACTIVE_RANGE_SCRIPT;
 use super::presentation::Presentation;
 use super::projection::{paint_string, PagePoint, PageRange, PaintSet, SourceRange, SEARCH_SET};
+use super::raw_text::{RawNode, RawTexts};
 use super::slice::{PageView, Shown, ViewedFrame};
 use super::{
-    code_blocks, render_body_with_projection, unit_table, BlockHighlight, HighlightSpan,
-    HighlightStyle, RenderedBody,
+    code_blocks, render_body_with_projection, render_body_with_raw, unit_table, BlockHighlight,
+    HighlightSpan, HighlightStyle, RenderedBody,
 };
 use crate::render::{PageScroll, RowAt};
 
@@ -382,7 +383,7 @@ const watchedReading = () =>
     return { label, shown, total };
   });
 // The keyed unit whose rendered form holds `node`: an element tag around it, or a run's start
-// span before it at some level.
+// span or a raw-markup block's opening comment before it at some level.
 const carrierOf = (node, key) => {
   for (let n = node; n && n !== document.body; n = n.parentNode) {
     if (n.nodeType === Node.ELEMENT_NODE && n.tagName !== 'SPAN') {
@@ -392,6 +393,18 @@ const carrierOf = (node, key) => {
       }
     }
     for (let s = n.previousSibling; s; s = s.previousSibling) {
+      if (s.nodeType === Node.COMMENT_NODE) {
+        const closing = /^\/wolf-unit (.+)$/.exec(s.data);
+        if (closing && unitOf(closing[1], key) !== null) {
+          break;
+        }
+        const opening = OPENING.exec(s.data);
+        const unit = opening && unitOf(opening[1], key);
+        if (unit) {
+          return unit;
+        }
+        continue;
+      }
       if (s.nodeType !== Node.ELEMENT_NODE) {
         continue;
       }
@@ -782,6 +795,36 @@ const hitReading = (step) => {
     innerWidth: window.innerWidth,
   };
 };
+// The first `details` element among the nodes of `unit`'s form: after its opening comment for a
+// raw-markup block, else inside its tagged element.
+const detailsOf = (unit) => {
+  const key = keyOf();
+  const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_COMMENT);
+  for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+    if (n.nodeType === Node.ELEMENT_NODE) {
+      const found = unitOf(n.getAttribute('data-wolf-unit'), key) === unit && n.querySelector('details');
+      if (found) {
+        return found;
+      }
+      continue;
+    }
+    const m = OPENING.exec(n.data);
+    if (!m || unitOf(m[1], key) !== unit) {
+      continue;
+    }
+    const end = '/wolf-unit ' + m[1];
+    for (let s = n.nextSibling; s; s = s.nextSibling) {
+      if ((s.nodeType === Node.COMMENT_NODE && s.data === end) || holdsOther(s, unit)) {
+        break;
+      }
+      const found = s.nodeType === Node.ELEMENT_NODE && (s.matches('details') ? s : s.querySelector('details'));
+      if (found) {
+        return found;
+      }
+    }
+  }
+  return null;
+};
 // A code face whose `src` holds no font, so its load ends in `error`. Its `swap`, as the page's
 // faces have, makes WebKit read `error` while the load is still in progress too.
 const FAIL_FACE_CSS = `
@@ -815,6 +858,7 @@ for (const step of STEPS) {
   let views = null;
   let paintMutations = null;
   let hit = null;
+  let readAnswer = null;
   if (step.presentation && step.presentation.frame.click.seq > 0) {
     step.presentation.frame.click.top = hitTop;
   }
@@ -896,6 +940,14 @@ for (const step of STEPS) {
     paintMutations = watcher.takeRecords().filter((r) => !ofMarks(r)).length;
     watcher.disconnect();
     latestPoints = step.string ? JSON.parse(step.string).sets.flatMap((s) => s.points) : [];
+  } else if (step.op === 'read') {
+    readAnswer = logic.read(step.question, 1);
+    logic.read(step.after, 1);
+  } else if (step.op === 'open') {
+    const details = detailsOf(step.unit);
+    if (details) {
+      details.open = true;
+    }
   } else if (step.op === 'hit') {
     hit = hitReading(step);
     let answer = null;
@@ -924,6 +976,9 @@ for (const step of STEPS) {
   }
   if (hit !== null) {
     reading.hit = hit;
+  }
+  if (step.op === 'read') {
+    reading.read = readAnswer;
   }
   readings.push({ step: step.text, reading });
 }
@@ -1100,6 +1155,16 @@ enum Op {
     Paint(Paint),
     /// `hit`: `hit(x, y)` at the point the step names.
     Hit(Hit),
+    /// `read`: `read(q, 1)` of the question asking every `raw` block, whose answer the reading
+    /// holds, then `read(q′, 1)` of the question once core holds the rest.
+    Read {
+        /// The question asking every `raw` block, `read` true.
+        question: String,
+        /// The question listing, `read` false, every raw-markup unit no `raw` line names.
+        after: String,
+    },
+    /// `open <label>`: `open` set on the first `details` element of the unit's form.
+    Open((u32, u32)),
 }
 
 /// A hit step: where it points and what it wants `hit()` to answer there.
@@ -1203,6 +1268,8 @@ pub struct Fixture {
     footnotes: Option<usize>,
     /// The body the scenario swaps in, rendered with the code blocks `highlight` asks for.
     pushed: String,
+    /// Each `raw` line's unit and the nodes it declares the page answers for the block.
+    raw: RawLines,
     ops: Vec<Op>,
     steps: Vec<String>,
 }
@@ -1280,7 +1347,20 @@ impl Fixture {
     ///   holding the needle for `footnote`, which wants the needle's start, so its needle opens the
     ///   definition's text. A hit needle is a word in paint needles' escapes that occurs once
     ///   in the text outside the block and maps to one page range through the pushed body's
-    ///   projection;
+    ///   projection. Before the `read` step, an `at` needle that maps to none there but to one
+    ///   page range of a raw-markup block through the projection `read` maps against wants that
+    ///   block's unit at offset 0, since the page counts none of its text yet;
+    /// - `raw <label> [<node>…]`, once per label, whose unit is a raw-markup block, which declares
+    ///   the nodes the page answers for that block: each `<flags>:<text>`, its flags `-`, `l` for a
+    ///   node a line starts at, `k` for a node that keeps its white space, or `lk`, and its text in
+    ///   paint needles' escapes, and none for a block that answers no node;
+    /// - `read`, at most once, which hands `read(q, 1)` with `q` asking every `raw` block, `read`
+    ///   true, and takes its answer, then `read(q′, 1)` with `q′` listing, `read` false, every
+    ///   raw-markup unit no `raw` line names, as a question once core holds the rest. Paint and
+    ///   hit needles from it on map against the fixture's text rendered with the `raw` lines'
+    ///   nodes, each held under its block's source bytes;
+    /// - `open <label>`, which sets `open` on the first `details` element of the unit's form, whose
+    ///   source must hold a `<details`;
     /// - `deactivate`.
     ///
     /// A label is a word, a maximal run of ASCII letters and digits, that occurs on exactly one
@@ -1309,8 +1389,10 @@ impl Fixture {
     /// `search row`, but for `stays` and `moves` with `land` and `hold`, or on another step, a
     /// `click` with no text hit before it, a `whole` step whose range is not the range in force,
     /// `hit cell` with no present step in force, a hit needle that occurs other than once or maps
-    /// to other than one page range, `every-kind`, `watch`, `footnotes` or `highlight` given
-    /// twice, `watch` with no label or with an `@N` one, a bad count, a needle that occurs nowhere
+    /// to other than one page range, but for an `at` needle on a raw-markup block's text before
+    /// `read`, a `raw` label naming no raw-markup unit or named twice, a
+    /// bad node, a second `read`, an `open` whose unit's source holds no `<details`,
+    /// `every-kind`, `watch`, `footnotes` or `highlight` given twice, `watch` with no label or with an `@N` one, a bad count, a needle that occurs nowhere
     /// outside the block or whose expected texts do not number the page ranges each of its
     /// occurrences maps to, a bad escape, a second block or an unclosed one is an error naming it.
     pub fn parse(text: &str) -> Result<Fixture, String> {
@@ -1361,11 +1443,6 @@ impl Fixture {
             Vec::new()
         };
         let rendered = render_body_with_projection(text, &highlights);
-        let needles = Needles {
-            text,
-            block: block_span(text),
-            rendered: &rendered,
-        };
 
         let units: Vec<(u32, u32)> = unit_table(text)
             .iter()
@@ -1376,15 +1453,44 @@ impl Fixture {
             units: &units,
             count,
         };
+        let raw = parse_raw(&block, &labels, &rendered, &units)?;
+        let mut held = RawTexts::default();
+        for (unit, nodes) in &raw {
+            let blocks = rendered
+                .raw
+                .iter()
+                .filter(|b| units.get(b.unit) == Some(unit));
+            for b in blocks {
+                held.insert(&text[b.source.clone()], nodes.clone());
+            }
+        }
+        let texted = render_body_with_raw(text, &highlights, &held);
+        let needles = Needles {
+            text,
+            block: block_span(text),
+            rendered: &rendered,
+        };
+        let raw_needles = Needles {
+            text,
+            block: block_span(text),
+            rendered: &texted,
+        };
+        let raw_units: Vec<(u32, u32)> = rendered
+            .raw
+            .iter()
+            .filter_map(|b| units.get(b.unit).copied())
+            .collect();
         let mut fixture = Fixture {
             source: text.to_string(),
             every_kind: false,
             watched: Vec::new(),
             footnotes: None,
             pushed: rendered.body.clone(),
+            raw,
             ops: Vec::new(),
             steps: Vec::new(),
         };
+        let mut read = false;
         let mut in_force: Option<(u32, u32)> = None;
         let mut watching = false;
         let mut latest_act: Option<u64> = None;
@@ -1397,7 +1503,43 @@ impl Fixture {
             let Some((&first, rest)) = words.split_first() else {
                 continue;
             };
+            let needles = if read { &raw_needles } else { &needles };
             let op = match (first, rest) {
+                ("raw", _) => continue,
+                ("read", []) => {
+                    if read {
+                        return Err("a second `read`".to_string());
+                    }
+                    read = true;
+                    let asks = |listed: bool| {
+                        let asks: Vec<Value> = raw_units
+                            .iter()
+                            .filter(|unit| fixture.raw.iter().any(|(u, _)| u == *unit) == listed)
+                            .map(|(first, last)| serde_json::json!([first, last, listed]))
+                            .collect();
+                        serde_json::json!({ "version": 1, "asks": asks }).to_string()
+                    };
+                    Op::Read {
+                        question: asks(true),
+                        after: asks(false),
+                    }
+                }
+                ("open", [label]) => {
+                    let (from, to) = labels.unit(label)?;
+                    let lines: Vec<&str> = text.lines().collect();
+                    let holds = lines
+                        .get(from as usize - 1..(to as usize).min(lines.len()))
+                        .is_some_and(|unit| {
+                            unit.iter()
+                                .any(|line| line.to_ascii_lowercase().contains("<details"))
+                        });
+                    if !holds {
+                        return Err(format!(
+                            "`{line}` names a unit whose source holds no details"
+                        ));
+                    }
+                    Op::Open((from, to))
+                }
                 (EVERY_KIND, []) => {
                     if fixture.every_kind {
                         return Err(format!("`{EVERY_KIND}` given twice"));
@@ -1530,7 +1672,25 @@ impl Fixture {
                     let Some(kind) = TextHit::parse(kind) else {
                         return Err(format!("the unknown step `{line}`"));
                     };
-                    let (find, page) = needles.hit(needle, line)?;
+                    let (find, page) = match needles.hit(needle, line) {
+                        Ok(found) => found,
+                        Err(error) if !read && kind == TextHit::At => {
+                            match raw_needles.hit(needle, line) {
+                                Ok((find, page))
+                                    if raw_units.contains(&(page.first, page.last)) =>
+                                {
+                                    let empty = PageRange {
+                                        start: 0,
+                                        end: 0,
+                                        ..page
+                                    };
+                                    (find, empty)
+                                }
+                                _ => return Err(error),
+                            }
+                        }
+                        Err(error) => return Err(error),
+                    };
                     text_hit = true;
                     Op::Hit(Hit {
                         at: HitAt::Text { kind, find, page },
@@ -1568,7 +1728,7 @@ impl Fixture {
     /// search row, and `version`, written only when not `1`, the same
     /// after `swap-present` for one,
     /// `scroll top`, `scroll F-L`, `scroll slot N`, `view[ premise]`, `swap`, `cut F-L`,
-    /// `fail-face`, `hit` with its words as given, or `deactivate`. The scenario's readings name
+    /// `fail-face`, `hit` with its words as given, `read`, `open F-L`, or `deactivate`. The scenario's readings name
     /// their steps by these texts.
     pub fn steps(&self) -> &[String] {
         &self.steps
@@ -1619,6 +1779,11 @@ impl Fixture {
     /// steps composed up to it, and for the row below its last line, column 0; before any
     /// present step, for row 0, column 0. A `fail-face` step's reading also holds what its second
     /// ask answered, with the code face's load statuses and `document.fonts.status` then.
+    ///
+    /// A `read` step hands the page logic's `read()` its two questions in one task and its reading
+    /// holds what the first answered under `read`. An `open` step sets `open` on the first
+    /// `details` element among the unit's nodes, its opening comment's siblings for a raw-markup
+    /// block.
     ///
     /// A `hit` step computes its point in the viewport from the page as it stands, asks `hit()`
     /// there, and its reading holds the point, the heights a `gap` or `below` point lies between,
@@ -1707,6 +1872,13 @@ impl Fixture {
                     "text": text, "op": "hit", "kind": kind.word(), "needle": find,
                     "unit": format!("{}-{}", page.first, page.last), "cells": cells,
                 }),
+                Op::Read { question, after } => serde_json::json!({
+                    "text": text, "op": "read", "question": question, "after": after,
+                    "cells": cells,
+                }),
+                Op::Open((first, last)) => serde_json::json!({
+                    "text": text, "op": "open", "unit": format!("{first}-{last}"), "cells": cells,
+                }),
             })
             .collect();
         let watched: Vec<Value> = self
@@ -1751,6 +1923,75 @@ fn asked_cells(latest: Option<&Presentation>) -> Vec<(usize, usize)> {
         .flat_map(|(row, runs)| runs.iter().map(move |run| (row, run.col)))
         .chain([(p.lines.len(), 0)])
         .collect()
+}
+
+/// Each `raw` line's unit, as its first and last line, and the nodes it declares.
+type RawLines = Vec<((u32, u32), Vec<RawNode>)>;
+
+/// The `raw` lines of the expectation block `block`: each label's unit, which must be a raw-markup
+/// unit of `rendered`, whose unit table is `units`, named once, with the nodes the line declares.
+fn parse_raw(
+    block: &[&str],
+    labels: &Labels<'_>,
+    rendered: &RenderedBody,
+    units: &[(u32, u32)],
+) -> Result<RawLines, String> {
+    let mut raw: RawLines = Vec::new();
+    for line in block {
+        let words: Vec<&str> = line.split_whitespace().collect();
+        let ["raw", label, nodes @ ..] = words.as_slice() else {
+            if words.first() == Some(&"raw") {
+                return Err(format!("`{line}` names no label"));
+            }
+            continue;
+        };
+        let unit = labels.unit(label)?;
+        if !rendered
+            .raw
+            .iter()
+            .any(|b| units.get(b.unit) == Some(&unit))
+        {
+            return Err(format!(
+                "the `raw` label `{label}` names unit {}-{}, no raw-markup block",
+                unit.0, unit.1
+            ));
+        }
+        if raw.iter().any(|(u, _)| *u == unit) {
+            return Err(format!(
+                "the `raw` label `{label}` names a unit named before"
+            ));
+        }
+        let nodes = nodes
+            .iter()
+            .map(|node| {
+                let (flags, text) = node.split_once(':').ok_or_else(|| {
+                    format!("the node `{node}` of `{line}` is not `<flags>:<text>`")
+                })?;
+                let (starts_line, kept) = match flags {
+                    "-" => (false, false),
+                    "l" => (true, false),
+                    "k" => (false, true),
+                    "lk" => (true, true),
+                    _ => {
+                        return Err(format!(
+                            "the flags `{flags}` of `{line}` are none of -, l, k and lk"
+                        ))
+                    }
+                };
+                let text = unescape(text, line)?;
+                if text.is_empty() {
+                    return Err(format!("the node `{node}` of `{line}` holds no text"));
+                }
+                Ok(RawNode {
+                    text,
+                    starts_line,
+                    kept,
+                })
+            })
+            .collect::<Result<Vec<_>, String>>()?;
+        raw.push((unit, nodes));
+    }
+    Ok(raw)
 }
 
 /// What resolves a fixture's labels: the lines outside its expectation block, its unit table
@@ -2111,6 +2352,8 @@ fn step_text(op: &Op) -> String {
         Op::Cut((first, last)) => format!("cut {first}-{last}"),
         Op::FailFace => "fail-face".to_string(),
         Op::Hit(hit) => format!("hit {}", hit.words),
+        Op::Read { .. } => "read".to_string(),
+        Op::Open((first, last)) => format!("open {first}-{last}"),
         Op::Paint(paint) => {
             let version = if paint.version == 1 {
                 String::new()
@@ -2175,6 +2418,13 @@ pub enum Rule {
     /// while a marker stands, each marker at its point's caret, an em wide, in the search
     /// background, one per point the page draws and none elsewhere.
     Marks,
+    /// specs/raw-markup-text.md § What the page reads: a read step's answer holds, for each
+    /// `raw` block that shares no line with the range in force, exactly its declared nodes, and
+    /// no other block.
+    RawReads,
+    /// specs/raw-markup-text.md § The answer: a read step's answer is the spec's JSON for body
+    /// version 1, or `null` when it reads no block.
+    RawAnswer,
     /// A fixture's premise: the page sets up the case a step or an expectation word declares.
     Premise,
 }
@@ -2192,6 +2442,8 @@ impl Rule {
             Rule::Painting => "specs/edit-in-place-page.md#painting",
             Rule::Hit => "specs/edit-in-place-page.md#what-is-under-a-point",
             Rule::Marks => "specs/page-search.md#a-match-with-no-rendered-text",
+            Rule::RawReads => "specs/raw-markup-text.md#what-the-page-reads",
+            Rule::RawAnswer => "specs/raw-markup-text.md#the-answer",
             Rule::Premise => "premise",
         }
     }
@@ -2325,6 +2577,9 @@ struct Reading {
     /// What a hit step asked `hit()` and what it answered; absent at any other step.
     #[serde(default)]
     hit: Option<HitReading>,
+    /// What a read step's first `read()` answered, a string or `null`; absent at any other step.
+    #[serde(default)]
+    read: Option<String>,
     /// The slots fixed over the viewport, which the window shown whole draws in; `null` while none
     /// stands.
     #[serde(default)]
@@ -2913,16 +3168,26 @@ pub fn check(fixture: &Fixture, readings: &str) -> Result<Vec<Violation>, CheckE
                 cut = true;
                 painting.cut.push(*unit);
             }
-            Op::Scroll(_) | Op::ScrollSlot(_) | Op::View(_) | Op::Hit(_) => {}
+            Op::Scroll(_) | Op::ScrollSlot(_) | Op::View(_) | Op::Hit(_) | Op::Open(_) => {}
             Op::FailFace => check_failed_face(&mut judge, reading),
             Op::Paint(paint) => painting.latest = Some(paint),
+            // `read(q, 1)` takes 1 as the version of the body the page shows.
+            Op::Read { .. } => {
+                painting.shown = Some(1);
+                check_read(
+                    &mut judge,
+                    fixture,
+                    reading,
+                    in_force.map(|(f, l, _)| (f, l)),
+                );
+            }
         }
         let range = in_force.map(|(first, last, _)| (first, last));
         let painted = matches!(op, Op::Paint(_));
         painting.judge(&mut judge, range, reading, previous, painted);
         // A cut or a failed face leaves markers the page has not drawn again since.
         match op {
-            Op::Cut(_) | Op::FailFace => marks_stale = true,
+            Op::Cut(_) | Op::FailFace | Op::Open(_) => marks_stale = true,
             Op::Scroll(_) | Op::ScrollSlot(_) | Op::View(_) | Op::Hit(_) => {}
             _ => marks_stale = false,
         }
@@ -3468,6 +3733,85 @@ fn check_match_marks(judge: &mut Judge, reading: &Reading, drawable: &[bool]) {
                      marker",
                     p.at, caret.top
                 ),
+            );
+        }
+    }
+}
+
+/// `RawReads` and `RawAnswer` for a read step: the first `read()` answered body version 1 with,
+/// for each `raw` block of `fixture` that shares no line with `range`, a block of exactly its
+/// declared nodes, in unit order, and no other block, or `null` when no block is declared so.
+fn check_read(judge: &mut Judge, fixture: &Fixture, reading: &Reading, range: Option<(u32, u32)>) {
+    type Block = (u32, u32, Vec<(String, bool, bool)>);
+    #[derive(Deserialize)]
+    struct Answer {
+        version: u64,
+        blocks: Vec<Block>,
+    }
+    let mut want: Vec<Block> = fixture
+        .raw
+        .iter()
+        .filter(|(unit, _)| !range.is_some_and(|range| shares(Some(*unit), range)))
+        .map(|((first, last), nodes)| {
+            let nodes = nodes
+                .iter()
+                .map(|n| (n.text.clone(), n.starts_line, n.kept))
+                .collect();
+            (*first, *last, nodes)
+        })
+        .collect();
+    want.sort_by_key(|(first, _, _)| *first);
+    let Some(text) = &reading.read else {
+        if !want.is_empty() {
+            judge.fail(
+                Rule::RawAnswer,
+                format!("read() answered null, wants the blocks {want:?}"),
+            );
+        }
+        return;
+    };
+    let answer: Answer = match serde_json::from_str(text) {
+        Ok(answer) => answer,
+        Err(e) => {
+            judge.fail(
+                Rule::RawAnswer,
+                format!("read() answered {text:?}, which is not the spec's JSON: {e}"),
+            );
+            return;
+        }
+    };
+    if answer.version != 1 {
+        judge.fail(
+            Rule::RawAnswer,
+            format!("read() answered body version {}, wants 1", answer.version),
+        );
+    }
+    if want.is_empty() {
+        judge.fail(
+            Rule::RawAnswer,
+            format!("read() answered {text:?}, wants null, since it reads no block"),
+        );
+    }
+    for block in &want {
+        let read = answer
+            .blocks
+            .iter()
+            .find(|(first, last, _)| (*first, *last) == (block.0, block.1));
+        if read != Some(block) {
+            judge.fail(
+                Rule::RawReads,
+                format!(
+                    "read() answered {read:?} for block {}-{}, wants its nodes {:?}",
+                    block.0, block.1, block.2
+                ),
+            );
+        }
+    }
+    for (first, last, _) in &answer.blocks {
+        if !want.iter().any(|w| (w.0, w.1) == (*first, *last)) {
+            judge.fail(
+                Rule::RawReads,
+                format!("read() answered block {first}-{last}, which it is not to read"),
             );
         }
     }
@@ -4048,8 +4392,10 @@ fn check_keys(
 /// `Hit` and the step's `Premise`: with `presented` in force, `hit()` answers at the step's point
 /// what specs/edit-in-place-page.md#what-is-under-a-point says, the keys of each object exactly
 /// those it names, and `null` with none in force or for a cell on a row of no line of
-/// `presented`. A `left` or `right` point lies in the root's margin, and a `gap` or `below` point
-/// between the boxes it names. Answers the top a text answer reads.
+/// `presented`. A text answer's offset is the start of an empty page range, which stands for a
+/// raw-markup block whose text the page does not count. A `left` or `right` point lies in the
+/// root's margin, and a `gap` or `below` point between the boxes it names. Answers the top a text
+/// answer reads.
 fn check_hit(
     judge: &mut Judge,
     hit: &Hit,
@@ -4180,6 +4526,7 @@ fn check_hit(
             let offset = number("offset").unwrap_or(f64::NAN);
             let (start, end) = (f64::from(page.start), f64::from(page.end));
             let (holds, wants) = match kind {
+                TextHit::At if page.start == page.end => (offset == start, "at the start of"),
                 TextHit::At | TextHit::Link => (start < offset && offset < end, "inside"),
                 TextHit::Left | TextHit::Gap | TextHit::Footnote => {
                     (offset == start, "at the start of")
@@ -4187,11 +4534,17 @@ fn check_hit(
                 TextHit::Right | TextHit::Below => (offset == end, "at the end of"),
             };
             if !holds {
+                let why = if page.start == page.end {
+                    ", since the page counts no text of a raw-markup block before core's question \
+                     leaves it out (specs/raw-markup-text.md#what-the-page-counts)"
+                } else {
+                    ""
+                };
                 judge.fail(
                     rule,
                     format!(
                         "hit() answers the offset {offset} {at}, wants one {wants} the needle's \
-                         {start}..{end}"
+                         {start}..{end}{why}"
                     ),
                 );
             }
@@ -4472,7 +4825,14 @@ fn check_page(
             let first = presentation.frame.first;
             Some(left.map_or(first, |(was, _)| was.min(first)))
         }
-        Op::Swap | Op::Scroll(_) | Op::ScrollSlot(_) | Op::View(_) | Op::Hit(_) => Some(u32::MAX),
+        Op::Swap
+        | Op::Scroll(_)
+        | Op::ScrollSlot(_)
+        | Op::View(_)
+        | Op::Hit(_)
+        | Op::Read { .. } => Some(u32::MAX),
+        // A `details` opened moves only what stands below its unit's first line.
+        Op::Open((first, _)) => Some(*first),
         // `Painting` judges a paint step's boxes.
         Op::Deactivate | Op::Cut(_) | Op::FailFace | Op::Paint(_) => None,
     };
@@ -4542,7 +4902,7 @@ fn check_page(
             })
         }
         (Op::Present { .. }, _, None) => Some(held),
-        (Op::Swap | Op::View(_) | Op::Hit(_) | Op::Paint(_), _, _) => Some(s0),
+        (Op::Swap | Op::View(_) | Op::Hit(_) | Op::Paint(_) | Op::Read { .. }, _, _) => Some(s0),
         (Op::Deactivate, _, _) => Some(held),
         _ => None,
     };
@@ -4596,15 +4956,21 @@ fn check_page(
 
     if matches!(
         op,
-        Op::Scroll(_) | Op::ScrollSlot(_) | Op::View(_) | Op::Hit(_) | Op::Paint(_)
+        Op::Scroll(_)
+            | Op::ScrollSlot(_)
+            | Op::View(_)
+            | Op::Hit(_)
+            | Op::Paint(_)
+            | Op::Read { .. }
+            | Op::Open(_)
     ) {
         if !reading.calls.is_empty() {
             let names: Vec<&str> = reading.calls.iter().map(|c| c.name.as_str()).collect();
             judge.fail(
                 rule,
                 format!(
-                    "the page logic made the scroll call(s) {names:?} on a scroll, a view, a hit \
-                     or a paint, wants none"
+                    "the page logic made the scroll call(s) {names:?} on a scroll, a view, a hit, \
+                     a paint, a read or an open, wants none"
                 ),
             );
         }

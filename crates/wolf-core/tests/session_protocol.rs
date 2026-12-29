@@ -1,11 +1,12 @@
 //! Headless tests of the session protocol's encoding (`specs/sessions.md`): every message a client
 //! or a server sends survives `encode`, `wire::write_frame`, `wire::read_frame` and `decode`
-//! unchanged; an unattached connection's messages carry their contract names; the frozen messages,
-//! the broker's hello among them, are the bytes the contract spells out; a frame's length is
-//! checked before its body is read; a preview image's reply carries its bytes as a binary; a
+//! unchanged, an attach's snapshot with a preview's pager, a scratch's write and a body of raw
+//! markup among them; an unattached connection's messages carry their contract names; the frozen
+//! messages, the broker's hello among them, are the bytes the contract spells out; a frame's length
+//! is checked before its body is read; a preview image's reply carries its bytes as a binary; a
 //! preview body's parts table survives a round trip and reads as none from a map without it, and
-//! its text map survives one and reads as the empty map from a map without it; and a message of
-//! an unknown name is an error.
+//! its text map survives one and reads as the empty map from a map without it; and a message of an
+//! unknown name is an error.
 //!
 //! No Neovim and no server run: each case builds its messages and reads them back from bytes in
 //! memory. The values are chosen where a conversion would lose them: a non-ASCII key and path,
@@ -24,14 +25,19 @@ use std::io::{Cursor, ErrorKind};
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use pulldown_cmark::{Event as MdEvent, Parser, Tag};
 use rmpv::Value;
 use wolf_core::app_state::{
     Cursor as PaneCursor, Drawer, Layout, Node, Pane, PaneOrientation, PaneRef, Sidebar, Tab,
     TabContent, TabTerminals, TerminalLabel,
 };
 use wolf_core::files::ListChange;
-use wolf_core::markdown::preview_text::TextMap;
-use wolf_core::markdown::{render_body_with_projection, Unit};
+use wolf_core::markdown::preview_text::{TextMap, TextRange};
+use wolf_core::markdown::projection::{PagePoint, SourceRange};
+use wolf_core::markdown::raw_text::{RawNode, RawTexts};
+use wolf_core::markdown::{
+    markdown_options, render_body_with_projection, render_body_with_raw, unit_table, Unit,
+};
 use wolf_core::preview::asset::PreviewAsset;
 use wolf_core::redraw::{Event, WindowReport, WindowShows};
 use wolf_core::render::ToastDismissal;
@@ -46,13 +52,13 @@ use wolf_core::{
     Cell, Cmdline, CmdlineChunk, Command, EditMode, FileEntry, Grid, GridFrame, HlAttr,
     InPlaceBodies, InPlaceFrame, InPlaceInfo, InputEvent, Key, KeyEvent, LayoutNode, Liveness,
     MarkdownCursor, Message, MouseAction, MouseButton, MouseEvent, MruRanks, NavHistory, NavTarget,
-    OtherSide, PageClick, PageLand, PageScroll, PaneBinding, PaneLayout, PaneOp, PreviewBody,
-    PreviewInfo, PreviewTheme, Pum, PumItem, RestorePhase, Rgb, RowAt, ScratchWritten,
-    ScrollDirection, ScrollEvent, ScrollRows, SearchMatch, SearchOptions, SessionId, Snapshot,
-    SplitOrientation, TabFiles, TabId, TerminalCell, TerminalCellWidth, TerminalCommand,
-    TerminalCursor, TerminalCursorStyle, TerminalId, TerminalMouseEvent, TerminalMouseKind,
-    TerminalScrollEvent, TerminalScrollbar, TerminalTarget, Toast, ToastChunk, WinBuffer, WinInfo,
-    WindowCursor, DRAWER_SHARE,
+    OtherSide, PageClick, PageLand, PageScroll, Pager, PagerLand, PagerScroll, PagerSearch,
+    PaneBinding, PaneLayout, PaneOp, PreviewBody, PreviewInfo, PreviewTheme, Pum, PumItem,
+    RestorePhase, Rgb, RowAt, ScratchWritten, ScrollDirection, ScrollEvent, ScrollRows,
+    SearchMatch, SearchOptions, SessionId, Snapshot, SplitOrientation, TabFiles, TabId,
+    TerminalCell, TerminalCellWidth, TerminalCommand, TerminalCursor, TerminalCursorStyle,
+    TerminalId, TerminalMouseEvent, TerminalMouseKind, TerminalScrollEvent, TerminalScrollbar,
+    TerminalTarget, Toast, ToastChunk, WinBuffer, WinInfo, WindowCursor, DRAWER_SHARE,
 };
 
 /// A path with a space and non-ASCII letters.
@@ -655,6 +661,105 @@ fn preview_body(version: u64, html: &str) -> PreviewBody {
     body
 }
 
+/// Three raw-markup blocks: one whose page node holds a run of spaces, one whose node, written by a
+/// character reference, stands nowhere in its source, and one whose text no page has answered.
+const RAW_SOURCE: &str =
+    "<div>romeo   sierra</div>\n\n<div>kilo &amp; lima</div>\n\n<div>foxtrot</div>\n";
+
+/// A body of [`RAW_SOURCE`] rendered with the nodes a page answers for its first two blocks, each
+/// held under the block's bytes as pulldown-cmark ranges its `HtmlBlock`, and built through
+/// `wire::from_value`, as [`preview_body`] is. Its projection asks about the third block and maps
+/// the second's text from no byte, and its text map squeezes the first's run of spaces, which the
+/// premises below read through the maps' own answers.
+fn raw_body(version: u64) -> PreviewBody {
+    let blocks: Vec<&str> = Parser::new_ext(RAW_SOURCE, markdown_options())
+        .into_offset_iter()
+        .filter(|(event, _)| matches!(event, MdEvent::Start(Tag::HtmlBlock)))
+        .map(|(_, range)| &RAW_SOURCE[range])
+        .collect();
+    let [romeo, kilo, _] = blocks[..] else {
+        panic!("premise: RAW_SOURCE holds three raw-markup blocks: {blocks:?}");
+    };
+    let node = |text: &str| RawNode {
+        text: text.to_owned(),
+        starts_line: true,
+        kept: false,
+    };
+    let mut raw = RawTexts::default();
+    raw.insert(romeo, vec![node("romeo   sierra")]);
+    raw.insert(kilo, vec![node("kilo & lima")]);
+    let rendered = render_body_with_raw(RAW_SOURCE, &[], &raw);
+    let units = unit_table(RAW_SOURCE);
+    let lima = SourceRange {
+        line: 3,
+        start: 18,
+        end: 22,
+    };
+    let sierra = TextRange {
+        line: 1,
+        start: 6,
+        end: 12,
+    };
+    let squeezed: Vec<(u32, u32)> = rendered
+        .text
+        .map
+        .to_page(&units, &[sierra])
+        .iter()
+        .map(|p| (p.start, p.end))
+        .collect();
+    assert_eq!(
+        (
+            rendered.projection.pending(),
+            rendered.projection.to_points(&units, &[lima]),
+            squeezed
+        ),
+        (
+            &[2_u32][..],
+            vec![PagePoint {
+                first: 3,
+                last: 4,
+                offset: 0,
+                source_first: 3,
+                source_last: 4
+            }],
+            vec![(8, 14)]
+        ),
+        "premise: the raw body asks about its third block, maps `lima` to the start of the \
+         second's text, which maps from no byte, and maps `sierra` past the first's squeezed \
+         spaces, so its pending units, unmapped runs and squeezes are each non-empty; left is \
+         each as the maps answer"
+    );
+    let value = |what: &str, v: Result<Value, _>| {
+        v.unwrap_or_else(|e| panic!("a raw body's {what} did not convert to a value: {e:?}"))
+    };
+    let fields = Value::Map(vec![
+        (Value::from("version"), Value::from(version)),
+        (Value::from("tick"), Value::from(4)),
+        (Value::from("body"), Value::from(rendered.body.as_str())),
+        (Value::from("epoch"), Value::from(2)),
+        (
+            Value::from("units"),
+            Value::Array(units.iter().copied().map(unit_value).collect()),
+        ),
+        (
+            Value::from("projection"),
+            value("projection", wire::to_value(&rendered.projection)),
+        ),
+        (
+            Value::from("text_map"),
+            value("text map", wire::to_value(&rendered.text.map)),
+        ),
+    ]);
+    let body: PreviewBody = wire::from_value(fields)
+        .unwrap_or_else(|e| panic!("a raw body's field map did not convert: {e:?}"));
+    assert!(
+        *body.projection == rendered.projection && *body.text_map == rendered.text.map,
+        "premise: wire::from_value builds the raw body with the render's projection and text \
+         map; got {body:?}"
+    );
+    body
+}
+
 /// An in-place frame of buffer 8 holding `u64::MAX`, `u32::MAX` and `i32::MIN` among its values.
 fn extreme_frame() -> InPlaceFrame {
     InPlaceFrame {
@@ -784,10 +889,41 @@ fn rich_snapshot() -> Snapshot {
         8,
         InPlaceBodies {
             marks: 3,
-            bodies: vec![body.clone()],
+            bodies: vec![body],
         },
     );
-    snap.preview_bodies.insert(8, body);
+    snap.preview_bodies.insert(8, raw_body(4));
+    snap.pagers.insert(
+        -8,
+        Pager {
+            scratch_bufnr: 12,
+            line: u32::MAX,
+            col: u32::MAX,
+            lines: u32::MAX,
+            follow: u64::MAX,
+            scroll: PagerScroll {
+                seq: u64::MAX,
+                cells: i64::MIN,
+                halves: -1,
+                pages: i64::MAX,
+                align: u64::MAX,
+                to: Some(RowAt::Middle),
+            },
+            search: Some(PagerSearch { back: true }),
+            land: PagerLand {
+                seq: u64::MAX,
+                back: true,
+            },
+        },
+    );
+    snap.scratch_writes.insert(
+        8,
+        ScratchWritten {
+            scratch_bufnr: 12,
+            tick: u64::MAX,
+            version: 4,
+        },
+    );
     snap.tab_cwd = Some(PathBuf::from("/w/ünïcode"));
     snap.open_files = Some(TabFiles {
         active: Some(odd_path()),
@@ -1009,6 +1145,12 @@ fn every_client_message_round_trips() {
                 row: u64::MAX,
             },
         }),
+        ClientMessage::Op(Call::SendInput {
+            event: InputEvent::RawText {
+                win: i64::MIN,
+                answer: r#"{"version":1,"blocks":[[3,4,[["ünï 狼",true,false]]]]}"#.to_owned(),
+            },
+        }),
     ];
     messages.extend(calls.into_iter().map(ClientMessage::Op));
 
@@ -1039,9 +1181,16 @@ fn every_server_message_round_trips() {
             && attach.published.in_place.contains_key(&-7)
             && attach.published.in_place_frames.contains_key(&-7)
             && attach.published.grids.contains_key(&1)
-            && attach.published.grids.contains_key(&1000),
+            && attach.published.grids.contains_key(&1000)
+            && attach
+                .published
+                .pagers
+                .get(&-8)
+                .is_some_and(|p| p.search.is_some() && p.land.seq > 0)
+            && attach.published.scratch_writes.contains_key(&8),
         "premise: the attach's snapshot holds grids 1 and 1000, an in-place entry, its frame, a \
-         preview body and the bodies held for frames"
+         preview body of raw markup and the bodies held for frames, a pager with a search line \
+         and a landing, and a scratch's write"
     );
     let raw = EditorRecord {
         event: RecordedEvent::Redraw(raw_redraw_args()),
@@ -1444,7 +1593,7 @@ fn frozen_messages_are_the_contracts_bytes() {
     .concat();
 
     assert_eq!(
-        PROTOCOL_VERSION, 36,
+        PROTOCOL_VERSION, 37,
         "the frozen bytes below are unchanged since protocol 1; another PROTOCOL_VERSION needs no \
          change to them, only to this check"
     );

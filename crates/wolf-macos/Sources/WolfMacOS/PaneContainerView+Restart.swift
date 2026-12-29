@@ -67,6 +67,8 @@ extension PaneContainerView {
     pageBodies.removeAll()
     presentedFrames.removeAll()
     pagePaints.removeAll()
+    rawQuestions.removeAll()
+    pagerRawQuestions.removeAll()
     pageViews.removeAll()
     pageHits.removeAll()
     pageGridSizes.removeAll()

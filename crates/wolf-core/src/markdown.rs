@@ -355,6 +355,7 @@ pub mod patch_metrics;
 pub mod presentation;
 pub mod preview_text;
 pub mod projection;
+pub mod raw_text;
 pub mod slice;
 pub mod swap_metrics;
 
@@ -1339,8 +1340,8 @@ pub fn render_body(source: &str, code_highlights: &[Option<BlockHighlight>]) -> 
     render_body_with_projection(source, code_highlights).body
 }
 
-/// A body [`render_body_with_projection`] renders, with the unit table its tags name, its
-/// projection and its parts table.
+/// A body [`render_body_with_raw`] renders, with the unit table its tags name, its projection, its
+/// parts table, its preview text and its raw-markup blocks.
 #[derive(Clone, Debug)]
 pub struct RenderedBody {
     /// The body, as [`render_body`] renders it.
@@ -1353,20 +1354,40 @@ pub struct RenderedBody {
     pub parts: parts::PartTable,
     /// The preview's text and its map to the body's page (specs/preview-navigation.md#the-text).
     pub text: preview_text::PreviewText,
+    /// Each raw-markup block of the body, in document order.
+    pub raw: Vec<raw_text::RawBlock>,
 }
 
 /// [`render_body`]'s body of `source` with [`unit_table`]`(source)`, the units its tags name,
 /// its [`projection::Projection`], its [`parts::PartTable`] and its
-/// [`preview_text::PreviewText`], from one walk of the source and the render's own events.
+/// [`preview_text::PreviewText`], from one walk of the source and the render's own events. It
+/// renders no raw-markup block's text: [`render_body_with_raw`] with no text held.
 #[must_use]
 pub fn render_body_with_projection(
     source: &str,
     code_highlights: &[Option<BlockHighlight>],
 ) -> RenderedBody {
+    render_body_with_raw(source, code_highlights, &raw_text::RawTexts::default())
+}
+
+/// [`render_body_with_projection`]'s render of `source` with `raw`, the text core holds for
+/// raw-markup blocks by their source bytes: each such block's text is the text of its nodes,
+/// which the projection lines up with the block's source by content
+/// (specs/raw-markup-text.md#lining-up) and the preview text gives the lines its page shows
+/// (specs/raw-markup-text.md#a-previews-lines). The projection's
+/// [`pending`](projection::Projection::pending) lists the blocks with no text held, but a block
+/// of HTML comments and white space alone. The body's HTML is the same whatever `raw` holds.
+#[must_use]
+pub fn render_body_with_raw(
+    source: &str,
+    code_highlights: &[Option<BlockHighlight>],
+    raw: &raw_text::RawTexts,
+) -> RenderedBody {
     let walk = unit_walk(source);
     let markers = desired_markers(source);
     let mut builder = projection::Builder::new(source, walk.units.len());
     let mut text = preview_text::Builder::new(walk.units.len());
+    let mut blocks = Vec::new();
 
     let options = markdown_options();
 
@@ -1377,7 +1398,13 @@ pub fn render_body_with_projection(
     // no marker is injected inside a math element.
     let with_math = MathRenderer::new(with_ids);
     // After MathRenderer and before CodeHighlighter: see `render_body`'s pipeline.
-    let projected = Projector::new(with_math, source, &walk, &mut builder, &mut text);
+    let builders = Builders {
+        projection: &mut builder,
+        text: &mut text,
+        raw,
+        blocks: &mut blocks,
+    };
+    let projected = Projector::new(with_math, source, &walk, builders);
     // Before MarkerInjector, which still sees the real `Start(CodeBlock)` it flushes on: the
     // highlighter swaps only interior `Text`.
     let with_code = CodeHighlighter::new(projected, code_highlights);
@@ -1400,12 +1427,19 @@ pub fn render_body_with_projection(
     let _ = html::write_html_fmt(&mut sink, noted);
     let parts = sink.table();
     body.push_str(cuts.closing());
+    let mut pending: Vec<u32> = blocks
+        .iter()
+        .filter(|block| !block.comment_only && !block.texted)
+        .map(|block| u32::try_from(block.unit).unwrap_or(u32::MAX))
+        .collect();
+    pending.dedup();
     RenderedBody {
         body,
         units: walk.units,
-        projection: builder.finish(),
+        projection: builder.finish(pending),
         parts,
         text: text.finish(),
+        raw: blocks,
     }
 }
 
@@ -2183,8 +2217,8 @@ where
 ///
 /// It steps a [`LeafWalk`] through the events, as [`UnitBounds`] does, so each stretch's unit is
 /// that of the leaf whose tags carry it. It records nothing inside an image, whose text becomes an
-/// attribute, or inside a raw-markup block, and numbers footnotes with [`FootnoteNumbers`], as
-/// [`FootnoteWriter`] writes them.
+/// attribute, and of a raw-markup block only the text core holds for it, and numbers footnotes
+/// with [`FootnoteNumbers`], as [`FootnoteWriter`] writes them.
 struct Projector<'p, 's, I> {
     inner: I,
     source: &'s str,
@@ -2197,22 +2231,29 @@ struct Projector<'p, 's, I> {
     images: usize,
     /// Whether the walk is inside a raw-markup block.
     html_block: bool,
+    /// The markup of the raw-markup block the walk is inside.
+    html: String,
     footnotes: FootnoteNumbers,
     builder: &'p mut projection::Builder,
     text: &'p mut preview_text::Builder,
+    raw: &'p raw_text::RawTexts,
+    blocks: &'p mut Vec<raw_text::RawBlock>,
+}
+
+/// What a [`Projector`] fills: the projection, the preview text and the list of raw-markup
+/// blocks, with the text core holds for those blocks.
+struct Builders<'p> {
+    projection: &'p mut projection::Builder,
+    text: &'p mut preview_text::Builder,
+    raw: &'p raw_text::RawTexts,
+    blocks: &'p mut Vec<raw_text::RawBlock>,
 }
 
 impl<'p, 's, 'a, I> Projector<'p, 's, I>
 where
     I: Iterator<Item = (Event<'a>, Range<usize>)>,
 {
-    fn new(
-        inner: I,
-        source: &'s str,
-        walk: &UnitWalk,
-        builder: &'p mut projection::Builder,
-        text: &'p mut preview_text::Builder,
-    ) -> Self {
+    fn new(inner: I, source: &'s str, walk: &UnitWalk, builders: Builders<'p>) -> Self {
         Self {
             inner,
             source,
@@ -2221,10 +2262,47 @@ where
             unit: None,
             images: 0,
             html_block: false,
+            html: String::new(),
             footnotes: FootnoteNumbers::default(),
-            builder,
-            text,
+            builder: builders.projection,
+            text: builders.text,
+            raw: builders.raw,
+            blocks: builders.blocks,
         }
+    }
+
+    /// Records raw-markup block `leaf` of `unit`: the text core holds for its bytes, each node
+    /// lined up with the block's source from the end of the node before it, the first place it
+    /// stands byte for byte, and mapping from no byte where it stands nowhere
+    /// (specs/raw-markup-text.md#lining-up).
+    fn raw_block(&mut self, unit: usize, leaf: Range<usize>) {
+        let block = self.source.get(leaf.clone()).unwrap_or_default();
+        let nodes = self.raw.get(block);
+        if let Some(nodes) = nodes {
+            let mut from = leaf.start;
+            for node in nodes {
+                let found = self
+                    .source
+                    .get(from..leaf.end)
+                    .and_then(|rest| rest.find(&node.text))
+                    .filter(|_| !node.text.is_empty());
+                match found {
+                    Some(at) => {
+                        let start = from + at;
+                        self.builder.exact(unit, start..start + node.text.len());
+                        from = start + node.text.len();
+                    }
+                    None => self.builder.unmapped(unit, node.text.len()),
+                }
+            }
+            self.text.raw(unit, nodes);
+        }
+        self.blocks.push(raw_text::RawBlock {
+            unit,
+            source: leaf,
+            comment_only: false,
+            texted: nodes.is_some(),
+        });
     }
 
     /// Records the rendered text of `event`, which covers `range`, in `unit`.
@@ -2284,12 +2362,15 @@ where
 
     fn next(&mut self) -> Option<Self::Item> {
         let (event, range) = self.inner.next()?;
-        if let WalkStep::Leaf(..) = self.walk.step(&event, &range) {
+        if let WalkStep::Leaf(kind, leaf) = self.walk.step(&event, &range) {
             self.unit = self
                 .leaves
                 .pop_front()
                 .and_then(|(kind, unit)| (kind != LeafKind::Untagged).then_some(unit));
             self.text.block();
+            if let (LeafKind::HtmlBlock, Some(unit)) = (kind, self.unit) {
+                self.raw_block(unit, leaf);
+            }
         }
         let shown = self.images == 0 && !self.html_block;
         match &event {
@@ -2301,8 +2382,17 @@ where
         match &event {
             Event::Start(Tag::Image { .. }) => self.images += 1,
             Event::End(TagEnd::Image) => self.images = self.images.saturating_sub(1),
-            Event::Start(Tag::HtmlBlock) => self.html_block = true,
-            Event::End(TagEnd::HtmlBlock) => self.html_block = false,
+            Event::Start(Tag::HtmlBlock) => {
+                self.html_block = true;
+                self.html.clear();
+            }
+            Event::End(TagEnd::HtmlBlock) => {
+                self.html_block = false;
+                if let Some(block) = self.blocks.last_mut().filter(|b| b.source == range) {
+                    block.comment_only = is_comment_only(&self.html);
+                }
+            }
+            Event::Html(html) if self.html_block => self.html.push_str(html),
             Event::Start(Tag::FootnoteDefinition(label)) => {
                 self.footnotes.number(label);
             }
