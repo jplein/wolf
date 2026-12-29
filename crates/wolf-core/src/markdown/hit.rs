@@ -40,7 +40,7 @@ pub struct HitText {
     /// The unit's last line in the body's unit table.
     pub last: u32,
     /// The position's offset in the unit's rendered text
-    /// (specs/edit-in-place-page.md#a-units-rendered-text).
+    /// (specs/page-projection.md#a-units-rendered-text).
     pub offset: u32,
     /// The top of the unit's box in the viewport's CSS pixels.
     pub top: f64,

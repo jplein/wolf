@@ -451,7 +451,7 @@ const paintedReading = () => {
 // The points of the latest paint step's string, every set's in order.
 let latestPoints = [];
 // A unit's rendered text nodes, by the scenario's own walk of its tags.
-// See specs/edit-in-place-page.md#a-units-rendered-text
+// See specs/page-projection.md#a-units-rendered-text
 const STRUCTURE = new Set(['TABLE', 'THEAD', 'TBODY', 'TFOOT', 'TR']);
 const counted = (n) =>
   n.parentElement !== null &&
@@ -1801,7 +1801,7 @@ impl Fixture {
     /// order, with the caret at it in the viewport, the computed `font-size` of the element whose
     /// text holds it and that element's `::highlight(wolf-search)` background, each `null` where
     /// the unit lays out no such text. The script finds that text by its own walk of the unit's
-    /// tags, as specs/edit-in-place-page.md#a-units-rendered-text defines it.
+    /// tags, as specs/page-projection.md#a-units-rendered-text defines it.
     ///
     /// The script reads tags as the page logic does, by the key the body's first node declares.
     /// Each reading counts, for each label `watch` names, its matches as a maximal run of ASCII
@@ -2407,9 +2407,9 @@ pub enum Rule {
     /// and its `grown` against how far the first unit below the slot moved since the latest
     /// reading with no slot.
     View,
-    /// § Painting: the registry holds the ranges the latest paint string paints on the body
-    /// shown, less those of the range in force, each set under its index's priority, on the
-    /// body's nodes; and a paint step changes no node and moves no box.
+    /// specs/page-projection.md § Painting: the registry holds the ranges the latest paint
+    /// string paints on the body shown, less those of the range in force, each set under its
+    /// index's priority, on the body's nodes; and a paint step changes no node and moves no box.
     Painting,
     /// § What is under a point: what `hit()` answers at a cell of the slot, on a word, a link, in
     /// a margin, between blocks, below the document and at a footnote definition's label.
@@ -2439,7 +2439,7 @@ impl Rule {
             Rule::Cell => "specs/edit-in-place-page.md#the-cell",
             Rule::PageRules => "specs/edit-in-place-page.md#page-rules",
             Rule::View => "specs/edit-in-place-page.md#the-view",
-            Rule::Painting => "specs/edit-in-place-page.md#painting",
+            Rule::Painting => "specs/page-projection.md#painting",
             Rule::Hit => "specs/edit-in-place-page.md#what-is-under-a-point",
             Rule::Marks => "specs/page-search.md#a-match-with-no-rendered-text",
             Rule::RawReads => "specs/raw-markup-text.md#what-the-page-reads",

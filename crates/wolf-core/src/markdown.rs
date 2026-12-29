@@ -295,7 +295,7 @@
 //!   no markup a document carries passes for a tag.
 //!
 //! The [`projection::Projection`] a body carries counts each unit's rendered text as the page
-//! does (specs/edit-in-place-page.md#the-projection), so its offsets stay true only while:
+//! does (specs/page-projection.md#the-projection), so its offsets stay true only while:
 //!
 //! - [`Projector`] sits after [`MathRenderer`] and before [`CodeHighlighter`], so it sees math as
 //!   the markup the page shows and a code block's text before it is hidden in markup;
@@ -2212,7 +2212,7 @@ where
 
 /// An iterator adapter that passes [`MathRenderer`]'s events through unchanged and records in a
 /// [`projection::Builder`] the rendered text each yields and the source bytes it comes from, as
-/// specs/edit-in-place-page.md#mapping says, and in a [`preview_text::Builder`] the same text with
+/// specs/page-projection.md#mapping says, and in a [`preview_text::Builder`] the same text with
 /// the same lengths.
 ///
 /// It steps a [`LeafWalk`] through the events, as [`UnitBounds`] does, so each stretch's unit is

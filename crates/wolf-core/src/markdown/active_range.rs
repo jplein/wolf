@@ -304,7 +304,7 @@ pub const ACTIVE_RANGE_SCRIPT: &str = concat!(
   });
   let drawn = undrawn();
   // The kept paint string, parsed; the body version the page shows; what the registry holds.
-  // See specs/edit-in-place-page.md#painting
+  // See specs/page-projection.md#painting
   let paints = null;
   let shown = null;
   let painted = { names: [], key: null };
@@ -918,7 +918,7 @@ pub const ACTIVE_RANGE_SCRIPT: &str = concat!(
 
   const TABLE_STRUCTURE = new Set(['TABLE', 'THEAD', 'TBODY', 'TFOOT', 'TR']);
   // Whether a text node counts in its unit's rendered text.
-  // See specs/edit-in-place-page.md#a-units-rendered-text
+  // See specs/page-projection.md#a-units-rendered-text
   const counts = (node) => {
     const parent = node.parentElement;
     return (

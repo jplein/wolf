@@ -10,7 +10,7 @@ The stylesheets and font payloads that [`markdown.rs`](../markdown.rs) compiles 
 
 `presentation.rs` builds what the page logic's `present()` draws of a window's frame ([The presentation](../../../../specs/edit-in-place-page.md#the-presentation)), `patch.rs` the patch from one body of a source to a later one ([The patch](../../../../specs/edit-in-place-page.md#the-patch)), and `slice.rs` the slice core asks Neovim for from the page's view ([The slice](../../../../specs/edit-in-place.md#the-slice)).
 
-`projection.rs` maps a body's source to its units' rendered text and back, and writes the string `paint()` takes ([The projection](../../../../specs/edit-in-place-page.md#the-projection)). `preview_text.rs` maps a preview scratch's text to that text ([The map](../../../../specs/preview-navigation.md#the-map)).
+`projection.rs` maps a body's source to its units' rendered text and back, and writes the string `paint()` takes ([The projection](../../../../specs/page-projection.md#the-projection)). `preview_text.rs` maps a preview scratch's text to that text ([The map](../../../../specs/preview-navigation.md#the-map)).
 
 `active_range_metrics.rs` checks the page logic: `scenario_script` runs a fixture of wolf-core's [`tests/testdata/active-range/`](../../tests/README.md) in a loaded page, and `check` judges the readings.
 

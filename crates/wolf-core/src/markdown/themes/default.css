@@ -93,7 +93,7 @@ body.wolf-markdown hr {
 }
 
 /* The search highlights set only the two properties both engines apply in a `::highlight()` rule.
- * See specs/edit-in-place-page.md#painting */
+ * See specs/page-projection.md#painting */
 body.wolf-markdown ::highlight(wolf-search) {
   color: var(--wolf-search-fg, var(--wolf-theme-fg));
   background-color: var(--wolf-search-bg, var(--wolf-theme-search-bg));

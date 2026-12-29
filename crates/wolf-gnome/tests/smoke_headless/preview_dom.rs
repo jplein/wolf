@@ -1476,7 +1476,7 @@ impl Snapshot {
 
 /// DG14. In WebKitGTK a range `paint()` paints draws the search colours: at least a quarter of
 /// the pixels of the painted characters' box are the root's `#ff00ff`, read from the view's own
-/// snapshot, and none of an unpainted paragraph's box are (specs/edit-in-place-page.md#painting).
+/// snapshot, and none of an unpainted paragraph's box are (specs/page-projection.md#painting).
 ///
 /// wolf-macos has no pair of it: in `WKWebView` no snapshot draws a highlight registered after
 /// the page loads (notes/crates-wolf-core-src-markdown-decisions-projection.md#the-pages-ranges).

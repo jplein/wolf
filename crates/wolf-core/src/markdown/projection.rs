@@ -1,6 +1,6 @@
 //! The projection of a body: which stretches of each unit's rendered text come from which bytes of
 //! the source, so that a range of the source maps to the text of the page that shows it, and back
-//! (specs/edit-in-place-page.md#the-projection).
+//! (specs/page-projection.md#the-projection).
 //!
 //! [`super::render_body_with_raw`] builds a [`Projection`] from the events of the render that
 //! builds the body and its unit table, so the three never disagree, and from the text core holds
@@ -73,7 +73,7 @@ pub struct PageRange {
 }
 
 /// Where a source range that covers no rendered text stands in a unit's rendered text, as
-/// specs/edit-in-place-page.md#mapping says: the unit and the offset, and the unit that holds the
+/// specs/page-projection.md#mapping says: the unit and the offset, and the unit that holds the
 /// range's source, which is another when that unit has no rendered text.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PagePoint {
@@ -108,7 +108,7 @@ pub struct SourcePosition {
 }
 
 /// The map from a body's source to the rendered text of its units, as
-/// specs/edit-in-place-page.md#mapping says.
+/// specs/page-projection.md#mapping says.
 ///
 /// The default projection holds no line, so it maps every range to nothing: what a body read
 /// from a field map with no projection carries.
@@ -441,7 +441,7 @@ pub struct PaintSet<'a> {
     pub points: &'a [PagePoint],
 }
 
-/// The string the page logic's `paint(s)` takes (specs/edit-in-place-page.md#painting): body
+/// The string the page logic's `paint(s)` takes (specs/page-projection.md#painting): body
 /// `version`'s sets, in order, as `{"version":v,"sets":[…]}` with no spaces, each set as
 /// `{"name":n,"ranges":[…],"points":[…]}`, a range as `[first,last,start,end]` and a point as
 /// `[first,last,offset,source_first,source_last]`, in the order [`PageRange`] and [`PagePoint`]

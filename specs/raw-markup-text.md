@@ -2,13 +2,13 @@
 
 This spec owns the text of a raw-markup block, such as `<div>foxtrot</div>`: what the page reads of the text such a block shows, when core asks, what a front-end carries between them, what core takes of the page's answer, the lines that text makes in a preview's scratch, and how core lines it up with the block's source, with the miss that leaves. Wolf parses no markup to learn that text: the engine's DOM is the one reading of it. A difference between this file and the code is a bug in one of the two.
 
-It links what it does not own. The nodes a raw-markup block's tags bound are in [Hidden units](edit-in-place-page.md#hidden-units), the text a page range counts in [A unit's rendered text](edit-in-place-page.md#a-units-rendered-text), where a source range lands in [Mapping](edit-in-place-page.md#mapping), and the map from a preview's scratch to its page in [The map](preview-navigation.md#the-map).
+It links what it does not own. The nodes a raw-markup block's tags bound are in [Hidden units](edit-in-place-page.md#hidden-units), the text a page range counts in [A unit's rendered text](page-projection.md#a-units-rendered-text), where a source range lands in [Mapping](page-projection.md#mapping), and the map from a preview's scratch to its page in [The map](preview-navigation.md#the-map).
 
 ## What the page reads
 
 A raw-markup block's nodes are those [Hidden units](edit-in-place-page.md#hidden-units) bounds for its tags: the siblings after its opening comment, up to its closing comment, a node that holds another unit's tag, or the end of their parent. The page reads the text nodes under them, in document order, and keeps those it shows.
 
-A text node is shown when it counts in a unit's rendered text as [A unit's rendered text](edit-in-place-page.md#a-units-rendered-text) says, has no `script`, `style`, `template` or `noscript` element above it, lies in no `details` element without `open` but in that element's first `summary`, and a range over it lays out a client rect with a width or a height ([measurement](../notes/raw-markup-text-measurements.md#what-a-page-lays-out)).
+A text node is shown when it counts in a unit's rendered text as [A unit's rendered text](page-projection.md#a-units-rendered-text) says, has no `script`, `style`, `template` or `noscript` element above it, lies in no `details` element without `open` but in that element's first `summary`, and a range over it lays out a client rect with a width or a height ([measurement](../notes/raw-markup-text-measurements.md#what-a-page-lays-out)).
 
 With each shown node the page reads its text as the DOM holds it, its `data`, so `&amp;` reads `&`. A line of the page starts at a node when it is the block's first shown node, or when a `br`, or an element that lays out a client rect and whose computed `display` is not `none`, `contents` or of the `inline` or `ruby` kinds, stands between it and the shown node before it. "Between" takes the ancestors of the node before that do not hold the node, and the elements after the node before and before the node in document order.
 
@@ -64,9 +64,9 @@ In collapsed text, each run of spaces, tabs, line feeds and carriage returns is 
 
 Core lines each shown node of a block up with the block's source by content, and reads no markup to do it. It seeks the node's text, byte for byte, in the block's source from the end of the node before it that it found, or from the block's start, and the first place it stands is the node's source.
 
-A node that is found maps byte for byte, as [Mapping](edit-in-place-page.md#mapping) says of rendered text that is its source's bytes. A node that is not found, such as text a character reference wrote, maps from no byte, so no source range covers it.
+A node that is found maps byte for byte, as [Mapping](page-projection.md#mapping) says of rendered text that is its source's bytes. A node that is not found, such as text a character reference wrote, maps from no byte, so no source range covers it.
 
-So a match that covers lined-up text is painted on it and gets no marker. A match in the block that covers none, as one in a tag's name, in a comment or in text that did not line up, maps to its point before the first lined-up text after it in the block, or after the last when none follows. A block with shown text of which none lined up puts every point at its start, and counts as having rendered text for the next unit's start that [Mapping](edit-in-place-page.md#mapping) gives a unit with none.
+So a match that covers lined-up text is painted on it and gets no marker. A match in the block that covers none, as one in a tag's name, in a comment or in text that did not line up, maps to its point before the first lined-up text after it in the block, or after the last when none follows. A block with shown text of which none lined up puts every point at its start, and counts as having rendered text for the next unit's start that [Mapping](page-projection.md#mapping) gives a unit with none.
 
 A word that also stands earlier in the block's source lines up with that earlier place: in `<div class="note">note</div>`, the match in the attribute paints the word and the match in the text gets a marker. No rule reads the markup to avoid it.
 

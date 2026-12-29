@@ -1,5 +1,5 @@
 //! Tests of `wolf_core::markdown::projection`, the map a body carries from ranges of its source
-//! to the rendered text of its page and back (specs/edit-in-place-page.md#the-projection), and of
+//! to the rendered text of its page and back (specs/page-projection.md#the-projection), and of
 //! `wolf_core::markdown::preview_text`, a preview scratch's text and its map to that page
 //! (specs/preview-navigation.md).
 //!
@@ -57,7 +57,7 @@ use wolf_core::markdown::{
     HighlightStyle, RenderedBody, Unit,
 };
 
-/// The rendered text of one unit, as specs/edit-in-place-page.md#a-units-rendered-text defines
+/// The rendered text of one unit, as specs/page-projection.md#a-units-rendered-text defines
 /// it, read from a body's HTML.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct UnitText {
@@ -1149,7 +1149,7 @@ fn the_paint_string_is_the_specs_json() {
     assert_eq!(
         written,
         r#"{"version":7,"sets":[{"name":"wolf-search","ranges":[[3,4,0,5],[9,12,6,10]],"points":[[5,6,4,5,6]]}]}"#,
-        "paint_string must write specs/edit-in-place-page.md#painting's JSON; left is what it \
+        "paint_string must write specs/page-projection.md#painting's JSON; left is what it \
          wrote. Another key or order is a string the page's paint() reads no set or no point \
          from, and another set name one the theme's ::highlight() rules do not colour"
     );

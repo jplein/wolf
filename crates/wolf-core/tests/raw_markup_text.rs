@@ -1,7 +1,7 @@
 //! Tests of a raw-markup block's text as core holds it (specs/raw-markup-text.md): a body rendered
 //! with the text a page read of a block lines each node up with the block's source by content
 //! (specs/raw-markup-text.md#lining-up), so a match on lined-up text maps to the page and any
-//! other match in the block to its point (specs/edit-in-place-page.md#mapping); a preview's text
+//! other match in the block to its point (specs/page-projection.md#mapping); a preview's text
 //! gives the block one line for each line of its page (specs/raw-markup-text.md#a-previews-lines);
 //! and the projection lists the blocks core asks a page about
 //! (specs/raw-markup-text.md#the-question).

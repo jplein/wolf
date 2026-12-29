@@ -1,6 +1,6 @@
 # Edit-in-place page
 
-This spec owns the page logic of an edit pane that edits in place, core's [`ACTIVE_RANGE_SCRIPT`](../crates/wolf-core/src/markdown/active_range.rs), and what core builds for it to draw: the [active range](#active-range) the page shows as raw source, the slot that stands in its place and the rows drawn there, the page's cell, its view, what lies under a point and its scrolling, the [patch](#the-patch) that turns a body into a later one, and the [projection](#the-projection) of ranges of the source onto its rendered text. A difference between this file and the code is a bug in one of the two.
+This spec owns the page logic of an edit pane that edits in place, core's [`ACTIVE_RANGE_SCRIPT`](../crates/wolf-core/src/markdown/active_range.rs), and what core builds for it to draw: the [active range](#active-range) the page shows as raw source, the slot that stands in its place and the rows drawn there, the page's cell, its view, what lies under a point and its scrolling, and the [patch](#the-patch) that turns a body into a later one; [Page projection](page-projection.md) owns its projection of the source. A difference between this file and the code is a bug in one of the two.
 
 It links what it does not own. The unit tags the page finds a unit's nodes by are in [Unit tags](preview.md#unit-tags), and the colours it paints ranges in are in [Colours](markdown-stylesheet.md#colours). What passes between `init.lua`, core and a front-end for such a pane, the frames the page presents included, is in [Edit in place](edit-in-place.md).
 
@@ -19,7 +19,7 @@ The page of an edit pane that edits in place shows the active range, the units u
 - `cell(row, col)` answers the box of a cell of the presented grid in the viewport's coordinates, as [The cell](#the-cell) says.
 - `view()` answers where the page is scrolled against the presented slot, and what it shows at each row around the viewport, as [The view](#the-view) says.
 - `hit(x, y)` answers what the page draws at a point in the viewport's coordinates, a cell of the presented grid or a position in a unit's rendered text, as one string, as [What is under a point](#what-is-under-a-point) says.
-- `paint(s)` paints core's ranges of the source on the rendered text, as [Painting](#painting) says.
+- `paint(s)` paints core's ranges of the source on the rendered text, as [Painting](page-projection.md#painting) says.
 - `read(q, v)` answers what core's question `q` asks of the raw-markup blocks of the body of version `v`, as [The answer](raw-markup-text.md#the-answer) says.
 
 A caller passes whole units, as the [unit table](preview.md#unit-tags) gives them. A range that shares a line with no unit hides nothing, places no slot and draws nothing.
@@ -78,7 +78,7 @@ It refuses too, changing nothing, when the page has no body, when `parts` is not
 
 Otherwise it releases the active range, moves the lines of each part of a run of `moves`, and puts in place of each run of `replace` the nodes its `html` parses to, as [The key](preview.md#the-key) says, before part `at` or after the last part. A marker whose lines it moves is a `span` with no child and the attributes `class`, `id`, `data-line` and `data-col`, in that order, of the form above.
 
-The key's span, with the [cell](#the-cell)'s probe in it, and every part in no run of `replace` stay the same nodes. As `swap()` does, it forgets the body version the page shows and paints the kept string again ([Painting](#painting)), so `patch(p)` and then `present()` or `reapply()` leave the page as `swap()` of the newer body and the same call do, the body equal by `isEqualNode`.
+The key's span, with the [cell](#the-cell)'s probe in it, and every part in no run of `replace` stay the same nodes. As `swap()` does, it forgets the body version the page shows and paints the kept string again ([Painting](page-projection.md#painting)), so `patch(p)` and then `present()` or `reapply()` leave the page as `swap()` of the newer body and the same call do, the body equal by `isEqualNode`.
 
 It reads and writes only the parts its runs name and the nodes of the kept parts whose lines move, so a patch that replaces one paragraph costs the page that paragraph, whatever the document's length ([measurement](../notes/crates-wolf-core-src-markdown-decisions-parts.md#the-pages-patch)).
 
@@ -161,7 +161,7 @@ It names the range and not its anchor or `act`, so it answers the same string wh
 
 A point in the slot answers `{frame, cell: {row, col}}`, the row and column of the window's grid whose box [`cell(row, col)`](#the-cell) answers holds it, `col` at most the last cell a run of the row covers when it has runs. A point in the slot on a row the page drew none for is on nothing, and answers `null`.
 
-Any other point answers `{frame, text: {first, last, offset, top, link}}` for the caret position nearest it, as `document.caretPositionFromPoint` answers it, or `document.caretRangeFromPoint` where that is missing. `first` and `last` name the unit whose rendered form holds the position, `offset` is its offset in that unit's [rendered text](#a-units-rendered-text), `top` is the top of the unit's box, as [The view](#the-view) bounds it, in the viewport's coordinates, and `link` is whether it lies inside an `a` element with an `href`.
+Any other point answers `{frame, text: {first, last, offset, top, link}}` for the caret position nearest it, as `document.caretPositionFromPoint` answers it, or `document.caretRangeFromPoint` where that is missing. `first` and `last` name the unit whose rendered form holds the position, `offset` is its offset in that unit's [rendered text](page-projection.md#a-units-rendered-text), `top` is the top of the unit's box, as [The view](#the-view) bounds it, in the viewport's coordinates, and `link` is whether it lies inside an `a` element with an `href`.
 
 A position that no unit's form holds, as between two blocks, is the first of the next unit with rendered text, or the last of the one before when none follows, so a point below the document's end answers its last position. `frame` is the drawn presentation's `version`, `first` and `last`, as `view()` names it, and what core does with the answer is in [Clicks](edit-in-place.md#clicks).
 
@@ -213,45 +213,9 @@ Every scroll the page makes is `window.scrollTo` with a whole number of CSS pixe
 
 A position in the document's coordinates is measured from the corner of the root's margin box. Each front-end's root style, [`root_style`](../crates/wolf-gnome/src/preview/preview_width.rs) and [`PreviewWidthSeam.rootStyle`](../crates/wolf-macos/Sources/WolfKeyMap/PreviewWidthSeam.swift), may give `html` padding and auto side margins, so `documentElement`'s box is not the document's origin.
 
-The page logic makes no live `Range` but one it keeps and sets anew at each use, and paints static ranges ([Painting](#painting)), so no call leaves a live range behind it. Every live range in a document makes each change to the body's children dearer, so one that outlived its call would make each later `swap()` cost more ([measurement](../notes/crates-wolf-core-src-markdown-decisions-projection.md#the-pages-ranges)).
+The page logic makes no live `Range` but one it keeps and sets anew at each use, and paints static ranges ([Painting](page-projection.md#painting)), so no call leaves a live range behind it. Every live range in a document makes each change to the body's children dearer, so one that outlived its call would make each later `swap()` cost more ([measurement](../notes/crates-wolf-core-src-markdown-decisions-projection.md#the-pages-ranges)).
 
 A preview's page takes no presentation. The same script defines `window.__wolfPager`, whose `present(p)` runs a preview's keys and follows its scratch's cursor, and whose `view()` answers the first and the last character the viewport shows, as [The cursor and the page](preview-navigation.md#the-cursor-and-the-page) and [The view](preview-navigation.md#the-view) say. Each changes no node and reads only the parts that hold the cursor's place, the viewport or the unit nearest it, and every scroll `present(p)` makes is one `scrollTo` as above.
-
-## The projection
-
-The page paints ranges of the source, such as search matches, on the rendered text that shows them, while the active range's rows show Neovim's own highlights. Core maps each range to that text, and the page logic paints it with the CSS Custom Highlight API, which adds no element and changes no style, so no box moves ([why](../notes/crates-wolf-core-src-markdown-decisions.md#the-projection)). It marks a range that covers no text with a box out of flow, which moves none either.
-
-### A unit's rendered text
-
-A unit's rendered text is the text of the text nodes of its tags' rendered forms, in document order: the subtree of a leaf's own element, and the nodes between a run's spans as [Hidden units](#hidden-units) bounds them. A text node under a `math` element or the slot does not count, nor does a child of a `table`, `thead`, `tbody`, `tfoot` or `tr` element, which holds only the line ends pulldown-cmark writes between rows.
-
-A raw-markup block's rendered text is the text of its shown text nodes as the page read them, once core holds that text ([Raw-markup text](raw-markup-text.md#what-the-page-counts)), and an empty item has none. Text the stylesheet generates, such as a list's bullets, is in no text node. An offset into the rendered text counts its UTF-8 bytes.
-
-### Mapping
-
-Each body carries its projection, which the render that builds the body and its unit table builds from the same events. Rendered text that is its source's bytes maps byte for byte: text, inline code's content, a code block's text whether Neovim highlighted it or not, and a soft break's line end when it is one line feed. Other rendered text maps as a whole from the bytes that render it, so a range over any of them covers all of it: a character reference such as `&amp;`, a hard break's line end, a footnote reference's number, and inline code whose content is not its source's bytes.
-
-Text that renders from no byte, such as the line end pulldown-cmark writes after a task list's checkbox, sits at a point of the source, and a range covers it only when it runs across that point. Math, an image's alt text and a checkbox render no text, so a range in them maps to no page range, as does one over markup alone, such as `**` or a link's address.
-
-[`markdown::projection`](../crates/wolf-core/src/markdown/projection.rs) maps a list of source ranges against one body. A source range is a 1-based line and a start and an end byte offset from that line's first byte, the end past the line's end for a range that runs on into later lines. It maps to a page range for each unit whose rendered text it covers, in order: the unit's first and last line, as its tags name them, and the offsets of the first byte it covers and past the last.
-
-A range that covers no rendered text maps to its point instead, the unit and the offset where its text would stand: before the first rendered text after it in the unit that holds its line, or after the last when none follows. In a unit with no rendered text, as a block that is one HTML comment, the point is the start of the next unit in document order that has some, or the end of the last one when none follows. Each point also names the unit that holds the range.
-
-It maps a unit and an offset back to a 1-based line and a 0-based byte column, as a range's start to the byte of the character after the offset, and as a range's end to the byte past the character before it, text that maps as a whole to its first byte and past its last. A byte maps to the last line that starts at or before it, and its offset from that line's first byte.
-
-### Painting
-
-`paint(s)` takes the JSON string [`projection::paint_string`](../crates/wolf-core/src/markdown/projection.rs) builds, `{"version":v,"sets":[{"name":n,"ranges":[[first,last,start,end],…],"points":[[first,last,offset,source_first,source_last],…]},…]}`, and paints each set's page ranges under the highlight name `n`, each a `StaticRange`, with the set's index as its priority, so a later set paints over an earlier one.
-
-It finds a unit's rendered form by its keyed tags, as `activate()` does, in the parts that hold the units the string names, so its cost grows with them and not with the document. It marks each set's points as [A match with no rendered text](page-search.md#a-match-with-no-rendered-text) says.
-
-The page shows body `v` from a `present()` whose frame names `v` until `swap()` or `patch()` brings another body in. A string for a body the page does not show paints nothing until the page shows that body, and the page keeps the latest string it was given, so a page loaded anew holds none. An empty string, or one with no range and no point, clears every set.
-
-A range in a unit that shares a line with the active range is not painted, since that unit's rendered form is hidden, nor is one whose unit the page lacks or that runs past its unit's text. In the task of each `swap()`, `patch()`, `activate()`, `deactivate()`, `reapply()` and `present()`, the page paints the kept string again on the nodes it shows, so a released unit is painted with no new string and no frame shows a swapped body without its ranges.
-
-Core names two sets: `wolf-search`, the search matches and their points, and after it, in a preview's string alone, `wolf-cur-search`, the [current match](preview-navigation.md#the-current-match). The theme's `::highlight()` rule for each sets `color` and `background-color` alone, which both engines apply in such a rule, from the [colours](markdown-stylesheet.md#colours) of `Search` and `CurSearch` ([why](../notes/crates-wolf-core-src-markdown-decisions.md#the-projection)).
-
-Which string core answers for an `in_place` window's page is in [Search matches](page-search.md#search-matches), and when a front-end hands it over in [Presenting frames](edit-in-place.md#presenting-frames). A preview's page takes its window's string through `window.__wolfPager.paint(s, v)`, which names the body it shows ([A preview's page](preview-navigation.md#a-previews-page)).
 
 ## Tests
 
@@ -261,7 +225,9 @@ It judges the units each step hides, whether each word its fixture watches shows
 
 It judges each entry of `view()`'s `shows`, and its `grown` against how far the first unit below the slot moved since the latest reading with no slot.
 
-At every reading it judges the ranges `CSS.highlights` holds against those the latest paint step's string paints by [Painting](#painting), each by its unit, its text against the fixture's and its set's priority, and that each lies on the body's nodes. After a paint step it judges that no node of the body changed but the markers', and that every unit's box and the page's scroll height and width stand where they stood. At every reading it judges each marker against the latest paint step's points, as [A match with no rendered text](page-search.md#a-match-with-no-rendered-text) places them.
+At every reading it judges the ranges `CSS.highlights` holds against those the latest paint step's string paints by [Painting](page-projection.md#painting), each by its unit, its text against the fixture's and its set's priority, and that each lies on the body's nodes. After a paint step it judges that no node of the body changed but the markers', and that every unit's box and the page's scroll height and width stand where they stood.
+
+At every reading it judges each marker against the latest paint step's points, as [A match with no rendered text](page-search.md#a-match-with-no-rendered-text) places them.
 
 wolf-gnome's [`preview_active_range.rs`](../crates/wolf-gnome/tests/smoke_headless/preview_active_range.rs) and wolf-macos's [`PreviewActiveRangeDomTests.swift`](../crates/wolf-macos/Tests/WolfMacOSTests/PreviewActiveRangeDomTests.swift) run every such fixture in each theme on a capped root, and `cell.markdown` in each theme on a full-width root too. The [stylesheet's DOM tests](markdown-stylesheet.md#tests) measure each of their pages with the page logic installed and nothing active.
 

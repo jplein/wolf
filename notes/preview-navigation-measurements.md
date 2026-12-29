@@ -460,7 +460,7 @@ It printed `{"wins":2,"s":3}` and `{"again":4,"shown":{"lines":[""],"swf":false,
 
 ## A unit's rendered text on the page
 
-`units.js` reads each keyed unit's element, its lines and its rendered text as [A unit's rendered text](../specs/edit-in-place-page.md#a-units-rendered-text) defines it:
+`units.js` reads each keyed unit's element, its lines and its rendered text as [A unit's rendered text](../specs/page-projection.md#a-units-rendered-text) defines it:
 
 ```sh
 cat > "$p/units.js" <<'JS'

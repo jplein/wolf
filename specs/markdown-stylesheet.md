@@ -4,7 +4,7 @@ This spec owns the preview's themes, `PreviewTheme`'s Traditional, Modern and Ma
 
 It also owns the [parts](#parts) of a page.
 
-The page logic of an edit pane that edits in place, core's `ACTIVE_RANGE_SCRIPT`, which shows the active range as raw source and paints ranges of the source on the rendered text, is specified in [Edit-in-place page](edit-in-place-page.md).
+The page logic of an edit pane that edits in place, core's `ACTIVE_RANGE_SCRIPT`, which shows the active range as raw source and paints ranges of the source on the rendered text, is specified in [Edit-in-place page](edit-in-place-page.md), and its painting of those ranges in [Page projection](page-projection.md).
 
 Every section from [Faces](#faces) to [Colours](#colours) states Traditional's rules. [Modern](#modern) and [Manuscript](#manuscript) state only where each differs from it, in [`themes/modern.css`](../crates/wolf-core/src/markdown/themes/modern.css) and [`themes/manuscript.css`](../crates/wolf-core/src/markdown/themes/manuscript.css), which their heads carry after Traditional's sheets.
 

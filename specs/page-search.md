@@ -52,7 +52,7 @@ Where a buffer's last list was sent while the line was open and reached `MATCH_L
 
 Core keeps each buffer's latest list, its matches in buffer order, with its tick as `Snapshot.search_matches`, keyed by buffer, for a buffer an `in_place` entry shows or a scratch a `previews` entry's window shows, and drops it with the buffer's last such entry. A session client folds the notification as its server does.
 
-For a window with a [frame](edit-in-place.md#the-frame), [`projection::search_paint`](../crates/wolf-core/src/markdown/projection.rs) answers the string the page's [`paint()`](edit-in-place-page.md#painting) takes: its buffer's matches, mapped through the projection of the body the frame names, in the set `wolf-search`. It maps them only against a body rendered at their own tick, so a highlight never lands on text an edit has moved: while that body is at another tick it answers none, and the page keeps the string it was given before.
+For a window with a [frame](edit-in-place.md#the-frame), [`projection::search_paint`](../crates/wolf-core/src/markdown/projection.rs) answers the string the page's [`paint()`](page-projection.md#painting) takes: its buffer's matches, mapped through the projection of the body the frame names, in the set `wolf-search`. It maps them only against a body rendered at their own tick, so a highlight never lands on text an edit has moved: while that body is at another tick it answers none, and the page keeps the string it was given before.
 
 A buffer with no match answers the body's string with no range at any tick, so `:nohlsearch` clears the page at once. The string depends on nothing but the matches and that body, so a cursor move leaves it as it was. It holds no current match, since the match under the cursor lies in the active range, whose rows draw Neovim's own `CurSearch`.
 
@@ -60,7 +60,7 @@ An `in_place` window with no frame has none, and a preview window's string is [i
 
 ### A match with no rendered text
 
-A match of the list the page paints that covers no rendered text, as one wholly in a link's address, an HTML comment, markup such as `**`, an image's alt text, math or a checkbox does, maps to a point ([Mapping](edit-in-place-page.md#mapping)) that the string carries, and the page draws a marker there.
+A match of the list the page paints that covers no rendered text, as one wholly in a link's address, an HTML comment, markup such as `**`, an image's alt text, math or a checkbox does, maps to a point ([Mapping](page-projection.md#mapping)) that the string carries, and the page draws a marker there.
 
 A match that covers any rendered text gets none, since that text is painted, the text core [lines up](raw-markup-text.md#lining-up) in a raw-markup block included. Nor does one while the unit that holds it shares a line with the active range, whose rows show it, or while the unit its point lies in does, whose text the slot hides.
 
@@ -98,7 +98,7 @@ The match's first line is that of the nearest match of the pattern [read in the 
 
 The scalar `search_row` of such a frame is the window row the cursor stands on in Neovim's own view, `0` for the first, or `-1` while the cursor stands where it stood as the line opened, and every other frame's is `-1`. Core carries it in the frame and its [presentation](edit-in-place-page.md#the-presentation), and the page places the range by it ([Page rules](edit-in-place-page.md#page-rules)), since the presentation's cursor stands where it stood as the line opened.
 
-Neovim's view stands, so the range can start below the window's first row, its `anchor` then below `0`, and rows of it can lie outside the window, which the page leaves empty ([The rows](edit-in-place-page.md#the-rows)). Neovim draws its incremental match in the range's rows, and the page paints the typed pattern's matches on the units outside the range ([Painting](edit-in-place-page.md#painting)).
+Neovim's view stands, so the range can start below the window's first row, its `anchor` then below `0`, and rows of it can lie outside the window, which the page leaves empty ([The rows](edit-in-place-page.md#the-rows)). Neovim draws its incremental match in the range's rows, and the page paints the typed pattern's matches on the units outside the range ([Painting](page-projection.md#painting)).
 
 ### The window shown whole
 

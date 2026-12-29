@@ -990,7 +990,7 @@ pub struct PreviewBody {
     #[serde(with = "crate::session::wire::arc")]
     pub units: Arc<Vec<crate::markdown::Unit>>,
     /// The map from ranges of the text the body renders to the rendered text of its units
-    /// (specs/edit-in-place-page.md#the-projection). Behind an `Arc`, as `units` is; a field map
+    /// (specs/page-projection.md#the-projection). Behind an `Arc`, as `units` is; a field map
     /// without it reads as the default projection, which maps every range to nothing.
     #[serde(default, with = "crate::session::wire::arc")]
     pub projection: Arc<crate::markdown::projection::Projection>,

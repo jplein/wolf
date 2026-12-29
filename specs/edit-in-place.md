@@ -2,7 +2,7 @@
 
 This spec owns what passes between [`runtime/nvim/init.lua`](../runtime/nvim/init.lua), core and a front-end for a window of an edit pane that edits in place: which windows those are, the unit marks and their lookup, the refit and the frame it reports, how a front-end presents frames and sizes the pane's grid, the slice of a tall range a page's view asks for, Vim's scroll commands remapped against the page's viewport, and its clicks; [Page search](page-search.md) owns its search matches and command lines. A difference between this file and the code is a bug in one of the two.
 
-It links what it does not own. Which mode a pane takes, and the Toggle Edit in Place command, are in [Edit in place](pane-model.md#edit-in-place). The page itself, its slot, rows, cell, page rules and projection, is in [Edit-in-place page](edit-in-place-page.md), and its unit tags in [Unit tags](preview.md#unit-tags). The snapshot fields of an `in_place` window are in [Preview](preview.md), as is the theme its page renders in ([Edit-in-place pages](preview.md#edit-in-place-pages)).
+It links what it does not own. Which mode a pane takes, and the Toggle Edit in Place command, are in [Edit in place](pane-model.md#edit-in-place). The page itself, its slot, rows, cell and page rules, is in [Edit-in-place page](edit-in-place-page.md), its projection in [Page projection](page-projection.md), and its unit tags in [Unit tags](preview.md#unit-tags). The snapshot fields of an `in_place` window are in [Preview](preview.md), as is the theme its page renders in ([Edit-in-place pages](preview.md#edit-in-place-pages)).
 
 [The `init.lua` contract](init-lua-contract.md) and its [on-demand helpers](init-lua-helpers.md) list every `_G.wolf_*` helper.
 
@@ -86,7 +86,7 @@ Before the window's first frame its page takes each body pushed for its buffer b
 
 That script hands the page core's [patch](edit-in-place-page.md#the-patch) from the body the front-end keeps for the page, when it keeps one and core answers one, and otherwise swaps the named body in with its version. A patch the page refuses changes nothing, and the front-end then swaps the named body in and presents in a second script, unless a full load of the page is in flight by then, whose finish presents the frame. The body it keeps is the one it last swapped in with its version or patched the page to, so it keeps none after a full load.
 
-It hands the page's [`paint()`](edit-in-place-page.md#painting) the match string when core answers one that differs from the string it last handed that page, in the script that patches or swaps a body in when one runs, so a new body's ranges are painted in its task. It reads nothing in the string, and hands a preview's page its own window's string as [A preview's page](preview-navigation.md#a-previews-page) says.
+It hands the page's [`paint()`](page-projection.md#painting) the match string when core answers one that differs from the string it last handed that page, in the script that patches or swaps a body in when one runs, so a new body's ranges are painted in its task. It reads nothing in the string, and hands a preview's page its own window's string as [A preview's page](preview-navigation.md#a-previews-page) says.
 
 Each front-end deactivates the range and clears the painted ranges, with `paint('')` in the same script, when its pane stops showing the page, so a preview's page has no active range and paints only its own window's matches, and that page scrolls only as [Page rules](edit-in-place-page.md#page-rules) says, following its scratch's cursor as [The cursor and the page](preview-navigation.md#the-cursor-and-the-page) says.
 
@@ -183,7 +183,7 @@ The input pump reads each against the published snapshot when it reaches it. It 
 - A press on a link with Alt held, which is Option on macOS, is one on rendered text, and one without does nothing, since the front-end follows the link. A front-end follows no link clicked with Alt held.
 - A press whose answer is `null` or does not parse, or names a frame or body the window does not show, starts a gesture that does nothing.
 
-A click moves the window's cursor to the source position the [projection](edit-in-place-page.md#mapping) maps the press's unit and offset to, as a range's start, through `_G.wolf_page_click(win, tick, unit_first, line, col, top)`. `tick` is the body's, `unit_first` the unit's first line in the body's table and `top` the press's.
+A click moves the window's cursor to the source position the [projection](page-projection.md#mapping) maps the press's unit and offset to, as a range's start, through `_G.wolf_page_click(win, tick, unit_first, line, col, top)`. `tick` is the body's, `unit_first` the unit's first line in the body's table and `top` the press's.
 
 The helper does nothing for a window [`wolf_set_in_place`](#which-windows-edit-in-place) does not list. When the buffer's marks came from the table at `tick`, it takes `line` as far below the first line, as the buffer stands, of the unit whose table first line is `unit_first` as `line` is below `unit_first`, and at most that unit's last line; otherwise it takes `line` clamped to the buffer. So a click lands in the text the page showed after an edit the body has not caught up with, as nearly as the marks allow.
 
