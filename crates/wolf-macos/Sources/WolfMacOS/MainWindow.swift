@@ -20,6 +20,15 @@ protocol HistoryNavigating: AnyObject {
   var historyCanForward: Bool { get }
 }
 
+/// What the toolbar's pane mode control needs from the window controller, by explicit
+/// delegation for the reason `HistoryNavigating` gives.
+protocol PaneModeSwitching: AnyObject {
+  /// The active pane's mode, or `nil` when it shows a terminal or a file that is not Markdown.
+  var activePaneMode: PaneModeToolbarSeam.Mode? { get }
+  /// Puts the active pane into `mode`.
+  func switchPaneMode(to mode: PaneModeToolbarSeam.Mode)
+}
+
 /// The main "Wolf" window. Its `contentViewController` is an
 /// `EditorSplitViewController`; the window uses a transparent
 /// `.fullSizeContentView` titlebar.
@@ -38,10 +47,23 @@ final class MainWindow: NSWindow {
   /// The sidebar panel control's toolbar item identifier, from ``SidebarToolbarSeam``.
   static let sidebarPanelsItemIdentifier = NSToolbarItem.Identifier(SidebarToolbarSeam.identifier)
 
+  /// The pane mode control's toolbar item identifier, from ``PaneModeToolbarSeam``.
+  static let paneModeItemIdentifier = NSToolbarItem.Identifier(PaneModeToolbarSeam.identifier)
+
+  /// The side of a pane mode icon, in points.
+  private static let paneModeIconSide: CGFloat = 20
+
+  /// How long after a click the pane mode control is set from the pane again, which puts back
+  /// the selection of a click that changed nothing.
+  private static let paneModeSettle: TimeInterval = 0.5
+
   /// The window controller that owns this window's panes, for the Back / Forward
   /// toolbar buttons. Weak — the controller owns the window, not the reverse.
   /// Assigned in `WolfWindowController.build()` right after construction.
   weak var historyNav: HistoryNavigating?
+
+  /// The window controller, for the pane mode control. Weak, and assigned as `historyNav` is.
+  weak var paneModes: PaneModeSwitching?
   /// Fixed initial width of the file-tree sidebar pane in points.
   static let treePaneWidth: CGFloat = 240
 
@@ -273,6 +295,29 @@ final class MainWindow: NSWindow {
     }
   }
 
+  /// Sets the pane mode control from the active pane's `mode`: its segment selected, or, for
+  /// `nil`, the control disabled with nothing selected. A no-op until the toolbar has built
+  /// the item. `WolfWindowController.onRenderWake()` calls it.
+  func refreshPaneModeToolbar(mode: PaneModeToolbarSeam.Mode?) {
+    let item = toolbar?.items.first { $0.itemIdentifier == Self.paneModeItemIdentifier }
+    guard let control = item?.view as? NSSegmentedControl else { return }
+    let segment = mode.map(PaneModeToolbarSeam.segment(of:)) ?? -1
+    if control.isEnabled != (mode != nil) { control.isEnabled = mode != nil }
+    if control.selectedSegment != segment { control.selectedSegment = segment }
+  }
+
+  /// Toolbar pane mode control action. A `.selectOne` click has already selected the clicked
+  /// segment; the window controller puts the pane into its mode, and the control is set from
+  /// the pane by the wakes that follow and once more after `paneModeSettle`.
+  @objc func paneModeToolbarAction(_ sender: NSSegmentedControl) {
+    guard let mode = PaneModeToolbarSeam.mode(atSegment: sender.selectedSegment) else { return }
+    paneModes?.switchPaneMode(to: mode)
+    DispatchQueue.main.asyncAfter(deadline: .now() + Self.paneModeSettle) { [weak self] in
+      guard let self else { return }
+      self.refreshPaneModeToolbar(mode: self.paneModes?.activePaneMode)
+    }
+  }
+
   /// Toolbar Back button action; forwards to the window controller.
   @objc func historyBackToolbarAction(_ sender: Any?) {
     historyNav?.historyBack()
@@ -333,12 +378,18 @@ extension MainWindow: NSToolbarDelegate {
     ).map(NSToolbarItem.Identifier.init(_:))
   }
 
+  /// The whole toolbar: the locked leading items, then the pane mode control at the trailing
+  /// edge, a flexible space ahead of it.
+  private static var toolbarItemIdentifiers: [NSToolbarItem.Identifier] {
+    orderedItemIdentifiers + [.flexibleSpace, paneModeItemIdentifier]
+  }
+
   func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-    Self.orderedItemIdentifiers
+    Self.toolbarItemIdentifiers
   }
 
   func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-    Self.orderedItemIdentifiers
+    Self.toolbarItemIdentifiers
   }
 
   func toolbar(
@@ -371,7 +422,56 @@ extension MainWindow: NSToolbarDelegate {
     if itemIdentifier == Self.sidebarPanelsItemIdentifier {
       return sidebarPanelsItem(identifier: itemIdentifier)
     }
+    if itemIdentifier == Self.paneModeItemIdentifier {
+      return paneModeItem(identifier: itemIdentifier)
+    }
     return nil
+  }
+
+  /// Builds the pane mode control: one segment per mode, disabled with nothing selected until
+  /// `refreshPaneModeToolbar(mode:)` sets it from the active pane.
+  private func paneModeItem(identifier: NSToolbarItem.Identifier) -> NSToolbarItem {
+    let modes = PaneModeToolbarSeam.modes
+    let control = NSSegmentedControl(
+      images: modes.map(Self.paneModeIcon(for:)),
+      trackingMode: .selectOne,
+      target: self,
+      action: #selector(paneModeToolbarAction(_:)))
+    for (segment, mode) in modes.enumerated() {
+      control.setToolTip(PaneModeToolbarSeam.label(for: mode), forSegment: segment)
+    }
+    control.selectedSegment = -1
+    control.isEnabled = false
+
+    let item = NSToolbarItem(itemIdentifier: identifier)
+    item.view = control
+    item.label = "Pane Mode"
+    item.paletteLabel = "Pane Mode"
+    return item
+  }
+
+  /// The icon of `mode`: the bundle's light-mode file or its dark-mode file, chosen each time
+  /// it is drawn by the appearance it is drawn in. Without both files it is an SF Symbol.
+  private static func paneModeIcon(for mode: PaneModeToolbarSeam.Mode) -> NSImage {
+    let label = PaneModeToolbarSeam.label(for: mode)
+    func bundled(dark: Bool) -> NSImage? {
+      let name = PaneModeToolbarSeam.iconName(for: mode, dark: dark)
+      return Bundle.main.url(forResource: name, withExtension: "svg").flatMap(NSImage.init)
+    }
+    guard let light = bundled(dark: false), let dark = bundled(dark: true) else {
+      return NSImage(
+        systemSymbolName: PaneModeToolbarSeam.fallbackSymbolName(for: mode),
+        accessibilityDescription: label) ?? NSImage()
+    }
+    let size = NSSize(width: paneModeIconSide, height: paneModeIconSide)
+    let image = NSImage(size: size, flipped: false) { rect in
+      let isDark =
+        NSAppearance.currentDrawing().bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+      (isDark ? dark : light).draw(in: rect)
+      return true
+    }
+    image.accessibilityDescription = label
+    return image
   }
 
   /// Builds the sidebar panel control: one SF-Symbol segment per panel, already showing

@@ -47,7 +47,9 @@ extension NSWindow {
 /// Created by the `AppDelegate` coordinator (once per tab); `build()` builds and
 /// shows the window. Wakes reach this controller through its `TabCore`, which
 /// `WindowRegistry` resolves from the core's `wakeToken`.
-final class WolfWindowController: NSObject, NSWindowDelegate, HistoryNavigating, TabCoreView {
+final class WolfWindowController: NSObject, NSWindowDelegate, HistoryNavigating,
+  PaneModeSwitching, TabCoreView
+{
   /// Initial grid width in columns.
   private static let initialCols = 80
   /// Initial grid height in rows.
@@ -263,6 +265,7 @@ final class WolfWindowController: NSObject, NSWindowDelegate, HistoryNavigating,
     // Back / Forward target this controller explicitly: it is not an NSWindowController, so it is
     // not in the responder chain and a `target: nil` action could never reach it.
     window.historyNav = self
+    window.paneModes = self
 
     // Below the container's toast and overlays, so a refusal's toast shows in an empty tab.
     let emptyState = EmptyStateView()
@@ -428,6 +431,7 @@ final class WolfWindowController: NSObject, NSWindowDelegate, HistoryNavigating,
     // Two lock-free snapshot reads, no RPC. Must run after the pane container reads core's
     // layout, so `historyWin` addresses the pane the user now sees.
     window?.refreshHistoryToolbar(canBack: historyCanBack, canForward: historyCanForward)
+    window?.refreshPaneModeToolbar(mode: activePaneMode)
     // An empty-state window never scans or reroots; the first wake after `didOpenFolder()` reroots
     // the tree at the opened folder.
     if hasFolder {
@@ -859,10 +863,30 @@ final class WolfWindowController: NSObject, NSWindowDelegate, HistoryNavigating,
     paneContainer?.toggleZoom()
   }
 
-  /// Toggle Edit in Place: flips this window's active edit pane's mode, or the edit-in-place
-  /// setting with a toast of what it became, through `PaneContainerView.toggleEditInPlace()`.
+  /// Edit in Place: makes this window's active pane an edit pane that edits in place, through
+  /// `PaneContainerView.toggleEditInPlace()`.
   func toggleEditInPlace() {
     paneContainer?.toggleEditInPlace()
+  }
+
+  /// The active pane's mode for the toolbar's pane mode control, by
+  /// `PaneModeToolbarSeam.mode(terminal:markdown:preview:inPlace:)`: snapshot reads and the
+  /// pane container's own state, with no request to core.
+  var activePaneMode: PaneModeToolbarSeam.Mode? {
+    PaneModeToolbarSeam.mode(
+      terminal: paneContainer?.activeTerminal != nil, markdown: isMarkdownActive,
+      preview: isPreviewActive, inPlace: isEditInPlaceActive)
+  }
+
+  /// Puts the active pane into `mode` with the command of that name; nothing for the mode it
+  /// is in, or for a pane with no mode.
+  func switchPaneMode(to mode: PaneModeToolbarSeam.Mode) {
+    guard let current = activePaneMode, current != mode else { return }
+    switch mode {
+    case .edit: editSource()
+    case .editInPlace: toggleEditInPlace()
+    case .preview: openPreview()
+    }
   }
 
   /// Toggles the active buffer's content width between the `PaneContainerView.maxGridCols`

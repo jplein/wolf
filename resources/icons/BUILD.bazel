@@ -10,6 +10,13 @@ exports_files(
     visibility = ["//crates/wolf-macos:__pkg__"],
 )
 
+# The toolbar's pane mode icons, a light-mode and a dark-mode file of each.
+filegroup(
+    name = "toolbar_icons",
+    srcs = glob(["toolbar/*.svg"]),
+    visibility = ["//crates/wolf-macos:__pkg__"],
+)
+
 # This package's sources and docs for //tools/lint, which cannot glob across packages.
 comment_srcs()
 
