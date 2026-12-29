@@ -4595,10 +4595,17 @@ end
 function _G.wolf_edit_in_other(target_win)
 	local cur_buf = vim.api.nvim_get_current_buf()
 	local source_path = vim.b[cur_buf].wolf_preview_source
-	if source_path == nil or source_path == "" then
-		return 0
-	end
 	local source_bufnr = vim.b[cur_buf].wolf_preview_source_bufnr
+	-- From an edit pane the pane's own named file buffer is the source, at the pane's cursor.
+	local at = nil
+	if source_path == nil or source_path == "" then
+		source_path = vim.api.nvim_buf_get_name(cur_buf)
+		if vim.bo[cur_buf].buftype ~= "" or source_path == "" then
+			return 0
+		end
+		source_bufnr = cur_buf
+		at = vim.api.nvim_win_get_cursor(0)
+	end
 
 	-- Prefer the window-scoped bufnr bind; :edit the path when the bufnr is stale.
 	local function bind_source_into(win)
@@ -4616,6 +4623,9 @@ function _G.wolf_edit_in_other(target_win)
 		-- editing the document).
 		bind_source_into(target_win)
 		vim.api.nvim_set_current_win(target_win)
+		if at ~= nil then
+			pcall(vim.api.nvim_win_set_cursor, target_win, at)
+		end
 		bound_win = target_win
 	else
 		-- Split: the new (right) window keeps the scratch; the ORIGINAL window

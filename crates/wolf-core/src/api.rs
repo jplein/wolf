@@ -1052,8 +1052,16 @@ impl WolfCore {
     /// [`query`](Self::query) whose fallback is `0`. The bind never creates a pane; the
     /// front-end learns the updated snapshot on the next wake (via the `wolf_windows` /
     /// `wolf_current_file` notifications), so no synchronous window handle is needed.
+    ///
+    /// From an edit pane that edits in place it makes the pane a plain edit pane where it stands,
+    /// and returns `1`.
     #[must_use]
     pub fn edit_source(&self) -> i64 {
+        if let Some((win, Some(crate::pane_model::EditMode::InPlace))) = self.active_pane_mode() {
+            self.want_plain(win);
+            self.apply_modes();
+            return 1;
+        }
         let nvim = self.nvim.borrow();
         self.query("edit_source", 0, nvim.edit_source())
     }
@@ -1119,10 +1127,27 @@ impl WolfCore {
     /// Runs the `wolf_edit_in_other` helper (see [`crate::nvim::NvimProcess::edit_in_other`])
     /// as a [`query`](Self::query) whose fallback is `0`. The helper gates before any split and
     /// FOCUSES the pane now editing the source.
+    ///
+    /// From an edit pane, as one that edits in place, the pane's own buffer is bound into
+    /// `target_win`, or the pane is split and the original edits. Either way the pane now editing
+    /// is a plain edit pane, whatever mode it had.
     #[must_use]
     pub fn edit_in_other(&self, target_win: i64) -> i64 {
-        let nvim = self.nvim.borrow();
-        self.query("edit_in_other", 0, nvim.edit_in_other(target_win))
+        let from = self.read_snapshot().active_win;
+        let splits = target_win == 0 || self.is_terminal_pane_win(target_win);
+        let bound = {
+            let nvim = self.nvim.borrow();
+            self.query("edit_in_other", 0, nvim.edit_in_other(target_win))
+        };
+        if bound != 0 {
+            // No settle here: the pane a split made takes the original's mode at the next sync.
+            match (splits, from) {
+                (true, Some(win)) => self.want_plain(win),
+                (true, None) => {}
+                (false, _) => self.want_plain(target_win),
+            }
+        }
+        bound
     }
 
     /// Splits the whole tab vertically, `path` in a new editor window on the left and

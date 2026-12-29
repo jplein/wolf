@@ -569,7 +569,8 @@ pub(crate) struct PaneModel {
     intents: VecDeque<(u64, LayoutIntent)>,
     opens: VecDeque<FileOpen>,
     /// The open whose whole-tab split is in flight.
-    split_left: Option<FileOpen>,
+    split_left: Option<FileOpen>,    /// The mode asked of a window's pane, which it takes the next time it is found an edit pane.
+    wanted: BTreeMap<i64, EditMode>,
 }
 
 impl PaneModel {
@@ -591,6 +592,7 @@ impl PaneModel {
             intents: VecDeque::new(),
             opens: VecDeque::new(),
             split_left: None,
+            wanted: BTreeMap::new(),
         }
     }
 
@@ -816,12 +818,11 @@ impl PaneModel {
         }
     }
 
-    /// Gives each tree pane the mode what its window shows calls for, by `view`: a pane first
-    /// found an edit pane takes the mode a split or a restore gave it, else the setting, which
-    /// `edit_in_place` reads at most once per call; a pane found a preview or a terminal drops
-    /// its mode.
-    pub(crate) fn settle_modes(&mut self, view: &View, edit_in_place: &mut dyn FnMut() -> bool) {
-        let mut setting = None;
+    /// Gives each tree pane the mode what its window shows calls for, by `view`: an edit pane
+    /// takes the mode asked of its window, and one first found an edit pane the mode a split or a
+    /// restore gave it, else [`EditMode::Plain`]; a pane found a preview or a terminal drops its
+    /// mode.
+    pub(crate) fn settle_modes(&mut self, view: &View) {
         for id in self.leaves() {
             let Some(b) = self.bound.get_mut(&id) else {
                 continue;
@@ -831,23 +832,40 @@ impl PaneModel {
                 Some(Shows::Preview | Shows::Terminal) => b.forget_mode(),
                 Some(Shows::Edit) => {
                     let inherited = b.inherit.take();
-                    if b.mode.is_none() {
-                        b.mode = Some(inherited.unwrap_or_else(|| {
-                            EditMode::from_setting(*setting.get_or_insert_with(&mut *edit_in_place))
-                        }));
+                    if let Some(mode) = self.wanted.remove(&b.win) {
+                        b.mode = Some(mode);
+                    } else if b.mode.is_none() {
+                        b.mode = Some(inherited.unwrap_or(EditMode::Plain));
                     }
                 }
             }
         }
+        let wins: Vec<i64> = self.bound.values().map(|b| b.win).collect();
+        self.wanted.retain(|win, _| wins.contains(win));
     }
 
-    /// Toggle Edit in Place's part in the model: flips the active pane's mode and answers the
-    /// mode after the flip, or `None`, changing nothing, when the active pane is no edit pane.
-    pub(crate) fn flip_active_mode(&mut self) -> Option<EditMode> {
-        let b = self.bound.get_mut(&self.active?)?;
-        let mode = b.mode?.flipped();
-        b.mode = Some(mode);
-        Some(mode)
+    /// Asks that the pane of window `win` be in `mode`: it takes it at the next
+    /// [`settle_modes`](Self::settle_modes) that finds it an edit pane, whatever mode it has.
+    pub(crate) fn want_mode(&mut self, win: i64, mode: EditMode) {
+        self.wanted.insert(win, mode);
+    }
+
+    /// Drops what [`want_mode`](Self::want_mode) asked of window `win`.
+    pub(crate) fn unwant_mode(&mut self, win: i64) {
+        self.wanted.remove(&win);
+    }
+
+    /// The active pane's window and its mode, `None` for a pane that is no edit pane.
+    pub(crate) fn active_mode(&self) -> Option<(i64, Option<EditMode>)> {
+        let b = self.bound.get(&self.active?)?;
+        Some((b.win, b.mode))
+    }
+
+    /// Whether window `win` is a terminal pane's or the drawer's, which no file is bound into.
+    pub(crate) fn is_terminal_win(&self, win: i64) -> bool {
+        self.pane_for_win(win).is_some_and(|pane| {
+            self.drawer.is_drawer(pane) || self.bound.get(&pane).is_some_and(|b| b.terminal.is_some())
+        })
     }
 
     /// The ticket of the watched `FocusWin` core just queued for the pending focus request.

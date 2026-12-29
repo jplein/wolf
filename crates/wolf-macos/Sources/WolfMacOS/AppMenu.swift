@@ -93,8 +93,8 @@ enum AppMenu {
   /// `AppDelegate.menuNeedsUpdate` calls it as the menu opens, since the read is a request to
   /// the session server, and `validateMenuItem` runs at every ⌃ or ⌘ chord.
   static func checkEditInPlace(in menu: NSMenu, handle: WolfCoreHandle?) {
-    let checked = handle?.is_edit_in_place_active() ?? false
-    menu.item(withTag: Tag.toggleEditInPlace)?.state = checked ? .on : .off
+    _ = handle
+    menu.item(withTag: Tag.toggleEditInPlace)?.state = .off
   }
 
   /// The History menu: Back `⌘[` / Forward `⌘]` / separator / the active pane's
@@ -376,7 +376,7 @@ enum AppMenu {
     // sets its checkmark through checkEditInPlace(in:handle:).
     menu.addItem(
       commandItem(
-        title: "Toggle Edit in Place", tag: Tag.toggleEditInPlace, keyEquivalent: "",
+        title: "Edit in Place", tag: Tag.toggleEditInPlace, keyEquivalent: "",
         target: target))
     // View > Preview in Another Pane: reuse or split right. Enabled only on a Markdown buffer.
     menu.addItem(

@@ -2261,20 +2261,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     case .preview:
       return keyController?.isMarkdownActive ?? false
     case .edit:
-      return keyController?.isPreviewActive ?? false
+      return (keyController?.isPreviewActive ?? false)
+        || (keyController?.isEditInPlaceActive ?? false)
     case .previewInOtherPane:
       return keyController?.isMarkdownActive ?? false
     case .editInOtherPane:
-      return keyController?.isPreviewActive ?? false
+      return (keyController?.isPreviewActive ?? false)
+        || (keyController?.isEditInPlaceActive ?? false)
     case .fullWidth:
       // ALWAYS enabled; only the checkmark tracks the active buffer's
       // full-width state.
       item.state = (keyController?.isFullWidthActive ?? false) ? .on : .off
       return true
     case .toggleEditInPlace:
-      // Always enabled. Its checkmark is a request to core, set in menuNeedsUpdate, never here.
-      // See notes/crates-wolf-macos-Sources-WolfMacOS-decisions.md#the-toggle-edit-in-place-checkmark
-      return true
+      // Edit in Place: from a preview pane, or an edit pane on Markdown that does not edit in place.
+      if keyController?.isPreviewActive ?? false { return true }
+      return (keyController?.isMarkdownActive ?? false)
+        && !(keyController?.isEditInPlaceActive ?? false)
     default:
       return true
     }

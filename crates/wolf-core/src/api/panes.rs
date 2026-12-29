@@ -148,38 +148,69 @@ impl WolfCore {
         self.pane_model.borrow().other_pane_window(side)
     }
 
-    /// Toggle Edit in Place: flips the active pane's mode when it is an edit pane and sets the
-    /// edit-in-place setting to the mode after the flip, or, with no edit pane active, flips the
-    /// setting and queues its [`EditInPlaceToggle::toast`] as an [`InputEvent::Echo`]. Publishes
-    /// the layout, saves the tab, which holds each edit pane's mode, and answers what it did.
-    ///
-    /// Each pane's mode is settled over a fresh view first, so a pane Neovim has just made an
-    /// edit pane counts as one. `specs/pane-model.md#toggle-edit-in-place` is the contract.
+    /// Edit in Place: makes the active pane an edit pane that edits in place. An edit pane takes
+    /// the mode where it stands, and a preview pane edits its source and takes it once it is an
+    /// edit pane; any other pane is left as it is. Publishes the layout, saves the tab, which
+    /// holds each edit pane's mode, and answers whether a pane changed.
     pub fn toggle_edit_in_place(&self) -> EditInPlaceToggle {
+        let mut changed = false;
+        match self.active_pane_mode() {
+            Some((win, Some(mode))) => {
+                if mode != EditMode::InPlace {
+                    self.pane_model
+                        .borrow_mut()
+                        .want_mode(win, EditMode::InPlace);
+                    changed = true;
+                }
+            }
+            Some((win, None)) if self.read_snapshot().previews.contains_key(&win) => {
+                // The preview pane edits its source, and takes the mode once it is an edit pane.
+                self.pane_model
+                    .borrow_mut()
+                    .want_mode(win, EditMode::InPlace);
+                if self.edit_source() == 0 {
+                    self.pane_model.borrow_mut().unwant_mode(win);
+                } else {
+                    changed = true;
+                }
+            }
+            _ => {}
+        }
+        self.apply_modes();
+        EditInPlaceToggle {
+            pane_changed: changed,
+            setting: false,
+        }
+    }
+
+    /// The active pane's window and mode, each pane's mode settled over a fresh view first, so a
+    /// pane Neovim has just made an edit pane counts as one.
+    pub(crate) fn active_pane_mode(&self) -> Option<(i64, Option<EditMode>)> {
         let view = self.pane_view_now();
         self.pane_model.borrow_mut().check_restart(view.generation);
         self.settle_modes(&view);
-        let flipped = self.pane_model.borrow_mut().flip_active_mode();
-        let setting = match flipped {
-            Some(mode) => {
-                let on = mode == EditMode::InPlace;
-                self.settings.set_edit_in_place(on);
-                on
-            }
-            None => self.settings.toggle_edit_in_place(),
-        };
+        self.pane_model.borrow().active_mode()
+    }
+
+    /// Settles the modes asked of panes, publishes the layout and saves the tab, which holds
+    /// each edit pane's mode.
+    pub(crate) fn apply_modes(&self) {
+        let view = self.pane_view_now();
+        self.settle_modes(&view);
         self.publish_panes();
         self.save_tab();
-        let toggle = EditInPlaceToggle {
-            pane_changed: flipped.is_some(),
-            setting,
-        };
-        if let Some(toast) = toggle.toast() {
-            self.send_input(InputEvent::Echo {
-                message: toast.to_owned(),
-            });
-        }
-        toggle
+    }
+
+    /// Whether window `win` is a terminal pane's or the drawer's.
+    pub(crate) fn is_terminal_pane_win(&self, win: i64) -> bool {
+        self.pane_model.borrow().is_terminal_win(win)
+    }
+
+    /// Asks that the pane of window `win` be a plain edit pane once it is an edit pane.
+    pub(crate) fn want_plain(&self, win: i64) {
+        self.pane_model
+            .borrow_mut()
+            .want_mode(win, EditMode::Plain);
     }
 
     /// Whether Toggle Edit in Place's menu item is checked: whether the active pane of the
@@ -194,16 +225,13 @@ impl WolfCore {
             .and_then(|p| p.edit_mode)
         {
             Some(mode) => mode == EditMode::InPlace,
-            None => self.settings.edit_in_place(),
+            None => false,
         }
     }
 
     /// Settles each tree pane's mode over `view`, the setting read only when a pane takes it.
     fn settle_modes(&self, view: &View) {
-        let settings = &self.settings;
-        self.pane_model
-            .borrow_mut()
-            .settle_modes(view, &mut || settings.edit_in_place());
+        self.pane_model.borrow_mut().settle_modes(view);
     }
 
     /// The view of a step that drains no intent: the report count, then the snapshot.

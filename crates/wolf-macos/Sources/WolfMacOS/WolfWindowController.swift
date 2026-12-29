@@ -1085,6 +1085,10 @@ final class WolfWindowController: NSObject, NSWindowDelegate, HistoryNavigating,
   /// from a preview pane.
   var isPreviewActive: Bool { handle?.is_preview_active() ?? false }
 
+  /// Whether this window's active pane is an edit pane that edits in place. Read by the
+  /// coordinator's menu validation for Edit, Edit in Another Pane and Edit in Place.
+  var isEditInPlaceActive: Bool { paneContainer?.activePaneEditsInPlace ?? false }
+
   /// Whether this window's active buffer is in FULL-WIDTH mode. Read by the
   /// coordinator's menu validation to show the View > Use full width for content
   /// checkmark (the item is always enabled).
