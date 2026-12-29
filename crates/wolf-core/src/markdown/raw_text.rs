@@ -26,8 +26,8 @@ pub struct RawNode {
 }
 
 /// The text nodes core holds for raw-markup blocks, keyed by each block's source bytes, so that a
-/// block whose bytes a later body holds again keeps its text (specs/raw-markup-text.md#the-question).
-/// Cloning shares the map until one clone changes it.
+/// block whose bytes a later body holds again keeps its text
+/// (specs/raw-markup-text.md#the-question). Cloning shares the map until one clone changes it.
 #[derive(Clone, Debug, Default)]
 pub struct RawTexts {
     held: Arc<HashMap<String, Arc<[RawNode]>>>,

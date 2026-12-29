@@ -1350,10 +1350,10 @@ impl Fixture {
     ///   projection. Before the `read` step, an `at` needle that maps to none there but to one
     ///   page range of a raw-markup block through the projection `read` maps against wants that
     ///   block's unit at offset 0, since the page counts none of its text yet;
-    /// - `raw <label> [<node>…]`, once per label, whose unit is a raw-markup block, which declares
-    ///   the nodes the page answers for that block: each `<flags>:<text>`, its flags `-`, `l` for a
-    ///   node a line starts at, `k` for a node that keeps its white space, or `lk`, and its text in
-    ///   paint needles' escapes, and none for a block that answers no node;
+    /// - `raw <label> [<node>…]`, once per label, whose unit is a raw-markup block, which
+    ///   declares the nodes the page answers for that block: each `<flags>:<text>`, its flags
+    ///   `-`, `l` for a node a line starts at, `k` for a node that keeps its white space, or
+    ///   `lk`, and its text in paint needles' escapes, and none for a block that answers no node;
     /// - `read`, at most once, which hands `read(q, 1)` with `q` asking every `raw` block, `read`
     ///   true, and takes its answer, then `read(q′, 1)` with `q′` listing, `read` false, every
     ///   raw-markup unit no `raw` line names, as a question once core holds the rest. Paint and
@@ -1390,11 +1390,12 @@ impl Fixture {
     /// `click` with no text hit before it, a `whole` step whose range is not the range in force,
     /// `hit cell` with no present step in force, a hit needle that occurs other than once or maps
     /// to other than one page range, but for an `at` needle on a raw-markup block's text before
-    /// `read`, a `raw` label naming no raw-markup unit or named twice, a
-    /// bad node, a second `read`, an `open` whose unit's source holds no `<details`,
-    /// `every-kind`, `watch`, `footnotes` or `highlight` given twice, `watch` with no label or with an `@N` one, a bad count, a needle that occurs nowhere
-    /// outside the block or whose expected texts do not number the page ranges each of its
-    /// occurrences maps to, a bad escape, a second block or an unclosed one is an error naming it.
+    /// `read`, a `raw` label naming no raw-markup unit or named twice, a bad node, a second `read`,
+    /// an `open` whose unit's source holds no `<details`, `every-kind`, `watch`, `footnotes` or
+    /// `highlight` given twice, `watch` with no label or with an `@N` one, a bad count, a needle
+    /// that occurs nowhere outside the block or whose expected texts do not number the page ranges
+    /// each of its occurrences maps to, a bad escape, a second block or an unclosed one is an error
+    /// naming it.
     pub fn parse(text: &str) -> Result<Fixture, String> {
         let mut outside: Vec<(u32, &str)> = Vec::new();
         let mut block: Vec<&str> = Vec::new();
@@ -1725,11 +1726,10 @@ impl Fixture {
     /// R]][ version V][ premise]` for a `present`, every option written out but `commands` and
     /// `click`, each written only with a `SEQ` above `0`, `land`, written only with a `SEQ` above
     /// `0` or a `hold`, `whole` and `search`, written only when set, `row`, written only with a
-    /// search row, and `version`, written only when not `1`, the same
-    /// after `swap-present` for one,
+    /// search row, and `version`, written only when not `1`, the same after `swap-present` for one,
     /// `scroll top`, `scroll F-L`, `scroll slot N`, `view[ premise]`, `swap`, `cut F-L`,
-    /// `fail-face`, `hit` with its words as given, `read`, `open F-L`, or `deactivate`. The scenario's readings name
-    /// their steps by these texts.
+    /// `fail-face`, `hit` with its words as given, `read`, `open F-L`, or `deactivate`. The
+    /// scenario's readings name their steps by these texts.
     pub fn steps(&self) -> &[String] {
         &self.steps
     }

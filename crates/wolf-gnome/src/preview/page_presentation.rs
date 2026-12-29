@@ -537,10 +537,10 @@ pub fn pager_paint_js(paint: &str, version: u64) -> String {
     format!("window.__wolfPager && window.__wolfPager.paint({literal}, {version});")
 }
 
-/// The script that hands a page `question`, the JSON string core's
-/// `markdown::raw_text::question` answers for its window, as a JavaScript string literal, with
-/// `version` the body version the page shows, and answers what `window.__wolfInPlace.read`
-/// answers: a string, or `null` when the page reads no block (`specs/raw-markup-text.md#front-ends`).
+/// The script that hands a page `question`, the JSON string core's `markdown::raw_text::question`
+/// answers for its window, as a JavaScript string literal, with `version` the body version the page
+/// shows, and answers what `window.__wolfInPlace.read` answers: a string, or `null` when the page
+/// reads no block (`specs/raw-markup-text.md#front-ends`).
 #[must_use]
 pub fn raw_read_js(question: &str, version: u64) -> String {
     let literal = serde_json::Value::from(question);
