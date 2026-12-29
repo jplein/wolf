@@ -62,7 +62,7 @@ A kind change and a full load drop the record, and a full load's finish presents
 
 The match string goes by the same rule. `pagePaints` holds the string each page was last handed, so a wake hands nothing the page holds, and `PagePresentationSeam.paintDue` hands core's string only when it is one and differs. It rides the patch's or the swap's script when one runs, so no frame of the web view shows a new body without its ranges, and goes alone through `paintJS` otherwise.
 
-What the container records as handed to a page, the presentation, the match string, the body it keeps and the view asks, goes when the page's kind changes and when a full load replaces the page, `pagePaints`, `pageBodies` and `pageViews` through `forgetPageRecords(win:)`. One rule holds on both front-ends, GNOME's `drop_page_records` included, so the two do not drift.
+What the container records as handed to a page, the presentation, the match string, the raw-markup question, the body it keeps and the view asks, goes when the page's kind changes and when a full load replaces the page, `pagePaints`, `rawQuestions`, `pageBodies` and `pageViews` through `forgetPageRecords(win:)`. One rule holds on both front-ends, GNOME's `drop_page_records` included, so the two do not drift.
 
 `pageBodies` holds the body each page last took with its version, by a swap of a frame's body or a patch, and a swap that names no version, as `reloadDirtyPreviews`' are, drops it. A patch the page refuses changes nothing, and `patchSettled(win:)` then drops the kept body and `pageBodyVersions`' entry and presents the window's page again, which swaps, unless a full load is in flight. The reasons, the gap a refusal opens and why a preview's page always swaps are those of GNOME's `held_body` ([The active range](crates-wolf-gnome-src-preview-decisions.md#the-active-range)).
 
@@ -88,7 +88,7 @@ The script and its handler ride every page web view, as the page logic does. `as
 
 A preview's page is handed its pager's presentation by `presentPager(win:in:)` at each wake whose `presentPageFrames` finds it a preview's, and at its load's finish, in a `defer` of `previewDidFinishLoad` so that every branch, a fragment's included, hands it after its own work: the page records the first presentation since its load and runs nothing, and no wake may follow the finish.
 
-The pager's records, `pagerPresentations`, `pagerPaints` and `pagerViews`, are kept apart from the edit-in-place ones for the reasons of GNOME's ([The pager](crates-wolf-gnome-src-preview-decisions.md#the-pager)), and `forgetPagerRecords(win:)` drops them at a full load, at the web view's teardown and at a wake that finds an edit-in-place page.
+The pager's records, `pagerPresentations`, `pagerPaints`, `pagerRawQuestions` and `pagerViews`, are kept apart from the edit-in-place ones for the reasons of GNOME's ([The pager](crates-wolf-gnome-src-preview-decisions.md#the-pager)), and `forgetPagerRecords(win:)` drops them at a full load, at the web view's teardown and at a wake that finds an edit-in-place page.
 
 `presentPager(win:in:)` hands the match string first, through `handPagerPaint(win:to:)`, ahead of the guard that skips an unchanged presentation, with `pageBodyVersions[win]` as the version, for GNOME's reasons ([The pager](crates-wolf-gnome-src-preview-decisions.md#the-pager)).
 
@@ -105,6 +105,12 @@ No test tells a resize, whose view the next present asks, from a view asked at o
 A kind change and a full load drop it with the page's other records. A pane that shows a preview drops its mode ([Edit in place](../specs/pane-model.md#edit-in-place)), so its window leaves the list `wolf_set_in_place` holds, and Neovim then drops the window's view ([What Neovim holds of the viewport](../specs/edit-in-place.md#what-neovim-holds-of-the-viewport)). The answer last forwarded then no longer says what Neovim holds. A view that the page that comes back forwards again, though equal to the last, goes once, so the slice request's reasoning stands.
 
 The cost is a scroll Neovim makes itself. With the command of [The slice helper](runtime-nvim-decisions-edit-in-place.md#the-slice-helper), its `--only` set to `wolf_refit,flush` and its `wolf_show_slice` steps replaced by `--ex 'lua wolf_show_slice(1000, vim.b.changedtick, 3, 45, 20, 22, 29)' --eval 'winsaveview()' --ex 'exe "normal! \<C-e>"' --eval 'winsaveview()'`, the refit after Neovim's own `<C-e>` moved the anchor from 20 to 21 with `act` staying 1. The page follows nothing, so its view stays as it was, and core asks no slice for it.
+
+## The raw-markup question
+
+`handRawQuestion(win:question:preview:to:)` hands a page core's question about its raw-markup blocks through `PagePresentationSeam.readJS`, with `pageBodyVersions[win]` as the version: `presentPager(win:in:)` after `handPagerPaint(win:to:)`, and `presentPageFrame` after its step. It goes after the present and the paint for GNOME's reasons ([The raw-markup question](crates-wolf-gnome-src-preview-decisions.md#the-raw-markup-question)).
+
+The container keeps a record of each kind, `rawQuestions` and `pagerRawQuestions`, because `syncPreviewWebViews` forgets a preview page's edit-in-place records at every wake, and a wake that finds an edit-in-place page its pager records. One record cleared by both forgetters would hand `read()` again, and the page would repaint, at every wake. A refused patch clears `rawQuestions` as well, since the question went with the refused body, and a restart clears both.
 
 ## A press on the page
 

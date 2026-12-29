@@ -49,7 +49,7 @@ The rationale for the decisions below is in [the session decisions](../../../../
 
 - Every way the session ends, `end`, `kill` and an end from its Neovim, sends `ended` to each attached client before the connections close ([why](../../../../notes/crates-wolf-core-src-session-decisions.md#ended-reaches-every-client)).
 - A message for the window that shows the session, as `commands`, goes to the driver alone ([why](../../../../notes/crates-wolf-core-src-session-decisions.md#the-driver)).
-- The server and its clients take input, sizes and the appearance as [The driver](../../../../specs/sessions.md#the-driver) says ([why](../../../../notes/crates-wolf-core-src-session-decisions.md#the-driver)).
+- The server and its clients take input, sizes and the appearance as [The driver](../../../../specs/sessions.md#the-driver) says ([why](../../../../notes/crates-wolf-core-src-session-decisions.md#the-driver)). A page's `RawText` answer takes `input_role`'s default arm, unlike its `PageView`, so it claims nothing and the server's core holds the text whichever client's page answered.
 - The server keeps each connection's last `set_terminal_shown` of each terminal with the connection, and shows a terminal while any attached connection's shows it ([why](../../../../notes/crates-wolf-core-src-session-decisions.md#shown-while-any-client-shows-it)).
 - The `:qa` family in a server's Neovim reaches the server as the end request `WolfCore::take_end_request` answers on each wake, never as a `Command`, and only a Neovim of `wolf internal-server` sends it, which `WOLF_SESSION_SERVER` in its environment marks ([why](../../../../notes/crates-wolf-core-src-session-decisions.md#ending-from-neovim)).
 

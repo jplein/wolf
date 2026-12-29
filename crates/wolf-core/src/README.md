@@ -6,7 +6,7 @@ The rationale for the decisions below, and the present limitations, are in [the 
 
 ## Layout
 
-- `licenses/` holds the licence texts `licenses.rs` compiles in but those of the preview's Source families and Latin Modern Math, which sit beside their faces in `markdown/assets/`, each committed as `.txt`, never `.md` ([why](../../../notes/crates-wolf-core-src-decisions.md#licence-texts-are-plain-text)).
+- `licenses/` holds licence texts `licenses.rs` compiles in, each committed as `.txt`, never `.md` ([why](../../../notes/crates-wolf-core-src-decisions.md#licence-texts-are-plain-text)).
 
 ## The front-end surface
 
@@ -20,7 +20,7 @@ The rationale for the decisions below, and the present limitations, are in [the 
 - Nothing holds a core's tokio worker for long: blocking work runs on the blocking pool, and long-lived work on threads of its own ([why](../../../notes/wolf-core/threading.md#threading-and-locking)).
 - The snapshot's one lock is never held across an `.await`, and the wake fires only after it drops.
 - The nav-history mutex is never held with the snapshot lock.
-- The preview renderer's offer and scratch-text locks are each taken before a snapshot read and never while a snapshot guard is held ([why](../../../notes/wolf-core/preview.md#the-unit-table-offer)).
+- The preview renderer's offer, scratch-text and raw-text locks are taken before a snapshot read and never under a snapshot guard ([why](../../../notes/wolf-core/preview.md#the-unit-table-offer)).
 
 ## Input and blocking queries
 
@@ -97,6 +97,7 @@ The rationale for the decisions below, and the present limitations, are in [the 
 - `PREVIEW_PATCH_JS` in `markdown.rs` is the patch rule of [Loading a page](../../../specs/preview.md#loading-a-page), which each front-end wraps and none copies ([why](../../../notes/preview-typing-path.md#why-the-patch-is-shaped-as-it-is)).
 - `highlight_cache.rs` keeps code-block highlights until a `wolf_theme` or new default colours ([why](../../../notes/wolf-core/preview.md#the-code-block-highlight-cache)).
 - `preview.rs` pushes the body of each buffer a preview or an edit-in-place window shows, rendered outside the liveness accounting; a failure publishes nothing ([why](../../../notes/wolf-core/preview.md#the-pushed-body)). It offers Neovim each such body's unit table for an edit-in-place window through [`wolf_set_unit_table`](../../../specs/edit-in-place.md#the-unit-marks), but for one rendered again at the tick of the table Neovim holds ([why](../../../notes/wolf-core/preview.md#the-unit-table-offer)).
+- `preview.rs` holds each source's raw-markup texts by block bytes and re-renders with them ([why](../../../notes/wolf-core/preview.md#raw-markup-text)).
 - The fold derives `Snapshot.in_place` from the `wolf_windows` report, never from the pane layout ([why](../../../notes/wolf-core/preview.md#the-in-place-entry-comes-from-the-windows-report)).
 
 ## Opening files from outside Wolf

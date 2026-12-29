@@ -28,7 +28,9 @@ The block's projection is almost all line table, its text one stretch. Prose pay
 
 Text maps byte for byte where pulldown-cmark's payload is its source slice, which `markdown.rs` relies on for every text run. A character reference, a hard break's line end, a soft break's line end from `\r\n`, a footnote reference's number and inline code whose content is not its source slice, as one across a line end, render text that is not their bytes, so a range over any of their bytes covers all of it.
 
-Math renders MathML, which the page leaves out of a unit's text, and a failed render the `Text` the page shows, which maps. An image's alt text becomes an attribute, which holds no text node, and a raw-markup block is the author's markup, which core does not parse, so neither maps. pulldown-cmark gives the line end after a task list's checkbox and a tab's spaces in a code block's indentation an empty source range, so each sits at a point and is covered only by a range across it.
+Math renders MathML, which the page leaves out of a unit's text, and a failed render the `Text` the page shows, which maps. An image's alt text becomes an attribute, which holds no text node, so it does not map. pulldown-cmark gives the line end after a task list's checkbox and a tab's spaces in a code block's indentation an empty source range, so each sits at a point and is covered only by a range across it.
+
+A raw-markup block is the author's markup, which core does not parse, so it maps only the text a page read of it once core holds that text: each node found in the block's source, from the end of the node before it that was found, maps byte for byte, and the rest from no byte ([why](crates-wolf-core-src-markdown-decisions-raw-text.md#lining-up-by-content)).
 
 The `Projector` numbers footnotes with `FootnoteNumbers`, as `FootnoteWriter` writes them, because no event carries a number. Both take pulldown-cmark 0.12.2's `HtmlWriter`'s order, first appearance among references, definitions and references in an image's alt text, so a page numbers its notes as the writer would, and a bump of pulldown-cmark checks that order against its `html.rs`.
 

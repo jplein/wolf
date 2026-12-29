@@ -4,7 +4,7 @@ Last verified at commit `b18d1e1355be174be0eff21fcb8fe4b8b82a0857`.
 
 The rationale behind the decisions of [`crates/wolf-core/src/markdown/README.md`](../crates/wolf-core/src/markdown/README.md). The [stylesheet spec](../specs/markdown-stylesheet.md) owns the vertical arithmetic, and the module's own decisions are in [wolf-core's `src/` decisions](crates-wolf-core-src-decisions.md).
 
-Parts of their own hold the decisions of [the active range's page logic and its check](crates-wolf-core-src-markdown-decisions-active-range.md), of [the projection](crates-wolf-core-src-markdown-decisions-projection.md), of [the superscripts and the footnote labels](crates-wolf-core-src-markdown-decisions-superscripts.md), and of [the parts of a body](crates-wolf-core-src-markdown-decisions-parts.md).
+Parts of their own hold the decisions of [the active range's page logic and its check](crates-wolf-core-src-markdown-decisions-active-range.md), of [the projection](crates-wolf-core-src-markdown-decisions-projection.md), of [the text of a raw-markup block](crates-wolf-core-src-markdown-decisions-raw-text.md), of [the superscripts and the footnote labels](crates-wolf-core-src-markdown-decisions-superscripts.md), and of [the parts of a body](crates-wolf-core-src-markdown-decisions-parts.md).
 
 ## The marker rule
 

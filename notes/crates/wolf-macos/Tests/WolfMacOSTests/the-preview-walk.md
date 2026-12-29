@@ -1,0 +1,13 @@
+# A person's walk of a preview on macOS
+
+Last verified at commit `f3b4f110f89554ffd2801298faa0a997b7014066`.
+
+A preview's part of [what only a person checks](../../../../../crates/wolf-macos/Tests/WolfMacOSTests/README.md#what-only-a-person-checks) beside `WolfMacOSTests`, in the order a person walks it on a display:
+
+- the keys: in a long preview, `j`, `k`, `5j`, `<C-d>`, `<C-f>`, `gg`, `G`, `40G`, `zt`, `zz` and `zb` scrolling the page as a pager's do, with no cursor or grid showing, and a key held down scrolling smoothly; `:bd` in a preview, then Preview again, and `j` scrolling the page; and in a clicked preview, `:e `, `<Right>` and `<C-w>h` reaching Neovim;
+- following an editor: with an editor and its preview beside it, a far cursor move in the editor making the preview follow, and `n` in the preview then searching from what it shows;
+- searching: a wheel or trackpad scroll, then `n`, finding the next match from the view, not from above it; in a long preview, `/word` typed slowly scrolling to each match the line would land on, painting the others in `Search` and the landing one in `CurSearch`, and `<Esc>`, or a typed text that matches nothing, putting the page back exactly;
+- moving through matches: `<CR>`, `n`, `N`, `*` and `#` moving the current match with the page following it, and the history, `/` then `<Up>`, and `search hit BOTTOM` showing as in an editor pane; and a key that brings a typed text to match nothing, such as `x` after `/foo` on a long preview, for whether the page visibly jumps to an in-between place and back within the one key;
+- another pane's search: with an editor pane beside a preview, `/foo` typed in the editor pane painting the preview's matches as each key is typed, with no scroll of the preview, and `:nohlsearch` clearing both; `/click this` matching across a link in a preview and not in its source pane; and a pane turned from a preview to edit in place and back showing each kind's matches, never a flash of the other's;
+- the colours: under a colorscheme that sets `Search` and `CurSearch` apart, the current match showing in `CurSearch`'s colours in Traditional, Modern and Manuscript;
+- the text of its raw markup: in a preview of a document with `<div>`, `<details>`, `<table>` and `<pre>` blocks, `j` and `k` scrolling through them as through any block, `yy` on one yanking its text as the page shows it, and `/word` finding and painting a word in one; a `details` opened by a click leaving the matches after it in the same block on their words, its revealed text not found until the block changes; and with an editor pane and its preview beside it, typing in a raw block keeping the preview's text and matches up, with no flicker of the page.

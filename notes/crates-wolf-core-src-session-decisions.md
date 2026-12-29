@@ -154,6 +154,8 @@ A Neovim UI and a pty each have one size, so the session takes the driver's size
 
 A page's view is the driver's, as a size is. A front-end forwards it after each scroll and each presentation, with no act of the user's ([The slice](../specs/edit-in-place.md#the-slice)), so as input it would hand the drive to a tab in the background, and applied from any client it would let one that does not drive move the driver's slice and cursor through `wolf_show_slice`. A click on a page is the user acting, so it is input and claims the drive as a key does.
 
+A page's answer about its raw-markup blocks is not the driver's. It is the document's content, the same whichever page reads it, and core holds the first answer for a block's text, so the server applies it from every client, and a preview shown only in a tab that does not drive still gets its text. Like a view it comes with no act of the user's, so it claims no drive ([Front-ends](../specs/raw-markup-text.md#front-ends)).
+
 A terminal's pointer position arrives in pixels, which core reads at the terminal's cell size, the driver's. The input that makes a client the driver applies before the sizes it then sends, so each mouse and scroll event carries its sender's cell size, and core rescales the position to its own.
 
 `drop_conn` hands the driver over even for a connection already removed, as `message`'s fallback arm removes one that sent a message out of turn, so a connection that left that way never stays the driver.

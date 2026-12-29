@@ -129,6 +129,16 @@ EOF
 nix develop --command tools/nvim-probe.sh --lua "$p/setup.lua" --lua "$p/time.lua"
 ```
 
+## Raw-markup text
+
+The renderer holds the text pages answer for each source's raw-markup blocks, keyed by each block's source bytes, never by its unit or its lines. A character typed elsewhere in the document moves a block's unit and lines but leaves its bytes, so the next body renders with the block's text and its question lists nothing ([The question](../../specs/raw-markup-text.md#the-question)). Its rationale beside the page's is in [Raw-markup text](../crates-wolf-core-src-markdown-decisions-raw-text.md#the-first-answer-stands).
+
+Each publish keeps only the texts whose bytes a raw-markup block of the body it publishes holds, and drops every source's texts once no page shows it. So what the renderer holds is bounded by each shown source's newest body, each block by `RAW_TEXT_GROWTH` times its bytes, and a block edited away and typed back is asked again.
+
+An answer is checked against the question `raw_text::asked` reads from the published snapshot, and its blocks against the blocks of the body that question names. `publish` records a body's blocks, under the version it takes, before it writes the snapshot, and the renderer keeps the blocks of a source's latest bodies, `RAW_BODIES` of them. So whether the published snapshot names the old body or the new one when the pump reaches an answer, the renderer holds its blocks.
+
+A source is due when an answer brought it text with a node since its newest body's render, which the renderer tells by a count of such answers and the count each render read with its texts. A render therefore takes the texts and the count together, and one that an answer overtakes leaves the source due. The raw-text lock is taken before a snapshot read and never while a snapshot guard is held, as the offer lock is ([The unit table offer](#the-unit-table-offer)), and each refused block is logged at `debug`.
+
 ## The in-place entry comes from the windows report
 
 The fold makes `Snapshot.in_place` from the `wolf_windows` report alone, which carries the window's listing as in place, its buffer's filetype and its cursor, never from the pane layout. A session client's replica folds the same records, so it holds the entries with no message of its own, where the pane layout reaches a client only in the session state, which the fold never reads.

@@ -38,7 +38,7 @@ What the pane records as presented is what the page holds, so a wake sends nothi
 
 The match string goes by the same rule. `page_paint` holds the string the page was last handed, so a wake hands nothing the page holds, and `page_presentation::paint_due` hands core's string only when it is one and differs. It rides the present's, the patch's or the swap's script, so no frame of the web view shows a new body without its ranges, and goes alone otherwise, outside the active-range log.
 
-What the pane records as handed to a page, the presentation, the match string, the body it keeps and the view asks, goes with the web view, when the page's kind changes and when a full load replaces the page, all through `PaneWidgets::drop_page_records`. One rule holds on both front-ends, macOS's `forgetPageRecords(win:)` included, so the two do not drift.
+What the pane records as handed to a page, the presentation, the match string, the raw-markup question, the body it keeps and the view asks, goes with the web view, when the page's kind changes and when a full load replaces the page, all through `PaneWidgets::drop_page_records`. One rule holds on both front-ends, macOS's `forgetPageRecords(win:)` included, so the two do not drift.
 
 A frame's body comes by core's patch from `PaneWidgets::held_body`, the body the page last took with its version, so a typed character costs the page its paragraph rather than a parse and a layout of the whole body ([Presenting frames](../specs/edit-in-place.md#presenting-frames)). A swap that names no version clears it, and a full load leaves none, so the first frame after either swaps: one swap per load costs less than a patch the page must refuse and a second script.
 
@@ -89,6 +89,12 @@ The pane keeps `pager_handed` and `pager_asks` apart from the edit-in-place reco
 A preview's match string is handed as `__wolfPager.paint(s, v)`, from the snapshot read that builds the presentation and ahead of the check that skips an unchanged presentation, since the string changes while the presentation stands. The pane hands it whenever the string or `loaded.body_version` differs from the pair in `pager_paint`, and while core answers none it hands the string it last handed with the new version, so the page's `shown` follows the body it shows.
 
 No rule holds the string to the script that brings its body, as an edit-in-place page's rides its present: a preview's body arrives by core's preview patch, which keeps a node only for a block the edit left alone (`markdown.rs`'s `PREVIEW_PATCH_JS` doc), so a frame between the patch and the paint shows no highlight on changed text.
+
+## The raw-markup question
+
+A page counts a raw-markup block's text by the latest question it was handed, and only while that question names the version of the body it shows, which `read(q, v)` takes from `v` ([What the page counts](../specs/raw-markup-text.md#what-the-page-counts)). So the pane hands the question after the pass's present and paint, with the version of the body the page then holds: `loaded.body_version` for a preview's page, and the frame's body version for an edit-in-place page once its step is handed. Handed before them, the page would take a body it has not yet received for the one it shows.
+
+The pane keeps a record of each kind, `raw_handed` and `pager_raw_handed`, because each wake drops the other kind's records: a preview's page drops the edit-in-place records, and a wake that finds an edit-in-place page drops the pager's. One record dropped by both would hand `read()` again, and the page would repaint, at every wake. `present_refused_page` drops `raw_handed` as well, since the question went with a body the page refused, and the swap after it brings that body again.
 
 ## A press on an edit-in-place page
 
