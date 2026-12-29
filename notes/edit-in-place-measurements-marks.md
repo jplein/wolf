@@ -17,7 +17,7 @@ What 5,000 points cost over the `long_document` example's output (21,700 lines, 
 | The band: a slot row (`growMs`)                           | 1, 1        | 3, 3      |
 | The band: a scroll of 5,000 px and its event (`scrollMs`) | 1, 1        | 3, 3      |
 
-The band drew 12 markers at the paint and 13 after the scroll in both engines. A typed character's patch with its present costs 11 ms in `WKWebView` ([With the patch](edit-in-place-measurements-typing-patch.md#with-the-patch)). `marks-unbanded.js`'s `scrolls`, the `scroll` events in the 300 ms after a `scrollTo`, read 0 in `WKWebView`'s never-shown view and 1 in WebKitGTK's, which is why the checker's scroll steps dispatch their own.
+The band drew 12 markers at the paint and 13 after the scroll in both engines. A typed character's patch with its present costs 11 ms in `WKWebView` ([With the patch](edit-in-place-measurements-typing-patch.md#with-the-patch)). `marks-unbanded.js`'s `scrolls`, the `scroll` events in the 300 ms after a `scrollTo`, read 0 in `WKWebView`'s never-shown view in a regina worker and 1 in WebKitGTK's, which is why the checker's scroll steps dispatch their own. Outside a worker `WKWebView` fires its own too, as `EditInPlaceScrollTests` measures.
 
 The patch cost check judges the same paint against the typed patch in each engine's tests, on 2026-12-28. `PreviewStylesheetDomTests`' `testAPatchCostsAFractionOfASwap` on the macOS worker read `"replaced":{"patch":6,"swap":345}` and `"hidden":2,"marks":10`. wolf-gnome's `a_patch_costs_a_fraction_of_a_swap_under_cage` on the Linux worker read `` `hidden` 4 ms against the typed patch's 15 ms, 15 of 5000 points marked ``.
 

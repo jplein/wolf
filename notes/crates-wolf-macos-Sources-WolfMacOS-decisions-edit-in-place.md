@@ -92,7 +92,7 @@ The pager's records, `pagerPresentations`, `pagerPaints`, `pagerRawQuestions` an
 
 `presentPager(win:in:)` hands the match string first, through `handPagerPaint(win:to:)`, ahead of the guard that skips an unchanged presentation, with `pageBodyVersions[win]` as the version, for GNOME's reasons ([The pager](crates-wolf-gnome-src-preview-decisions.md#the-pager)).
 
-A present changes the view when it follows the cursor, places a slot or names another range, so each present asks the page its view. No `scroll` event stands in for the follow offscreen: in a window never shown, `window.scrollTo` moves `scrollY` but fires none, and one dispatched on `document` reaches a listener on `window`. The web-view probe command in the class doc of `EditInPlaceScrollTests.swift` printed `[500,0,1]`.
+A present changes the view when it follows the cursor, places a slot or names another range, so each present asks the page its view. No `scroll` event stands in for the follow in a regina worker: in a window never shown there, `window.scrollTo` moves `scrollY` but fires none, and one dispatched on `document` reaches a listener on `window`. The web-view probe command in the class doc of `EditInPlaceScrollTests.swift` printed `[500,0,1]` there, and `[500,1,2]` outside a worker, where the engine fires its own.
 
 A change of the page's shape asks only when the grid keeps its size, in `askPageGrid(win:)`'s answer. Neovim answers `nvim_ui_try_resize_grid` before it reports the resized grid, and core's input pump goes on to the next event once Neovim answers, so core could read a view sent with a resize against the grid from before it and drop the repeat sent after as equal. The resized grid's refit brings a frame, whose present asks.
 
