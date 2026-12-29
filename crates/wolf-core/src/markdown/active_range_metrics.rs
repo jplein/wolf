@@ -835,8 +835,8 @@ const FAIL_FACE_CSS = `
 }
 body.wolf-markdown code { font-family: 'Wolf Unloadable', monospace !important; }
 `;
-// A window never shown fires no scroll event, so a scroll step dispatches what a shown one fires.
-// See specs/page-search.md#a-match-with-no-rendered-text
+// A regina worker's never-shown window fires no scroll event, though outside one the engine fires
+// its own, so a scroll step dispatches one. See specs/page-search.md#a-match-with-no-rendered-text
 const scrolled = () => window.dispatchEvent(new Event('scroll'));
 // Whether a mutation record is the markers' own: their layer's, or one adding or removing it.
 const isMarks = (node) =>

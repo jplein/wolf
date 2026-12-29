@@ -22,13 +22,15 @@ import XCTest
 /// `n` is `max(1, floor(innerHeight / cell))`. Every expected scroll is worked out from the
 /// reading by the spec's rules, so it holds at any viewport the fixture lays out.
 ///
-/// The view fires no `scroll` event after a `scrollTo`, so a test whose behaviour runs through
-/// the page's scroll report dispatches `scroll` on `document` itself, as
-/// `EditInPlaceScrollTests` measures. A test that counts the page logic's scrolls wraps
-/// `window.scrollTo` in `PaneContainerView.previewWorld`, where the page logic runs, before its
-/// stimulus. A test reads whether the scratch's cursor moved through `preview_pager(win)`,
-/// whose place changes with it, at every wake, and reads the cursor itself through
-/// `readback`.
+/// In a regina worker the view fires no `scroll` event after a `scrollTo`, so a test whose
+/// behaviour runs through the page's scroll report dispatches `scroll` on `document` itself.
+/// Outside a worker the engine fires its own about 25 ms after a `scrollTo` that moves the page,
+/// as `EditInPlaceScrollTests` measures, so such a test holds whether or not that one came before
+/// its own: PN45 dispatches one as soon as the page has followed its source, which makes that
+/// order in a worker. A test that counts the page logic's scrolls wraps `window.scrollTo` in
+/// `PaneContainerView.previewWorld`, where the page logic runs, before its stimulus. A test reads
+/// whether the scratch's cursor moved through `preview_pager(win)`, whose place changes with it,
+/// at every wake, and reads the cursor itself through `readback`.
 ///
 /// PN43 and PN44 preview a document of their own, `tallImageSource` or `tallBlockSource`, whose
 /// tall box holds no character in the viewport they scroll to, and read what `view()` answers
@@ -68,6 +70,7 @@ import XCTest
 /// | PN29 | `testAKeysScrollThatLeavesTheCursorOutMovesItWithNoScrollReport` |
 /// | PN43 | `testAViewInAnImageTallerThanTheViewportNamesTheNextUnit` |
 /// | PN44 | `testAViewBelowARawBlockTallerThanTheViewportNamesTheBlock` |
+/// | PN45 | `testAScrollEventRightAfterTheFollowMovesTheScratchCursor` |
 @MainActor
 final class PreviewPagerTests: XCTestCase {
   typealias Key = PreviewViewFixture.Key
@@ -601,12 +604,27 @@ final class PreviewPagerTests: XCTestCase {
         + " times in a \(EditInPlaceViewFixture.settle) s settle")
   }
 
-  // MARK: - PN28
+  // MARK: - PN28 and PN45
 
   /// PN28. With the source's editor beside its preview and active, `90G` in the editor makes
   /// the preview's page follow, and a scroll report of that page then moves the preview's
   /// scratch cursor onto the first paragraph wholly in its viewport.
   func testAPreviewFollowingItsSourcesCursorMovesTheScratchCursor() {
+    followedPageMovesTheScratchCursor(engineFirst: false)
+  }
+
+  /// PN45. PN28 in the order the engine gives outside a regina worker, where it fires its own
+  /// `scroll` event after the follow's `scrollTo`: a `scroll` dispatched on `document` as soon as
+  /// the page has followed brings the scroll report that moves the cursor before the test's own
+  /// scroll.
+  func testAScrollEventRightAfterTheFollowMovesTheScratchCursor() {
+    followedPageMovesTheScratchCursor(engineFirst: true)
+  }
+
+  /// PN28's and PN45's body. With `engineFirst`, it dispatches `scroll` on `document` once the
+  /// page has followed and before the settle. It then waits for the presentation to place the
+  /// cursor on the first paragraph in view, which holds whichever scroll report moved it.
+  private func followedPageMovesTheScratchCursor(engineFirst: Bool) {
     guard let fixture = PreviewViewFixture(inOtherPane: true, source: Self.source) else { return }
     defer { fixture.shutdown() }
     guard fixture.waitForPage(), fixture.layoutTypes(Self.typed), fixture.focusContainer()
@@ -629,30 +647,43 @@ final class PreviewPagerTests: XCTestCase {
           + " its scrollY stays \(String(describing: followed))")
       return
     }
+    if engineFirst {
+      guard let y = scrollY(web), userScroll(web, to: y) else {
+        XCTFail("premise: the followed page takes a `scroll` dispatched on `document` in place")
+        return
+      }
+    }
     settle(fixture)
-    let start = fixture.handle.preview_pager(win).toString()
     guard let y = scrollY(web), userScroll(web, to: y), let r = read(web),
       let first = r.firstInView, first > 1
     else {
       XCTFail("premise: the followed page shows no paragraph wholly, or still the first")
       return
     }
-    let moved = presentationMoves(fixture, of: win, from: start)
+    var placed: Int?
+    _ = fixture.base.wake(until: {
+      placed = placedParagraph(fixture.handle.preview_pager(win).toString())
+      return placed == first
+    })
     let at = cursor(fixture, of: win)
     XCTAssertTrue(
-      moved && at?.line == first,
+      placed == first && at?.line == first,
       "a scroll report of the preview's page, which followed its source to \(y), must move the"
         + " preview's scratch cursor from line 1 to paragraph \(first), the first wholly in its"
-        + " viewport, though the preview is not the active pane; it stands at"
-        + " \(String(describing: at)), and the presentation moved \(moved)")
+        + " viewport, though the preview is not the active pane"
+        + (engineFirst ? ", with a `scroll` dispatched as soon as the page followed" : "")
+        + "; it stands at \(String(describing: at)), and the presentation places it on paragraph"
+        + " \(String(describing: placed))")
   }
 
   // MARK: - PN29
 
   /// PN29. With the cursor on the first line at the page's top, `<C-d>` scrolls the first line's
   /// place out of the viewport and moves the scratch's cursor to the start of the first
-  /// paragraph wholly in view, with no scroll report: the view never fires one after a
-  /// `scrollTo`, so the move comes from the view the container asks after the presentation.
+  /// paragraph wholly in view, with no scroll report: in a regina worker the view fires none
+  /// after a `scrollTo`, so there the move comes from the view the container asks after the
+  /// presentation. Outside a worker the engine fires its own after that `scrollTo`, so only a
+  /// worker's run shows the move without one.
   func testAKeysScrollThatLeavesTheCursorOutMovesItWithNoScrollReport() {
     guard let fixture = pager() else { return }
     defer { fixture.shutdown() }

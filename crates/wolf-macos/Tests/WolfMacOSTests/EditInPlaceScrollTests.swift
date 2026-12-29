@@ -21,14 +21,17 @@ import XCTest
 /// its source line.
 ///
 /// A test scrolls with `window.scrollTo` to a whole number of pixels and then dispatches a
-/// `scroll` event on `document`, in one script, since a window never shown fires none.
+/// `scroll` event on `document`, in one script, since in a regina worker a window never shown
+/// fires none. Outside a worker the engine fires its own after that `scrollTo` too.
 ///
 /// ## Premises about the components
 ///
-/// - In a window never shown, `window.scrollTo` moves `scrollY` but fires no `scroll` event, and a
-///   `scroll` event dispatched on `document` reaches a listener on `window`, as an engine's own
-///   does. Over a heading and a fenced block of 120 rows, this printed `[500,0,1]`, the scroll
-///   position, the events before the dispatch and those after:
+/// - In a window never shown in a regina worker, `window.scrollTo` moves `scrollY` but fires no
+///   `scroll` event, and a `scroll` event dispatched on `document` reaches a listener on
+///   `window`, as an engine's own does. Over a heading and a fenced block of 120 rows, this
+///   printed `[500,0,1]` there, the scroll position, the events before the dispatch and those
+///   after. Run outside a worker it printed `[500,1,2]`: the engine fired its own within the 3 s
+///   wait, and the dispatched one made two.
 ///
 ///   ~~~sh
 ///   { printf '# Tall\n\n```text\n'; seq -f 'row %03g of the tall block' 120; printf '```\n'; } \
@@ -37,6 +40,19 @@ import XCTest
 ///     addEventListener('scroll', () => n++); scrollTo(0, 500); const y = scrollY;
 ///     await new Promise((r) => setTimeout(r, 3000)); const before = n;
 ///     document.dispatchEvent(new Event('scroll', { bubbles: true })); return [y, before, n];"
+///   ~~~
+/// - Outside a regina worker, the engine fires one `scroll` event about 25 ms after a
+///   `window.scrollTo` that moves the page, and none for a `scrollTo` to where the page stands.
+///   Over a `scroll.md` of 200 one-line paragraphs, run outside a worker, this printed
+///   `[500,[25]]`, the scroll position and the time of each event after the first `scrollTo`,
+///   in ms:
+///
+///   ~~~sh
+///   nix develop --command tools/webview-probe.sh --markdown scroll.md --js 'window.__t = [];
+///     const t0 = performance.now(); document.addEventListener("scroll", () => {
+///     window.__t.push(Math.round(performance.now() - t0)); }); window.scrollTo(0, 500);
+///     return new Promise(r => setTimeout(() => { window.scrollTo(0, 500); setTimeout(() =>
+///     r(JSON.stringify([window.scrollY, window.__t])), 500); }, 1000));'
 ///   ~~~
 /// - The block's rows are too short to wrap. The setup checks it as a `premise:`, against the
 ///   page's columns and against the frame's rows, which are then the unit's lines.
