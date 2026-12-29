@@ -24,7 +24,8 @@ import XCTest
 /// sends a key it types alone only once the command line shows the one before it, since Neovim's
 /// incremental search moves the cursor only at a key that comes with no other pending
 /// (`notes/preview-navigation-measurements-search.md#the-cursor-while-a-pattern-is-typed`).
-/// Every expected scroll is worked out from a reading by task 7's rule.
+/// Every expected scroll is worked out from a reading by the follow rule of
+/// `specs/preview-navigation.md#the-cursor-and-the-page`.
 ///
 /// ## Premises about the components
 ///

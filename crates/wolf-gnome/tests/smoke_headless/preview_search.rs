@@ -13,7 +13,7 @@
 //! the cell, each paragraph's place and, through [`QG_REGISTRIES`], the ranges of the
 //! `wolf-search` and `wolf-cur-search` highlights as (unit, text), sorted. `n` is
 //! `max(1, floor(innerHeight / cell))`, and every expected scroll is worked out from a reading by
-//! task 7's rule (`specs/preview-navigation.md#the-cursor-and-the-page`).
+//! the follow rule of `specs/preview-navigation.md#the-cursor-and-the-page`.
 //!
 //! With `page_presentation::ACTIVE_RANGE_LOG_ENV` set, the app writes a [`PG_PAGER_PREFIX`] line
 //! with the window's cursor each time it hands a preview's page a pager presentation, and a
