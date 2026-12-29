@@ -48,7 +48,7 @@ extension NSWindow {
 /// shows the window. Wakes reach this controller through its `TabCore`, which
 /// `WindowRegistry` resolves from the core's `wakeToken`.
 final class WolfWindowController: NSObject, NSWindowDelegate, HistoryNavigating,
-  PaneModeSwitching, TabCoreView
+  PaneModeSwitching, PreviewThemeChoosing, TabCoreView
 {
   /// Initial grid width in columns.
   private static let initialCols = 80
@@ -266,6 +266,7 @@ final class WolfWindowController: NSObject, NSWindowDelegate, HistoryNavigating,
     // not in the responder chain and a `target: nil` action could never reach it.
     window.historyNav = self
     window.paneModes = self
+    window.previewThemes = self
 
     // Below the container's toast and overlays, so a refusal's toast shows in an empty tab.
     let emptyState = EmptyStateView()
@@ -432,6 +433,7 @@ final class WolfWindowController: NSObject, NSWindowDelegate, HistoryNavigating,
     // layout, so `historyWin` addresses the pane the user now sees.
     window?.refreshHistoryToolbar(canBack: historyCanBack, canForward: historyCanForward)
     window?.refreshPaneModeToolbar(mode: activePaneMode)
+    window?.refreshPreviewThemeToolbar(previewThemeState)
     // An empty-state window never scans or reroots; the first wake after `didOpenFolder()` reroots
     // the tree at the opened folder.
     if hasFolder {
@@ -876,6 +878,22 @@ final class WolfWindowController: NSObject, NSWindowDelegate, HistoryNavigating,
     PaneModeToolbarSeam.mode(
       terminal: paneContainer?.activeTerminal != nil, markdown: isMarkdownActive,
       preview: isPreviewActive, inPlace: isEditInPlaceActive)
+  }
+
+  /// What the toolbar's preview theme pop-up shows, by
+  /// `PreviewThemeToolbarSeam.state(themes:paneTheme:defaultTheme:document:)` over the layout
+  /// the pane container last read: enabled while the active pane has a mode.
+  var previewThemeState: PreviewThemeToolbarSeam.State {
+    let layout = paneContainer?.published ?? .empty
+    return PreviewThemeToolbarSeam.state(
+      themes: layout.themes, paneTheme: paneContainer?.activePaneTheme,
+      defaultTheme: layout.defaultTheme, document: activePaneMode != nil)
+  }
+
+  /// Sets the active pane's theme to the one named `name`:
+  /// `PaneContainerView.chooseActivePaneTheme(_:)`.
+  func choosePreviewTheme(named name: String) {
+    paneContainer?.chooseActivePaneTheme(name)
   }
 
   /// Puts the active pane into `mode` with the command of that name; nothing for the mode it

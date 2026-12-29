@@ -75,6 +75,17 @@ extension PaneContainerView {
     return menu
   }
 
+  /// The active pane's theme by name, or `nil` for a pane with none yet.
+  var activePaneTheme: String? { activePane.flatMap { published.paneThemes[$0] } }
+
+  /// Sets the active pane's theme to the one named `name`, and the default, as core's pane
+  /// model decides; then follows the layout it publishes, whose theme change reloads a page.
+  func chooseActivePaneTheme(_ name: String) {
+    guard let pane = activePane else { return }
+    handle.pane_set_theme(pane, name)
+    applyLayout()
+  }
+
   /// Sets the pane theme menu item `item` names to its theme, and the default, as core's pane
   /// model decides; then follows the layout it publishes, whose theme change reloads the page.
   @objc func chooseTheme(_ item: NSMenuItem) {

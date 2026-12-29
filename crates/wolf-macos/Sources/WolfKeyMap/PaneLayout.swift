@@ -286,6 +286,9 @@ public struct PublishedLayout: Equatable {
   public let zoomed: PaneId?
   /// Where the restore of a saved tab stands.
   public let restore: RestorePhase
+  /// The default theme by name, which a pane with no theme takes when it first shows a page;
+  /// `nil` until core has read it.
+  public let defaultTheme: String?
 
   /// The layout before core publishes one: version `0` and no pane.
   public static let empty = PublishedLayout(
@@ -296,7 +299,7 @@ public struct PublishedLayout: Equatable {
   public init(
     version: UInt64, root: PaneLayout?, drawer: PaneId?, drawerShare: Double,
     bindings: [PaneId: PaneBinding], paneThemes: [PaneId: String], themes: [PreviewThemeChoice],
-    active: PaneId?, zoomed: PaneId?, restore: RestorePhase
+    active: PaneId?, zoomed: PaneId?, restore: RestorePhase, defaultTheme: String? = nil
   ) {
     self.version = version
     self.root = root
@@ -308,11 +311,13 @@ public struct PublishedLayout: Equatable {
     self.active = active
     self.zoomed = zoomed
     self.restore = restore
+    self.defaultTheme = defaultTheme
   }
 
   /// Reads `layout`'s accessors once each and decodes them, `0` ids meaning none.
   public init(ffi layout: FfiPaneLayout) {
     let id: (UInt64) -> PaneId? = { $0 == 0 ? nil : $0 }
+    let defaultTheme = layout.default_theme().toString()
     self.init(
       version: layout.version(),
       root: PaneLayout.decode(
@@ -330,7 +335,8 @@ public struct PublishedLayout: Equatable {
         titles: layout.theme_titles().map { $0.as_str().toString() }),
       active: id(layout.active()),
       zoomed: id(layout.zoomed()),
-      restore: RestorePhase(ffi: layout.restore()))
+      restore: RestorePhase(ffi: layout.restore()),
+      defaultTheme: defaultTheme.isEmpty ? nil : defaultTheme)
   }
 
   /// The tree's leaves, depth-first; empty with no tree.

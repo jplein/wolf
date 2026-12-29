@@ -227,6 +227,17 @@ impl FfiPaneLayout {
         })
     }
 
+    /// The default theme's [`wolf_core::PreviewTheme::name`], which a pane with no theme takes
+    /// when it first shows a page; `""` until core has read it.
+    #[must_use]
+    pub fn default_theme(&self) -> String {
+        guarded(None, String::new(), || {
+            self.layout
+                .default_theme
+                .map_or_else(String::new, |t| t.name().to_owned())
+        })
+    }
+
     /// Every theme a preview pane may take, Traditional first, by
     /// [`wolf_core::PreviewTheme::name`].
     #[must_use]

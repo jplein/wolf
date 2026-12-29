@@ -1511,6 +1511,8 @@ mod ffi {
         fn pane_terminals(&self) -> Vec<u64>;
         // Per bound pane, as above: its preview theme's name, "" until it first shows a page.
         fn pane_themes(&self) -> Vec<String>;
+        // The default theme's name, "" until core has read it.
+        fn default_theme(&self) -> String;
         // Every theme a pane may take, Traditional first, by name and by display name.
         fn theme_names(&self) -> Vec<String>;
         fn theme_titles(&self) -> Vec<String>;

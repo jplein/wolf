@@ -29,6 +29,15 @@ protocol PaneModeSwitching: AnyObject {
   func switchPaneMode(to mode: PaneModeToolbarSeam.Mode)
 }
 
+/// What the toolbar's preview theme pop-up needs from the window controller, by explicit
+/// delegation for the reason `HistoryNavigating` gives.
+protocol PreviewThemeChoosing: AnyObject {
+  /// What the pop-up shows for the active pane.
+  var previewThemeState: PreviewThemeToolbarSeam.State { get }
+  /// Sets the active pane's theme to the one named `name`.
+  func choosePreviewTheme(named name: String)
+}
+
 /// The main "Wolf" window. Its `contentViewController` is an
 /// `EditorSplitViewController`; the window uses a transparent
 /// `.fullSizeContentView` titlebar.
@@ -50,6 +59,10 @@ final class MainWindow: NSWindow {
   /// The pane mode control's toolbar item identifier, from ``PaneModeToolbarSeam``.
   static let paneModeItemIdentifier = NSToolbarItem.Identifier(PaneModeToolbarSeam.identifier)
 
+  /// The preview theme pop-up's toolbar item identifier, from ``PreviewThemeToolbarSeam``.
+  static let previewThemeItemIdentifier = NSToolbarItem.Identifier(
+    PreviewThemeToolbarSeam.identifier)
+
   /// The side of a pane mode icon, in points.
   private static let paneModeIconSide: CGFloat = 20
 
@@ -64,6 +77,9 @@ final class MainWindow: NSWindow {
 
   /// The window controller, for the pane mode control. Weak, and assigned as `historyNav` is.
   weak var paneModes: PaneModeSwitching?
+
+  /// The window controller, for the preview theme pop-up. Weak, and assigned as `historyNav` is.
+  weak var previewThemes: PreviewThemeChoosing?
   /// Fixed initial width of the file-tree sidebar pane in points.
   static let treePaneWidth: CGFloat = 240
 
@@ -306,6 +322,39 @@ final class MainWindow: NSWindow {
     if control.selectedSegment != segment { control.selectedSegment = segment }
   }
 
+  /// Sets the preview theme pop-up from `state`: its menu rebuilt when the themes differ, the
+  /// shown theme selected, which checks it in the menu, and the pop-up enabled or not. A no-op
+  /// until the toolbar has built the item. `WolfWindowController.onRenderWake()` calls it.
+  func refreshPreviewThemeToolbar(_ state: PreviewThemeToolbarSeam.State) {
+    let item = toolbar?.items.first { $0.itemIdentifier == Self.previewThemeItemIdentifier }
+    guard let popUp = item?.view as? NSPopUpButton else { return }
+    let listed = popUp.itemArray.map {
+      PreviewThemeChoice(name: $0.representedObject as? String ?? "", title: $0.title)
+    }
+    if listed != state.themes {
+      popUp.removeAllItems()
+      for theme in state.themes {
+        popUp.addItem(withTitle: theme.title)
+        popUp.lastItem?.representedObject = theme.name
+      }
+      popUp.sizeToFit()
+      popUp.invalidateIntrinsicContentSize()
+    }
+    let index = state.themes.firstIndex { $0.name == state.selected } ?? -1
+    if popUp.indexOfSelectedItem != index { popUp.selectItem(at: index) }
+    if popUp.isEnabled != state.enabled { popUp.isEnabled = state.enabled }
+  }
+
+  /// Toolbar preview theme pop-up action: the window controller sets the active pane's theme to
+  /// the chosen item's, and the pop-up is set from the pane again, which undoes a choice core
+  /// did not take.
+  @objc func previewThemeToolbarAction(_ sender: NSPopUpButton) {
+    guard let previewThemes, let name = sender.selectedItem?.representedObject as? String
+    else { return }
+    previewThemes.choosePreviewTheme(named: name)
+    refreshPreviewThemeToolbar(previewThemes.previewThemeState)
+  }
+
   /// Toolbar pane mode control action. A `.selectOne` click has already selected the clicked
   /// segment; the window controller puts the pane into its mode, and the control is set from
   /// the pane by the wakes that follow and once more after `paneModeSettle`.
@@ -378,10 +427,10 @@ extension MainWindow: NSToolbarDelegate {
     ).map(NSToolbarItem.Identifier.init(_:))
   }
 
-  /// The whole toolbar: the locked leading items, then the pane mode control at the trailing
-  /// edge, a flexible space ahead of it.
+  /// The whole toolbar: the locked leading items, then, at the trailing edge with a flexible
+  /// space ahead of them, the preview theme pop-up and the pane mode control.
   private static var toolbarItemIdentifiers: [NSToolbarItem.Identifier] {
-    orderedItemIdentifiers + [.flexibleSpace, paneModeItemIdentifier]
+    orderedItemIdentifiers + [.flexibleSpace, previewThemeItemIdentifier, paneModeItemIdentifier]
   }
 
   func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
@@ -425,7 +474,30 @@ extension MainWindow: NSToolbarDelegate {
     if itemIdentifier == Self.paneModeItemIdentifier {
       return paneModeItem(identifier: itemIdentifier)
     }
+    if itemIdentifier == Self.previewThemeItemIdentifier {
+      return previewThemeItem(identifier: itemIdentifier)
+    }
     return nil
+  }
+
+  /// Builds the preview theme pop-up: a pop-up button, which shows its selected item's title
+  /// and checks that item in its menu. It starts disabled with no item, and
+  /// `refreshPreviewThemeToolbar(_:)` fills it from core's themes and the active pane.
+  private func previewThemeItem(identifier: NSToolbarItem.Identifier) -> NSToolbarItem {
+    let popUp = NSPopUpButton(frame: .zero, pullsDown: false)
+    popUp.bezelStyle = .toolbar
+    popUp.autoenablesItems = false
+    popUp.target = self
+    popUp.action = #selector(previewThemeToolbarAction(_:))
+    popUp.toolTip = PreviewThemeToolbarSeam.toolTip
+    popUp.isEnabled = false
+
+    let item = NSToolbarItem(itemIdentifier: identifier)
+    item.view = popUp
+    item.label = PreviewThemeToolbarSeam.label
+    item.paletteLabel = PreviewThemeToolbarSeam.label
+    item.toolTip = PreviewThemeToolbarSeam.toolTip
+    return item
   }
 
   /// Builds the pane mode control: one segment per mode, disabled with nothing selected until

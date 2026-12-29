@@ -239,8 +239,8 @@ extension PaneContainerView {
       let document = page.document
       let sourceFullWidth = document.fullWidth
       previewFullWidthByGrid[grid] = sourceFullWidth
+      // No strip shows its pane's theme: the toolbar's pop-up is the theme's place.
       let paneTheme = published.paneThemes[pane]
-      previewThemeTitlesByGrid[grid] = published.themes.first { $0.name == paneTheme }?.title
 
       // `PreviewLoad` keeps the cursor out, so a cursor-only change cannot arm the reload. Version 0
       // is no body yet, and a pane with no theme yet has no load either.

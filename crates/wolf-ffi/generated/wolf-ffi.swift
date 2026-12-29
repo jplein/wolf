@@ -5208,6 +5208,10 @@ extension FfiPaneLayoutRef {
         RustVec(ptr: __swift_bridge__$FfiPaneLayout$pane_themes(ptr))
     }
 
+    public func default_theme() -> RustString {
+        RustString(ptr: __swift_bridge__$FfiPaneLayout$default_theme(ptr))
+    }
+
     public func theme_names() -> RustVec<RustString> {
         RustVec(ptr: __swift_bridge__$FfiPaneLayout$theme_names(ptr))
     }

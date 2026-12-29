@@ -91,6 +91,9 @@ pub struct PaneLayout {
     pub zoomed: Option<PaneId>,
     /// Where the restore of a saved tab stands.
     pub restore: RestorePhase,
+    /// The default theme as the model last read or set it, which a pane with no theme takes
+    /// when it first shows a page; `None` until the model has read it.
+    pub default_theme: Option<PreviewTheme>,
 }
 
 impl Default for PaneLayout {
@@ -104,6 +107,7 @@ impl Default for PaneLayout {
             active: None,
             zoomed: None,
             restore: RestorePhase::None,
+            default_theme: None,
         }
     }
 }
@@ -569,8 +573,11 @@ pub(crate) struct PaneModel {
     intents: VecDeque<(u64, LayoutIntent)>,
     opens: VecDeque<FileOpen>,
     /// The open whose whole-tab split is in flight.
-    split_left: Option<FileOpen>,    /// The mode asked of a window's pane, which it takes the next time it is found an edit pane.
+    split_left: Option<FileOpen>,
+    /// The mode asked of a window's pane, which it takes the next time it is found an edit pane.
     wanted: BTreeMap<i64, EditMode>,
+    /// The default theme as last read or set here. Another session server may have set it since.
+    default_theme: Option<PreviewTheme>,
 }
 
 impl PaneModel {
@@ -593,6 +600,7 @@ impl PaneModel {
             opens: VecDeque::new(),
             split_left: None,
             wanted: BTreeMap::new(),
+            default_theme: None,
         }
     }
 
@@ -641,6 +649,7 @@ impl PaneModel {
             active: self.active,
             zoomed: self.zoomed,
             restore: self.restore.phase(),
+            default_theme: self.default_theme,
         }
     }
 
@@ -755,10 +764,13 @@ impl PaneModel {
                 fx.push(PaneEffect::ToggleTerminal);
             }
             PaneOp::SetTheme { pane, theme } => {
-                let win = self.win_of(pane);
-                let showing = win.is_some_and(|w| view.shows_page(w));
-                if let Some(target) = self.bound.get_mut(&pane).filter(|_| showing) {
+                // A document pane takes a theme before it shows a page; a terminal pane never.
+                let document = self.win_of(pane).is_some_and(|w| {
+                    view.shows_page(w) || view.shows(w) == Some(Shows::Edit)
+                });
+                if let Some(target) = self.bound.get_mut(&pane).filter(|_| document) {
                     target.theme = Some(theme);
+                    self.default_theme = Some(theme);
                     fx.push(PaneEffect::WriteDefaultTheme(theme));
                 }
             }
@@ -772,7 +784,7 @@ impl PaneModel {
     /// another may have changed it.
     fn ask_default_theme(&self, view: &View, fx: &mut Vec<PaneEffect>) {
         let unthemed = |b: &Bound| b.theme.is_none() && view.shows_page(b.win);
-        if self.bound.values().any(unthemed) {
+        if self.default_theme.is_none() || self.bound.values().any(unthemed) {
             fx.push(PaneEffect::ReadDefaultTheme);
         }
     }
@@ -780,6 +792,7 @@ impl PaneModel {
     /// The stored `default`, read for [`PaneEffect::ReadDefaultTheme`] with `view` read after
     /// it: every bound pane showing a page with no theme yet takes it.
     pub(crate) fn theme_new_pages(&mut self, default: PreviewTheme, view: &View) {
+        self.default_theme = Some(default);
         for bound in self.bound.values_mut() {
             if bound.theme.is_none() && view.shows_page(bound.win) {
                 bound.theme = Some(default);
