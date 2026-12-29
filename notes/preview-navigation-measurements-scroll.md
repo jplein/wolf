@@ -75,6 +75,8 @@ wolf-pager: win=1000 line=9 col=0 pager={"follow":0,"place":[17,18,0,1],"edge":n
 PW_M2_BEFORE_NOTCH
 ```
 
+Those lines are of the commit the header names. A preview's forwarded view logs as `wolf-pager-view:` from `219c49a5`, and a presentation carries `search` and `land` after `scroll`.
+
 Run alone, as `regina on linux -- sh -c 'cargo build -p wolf-core --bin wolf && TMPDIR=$(mktemp -d /tmp/w.XXXXXX) cargo test -p wolf-gnome --test smoke_headless -- --exact preview_pager::preview_pager_wheel_moves_the_cursor_under_cage'`, it logged one `wolf-pager:` line for each cursor line from 2 to 9 in every run recorded. The runs made with `--nocapture` added printed these readings, the same line for line in each:
 
 ```text

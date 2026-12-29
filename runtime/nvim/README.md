@@ -88,7 +88,7 @@ A user file that never returns fails the tab's start once core's time limit elap
 
 **A preview's [keys](../../specs/preview-navigation.md#the-keys) are mappings of each scratch, made with it, and a key the user mapped globally keeps that mapping there** ([why](../../notes/runtime-nvim-decisions-scroll-commands.md#the-pager-keys)).
 
-**Each in-place buffer's [search matches](../../specs/page-search.md#search-matches) are checked on `SafeState` and at each change of a `/` or `?` line, whose pattern `init.lua` reads itself** ([measurement](../../notes/edit-in-place-measurements-search.md#search-matches), [why](../../notes/runtime-nvim-decisions-edit-in-place.md#the-typed-pattern)).
+**The [search matches](../../specs/page-search.md#search-matches) of each in-place buffer and of each preview scratch a window shows are checked on `SafeState` and at each change of a `/` or `?` line, whose pattern `init.lua` reads itself, the scratches held apart from the in-place buffers** ([measurement](../../notes/edit-in-place-measurements-search.md#search-matches), [why](../../notes/runtime-nvim-decisions-edit-in-place.md#the-typed-pattern)).
 
 **The cursor emit needs both buffer-entry events and the `win_gettype()` guard, and neither is redundant** ([why](../../notes/runtime-nvim-decisions.md#cursor-emit)).
 

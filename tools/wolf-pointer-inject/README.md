@@ -28,7 +28,7 @@ One command per line on stdin. Blank lines are ignored and do not advance the se
 | `sync`                                               | none — a pure barrier (roundtrip + ack)                                                    |
 | `quit`                                               | `destroy` the pointer, flush, disconnect, exit 0                                           |
 
-`axis_discrete` carries **both** the continuous `value` and the `discrete` step count in one request (its arguments are `time, axis, value, discrete`), so no separate `axis` call is needed alongside it. `discrete` must be non-zero; its sign gives the scroll direction.
+`axis_discrete` carries **both** the continuous `value` and the `discrete` step count in one request (its arguments are `time, axis, value, discrete`), so no separate `axis` call is needed alongside it. `discrete` must be non-zero; its sign gives the scroll direction. WebKitGTK animates a detent's scroll under `cage`, so a page's scroll report fires at several frames for one `axis <value> <discrete>` line, and a smoke asserts where the page ends, never how many reports came between ([measurement](../../notes/preview-navigation-measurements-scroll.md#a-wheels-scroll)).
 
 Button codes are the `<linux/input-event-codes.h>` values, which `main.c` defines itself: `BTN_LEFT` = `272` (`0x110`), `BTN_RIGHT` = `273` (`0x111`), `BTN_MIDDLE` = `274` (`0x112`).
 

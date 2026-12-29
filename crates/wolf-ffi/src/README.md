@@ -57,7 +57,7 @@ Core pushes a preview's body, and `FfiPreview.body_version` moves with each push
 
 `pushed_body` reads that body whole in one snapshot read, with no Neovim call: its HTML for an in-place swap and the page around it, in its pane's theme, for a full load.
 
-`in_place_frame` reads one such window's frame the same way: the body the frame names, core's presentation of the frame, built with the focus the front-end gives its pane, and the string the page's `paint()` takes, from one snapshot read, so the rows the presentation holds are the ones the frame describes. It holds nothing while the window has no frame.
+`in_place_frame` reads one such window's frame the same way: the body the frame names, core's presentation of the frame, built with the focus the front-end gives its pane, and the string the page's `paint()` takes, from one snapshot read, so the rows the presentation holds are the ones the frame describes. It holds nothing while the window has no frame. `preview_paint` answers a preview window's match string, for its page's `__wolfPager.paint`, from one snapshot read.
 
 `FfiInPlaceFrame.body` answers the body a frame names as an `FfiPushedBody`, which a front-end keeps for the body its page holds, and `FfiPushedBody.patch` and `FfiInPlaceFrame.patch` answer the [patch](../../../specs/edit-in-place-page.md#the-patch) from such a kept body to their own, `""` for none.
 

@@ -60,6 +60,8 @@ GNOME's plain grid draws no hollow cursor, so the focus a presentation carries i
 
 Every page web view carries `ACTIVE_RANGE_SCRIPT`, a preview's too, because Preview and Edit over an in-place pane keep the view and its page. A page that becomes a preview's is sent a deactivation, `DEACTIVATE_JS`, which also clears its painted ranges with `paint('')`, and a page that becomes an edit-in-place page is presented its frame and asked its grid, with no reload. `paint()` keeps its string across `deactivate()`, and a preview that shows the same body takes no swap, so without the clear the preview would keep the highlights.
 
+The other turn clears too: a page that was handed a preview's match string is handed `paint('')` before it is presented as an edit-in-place page, since that string can name the body a frame names when another preview of the source keeps that body.
+
 ## The page's grid
 
 The rows are drawn at [the page's cell](crates-wolf-core-src-markdown-decisions-active-range.md#the-pages-cell), so Neovim must wrap a line where the page's content column ends. GTK 4 emits no signal when an overlay child's allocation changes, so `PAGE_GRID_JS` posts `metrics()`'s columns and rows on the page's `resize`, as the page pushes its scroll, and the pane asks for the same report after a load and after it sends a changed root style, which a full-width flip and a font-size change both are. The pane sets no WebKitGTK page zoom, so no zoom change needs an ask of its own.
@@ -83,6 +85,10 @@ A preview's page runs its scratch's keys and follows its cursor through `window.
 The page's first `present()` since its load records the presentation and runs nothing, so the keys a later one carries count from it. So the last load's finish hands the presentation in every branch it takes for a preview, a fragment's included, since no wake may follow the finish, and a full load drops what the pane recorded as handed.
 
 The pane keeps `pager_handed` and `pager_asks` apart from the edit-in-place records, because a page's kind flips with its web view kept. Each kind's ask answers into its own record, so an answer to an ask of the other kind, once the page has flipped, is taken as none there and holds no ask of the new kind back. A wake that finds an edit-in-place page drops the pager's records, so a preview's page that comes back is handed its presentation again although it equals the one handed before.
+
+A preview's match string is handed as `__wolfPager.paint(s, v)`, from the snapshot read that builds the presentation and ahead of the check that skips an unchanged presentation, since the string changes while the presentation stands. The pane hands it whenever the string or `loaded.body_version` differs from the pair in `pager_paint`, and while core answers none it hands the string it last handed with the new version, so the page's `shown` follows the body it shows.
+
+No rule holds the string to the script that brings its body, as an edit-in-place page's rides its present: a preview's body arrives by core's preview patch, which keeps a node only for a block the edit left alone (`markdown.rs`'s `PREVIEW_PATCH_JS` doc), so a frame between the patch and the paint shows no highlight on changed text.
 
 ## A press on an edit-in-place page
 
@@ -108,7 +114,9 @@ A reading answered by the script that changes a page's active range shows the pa
 
 A smoke reads a page at other moments through the test-only page-script action, `coordinator::SMOKE_PAGE_SCRIPT_ACTION`.
 
-Each placement of a completion popup anchored to a grid cell writes a `wolf-menu:` line too, holding where the popup went, where the grid's own cells put its cell, the view's bounds and the page's last answer with a reading, which `edit_in_place_menu.rs` reads. Each view a pane forwards to core writes a `wolf-page-view:` line, which `edit_in_place_view.rs` counts, and each press, drag and release a `wolf-page-mouse:` line with the page's answer, which `edit_in_place_click.rs` reads. With the log unset, nothing is read and the scripts are the bare ones.
+Each placement of a completion popup anchored to a grid cell writes a `wolf-menu:` line too, holding where the popup went, where the grid's own cells put its cell, the view's bounds and the page's last answer with a reading, which `edit_in_place_menu.rs` reads. Each press, drag and release writes a `wolf-page-mouse:` line with the page's answer, which `edit_in_place_click.rs` reads. With the log unset, nothing is read and the scripts are the bare ones.
+
+Each view an edit-in-place page answers that its pane forwards to core writes a `wolf-page-view:` line, which `edit_in_place_view.rs` counts, and a preview's a `wolf-pager-view:` line, so that reader takes no preview's view for an edit-in-place one. Each match string handed a preview's page writes a `wolf-pager-paint:` line, which `preview_search.rs` reads for a preview that is not the active pane, since the page-script action reads only the active pane's page.
 
 ## A clicked local file in an edit-in-place page
 

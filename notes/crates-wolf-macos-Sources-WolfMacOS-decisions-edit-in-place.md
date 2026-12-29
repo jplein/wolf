@@ -42,7 +42,7 @@ The page still reports its scroll through `set_preview_scroll`. Core's capture s
 
 An edit-in-place page shows its window's frames ([Presenting frames](../specs/edit-in-place.md#presenting-frames)). `previewWorld` carries core's `ACTIVE_RANGE_SCRIPT` on every page web view, a preview's too, because Preview and Edit keep a window's web view and page when its kind flips. Only an edit-in-place page is presented a frame, and `presentPageFrames` sends a page that turned a preview's after it was presented a deactivation, `PagePresentationSeam.deactivateJS`, which also clears its painted ranges with `paint('')`.
 
-`paint()` keeps its string across `deactivate()`, and a preview that shows the same body takes no swap, so without the clear the preview would keep the highlights.
+`paint()` keeps its string across `deactivate()`, and a preview that shows the same body takes no swap, so without the clear the preview would keep the highlights. The other turn clears too: `syncPreviewWebViews` hands a page that `pagerPaints` records as handed a preview's match string `paint('')` before it forgets the pager's records, since that string can name the body a frame names when another preview of the source keeps that body.
 
 `in_place_frame` reads a frame's presentation and the body it names in one snapshot read, so the rows the page draws are those the frame describes, and the body is the one whose unit tags its range names. Separate reads could straddle a publish.
 
@@ -88,7 +88,9 @@ The script and its handler ride every page web view, as the page logic does. `as
 
 A preview's page is handed its pager's presentation by `presentPager(win:in:)` at each wake whose `presentPageFrames` finds it a preview's, and at its load's finish, in a `defer` of `previewDidFinishLoad` so that every branch, a fragment's included, hands it after its own work: the page records the first presentation since its load and runs nothing, and no wake may follow the finish.
 
-The pager's records, `pagerPresentations` and `pagerViews`, are kept apart from the edit-in-place ones for the reasons of GNOME's ([The pager](crates-wolf-gnome-src-preview-decisions.md#the-pager)), and `forgetPagerRecords(win:)` drops them at a full load, at the web view's teardown and at a wake that finds an edit-in-place page.
+The pager's records, `pagerPresentations`, `pagerPaints` and `pagerViews`, are kept apart from the edit-in-place ones for the reasons of GNOME's ([The pager](crates-wolf-gnome-src-preview-decisions.md#the-pager)), and `forgetPagerRecords(win:)` drops them at a full load, at the web view's teardown and at a wake that finds an edit-in-place page.
+
+`presentPager(win:in:)` hands the match string first, through `handPagerPaint(win:to:)`, ahead of the guard that skips an unchanged presentation, with `pageBodyVersions[win]` as the version, for GNOME's reasons ([The pager](crates-wolf-gnome-src-preview-decisions.md#the-pager)).
 
 A present changes the view when it follows the cursor, places a slot or names another range, so each present asks the page its view. No `scroll` event stands in for the follow offscreen: in a window never shown, `window.scrollTo` moves `scrollY` but fires none, and one dispatched on `document` reaches a listener on `window`. The web-view probe command in the class doc of `EditInPlaceScrollTests.swift` printed `[500,0,1]`.
 

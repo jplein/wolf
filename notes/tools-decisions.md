@@ -53,6 +53,12 @@ Measured with scratch programs that ran each script as the probe does, on macOS 
 
 On macOS, `nix develop --command tools/webview-probe.sh --markdown README.md --js 'const a = performance.now(); let b = a; while (b === a) { b = performance.now(); } return [a, b]'` printed two whole numbers a millisecond apart, `[1096,1097]`, which differ from run to run.
 
+The probe's page has no root style, so its content starts higher than a pane's page by the top padding the pane's root style gives it: GNOME's `root_style` writes `box-sizing:border-box;padding:` at `EDITOR_PADDING_PX`, and macOS's `PreviewWidthSeam.rootStyle` pads the top by `EditorInset.padding`. So `--root-style 'box-sizing:border-box;padding:20px'` reproduces the place of `PreviewViewFixture`'s page in both engines, and a place that a test of a pane's page asserts is still measured in that pane's page.
+
+With `$p/pager.md` the 120 one-line paragraphs `Paragraph N is one line of the pager document.` and `JS` the script of PN23's premise in `PreviewPagerTests.swift`, which reads the first paragraph's first character's box, `nix develop --command tools/webview-probe.sh --size 960x600 --markdown "$p/pager.md" --js "$JS"` printed `{"cell":24,"inner":600,"scrollHeight":2880,"p1":[1.03125,22.953125]}` on macOS on 2026-12-28.
+
+With `--root-style 'box-sizing:border-box;padding:20px'` it printed `"scrollHeight":2920,"p1":[21.03125,42.953125]`, the fixture's place, and with `--root-style 'padding-top:20px'` `"scrollHeight":2900` and the same `p1`. On the Linux worker, `regina on linux` running the first two probes in WebKitGTK printed `{"cell":24,"inner":600,"p1":[1,23]}` and `{"cell":24,"inner":600,"p1":[21,43]}`.
+
 ## The page-cost command
 
 `page-cost.sh` runs `page-cost.js` as the probe's first step and each group of costs as a step of its own, since the probe's step timeout bounds each step, and a slower machine or engine takes longer over the long document than the macOS worker. It runs the `swapAgain` group after the `typed` group, so that a range the page logic left behind its calls would show as a dearer `swap()` ([Live ranges from `view()`](edit-in-place-measurements-typing-causes.md#live-ranges-from-view)).
