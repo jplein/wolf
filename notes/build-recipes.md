@@ -34,10 +34,10 @@ nix develop --command tools/webview-probe.sh --markdown README.md --js "window.s
 On the Linux worker, `fc-query` prints the code points fontconfig counts a face file as covering, as hexadecimal ranges. `--index 0` reads the first face, where a variable face otherwise prints a line per named instance. The Darwin shell has no fontconfig.
 
 ```sh
-nix develop --command fc-query --index 0 --format '%{charset}\n' crates/wolf-core/src/markdown/assets/source-code-pro-upright.woff2
+nix develop --command fc-query --index 0 --format '%{charset}\n' crates/wolf-core/src/markdown/assets/ia-writer-mono-s-regular.woff2
 ```
 
-Its line starts `20-7e a0-180`, so the face has U+00E9.
+Its line starts `20-7e a0-a3 a5-17e`, so the face has U+00E9, `é`. It also lists `→` and Cyrillic, and none of `ა` (U+10D0), `漢`, `☃`, `ก`, `א`, `╭`, `█`, U+E0B0, braille or emoji.
 
 ## Measuring frame times
 

@@ -17,7 +17,7 @@ The four static faces and the family's `LICENSE.md` sit under an inner `fonts/` 
 
 **Every copy of this asset moves with the pin.** `flake.nix`'s `iaWriterMono` derivation fetches the same URL at the same sha256, so the family resolves in the Linux devShell's repo-controlled fontconfig, and `crates/wolf-core/src/licenses/ia-writer-mono-LICENSE.txt` is the same archive's `LICENSE.md` committed verbatim and compiled into the binary.
 
-`crates/wolf-core/src/markdown/assets/ia-writer-mono-s-*.woff2` are the archive's `iA Writer Mono/Webfonts/` files, which the Manuscript preview theme inlines from their `.woff2.b64` sidecars ([their source](../../notes/crates-wolf-core-src-markdown-decisions.md#the-text-faces)). `ia_writer_mono_tree_test` fails when one differs byte for byte from its file in the archive, which the overlay's `webfonts` filegroup stages for the test.
+`crates/wolf-core/src/markdown/assets/ia-writer-mono-s-*.woff2` are the archive's `iA Writer Mono/Webfonts/` files, which every preview theme inlines from their `.woff2.b64` sidecars ([their source](../../notes/crates-wolf-core-src-markdown-decisions.md#the-text-faces)). `ia_writer_mono_tree_test` fails when one differs byte for byte from its file in the archive, which the overlay's `webfonts` filegroup stages for the test.
 
 [`crates/wolf-gnome/tests/vendored_pins.rs`](../../crates/wolf-gnome/tests/vendored_pins.rs) fails under `cargo test` on Linux when the commit or sha256 differs between this pin and `flake.nix`. Nothing checks the committed licence copy against the archive.
 

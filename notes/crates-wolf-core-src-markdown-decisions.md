@@ -31,20 +31,18 @@ Latin Modern Math is pulldown-latex's `font/latinmodern-math.woff2`, and the tex
 
 ## The text faces
 
-The person chose Adobe's Source superfamily for the text of Traditional and Modern, for legibility and so that body, headings and code share one design. Each face is its release's TrueType-flavoured variable WOFF2, vendored whole: Traditional's head carries about 1.67 MB of their base64, and Modern's, which sets no Source Serif 4, carries about 0.63 MB of Source Sans 3's and Source Code Pro's. A head is loaded once per page, since typing swaps only the body ([The pushed body](wolf-core/preview.md#the-pushed-body)). Subsetting them is the person's call.
+The person chose Adobe's Source superfamily for the body and headings of Traditional and Modern, for legibility, and iA Writer Mono S for code in every theme. Each Source face is its release's TrueType-flavoured variable WOFF2, vendored whole: Traditional's head carries about 1.45 MB of their base64, and Modern's, which sets no Source Serif 4, carries about 0.41 MB of Source Sans 3's. A head is loaded once per page, since typing swaps only the body ([The pushed body](wolf-core/preview.md#the-pushed-body)). Subsetting them is the person's call.
 
-| File                            | Release                                       | Archive and its sha256                                                                                                     | Path in the archive                                                  |
-| ------------------------------- | --------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------- |
-| `source-serif-4-roman.woff2`    | Source Serif 4 `4.005R`                       | `source-serif-4.005_WOFF2.zip`, `af10e80dcd2296748b04cb9917db9f7ba0ae65101165fd2f0c16b9812d9abd28`                         | `source-serif-4.005_WOFF2/VAR/SourceSerif4Variable-Roman.ttf.woff2`  |
-| `source-serif-4-italic.woff2`   | Source Serif 4 `4.005R`                       | the same                                                                                                                   | `source-serif-4.005_WOFF2/VAR/SourceSerif4Variable-Italic.ttf.woff2` |
-| `source-sans-3-upright.woff2`   | Source Sans 3 `3.052R`                        | `WOFF2-source-sans-3.052R.zip`, `d7f6724027fe5ca0bab44d6121284f1fa8f66dec5f2864aa969aed347041ac95`                         | `WOFF2/VF/SourceSans3VF-Upright.ttf.woff2`                           |
-| `source-sans-3-italic.woff2`    | Source Sans 3 `3.052R`                        | the same                                                                                                                   | `WOFF2/VF/SourceSans3VF-Italic.ttf.woff2`                            |
-| `source-code-pro-upright.woff2` | Source Code Pro `2.042R-u/1.062R-i/1.026R-vf` | `WOFF2-source-code-pro-2.042R-u_1.062R-i_1.026Rvf.zip`, `2184c1f2bac48f4f7d952b0147dc0e48069fd1fb4a8c31b869b708efc978d365` | `WOFF2/VF/SourceCodeVF-Upright.ttf.woff2`                            |
-| `source-code-pro-italic.woff2`  | Source Code Pro `2.042R-u/1.062R-i/1.026R-vf` | the same                                                                                                                   | `WOFF2/VF/SourceCodeVF-Italic.ttf.woff2`                             |
+| File                          | Release                 | Archive and its sha256                                                                             | Path in the archive                                                  |
+| ----------------------------- | ----------------------- | -------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------- |
+| `source-serif-4-roman.woff2`  | Source Serif 4 `4.005R` | `source-serif-4.005_WOFF2.zip`, `af10e80dcd2296748b04cb9917db9f7ba0ae65101165fd2f0c16b9812d9abd28` | `source-serif-4.005_WOFF2/VAR/SourceSerif4Variable-Roman.ttf.woff2`  |
+| `source-serif-4-italic.woff2` | Source Serif 4 `4.005R` | the same                                                                                           | `source-serif-4.005_WOFF2/VAR/SourceSerif4Variable-Italic.ttf.woff2` |
+| `source-sans-3-upright.woff2` | Source Sans 3 `3.052R`  | `WOFF2-source-sans-3.052R.zip`, `d7f6724027fe5ca0bab44d6121284f1fa8f66dec5f2864aa969aed347041ac95` | `WOFF2/VF/SourceSans3VF-Upright.ttf.woff2`                           |
+| `source-sans-3-italic.woff2`  | Source Sans 3 `3.052R`  | the same                                                                                           | `WOFF2/VF/SourceSans3VF-Italic.ttf.woff2`                            |
 
 Each family's licence is the `LICENSE.md` at its release's tag in the same repository, which the family's row in `licenses.rs` records with its sha256.
 
-For Manuscript the person chose iA Writer Mono S, the editor's default face, so that the preview's text falls on the editor's character grid. Its files are the four static webfonts of the archive [`bazel/ia-writer-mono`](../bazel/ia-writer-mono/README.md) pins for the editor, copied unchanged, about 0.21 MB of base64 in Manuscript's head:
+For Manuscript the person chose iA Writer Mono S, the editor's default face, so that the preview's text falls on the editor's character grid. Its files are the four static webfonts of the archive [`bazel/ia-writer-mono`](../bazel/ia-writer-mono/README.md) pins for the editor, copied unchanged, about 0.21 MB of base64 in each theme's head:
 
 | File                                 | Archive and its sha256                                                                                                         | Path in the archive                                      |
 | ------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------- |
@@ -63,7 +61,7 @@ Modern and Manuscript are Traditional with differences, so every theme's CSS ope
 
 Modern's `p.wolf-precedes-p:not(.wolf-scene-end)` outranks the last-block rule, and may: a `wolf-precedes-p` paragraph always has a paragraph after it, so it is never last.
 
-A theme's head inlines only the faces of the families its sheet sets, which puts Traditional's at about 2.22 MB, Modern's at about 1.19 MB and Manuscript's at about 0.77 MB. Each is built on its first use and kept for the process.
+A theme's head inlines only the faces of the families its sheet sets, which puts Traditional's at about 2.21 MB, Modern's at about 1.18 MB and Manuscript's at about 0.77 MB. Each is built on its first use and kept for the process.
 
 The person asked of Modern both that every paragraph be followed by one line of space and that scene breaks stay as Traditional has them. Both hold: a regular paragraph takes B below it, and a scene end keeps Traditional's zero bottom margin, since its breaks' blank line is its line of space. So in Modern a scene end reads as the end of any paragraph, and only a scene marker shows a break.
 
@@ -181,7 +179,7 @@ With the label's selector rule the larger body took about 2.5 s a swap in `WKWeb
 
 ## Face loading
 
-A face counts as loaded only when its `FontFaceSet` entry's `status` reads `loaded` and `document.fonts.check()` agrees, because `check()` alone proves nothing. Measured on WebKitGTK 2.54.1, it answered true for a family no rule declares, for the italic of a family with only a normal face, with Source Serif 4's italic `@font-face` removed, and with Source Code Pro's italic given a corrupt payload, whose `status` read `error`.
+A face counts as loaded only when its `FontFaceSet` entry's `status` reads `loaded` and `document.fonts.check()` agrees, because `check()` alone proves nothing. Measured on WebKitGTK 2.54.1, it answered true for a family no rule declares, for the italic of a family with only a normal face, with Source Serif 4's italic `@font-face` removed, and with Source Sans 3's italic given a payload that holds no font, whose `status` read `error` ([measured](preview-face-measurements.md#a-corrupt-payload)).
 
 `MEASURE_SCRIPT` asks `check()` at each face's own style and lowest weight. Measured in both WebKits, a page whose only italic is a bold link left the 400 italic face `unloaded`, and a check at the default weight then answered false for the loaded 700 italic face too.
 

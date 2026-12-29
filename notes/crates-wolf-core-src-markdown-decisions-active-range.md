@@ -62,7 +62,7 @@ A presentation carries every row of its range the grid holds, though the grid fr
 
 The page's character advance is its own, not the host's cell: the presentation prototype's page measured about 7.8 px a character against the Linux host's 8.0 px cell ([Presentation](edit-in-place-plan.md#presentation)), so text left to flow drifted off its cells along a row. Each run therefore sits at its column times the page's cell width and is as wide as its cells, so nothing a run draws moves the run after it.
 
-A glyph the code face lacks is drawn from a fallback face, at that face's advance. Core cannot know which glyphs a face covers: a CoreText probe of `source-code-pro-upright.woff2` found no glyph for `ა` (U+10D0), `漢`, `☃`, `ก`, `א`, braille or emoji, and found glyphs for `╭`, `█`, U+E0B0, `→`, Cyrillic and Greek. So every grapheme that is not printable ASCII is a run of its own, pinned to its column, and a wide character's run covers its empty second cell.
+A glyph the code face lacks is drawn from a fallback face, at that face's advance. Core cannot know which glyphs a face covers, and the code face lacks some beyond ASCII ([its glyphs](build-recipes.md#whether-a-bundled-face-has-a-glyph)). So every grapheme that is not printable ASCII is a run of its own, pinned to its column, and a wide character's run covers its empty second cell.
 
 ## The page's cell
 
@@ -72,15 +72,15 @@ So width flows from the page to Neovim: a front-end sizes the pane's grid from `
 
 ## Measuring the cell
 
-The code face loads lazily in WebKit. Measured with an offscreen `WKWebView`, a page whose `@font-face` "Source Code Pro" was a `data:` woff2 that nothing used read `unloaded` after `document.fonts.ready`. A `pre > code` probe then measured 8.654 px, a fallback face, and after `await document.fonts.ready` it measured 8.40000732 px, where CoreText gives the face 8.4 px at 14 px.
+The code face loads lazily in WebKit: on a page that uses none of it, each of its upright faces reads `unloaded` after `document.fonts.ready`, and a `pre > code` probe measures a fallback face until it loads ([measured](preview-face-measurements.md#a-face-nothing-uses)).
 
-So `metrics()` answers `null` while a `normal` face of the probe's first family reads `unloaded` or `loading`, or reads `error` while `document.fonts.status` reads `loading`, and measuring starts its load. A face whose load failed has settled, since a `null` for good would leave a pane no grid size, and the engine then draws the rows in a fallback face, which the probe measures.
+So `metrics()` answers `null` while a `normal` face of the probe's first family reads `unloaded` or `loading`, or reads `error` while `document.fonts.status` reads `loading`, and measuring starts its load. A face whose load failed has settled, since a `null` for good would leave a pane no grid size, and the engine then draws the rows in a fallback face, which the probe measures. The probe's bold character rests on a rebuild of the page's styles unloading each face no text uses, in both engines ([measured](preview-face-measurements.md#a-rebuilt-pages-faces)).
 
 `error` alone is no failure: WebKit's `FontFace::status()` reads it for `CSSFontFace::Status::TimedOut`, the end of a face's block period, while its load goes on, and `font-display: swap`, which `TEXT_FONT_FACES` gives every text face, makes that period zero. So the code face reads `error` from the moment its load starts until it loads. Such a face keeps `CSSFontFaceSet`'s count of active loads above zero, which only a success or a failure lowers, so the set reads `loading` until it ends.
 
 Measured in an offscreen `WKWebView`, a `swap` face read `error` with the set `loading` while its load was in progress, and a failed one read `error` with the set `loaded` after `document.fonts.ready`. A face's own `load()` promise is no signal: after `document.fonts.ready`, most failed faces' rejection handlers had not yet run. Counting every `error` as settled let a pane's grid take the fallback face's cell, 93 columns where the page answered 96.
 
-The probe is a `pre > code` holding a hundred characters, so the width is a code block's advance to a hundredth, and its computed face and size are the rows', so the script never names a face.
+The probe is a `pre > code` whose first span holds a hundred characters, so the width is a code block's advance to a hundredth, and its computed face and size are the rows', so the script never names a face.
 
 The page keeps the probe in the key's span, under a `.wolf-src` holder out of flow, of no size and clipping, so a measurement changes no node. A probe appended to the body at each measurement would change the body's children at each `present()`, which costs more with parts than in a flat body ([A node that joins the body's children](crates-wolf-core-src-markdown-decisions-parts.md#a-node-that-joins-the-bodys-children)). It is placed when the page first measures a body and in `swap()`, since a swap replaces the key's span.
 
@@ -96,7 +96,7 @@ The box is where `draw()` pins the cell's run, in the cell it last drew with, wh
 
 `active_range_metrics` follows [Checking the stylesheet from the DOM](crates-wolf-core-src-markdown-decisions.md#checking-the-stylesheet-from-the-dom): a script reads the page after each step, and `check`, pure and in core, judges the readings once for both front-ends. Because `scrollY` drops a fraction, a whole `scrollY` cannot fail in WebKit, so the scenario wraps every scroll API before it installs the logic and records each call, and `check` judges the calls: only that record shows a fractional or `scrollBy` scroll.
 
-The steps run in one script, and every step but `scroll` and `fail-face` runs and is read in one task, so no other task runs between a change and its reading, as none may run between a swap and its `reapply`. In a regina worker's offscreen window, `requestAnimationFrame` never ran within 2 s and `scrollTo` fired no `scroll` event within 100 ms, so no step awaits a frame and a `scroll` step waits on a timer. Under `cage` the engine's own event comes within that wait, and outside a worker in `WKWebView` too, as `EditInPlaceScrollTests` measures.
+The steps run in one script, and every step but `scroll`, `fail-face` and `restyle` runs and is read in one task, so no other task runs between a change and its reading, as none may run between a swap and its `reapply`. In a regina worker's offscreen window, `requestAnimationFrame` never ran within 2 s and `scrollTo` fired no `scroll` event within 100 ms, so no step awaits a frame and a `scroll` step waits on a timer. Under `cage` the engine's own event comes within that wait, and outside a worker in `WKWebView` too, as `EditInPlaceScrollTests` measures.
 
 Each front-end's viewport has its own height, so a step that is meant to place its slot below the viewport may not on another. A step's premise says where its slot lies before the step, and `check` judges it, so a viewport that does not set up the case fails rather than passing the step unjudged.
 
