@@ -157,6 +157,10 @@ final class PaneContainerView: NSView {
   /// The asks of each preview page's view (`PagePresentationSeam.pagerViewJS`) and the answer
   /// last forwarded to core, which `forgetPagerRecords(win:)` drops with the presentation.
   var pagerViews: [Int64: PagePresentationSeam.ViewAsks] = [:]
+  /// The match string and body version each preview page was last handed
+  /// (`PagePresentationSeam.pagerPaintJS`), which `forgetPagerRecords(win:)` drops with the
+  /// presentation.
+  var pagerPaints: [Int64: (paint: String, version: UInt64)] = [:]
   /// The asks of each edit-in-place page's `hit()` and the presses, drags and releases that wait
   /// for them, which the web view's teardown drops.
   var pageHits: [Int64: PagePresentationSeam.HitAsks] = [:]

@@ -320,6 +320,9 @@ struct PaneWidgets {
     /// The asks of the preview page's view and the answer last forwarded to core
     /// ([`PaneInner::ask_page_view`]). It is cleared with `pager_handed`.
     pager_asks: RefCell<ViewAsks>,
+    /// The match string and body version the view's preview page was last handed for its
+    /// `__wolfPager.paint` ([`PaneInner::present_pager`]). It is cleared with `pager_handed`.
+    pager_paint: RefCell<Option<(String, u64)>>,
     /// The asks of the page's `hit()` and the presses, drags and releases that wait for them
     /// ([`PaneInner::ask_page_hit`]). It belongs to the view and is cleared with it.
     hit_asks: RefCell<HitAsks>,
@@ -394,6 +397,7 @@ impl PaneWidgets {
             grid_asked: Cell::new(false),
             view_asks: RefCell::new(ViewAsks::default()),
             pager_handed: RefCell::new(None),
+            pager_paint: RefCell::new(None),
             pager_asks: RefCell::new(ViewAsks::default()),
             hit_asks: RefCell::new(HitAsks::default()),
             pending_view: Cell::new(None),
@@ -418,11 +422,12 @@ impl PaneWidgets {
     }
 
     /// Clears what the pane recorded as handed to its preview page for its pager: the
-    /// presentation and the asks of its view with the view last forwarded, so a preview page that
-    /// comes back is handed its presentation again.
+    /// presentation, the match string and the asks of its view with the view last forwarded, so
+    /// a preview page that comes back is handed both strings again.
     fn drop_pager_records(&self) {
         *self.pager_handed.borrow_mut() = None;
         *self.pager_asks.borrow_mut() = ViewAsks::default();
+        *self.pager_paint.borrow_mut() = None;
     }
 }
 

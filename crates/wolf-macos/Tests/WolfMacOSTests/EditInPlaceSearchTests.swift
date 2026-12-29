@@ -10,8 +10,10 @@ import XCTest
 /// (`specs/page-search.md#search-matches`, `specs/edit-in-place-page.md#painting`): after a
 /// search the page's highlight registry holds the matches outside the active range and the
 /// slot's rows draw the one inside it, `n` into another unit moves which matches are painted,
-/// `:nohlsearch` clears them, a page that becomes a preview's paints none and one that comes back
-/// paints them again, and a preview beside the pane paints none. A match in a link's address,
+/// `:nohlsearch` clears them, a page that becomes a preview's paints every match of its text and
+/// one that comes back paints its own again, and a preview beside the pane paints every match of
+/// its text with no current match (`specs/preview-navigation.md#the-matches`). A match in a link's
+/// address,
 /// which renders no text, is marked after the link's text in a unit outside the active range
 /// (`specs/page-search.md#a-match-with-no-rendered-text`), and its marker follows `n` and a
 /// resize.
@@ -21,8 +23,9 @@ import XCTest
 /// line 1, which lands on line 3, so the unit 3-4 is active. ES6 to ES8 build one over
 /// `linkedSource`, whose units are 1-2, 3-4 and 5-5, and type `/quebec` and Return from line 1,
 /// which lands on line 3 too. Each settles after its waits through the fixture's `settle()`. "The
-/// registry" is `CSS.highlights.get('wolf-search')`, read as each range's unit, the `F-L` of its
-/// start's closest tagged element, and its text, sorted.
+/// registry" is `CSS.highlights.get('wolf-search')`, and ES5 reads `wolf-cur-search`'s too, each
+/// read as each range's unit, the `F-L` of its start's closest tagged element, and its text,
+/// sorted.
 ///
 /// A marker is read as its box and computed background, never a pixel, against the caret a
 /// collapsed range answers after the link's text, which the page logic does not compute.
@@ -47,8 +50,8 @@ import XCTest
 /// | ES1 | `testASearchPaintsTheMatchesOutsideTheRangeAndTheRowsDrawTheOneInside` |
 /// | ES2 | `testNIntoAnotherUnitPaintsTheUnitLeftAndNotTheUnitEntered` |
 /// | ES3 | `testNohlsearchClearsTheRegistry` |
-/// | ES4 | `testAPageThatBecomesAPreviewsPaintsNoneAndOneThatComesBackPaintsAgain` |
-/// | ES5 | `testAPreviewBesideThePanePaintsNone` |
+/// | ES4 | `testAPageThatBecomesAPreviewsPaintsItsScratchsMatchesAndOneThatComesBackPaintsAgain` |
+/// | ES5 | `testAPreviewBesideThePanePaintsItsScratchsMatches` |
 /// | ES6 | `testAMatchInALinksAddressIsMarkedAfterTheLinkOnTheUnitItDidNotLandOn` |
 /// | ES7 | `testNMovesTheMarkerToTheUnitLeft` |
 /// | ES8 | `testAResizeMovesTheMarkerWithItsText` |
@@ -68,10 +71,16 @@ final class EditInPlaceSearchTests: XCTestCase {
   /// The registry's ranges while the unit 5-6 is active.
   private let paintedOn56 = [["3-4", "alpha"], ["3-4", "alpha"], ["7-8", "alpha"]]
 
-  /// The script that answers the registry as JSON: each range of the `wolf-search` highlight as
-  /// its unit, `F-L` or `?` when its start lies in no tagged element, and its text, sorted.
+  /// The registry's ranges on a preview's page of `source`: every `alpha` of its text, since a
+  /// preview has no active range.
+  private let paintedOnPreview = [
+    ["3-4", "alpha"], ["3-4", "alpha"], ["5-6", "alpha"], ["7-8", "alpha"],
+  ]
+
+  /// The script that answers the registry as JSON: each range of the highlight `name` as its
+  /// unit, `F-L` or `?` when its start lies in no tagged element, and its text, sorted.
   private static let registryScript = """
-    const h = window.CSS && CSS.highlights ? CSS.highlights.get('wolf-search') : undefined;
+    const h = window.CSS && CSS.highlights ? CSS.highlights.get(name) : undefined;
     const unitOf = (r) => {
       const n = r.startContainer;
       const e = n.nodeType === Node.ELEMENT_NODE ? n : n.parentElement;
@@ -141,15 +150,16 @@ final class EditInPlaceSearchTests: XCTestCase {
     return true
   }
 
-  /// One reading of window `win`'s registry, the pane's own when `nil`, with no render wake: its
-  /// ranges, `nil` when it answers none, and a description of the reading or of why there is none.
-  private func registry(_ fixture: Fixture, _ win: Int64? = nil) -> (
-    ranges: [[String]]?, described: String
-  ) {
+  /// One reading of window `win`'s registry of the highlight `name`, the pane's own when `nil`,
+  /// with no render wake: its ranges, `nil` when it answers none, and a description of the
+  /// reading or of why there is none.
+  private func registry(_ fixture: Fixture, _ win: Int64? = nil, name: String = "wolf-search")
+    -> (ranges: [[String]]?, described: String)
+  {
     guard let web = fixture.container.previewWebViews[win ?? fixture.win] else {
       return (nil, "(no web view)")
     }
-    switch runInPage(Self.registryScript, in: web) {
+    switch runInPage(Self.registryScript, in: web, arguments: ["name": name]) {
     case .success(let raw):
       guard let ranges = try? JSONDecoder().decode([[String]].self, from: Data(raw.utf8)) else {
         return (nil, "(the registry read \(raw))")
@@ -160,18 +170,18 @@ final class EditInPlaceSearchTests: XCTestCase {
     }
   }
 
-  /// Runs render wakes until window `win`'s registry, the pane's own when `nil`, reads `want` or
-  /// `PreviewViewFixture.pageTimeout` passes, then settles and answers the registry after the
-  /// settle, described.
-  private func settledRegistry(_ fixture: Fixture, _ win: Int64? = nil, want: [[String]])
-    -> String
-  {
+  /// Runs render wakes until window `win`'s registry of the highlight `name`, the pane's own
+  /// when `nil`, reads `want` or `PreviewViewFixture.pageTimeout` passes, then settles and
+  /// answers the registry after the settle, described.
+  private func settledRegistry(
+    _ fixture: Fixture, _ win: Int64? = nil, name: String = "wolf-search", want: [[String]]
+  ) -> String {
     _ = fixture.base.live.waitFor(timeout: PreviewViewFixture.pageTimeout) {
       fixture.container.onRenderWake()
-      return registry(fixture, win).ranges == want
+      return registry(fixture, win, name: name).ranges == want
     }
     fixture.settle()
-    return registry(fixture, win).described
+    return registry(fixture, win, name: name).described
   }
 
   /// A highlight group's background as the page computes a run's, `rgb(r, g, b)`, read from
@@ -283,10 +293,11 @@ final class EditInPlaceSearchTests: XCTestCase {
 
   // MARK: - ES4
 
-  /// ES4. With 5-6 active after the search, a page that becomes a preview's paints no range, and
-  /// once the pane shows its preview it holds neither the match string nor the view asks it
-  /// recorded for the page; one that comes back in place paints 3-4's and 7-8's matches again.
-  func testAPageThatBecomesAPreviewsPaintsNoneAndOneThatComesBackPaintsAgain() {
+  /// ES4. With 5-6 active after the search, a page that becomes a preview's paints every `alpha`
+  /// of its text, 3-4's two, 5-6's and 7-8's, and once the pane shows its preview it holds
+  /// neither the match string nor the view asks it recorded for the page in place; one that comes
+  /// back in place paints 3-4's and 7-8's matches again.
+  func testAPageThatBecomesAPreviewsPaintsItsScratchsMatchesAndOneThatComesBackPaintsAgain() {
     guard let fixture = searched() else { return }
     defer { fixture.shutdown() }
     let handle = fixture.handle
@@ -303,11 +314,13 @@ final class EditInPlaceSearchTests: XCTestCase {
       XCTFail("premise: open_preview() must show the pane's preview; it answered \(scratch)")
       return
     }
-    let preview = settledRegistry(fixture, want: [])
+    let preview = settledRegistry(fixture, want: paintedOnPreview)
     XCTAssertEqual(
-      preview, "[]",
-      "once the pane shows its preview, its page must paint no range; left is the registry"
-        + " after a settle as [unit, text]")
+      preview, paintedOnPreview.description,
+      "once the pane shows its preview, its page must paint every alpha of its text, since a"
+        + " preview has no active range; left is the registry after a settle as [unit, text], []"
+        + " for none. [] means the preview's page was handed no match string, or painted one for"
+        + " another body")
     XCTAssertNil(
       fixture.container.pagePaints[fixture.win],
       "once the pane shows its preview, the container must hold no match string for window"
@@ -335,9 +348,9 @@ final class EditInPlaceSearchTests: XCTestCase {
 
   // MARK: - ES5
 
-  /// ES5. After the search, a preview of the source beside the pane paints no range, while the
-  /// pane's page paints its matches.
-  func testAPreviewBesideThePanePaintsNone() {
+  /// ES5. After the search, a preview of the source beside the pane paints every `alpha` of its
+  /// text and no current match, while the pane's page paints its own matches.
+  func testAPreviewBesideThePanePaintsItsScratchsMatches() {
     guard let fixture = searched() else { return }
     defer { fixture.shutdown() }
     let handle = fixture.handle
@@ -367,12 +380,16 @@ final class EditInPlaceSearchTests: XCTestCase {
           + " answered \(previewed), the preview's window being \(other)")
       return
     }
-    let beside = settledRegistry(fixture, other, want: [])
+    let beside = settledRegistry(fixture, other, want: paintedOnPreview)
+    let current = settledRegistry(fixture, other, name: "wolf-cur-search", want: [])
     let pane = settledRegistry(fixture, want: paintedOn34)
     XCTAssertEqual(
-      [beside, pane], ["[]", paintedOn34.description],
-      "the preview beside the pane, window \(other), must paint no range while the pane's page"
-        + " paints 5-6's and 7-8's alphas; left is each registry after a settle as [unit, text]")
+      [beside, current, pane], [paintedOnPreview.description, "[]", paintedOn34.description],
+      "the preview beside the pane, window \(other), must paint every alpha of its text in"
+        + " wolf-search and nothing in wolf-cur-search, since it is not the current window, while"
+        + " the pane's page paints 5-6's and 7-8's alphas; left is each registry after a settle as"
+        + " [unit, text], [] for none. A first [] means the preview's page was handed no match"
+        + " string")
   }
 
   // MARK: - Markers

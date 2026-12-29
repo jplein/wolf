@@ -149,7 +149,7 @@ pub struct HighlightTable {
     /// reader that keeps it beside a grid frame.
     #[serde(with = "crate::session::wire::arc")]
     attrs: Arc<HashMap<u64, HlAttr>>,
-    /// The highlight Neovim's `hl_group_set` last named for `Search`.
+    /// The highlights Neovim's `hl_group_set` last named for the search groups.
     #[serde(default)]
     search: SearchGroups,
 }
@@ -160,14 +160,18 @@ pub struct HighlightTable {
 pub enum SearchGroup {
     /// `Search`, the search matches.
     Search,
+    /// `CurSearch`, the current search match.
+    CurSearch,
 }
 
-/// The highlight id `hl_group_set` last named for [`SearchGroup::Search`], `0`, the default
-/// highlight, before it names one.
+/// The highlight ids `hl_group_set` last named for [`SearchGroup::Search`] and
+/// [`SearchGroup::CurSearch`], `0`, the default highlight, before it names one.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct SearchGroups {
     /// `Search`'s highlight id.
     pub search: u64,
+    /// `CurSearch`'s highlight id.
+    pub cur_search: u64,
 }
 
 impl HighlightTable {
@@ -191,10 +195,11 @@ impl HighlightTable {
     pub fn set_search_group(&mut self, group: SearchGroup, hl_id: u64) {
         match group {
             SearchGroup::Search => self.search.search = hl_id,
+            SearchGroup::CurSearch => self.search.cur_search = hl_id,
         }
     }
 
-    /// The highlight id `Search` draws in.
+    /// The highlight ids the search groups draw in.
     #[must_use]
     pub fn search_groups(&self) -> SearchGroups {
         self.search
@@ -666,6 +671,10 @@ pub struct PreviewColours {
     pub search_text: Rgb,
     /// A search match's background.
     pub search_background: Rgb,
+    /// The current search match's text.
+    pub current_text: Rgb,
+    /// The current search match's background.
+    pub current_background: Rgb,
     /// Whether Neovim's `&background` is `dark`, which gives the page's `color-scheme`.
     pub dark: bool,
 }
@@ -716,6 +725,10 @@ pub struct PreviewInfo {
     /// preview pane's web view to the capped+centered rect when `false`, or the
     /// full inset pane when `true`. Defaults to `false`.
     pub source_full_width: bool,
+    /// The preview scratch buffer the window shows, the `buf` the `wolf_windows` report names,
+    /// whose search matches [`Snapshot::search_matches`] keeps
+    /// (specs/preview-navigation.md#the-matches).
+    pub scratch_bufnr: i64,
 }
 
 /// The page of a window of an edit pane that edits in place, while the window shows a named
@@ -847,6 +860,30 @@ pub struct Pager {
     pub follow: u64,
     /// The window's running counts of the scroll keys.
     pub scroll: PagerScroll,
+    /// The search line that holds the window, `None` while none does
+    /// (specs/preview-navigation.md#a-search-line).
+    pub search: Option<PagerSearch>,
+    /// The window's running count of search lines that held it and ended.
+    pub land: PagerLand,
+}
+
+/// A `/` or `?` line that holds a preview's window, as its pager reports it
+/// (specs/preview-navigation.md#a-search-line).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct PagerSearch {
+    /// Whether the cursor stands where it stood as the line opened.
+    pub back: bool,
+}
+
+/// A preview window's running count of the search lines that held it and ended, which every
+/// report carries, so the page takes each landing once though it skips a presentation
+/// (specs/preview-navigation.md#a-search-line).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct PagerLand {
+    /// How many search lines that held the window have ended.
+    pub seq: u64,
+    /// Whether the cursor stood where it stood as the last of them opened, once it ended.
+    pub back: bool,
 }
 
 /// A preview window's running counts of the pager's scroll keys, which every report carries, so
@@ -914,6 +951,18 @@ pub struct SearchMatches {
     /// match.
     #[serde(with = "crate::session::wire::arc")]
     pub ranges: Arc<Vec<crate::markdown::projection::SourceRange>>,
+}
+
+/// Core's last write of a source's preview scratch, which tells the text the scratch held at
+/// which `changedtick` (specs/preview-navigation.md#the-matches).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct ScratchWritten {
+    /// The scratch buffer the write reached.
+    pub scratch_bufnr: i64,
+    /// The scratch's `changedtick` after the write.
+    pub tick: u64,
+    /// The [`PreviewBody::version`] of the body whose text the write left in the scratch.
+    pub version: u64,
 }
 
 /// A previewed source's body as core last rendered it: the inner HTML of the preview page's
@@ -1351,11 +1400,13 @@ pub struct Snapshot {
     /// Because it is not a redraw frame, updating it does NOT bump `seq`. Defaults to
     /// empty.
     pub markdown_cursors: HashMap<i64, MarkdownCursor>,
-    /// Per-source-buffer search matches, keyed by the SOURCE buffer number, for each buffer an
-    /// [`in_place`](Self::in_place) entry shows. Updated out-of-band from the redraw stream via
-    /// the `wolf_search_matches` notification (see [`crate::redraw`]): each emit upserts one
-    /// buffer's entry, and the entry goes with the buffer's last `in_place` entry. Because it is
-    /// not a redraw frame, updating it does NOT bump `seq`. Defaults to empty.
+    /// Per-buffer search matches, keyed by buffer number, for each SOURCE buffer an
+    /// [`in_place`](Self::in_place) entry shows and each preview scratch a
+    /// [`previews`](Self::previews) entry's [`PreviewInfo::scratch_bufnr`] names. Updated
+    /// out-of-band from the redraw stream via the `wolf_search_matches` notification (see
+    /// [`crate::redraw`]): each emit upserts one buffer's entry, and the entry goes with the last
+    /// such entry that shows the buffer. Because it is not a redraw frame, updating it does NOT
+    /// bump `seq`. Defaults to empty.
     pub search_matches: HashMap<i64, SearchMatches>,
     /// Per-preview-window pager, keyed by the preview WINDOW handle: the cursor and running
     /// counts `init.lua` last reported of the window. Updated out-of-band from the redraw stream
@@ -1370,6 +1421,14 @@ pub struct Snapshot {
     /// nor an edit-in-place window shows. Not a redraw frame, so it does NOT bump `seq`.
     /// Defaults to empty.
     pub preview_bodies: HashMap<i64, PreviewBody>,
+    /// Per-source-buffer record of core's last write of the source's preview scratch, keyed by
+    /// the SOURCE Markdown buffer number (the key space of [`Snapshot::preview_bodies`]), which
+    /// tells which body's text map a scratch's list maps through
+    /// (specs/preview-navigation.md#the-matches). Written by core's preview renderer, not by a
+    /// notification: a write that took sets the entry, and one refused or failed drops it. It is
+    /// dropped with the source's body. Not a redraw frame, so it does NOT bump `seq`. Defaults to
+    /// empty.
+    pub scratch_writes: HashMap<i64, ScratchWritten>,
     /// The tab's working directory, absolute and canonicalized (`getcwd(-1, 0)`: the
     /// tab-local directory, else the global one), or `None` until nvim reports it.
     /// Updated out-of-band from the redraw stream via the `wolf_tab_cwd`
@@ -1542,8 +1601,9 @@ impl Snapshot {
     }
 
     /// Drops each [`in_place_frames`](Self::in_place_frames) entry whose window's
-    /// [`in_place`](Self::in_place) entry is gone or shows another buffer, and the held bodies
-    /// and search matches of each buffer no `in_place` entry shows.
+    /// [`in_place`](Self::in_place) entry is gone or shows another buffer, the held bodies of
+    /// each buffer no `in_place` entry shows, and the search matches of each buffer that neither
+    /// an `in_place` entry nor a [`previews`](Self::previews) entry's scratch shows.
     pub(crate) fn drop_stale_frames(&mut self) {
         let in_place = &self.in_place;
         self.in_place_frames.retain(|win, frame| {
@@ -1551,9 +1611,19 @@ impl Snapshot {
                 .get(win)
                 .is_some_and(|entry| entry.source_bufnr == frame.source_bufnr)
         });
-        self.search_matches
-            .retain(|bufnr, _| in_place.values().any(|entry| entry.source_bufnr == *bufnr));
+        let kept: Vec<i64> = self.matched_buffers().collect();
+        self.search_matches.retain(|bufnr, _| kept.contains(bufnr));
         self.hold_in_place_bodies();
+    }
+
+    /// Each buffer whose search matches the snapshot keeps: the buffer of each
+    /// [`in_place`](Self::in_place) entry and the scratch of each [`previews`](Self::previews)
+    /// entry, possibly twice.
+    pub(crate) fn matched_buffers(&self) -> impl Iterator<Item = i64> + '_ {
+        self.in_place
+            .values()
+            .map(|entry| entry.source_bufnr)
+            .chain(self.previews.values().map(|preview| preview.scratch_bufnr))
     }
 
     /// Returns source buffer `source_bufnr`'s body of `version`: one
@@ -1667,6 +1737,7 @@ impl Snapshot {
         let (version, tick) = (body.version, body.tick);
         self.preview_bodies.insert(source_bufnr, body);
         self.preview_bodies.retain(|bufnr, _| kept.contains(bufnr));
+        self.scratch_writes.retain(|bufnr, _| kept.contains(bufnr));
         for frame in self.in_place_frames.values_mut() {
             if frame.source_bufnr == source_bufnr && frame.tick == tick {
                 frame.body_version = version;
@@ -1684,6 +1755,20 @@ impl Snapshot {
             }
         }
         self.hold_in_place_bodies();
+    }
+
+    /// Sets or, for `None`, drops `source_bufnr`'s [`scratch_writes`](Self::scratch_writes)
+    /// entry, answering whether that changed it.
+    pub(crate) fn set_scratch_written(
+        &mut self,
+        source_bufnr: i64,
+        written: Option<ScratchWritten>,
+    ) -> bool {
+        let before = match written {
+            Some(written) => self.scratch_writes.insert(source_bufnr, written),
+            None => self.scratch_writes.remove(&source_bufnr),
+        };
+        before != written
     }
 
     /// Records that Neovim took the unit table of `source_bufnr`'s body `version`, when an
@@ -1817,9 +1902,9 @@ impl Snapshot {
     /// reported `Normal`'s foreground and background and a `wolf_theme`. A `reverse` label swaps
     /// its colours over `Normal`'s, as the grid paints it.
     ///
-    /// The search colours are the highlight the grid draws `Search` in, resolved as
-    /// [`HighlightTable::resolve`] resolves a cell's: `Normal`'s fill what the group leaves unset,
-    /// and a `reverse` group's two are swapped.
+    /// The search colours are the highlights the grid draws `Search` and `CurSearch` in,
+    /// resolved as [`HighlightTable::resolve`] resolves a cell's: `Normal`'s fill what a group
+    /// leaves unset, and a `reverse` group's two are swapped.
     #[must_use]
     pub fn preview_colours(&self) -> Option<PreviewColours> {
         let text = self.highlights.defaults.fg?;
@@ -1837,6 +1922,7 @@ impl Snapshot {
         let block_background = code_block.unwrap_or(background);
         let ids = self.highlights.search_groups();
         let search = self.highlights.resolve(ids.search);
+        let current = self.highlights.resolve(ids.cur_search);
         Some(PreviewColours {
             text,
             background,
@@ -1858,6 +1944,8 @@ impl Snapshot {
             header_background: groups.status_line.bg.unwrap_or(background),
             search_text: search.fg.unwrap_or(text),
             search_background: search.bg.unwrap_or(background),
+            current_text: current.fg.unwrap_or(text),
+            current_background: current.bg.unwrap_or(background),
             dark,
         })
     }

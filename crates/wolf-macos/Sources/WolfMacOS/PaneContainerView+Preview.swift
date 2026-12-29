@@ -223,6 +223,11 @@ extension PaneContainerView {
         pageShapesAsked[win] = nil
         forgetPageRecords(win: win)
       } else {
+        // A preview's string can name the body a frame names, so it goes before the frame.
+        // See specs/preview-navigation.md#a-previews-page
+        if pagerPaints[win] != nil, let web = previewWebViews[win] {
+          handPaint("", to: web)
+        }
         forgetPagerRecords(win: win)
       }
       if let name = page.statusbarName {
@@ -708,7 +713,11 @@ extension PaneContainerView {
   /// (`PagePresentationSeam.pagerJS`) when core answers one that differs from the one last handed
   /// (`pagerPresentations`), then asks the page its view (`askPageView(win:)`), as
   /// `specs/preview-navigation.md#the-cursor-and-the-page` says.
+  ///
+  /// Before it, it hands the page its window's match string with the version of the body it
+  /// shows (`handPagerPaint(win:to:)`).
   private func presentPager(win: Int64, in web: WKWebView) {
+    handPagerPaint(win: win, to: web)
     let presentation = handle.preview_pager(win).toString()
     guard !presentation.isEmpty, presentation != pagerPresentations[win] else { return }
     pagerPresentations[win] = presentation
@@ -791,6 +800,27 @@ extension PaneContainerView {
     askPageView(win: win)
   }
 
+  /// Hands window `win`'s preview page `web` core's match string for the window with the version
+  /// of the body the page shows (`pageBodyVersions`), through `PagePresentationSeam.pagerPaintJS`,
+  /// when the pair differs from the one last handed (`pagerPaints`), the string being the one last
+  /// handed while core answers none, as `specs/preview-navigation.md#a-previews-page` says.
+  private func handPagerPaint(win: Int64, to web: WKWebView) {
+    guard let version = pageBodyVersions[win] else { return }
+    let answer = handle.preview_paint(win).toString()
+    let held = pagerPaints[win]
+    guard let paint = answer.isEmpty ? held?.paint : answer,
+      held?.paint != paint || held?.version != version
+    else { return }
+    pagerPaints[win] = (paint, version)
+    web.callAsyncJavaScript(
+      PagePresentationSeam.pagerPaintJS,
+      arguments: [
+        PagePresentationSeam.paintArgumentName: paint,
+        PagePresentationSeam.versionArgumentName: NSNumber(value: version),
+      ],
+      in: nil, in: Self.previewWorld, completionHandler: nil)
+  }
+
   /// Hands `paint`, core's match string, to `web`'s page logic's `paint()` unread.
   private func handPaint(_ paint: String, to web: WKWebView) {
     web.callAsyncJavaScript(
@@ -810,11 +840,12 @@ extension PaneContainerView {
   }
 
   /// Forgets what window `win`'s preview page was handed for its pager: the presentation
-  /// (`pagerPresentations`) and the asks of its view with the view last forwarded (`pagerViews`).
-  /// A full load, the web view's teardown and a wake that finds an edit-in-place page call it, so
-  /// a preview page that comes back is handed its presentation again.
+  /// (`pagerPresentations`), the match string (`pagerPaints`) and the asks of its view with the
+  /// view last forwarded (`pagerViews`). A full load, the web view's teardown and a wake that finds
+  /// an edit-in-place page call it, so a preview page that comes back is handed both strings again.
   func forgetPagerRecords(win: Int64) {
     pagerPresentations[win] = nil
+    pagerPaints[win] = nil
     pagerViews[win] = nil
   }
 

@@ -29,7 +29,9 @@ use crate::highlight_cache::HighlightCache;
 use crate::markdown::preview_text::line_change;
 use crate::nvim::{offer_unit_table, render_source_body, set_preview_text, RenderedSource};
 use crate::pump::PumpTarget;
-use crate::render::{InPlaceInfo, PreviewBody, PreviewInfo, SharedSnapshot, Snapshot};
+use crate::render::{
+    InPlaceInfo, PreviewBody, PreviewInfo, ScratchWritten, SharedSnapshot, Snapshot,
+};
 use crate::session::protocol::Published;
 use crate::shared::WakeFn;
 use coalescer::{PreviewCoalescer, RenderDecision};
@@ -365,7 +367,8 @@ impl PreviewRenderer {
     /// Writes each scratch [`due_writes`] names with its source's newest text, and records each
     /// write unless a restart has happened since restart `generation`. A write the helper refuses,
     /// or one that fails, is recorded with no lines, so the scratch is due again only at a new
-    /// body, which it takes whole.
+    /// body, which it takes whole. Each record also goes to [`Snapshot::scratch_writes`], through
+    /// [`PreviewRenderer::record_write`].
     async fn write_texts(&self, nvim: &crate::input::Nvim, generation: u64) {
         let due = {
             let texts = self.inner.scratch_texts.lock();
@@ -389,7 +392,35 @@ impl PreviewRenderer {
                 lines: held.map(|_| Arc::clone(&write.lines)),
                 held: held.unwrap_or((0, 0)),
             });
+            let written = held.map(|(scratch_bufnr, tick)| ScratchWritten {
+                scratch_bufnr,
+                tick: u64::try_from(tick).unwrap_or_default(),
+                version: write.version,
+            });
+            self.record_write(write.bufnr, written).await;
         }
+    }
+
+    /// Sets source `bufnr`'s [`Snapshot::scratch_writes`] entry to `written`, or drops it for
+    /// `None`, taps it and wakes the front-end, unless that would change nothing
+    /// (specs/preview-navigation.md#the-matches).
+    async fn record_write(&self, bufnr: i64, written: Option<ScratchWritten>) {
+        if self.inner.snapshot.read().scratch_writes.get(&bufnr) == written.as_ref() {
+            return;
+        }
+        {
+            let mut snap = self.inner.snapshot.write_async().await;
+            if !snap.set_scratch_written(bufnr, written) {
+                return;
+            }
+            self.inner
+                .snapshot
+                .tap_published(|| Published::ScratchWritten {
+                    source_bufnr: bufnr,
+                    written,
+                });
+        }
+        (self.inner.wake)();
     }
 
     /// Brings `write`'s scratch to its newest text: the run of lines that changed since the text

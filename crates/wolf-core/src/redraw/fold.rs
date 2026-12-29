@@ -41,8 +41,9 @@ pub enum Facet {
     CurrentFile,
     /// `buffers`, `win_buffers`, `full_width`, `previews`, `in_place` and `pagers`, which keeps
     /// only the windows `previews` holds; its publish also drops each `in_place_frames` entry
-    /// whose window's `in_place` entry went or shows another buffer, and the held bodies and
-    /// search matches of each buffer no `in_place` entry shows.
+    /// whose window's `in_place` entry went or shows another buffer, the held bodies of each
+    /// buffer no `in_place` entry shows, and the search matches of each buffer neither an
+    /// `in_place` entry nor a `previews` entry shows.
     Windows,
     /// `active_win`.
     ActiveWin,
@@ -252,8 +253,7 @@ impl RedrawFold {
                 facet_outcome(changed, Facet::MarkdownCursors)
             }
             Event::SearchMatches { bufnr, matches } => {
-                let in_place = &self.state.in_place;
-                let shown = in_place.values().any(|entry| entry.source_bufnr == bufnr);
+                let shown = self.state.matched_buffers().any(|shown| shown == bufnr);
                 let changed = shown && self.state.search_matches.get(&bufnr) != Some(&matches);
                 if changed {
                     self.state.search_matches.insert(bufnr, matches);

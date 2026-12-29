@@ -1762,7 +1762,9 @@ pub fn snapshot_differences(a: &Snapshot, b: &Snapshot) -> Vec<&'static str> {
     check("markdown_ticks", a.markdown_ticks == b.markdown_ticks);
     check("markdown_cursors", a.markdown_cursors == b.markdown_cursors);
     check("search_matches", a.search_matches == b.search_matches);
+    check("pagers", a.pagers == b.pagers);
     check("preview_bodies", a.preview_bodies == b.preview_bodies);
+    check("scratch_writes", a.scratch_writes == b.scratch_writes);
     check("tab_cwd", a.tab_cwd == b.tab_cwd);
     check("open_files", a.open_files == b.open_files);
     check("scroll_rows", a.scroll_rows == b.scroll_rows);

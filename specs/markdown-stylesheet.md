@@ -205,26 +205,28 @@ Should a special element core takes for closed stay open in the parser, the part
 
 ## Colours
 
-Every colour the theme declares is the live Neovim colorscheme's, so a preview matches the editor beside it. Each takes the first group of its chain below that sets the channel, and every chain ends at a `Normal` channel, so a colorscheme defines the whole page. Core resolves the chains in one place, `Snapshot::preview_colours` in [`render.rs`](../crates/wolf-core/src/render.rs), from the groups [`wolf_theme`](init-lua-contract.md#wolf_setup_theme_trackingchan) reports, the `Normal` colours the grid fills with and the grid's `Search`.
+Every colour the theme declares is the live Neovim colorscheme's, so a preview matches the editor beside it. Each takes the first group of its chain below that sets the channel, and every chain ends at a `Normal` channel, so a colorscheme defines the whole page. Core resolves the chains in one place, `Snapshot::preview_colours` in [`render.rs`](../crates/wolf-core/src/render.rs), from the groups [`wolf_theme`](init-lua-contract.md#wolf_setup_theme_trackingchan) reports, the `Normal` colours the grid fills with and the grid's `Search` and `CurSearch`.
 
-| Colour                          | Chain                                                                    | Custom property    |
-| ------------------------------- | ------------------------------------------------------------------------ | ------------------ |
-| Body text                       | `Normal` fg                                                              | `--wolf-normal-fg` |
-| Page background                 | `Normal` bg                                                              | `--wolf-normal-bg` |
-| Heading level N, 1 to 6         | `@markup.heading.N.markdown` fg, `Normal` fg                             | `--wolf-hN`        |
-| Link text                       | `@markup.link.label.markdown_inline` fg, `Normal` fg                     | `--wolf-link`      |
-| Inline code text                | `@markup.raw.markdown_inline` fg, `Normal` fg                            | `--wolf-code-fg`   |
-| Inline code background          | `@markup.raw.markdown_inline` bg, then the code block background's chain | `--wolf-code-bg`   |
-| Code block background           | `OrlandoCodeBlock` bg, `@markup.raw.block.markdown` bg, `Normal` bg      | `--wolf-pre-bg`    |
-| Block quote text                | `@markup.quote.markdown` fg, `Normal` fg                                 | `--wolf-quote`     |
-| Table cell borders and the rule | `WinSeparator` fg, `Normal` fg                                           | `--wolf-rule`      |
-| Table header background         | `StatusLine` bg, `Normal` bg                                             | `--wolf-th-bg`     |
-| Search match text               | `Search` fg, `Normal` fg                                                 | `--wolf-search-fg` |
-| Search match background         | `Search` bg, `Normal` bg                                                 | `--wolf-search-bg` |
+| Colour                          | Chain                                                                    | Custom property        |
+| ------------------------------- | ------------------------------------------------------------------------ | ---------------------- |
+| Body text                       | `Normal` fg                                                              | `--wolf-normal-fg`     |
+| Page background                 | `Normal` bg                                                              | `--wolf-normal-bg`     |
+| Heading level N, 1 to 6         | `@markup.heading.N.markdown` fg, `Normal` fg                             | `--wolf-hN`            |
+| Link text                       | `@markup.link.label.markdown_inline` fg, `Normal` fg                     | `--wolf-link`          |
+| Inline code text                | `@markup.raw.markdown_inline` fg, `Normal` fg                            | `--wolf-code-fg`       |
+| Inline code background          | `@markup.raw.markdown_inline` bg, then the code block background's chain | `--wolf-code-bg`       |
+| Code block background           | `OrlandoCodeBlock` bg, `@markup.raw.block.markdown` bg, `Normal` bg      | `--wolf-pre-bg`        |
+| Block quote text                | `@markup.quote.markdown` fg, `Normal` fg                                 | `--wolf-quote`         |
+| Table cell borders and the rule | `WinSeparator` fg, `Normal` fg                                           | `--wolf-rule`          |
+| Table header background         | `StatusLine` bg, `Normal` bg                                             | `--wolf-th-bg`         |
+| Search match text               | `Search` fg, `Normal` fg                                                 | `--wolf-search-fg`     |
+| Search match background         | `Search` bg, `Normal` bg                                                 | `--wolf-search-bg`     |
+| Current match text              | `CurSearch` fg, `Normal` fg                                              | `--wolf-cur-search-fg` |
+| Current match background        | `CurSearch` bg, `Normal` bg                                              | `--wolf-cur-search-bg` |
 
 A group is read as Neovim's highlighter reads a capture: through its links, and a treesitter group by the most specific name the colorscheme defines, so `@markup.quote.markdown` falls back to `@markup.quote`. `OrlandoCodeBlock` is the group the vendored orlando plugin paints a fenced block's background in, so code in the preview matches code in the editor, and orlando links it to `CursorLine` when a colorscheme leaves it unset.
 
-`Search` is read as the grid draws it: from the attributes of the highlight `hl_group_set` last named for it, with a `reverse` group's two colours swapped once `Normal`'s fill those it leaves unset. So a `Search` set to nothing paints the matches in `Normal`'s colours, as the grid draws them. The marker of a match with no rendered text ([A match with no rendered text](page-search.md#a-match-with-no-rendered-text)) takes the search match background too, in Traditional's `.wolf-mark` rule, which every theme keeps.
+`Search` and `CurSearch` are read as the grid draws them: from the attributes of the highlight `hl_group_set` last named for each, with a `reverse` group's two colours swapped once `Normal`'s fill those it leaves unset. So a `Search` set to nothing paints the matches in `Normal`'s colours, as the grid draws them. The marker of a match with no rendered text ([A match with no rendered text](page-search.md#a-match-with-no-rendered-text)) takes the search match background too, in Traditional's `.wolf-mark` rule, which every theme keeps.
 
 Every link the page renders, inline, reference or autolink, takes the face the editor paints a link's label in, `@markup.link.label.markdown_inline`, read as the other groups are. Its colour is the Link text row's. Its background is the group's bg, carried as `--wolf-link-bg`, and `transparent` when the group sets none. A group that sets `reverse` swaps the two over `Normal`'s, as the grid paints it: the link's text takes the group's bg, else `Normal` bg, and its background the group's fg, else `Normal` fg.
 

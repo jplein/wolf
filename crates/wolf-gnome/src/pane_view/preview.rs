@@ -868,8 +868,9 @@ impl PaneInner {
     /// edit-in-place page that became a preview's was. A preview's page drops what the pane
     /// recorded as handed to it as an edit-in-place page
     /// ([`super::PaneWidgets::drop_page_records`]) and is then handed its pager's presentation
-    /// ([`Self::present_pager`]), and an edit-in-place page drops the pager's records
-    /// ([`super::PaneWidgets::drop_pager_records`]).
+    /// and match string ([`Self::present_pager`]), and an edit-in-place page drops the pager's
+    /// records ([`super::PaneWidgets::drop_pager_records`]), first clearing the painted ranges
+    /// with `paint('')` when it was handed a preview's match string.
     ///
     /// Nothing is presented to a page whose full load is in flight, so `presented` is what the
     /// page holds: the last load's finish presents it ([`Self::on_preview_load_finished`]).
@@ -902,8 +903,29 @@ impl PaneInner {
                     self.present_pager(id);
                 }
                 PageKind::EditInPlace => {
-                    if let Some(p) = self.panes.borrow().get(&id) {
+                    // A preview's string can name the body a frame names, so it goes first.
+                    // See specs/preview-navigation.md#a-previews-page
+                    let clear = self.panes.borrow().get(&id).and_then(|p| {
+                        let painted = p.pager_paint.borrow().is_some();
                         p.drop_pager_records();
+                        painted.then_some(())?;
+                        p.web.borrow().clone()
+                    });
+                    if let Some(view) = clear {
+                        let script = page_presentation::paint_js("");
+                        view.evaluate_javascript(
+                            &script,
+                            None,
+                            None,
+                            gio::Cancellable::NONE,
+                            |r| {
+                                if let Err(err) = r {
+                                    stderr_line!(
+                                        "wolf-gnome: page pager paint clear failed: {err}"
+                                    );
+                                }
+                            },
+                        );
                     }
                     self.present_page_frame(id, false);
                     let asked = self
@@ -925,23 +947,54 @@ impl PaneInner {
     /// the page its view ([`Self::ask_page_view`]), as
     /// specs/preview-navigation.md#the-cursor-and-the-page says. With the active-range log on, it
     /// writes a [`page_presentation::pager_log_line`] of each presentation it hands.
+    ///
+    /// Before it, from the same snapshot read, it hands the page its window's match string with
+    /// the version of the body the view holds ([`page_presentation::pager_paint_js`]) when the
+    /// pair differs from the one last handed, the string being the one last handed while
+    /// [`projection::search_paint`] answers none, as specs/preview-navigation.md#a-previews-page
+    /// says, and logs it ([`page_presentation::pager_paint_log_line`]).
     fn present_pager(&self, pane_id: PaneId) {
         let target = self.panes.borrow().get(&pane_id).and_then(|p| {
             let preview = p.page.borrow().as_ref().map(|page| page.kind) == Some(PageKind::Preview);
-            let ready = preview && preview_ui::page_settled(p.loaded.get(), p.full_load.get());
+            let loaded = p.loaded.get();
+            let ready = preview && preview_ui::page_settled(loaded, p.full_load.get());
             let handed = p.pager_handed.borrow().clone();
-            ready.then_some((p.web.borrow().clone()?, p.win, handed))
+            let painted = p.pager_paint.borrow().clone();
+            let version = loaded.map(|load| load.body_version)?;
+            ready.then_some((p.web.borrow().clone()?, p.win, handed, painted, version))
         });
-        let Some((view, win, handed)) = target else {
+        let Some((view, win, handed, painted, version)) = target else {
             return;
         };
-        let read = self.core.borrow().as_ref().and_then(|core| {
+        let read = self.core.borrow().as_ref().map(|core| {
             let snap = core.read_snapshot();
-            let presentation = pager::build(&snap, win)?;
-            let cursor = snap.pagers.get(&win).map(|p| (p.line, p.col))?;
-            Some((presentation, cursor))
+            let paint = projection::search_paint(&snap, win);
+            let presentation =
+                pager::build(&snap, win).zip(snap.pagers.get(&win).map(|p| (p.line, p.col)));
+            (paint, presentation)
         });
-        let Some((presentation, (line, col))) = read else {
+        let Some((paint, presentation)) = read else {
+            return;
+        };
+        let paint = paint.or_else(|| painted.as_ref().map(|(s, _)| s.clone()));
+        if let Some(paint) = paint {
+            if painted.as_ref() != Some(&(paint.clone(), version)) {
+                if let Some(p) = self.panes.borrow().get(&pane_id) {
+                    *p.pager_paint.borrow_mut() = Some((paint.clone(), version));
+                }
+                if active_range_log() {
+                    let logged = page_presentation::pager_paint_log_line(win, version, &paint);
+                    stderr_line!("{logged}");
+                }
+                let script = page_presentation::pager_paint_js(&paint, version);
+                view.evaluate_javascript(&script, None, None, gio::Cancellable::NONE, |result| {
+                    if let Err(err) = result {
+                        stderr_line!("wolf-gnome: page pager paint failed: {err}");
+                    }
+                });
+            }
+        }
+        let Some((presentation, (line, col))) = presentation else {
             return;
         };
         if handed.as_deref() == Some(presentation.as_str()) {
@@ -1253,7 +1306,9 @@ impl PaneInner {
     /// the view [`page_presentation::ViewAsks`] forwards, unread, as an `InputEvent::PageView`
     /// (`specs/edit-in-place.md#the-slice`, `specs/preview-navigation.md#the-view`), and asks
     /// again when another ask was wanted meanwhile. A page that is no longer of `kind` forwards
-    /// nothing.
+    /// nothing. With the active-range log on, it logs each view it forwards, an edit-in-place
+    /// page's as a [`page_presentation::view_log_line`] and a preview's as a
+    /// [`page_presentation::pager_view_log_line`].
     fn on_page_view(
         &self,
         pane_id: PaneId,
@@ -1280,7 +1335,11 @@ impl PaneInner {
         if let Some(view) = forward {
             if let Some(core) = self.core.borrow().as_ref() {
                 if active_range_log() {
-                    stderr_line!("{}", page_presentation::view_log_line(win, &view));
+                    let logged = match kind {
+                        PageKind::EditInPlace => page_presentation::view_log_line(win, &view),
+                        PageKind::Preview => page_presentation::pager_view_log_line(win, &view),
+                    };
+                    stderr_line!("{logged}");
                 }
                 core.send_input(InputEvent::PageView { win, view });
             }

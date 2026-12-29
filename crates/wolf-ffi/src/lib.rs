@@ -705,6 +705,9 @@ mod ffi {
         // The presentation of preview window `win`'s pager, for its page's `__wolfPager.present`;
         // "" while it has none or when the core is gone.
         fn preview_pager(&self, win: i64) -> String;
+        // The match string of preview window `win`, for its page's `__wolfPager.paint`; "" while
+        // core answers none or when the core is gone.
+        fn preview_paint(&self, win: i64) -> String;
         // Hands core `hit`, what window `win`'s edit-in-place page answered to `hit()` at the
         // pointer, unread with `ev`; a no-op on an unknown discriminant or a gone core.
         fn page_mouse(&self, win: i64, hit: String, ev: FfiPageMouse);

@@ -25,6 +25,7 @@ fn preview() -> PreviewInfo {
         source_bufnr: 3,
         source_path: PathBuf::from("/p/alpha.md"),
         source_full_width: true,
+        scratch_bufnr: 4,
     }
 }
 

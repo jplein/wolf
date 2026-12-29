@@ -536,17 +536,19 @@ function _G.wolf_set_in_place(wins)
 	end
 end
 
--- The buffers a page shows, then those an in-place window shows: a valid source a window on any
--- tabpage previews through a scratch is in the first, a named Markdown buffer in place in both.
+-- The buffers a page shows, those an in-place window shows and the scratches a window shows: a
+-- named Markdown buffer in place is in the first two, a source a scratch previews in the first.
 local function sweep()
 	local sources = {}
 	local in_place = {}
+	local scratches = {}
 	for _, win in ipairs(vim.api.nvim_list_wins()) do
 		local buf = vim.api.nvim_win_get_buf(win)
 		local src = vim.b[buf].wolf_preview_source
 		local source_bufnr = vim.b[buf].wolf_preview_source_bufnr
 		if src ~= nil and src ~= "" and source_bufnr ~= nil and vim.api.nvim_buf_is_valid(source_bufnr) then
 			sources[source_bufnr] = true
+			scratches[buf] = true
 		elseif
 			in_place_wins[win]
 			and src == nil
@@ -557,7 +559,7 @@ local function sweep()
 			in_place[buf] = true
 		end
 	end
-	return sources, in_place
+	return sources, in_place, scratches
 end
 
 -- One extmark per unit of the table each buffer last took.
@@ -567,6 +569,8 @@ local units_ns = vim.api.nvim_create_namespace("wolf_units")
 local unit_tables = {}
 -- The buffers the last window scan found in place, the only ones that take a table.
 local in_place_bufs = {}
+-- The preview scratches the last window scan found a window showing, which take their matches.
+local scratch_bufs = {}
 
 local function clear_units(buf)
 	if vim.api.nvim_buf_is_valid(buf) then
@@ -807,14 +811,14 @@ local function typed_pattern(line, kind)
 end
 
 -- The line `buf`'s matches are found nearest: the cursor's of the current window when it shows
--- `buf`, else that of the first listed window that does.
+-- `buf`, else that of the first listed window that does, or for a scratch the first that shows it.
 local function match_line(buf)
 	local current = vim.api.nvim_get_current_win()
 	if vim.api.nvim_win_get_buf(current) == buf then
 		return vim.api.nvim_win_get_cursor(current)[1]
 	end
 	for _, win in ipairs(vim.fn.win_findbuf(buf)) do
-		if in_place_wins[win] then
+		if in_place_wins[win] or scratch_bufs[buf] then
 			return vim.api.nvim_win_get_cursor(win)[1]
 		end
 	end
@@ -874,20 +878,28 @@ local function matches_of(buf)
 	return key, flat, full
 end
 
--- Sends the matches of each buffer an in-place window shows when what they are found from changed
--- since its last send. See specs/page-search.md#search-matches
+-- Sends `buf`'s matches when what they are found from changed since its last send.
+local function send_buf_matches(chan, buf)
+	local key = vim.api.nvim_buf_is_valid(buf) and match_key(buf)
+	if key and not vim.deep_equal(matches_sent[buf], key) then
+		local flat, full
+		key, flat, full = matches_of(buf)
+		matches_sent[buf] = key
+		if typed_line ~= nil then
+			typed_line.full[buf] = full or nil
+		end
+		vim.rpcnotify(chan, "wolf_search_matches", buf, vim.api.nvim_buf_get_changedtick(buf), flat)
+	end
+end
+
+-- Sends the matches of each buffer an in-place window shows and of each scratch a window shows.
+-- See specs/page-search.md#search-matches
 local function send_matches(chan)
 	for buf in pairs(in_place_bufs) do
-		local key = vim.api.nvim_buf_is_valid(buf) and match_key(buf)
-		if key and not vim.deep_equal(matches_sent[buf], key) then
-			local flat, full
-			key, flat, full = matches_of(buf)
-			matches_sent[buf] = key
-			if typed_line ~= nil then
-				typed_line.full[buf] = full or nil
-			end
-			vim.rpcnotify(chan, "wolf_search_matches", buf, vim.api.nvim_buf_get_changedtick(buf), flat)
-		end
+		send_buf_matches(chan, buf)
+	end
+	for buf in pairs(scratch_bufs) do
+		send_buf_matches(chan, buf)
 	end
 end
 
@@ -1939,7 +1951,7 @@ function _G.wolf_setup_window_tracking(chan)
 		end
 		-- A buffer newly on a page sends its tick and cursor before wolf_windows, so the page
 		-- starts current rather than from values that went stale while nothing was sent.
-		local sources, in_place = sweep()
+		local sources, in_place, scratches = sweep()
 		for source in pairs(sources) do
 			if not shown[source] then
 				emit_dirty(chan, source)
@@ -1955,6 +1967,12 @@ function _G.wolf_setup_window_tracking(chan)
 			end
 		end
 		in_place_bufs = in_place
+		for gone in pairs(scratch_bufs) do
+			if not scratches[gone] then
+				matches_sent[gone] = nil
+			end
+		end
+		scratch_bufs = scratches
 		vim.rpcnotify(chan, "wolf_windows", list)
 		-- After the report, so core holds each window's buffer before it reads that window's range.
 		refit_and_flush(listed_windows())
@@ -4116,6 +4134,9 @@ local pager_chan = nil
 -- By window: its running counts, what its last report found and sent, and its page's view.
 -- See specs/preview-navigation.md#the-running-counts
 local pager_counts, pager_found, pager_sent, pager_views = {}, {}, {}, {}
+-- The / or ? line that holds a preview's window: its window, cmdlevel, the cursor as it opened,
+-- and whether it closed. See specs/preview-navigation.md#a-search-line
+local pager_line = nil
 
 -- What the global Normal-mode mapping of `lhs` runs, as maparg reads it in the current buffer.
 local function global_mapping(lhs)
@@ -4136,13 +4157,26 @@ local function pager_state(win)
 	local s = pager_counts[win]
 	if s == nil then
 		s = { seq = 0, cells = 0, halves = 0, pages = 0, align = 0, to = "", follow = 0 }
+		s.land, s.land_back = 0, false
 		pager_counts[win] = s
 	end
 	return s
 end
 
--- Notifies window `win`'s cursor and counts, a cursor move with `moved` raising `follow`.
--- See specs/preview-navigation.md#the-running-counts
+-- Ends the held pager line: raises its window's `land`, noting whether the cursor is back.
+local function land_pager_line()
+	local line = pager_line
+	pager_line = nil
+	if vim.api.nvim_win_is_valid(line.win) then
+		local cursor = vim.api.nvim_win_get_cursor(line.win)
+		local s = pager_state(line.win)
+		s.land = s.land + 1
+		s.land_back = cursor[1] == line.cursor[1] and cursor[2] == line.cursor[2]
+	end
+end
+
+-- Notifies `win`'s cursor and counts, `moved` raising `follow`; lands its closed line outside
+-- Command-line mode. See specs/preview-navigation.md#the-running-counts
 local function pager_report(win, moved)
 	if pager_chan == nil or not vim.api.nvim_win_is_valid(win) then
 		return
@@ -4158,10 +4192,19 @@ local function pager_report(win, moved)
 		s.follow = s.follow + 1
 	end
 	pager_found[win] = { buf, cursor[1], cursor[2] }
+	local line = pager_line ~= nil and pager_line.win == win and pager_line or nil
+	if line ~= nil and line.closed and vim.api.nvim_get_mode().mode:sub(1, 1) ~= "c" then
+		land_pager_line()
+		line = nil
+	end
+	local search = line ~= nil
+	local back = search and cursor[1] == line.cursor[1] and cursor[2] == line.cursor[2]
 	local lines = vim.api.nvim_buf_line_count(buf)
 	local payload = { win, buf, cursor[1], cursor[2], lines, s.follow }
 	vim.list_extend(payload, { s.seq, s.cells, s.halves, s.pages, s.align, s.to })
-	local key = table.concat(payload, " ")
+	vim.list_extend(payload, { search, back, s.land, s.land_back })
+	-- table.concat raises on a boolean.
+	local key = table.concat(vim.tbl_map(tostring, payload), " ")
 	if pager_sent[win] == key then
 		return
 	end
@@ -4169,8 +4212,37 @@ local function pager_report(win, moved)
 	vim.rpcnotify(pager_chan, "wolf_pager", unpack(payload))
 end
 
+-- Holds a / or ? line that opens in a window showing a scratch while 'incsearch' is on, unless
+-- one is open; a closed one that waits lands first. See specs/preview-navigation.md#a-search-line
+local function hold_pager_line()
+	local kind = vim.v.event.cmdtype
+	if (kind ~= "/" and kind ~= "?") or (pager_line ~= nil and not pager_line.closed) then
+		return
+	end
+	if pager_line ~= nil then
+		local win = pager_line.win
+		land_pager_line()
+		pager_report(win, false)
+	end
+	local win = vim.api.nvim_get_current_win()
+	if vim.o.incsearch and vim.b[vim.api.nvim_win_get_buf(win)].wolf_preview_source ~= nil then
+		local cursor = vim.api.nvim_win_get_cursor(win)
+		pager_line = { win = win, level = vim.v.event.cmdlevel, cursor = cursor, closed = false }
+	end
+end
+
+-- Marks the held pager line closed as it closes at its own level.
+local function close_pager_line()
+	if pager_line ~= nil and not pager_line.closed and vim.v.event.cmdlevel == pager_line.level then
+		pager_line.closed = true
+	end
+end
+
 local function pager_forget(win)
 	pager_counts[win], pager_found[win], pager_sent[win], pager_views[win] = nil, nil, nil, nil
+	if pager_line ~= nil and pager_line.win == win then
+		pager_line = nil
+	end
 end
 
 -- H, M and L among the lines of the view held for `win`, as a jump; nothing with no view.
@@ -4757,6 +4829,7 @@ function _G.wolf_setup_preview(chan)
 			hold_line()
 			open_search()
 			hold_typed()
+			hold_pager_line()
 		end,
 	})
 	-- Neovim previews the typed line and moves its view before this, but flushes after it.
@@ -4777,6 +4850,17 @@ function _G.wolf_setup_preview(chan)
 			release_line()
 			close_search()
 			release_typed()
+			close_pager_line()
+		end,
+	})
+	-- A held pager line reports at each SafeState, which runs after each key it searches at.
+	-- See specs/preview-navigation.md#a-search-line
+	vim.api.nvim_create_autocmd("SafeState", {
+		group = group,
+		callback = function()
+			if pager_line ~= nil then
+				pager_report(pager_line.win, false)
+			end
 		end,
 	})
 	-- A preview's text stands only while Neovim redraws it, so only the redraw can measure it.

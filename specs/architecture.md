@@ -146,7 +146,7 @@ The FFI-level shape of each contract — the Swift-facing signatures and the opa
 `Snapshot` holds only flushed redraw state. The redraw handler applies each `redraw` notification to a working copy that only it reads, and at `flush` publishes each changed grid as an immutable frame with a version per row and a stamp per grid, replaces the other painting fields with the copy's, and advances `seq` and `generation`, so a read never sees a screen update partly applied. The write lock is held only for that swap, so a reader can clone the grid frames it needs and drop the lock before painting. Its painting fields:
 
 - `grids: HashMap<u64, Arc<GridFrame>>` — one immutable frame per Neovim grid id. A `GridFrame` derefs to its `Grid` of cells, row-major, each `Cell` one grapheme cluster plus an `hl_id`. Its `row_versions` hold the `seq` at which each row last changed and its `stamp` the `seq` at which anything in it did; a resize, a clear or new default colors set every row, and a flush that leaves a grid untouched keeps its frame. Editor window content lives on grids `>= 2`; grid 1 is the outer grid.
-- `highlights: HighlightTable` — the `hl_id` table plus the editor defaults, and the id `hl_group_set` names for `Search`. `resolve` applies defaults and reverse video, so a front-end paints `fg`/`bg` verbatim.
+- `highlights: HighlightTable` — the `hl_id` table plus the editor defaults, and the ids `hl_group_set` names for `Search` and `CurSearch`. `resolve` applies defaults and reverse video, so a front-end paints `fg`/`bg` verbatim.
 - `cursor: Cursor` — `grid`, `row`, `col`, and `mode_idx` into `mode_infos: Vec<ModeInfo>` (`name`, `shape`, `cell_percentage`, `attr_id`).
 - `windows: HashMap<u64, WinInfo>` — keyed by grid id: the window handle `win`, `start_row`/`start_col`/`width`/`height` in outer-grid cells, and a `viewport` (`topline`, `botline`, `curline`, `curcol`, `linecount`) for the cursor and top line a saved view captures.
 - `in_place_frames: HashMap<i64, InPlaceFrame>` — each `in_place` window's frame, published with its rows.
@@ -159,19 +159,22 @@ The native widget surfaces are folded from the same notifications and published 
 - `pum: Pum` — `visible`, `items` (`word`/`kind`/`menu`/`info`), `selected`, and the anchor `grid`/`row`/`col`, where `grid == -1` anchors to the command line. While the edit pane whose grid it names shows its page, a front-end places it, as everything it places by a cell of that grid, by the box the page's [`cell()`](edit-in-place-page.md#the-cell) answers for the cell, and as for a cell at the pane's nearest edge while that box is scrolled out of the page's viewport.
 - `toast: Toast` — `visible` plus `messages`, each a `kind`, an `id` and styled `lines`.
 
-The remaining facets arrive out-of-band from [`wolf_*` notifications](init-lua-contract.md#setup-helpers), each advancing `generation` and firing the wake when it changes the facet, without bumping `seq`:
+The remaining facets arrive out-of-band, most from [`wolf_*` notifications](init-lua-contract.md#setup-helpers), each advancing `generation` and firing the wake when it changes the facet, without bumping `seq`. These are among them:
 
 - `current_file: Option<PathBuf>`, `current_filetype: String`, `current_is_preview: bool`, `current_is_full_width: bool` — the active buffer, all four from one notification. `is_markdown_active`, `is_preview_active` and `is_full_width_active` read them as command gates.
 - `active_win: Option<i64>` — the focused window.
 - `buffers: HashMap<i64, PathBuf>`, `win_buffers: HashMap<i64, WinBuffer>`, `full_width: HashMap<i64, bool>`, `previews: HashMap<i64, PreviewInfo>`, `in_place: HashMap<i64, InPlaceInfo>` — per-window state keyed by window handle, all from one notification, so they always describe the same windows. `buffers` omits unnamed windows; the parallel `win_buffers` keeps them and adds `bufnr`, plus the drawer flag and the session the window shows. A preview window is in `previews` and in neither buffer map, an `in_place` window is in both, and every window is in `full_width`.
 - `markdown_ticks: HashMap<i64, u64>` — a `changedtick` per source buffer number.
-- `search_matches: HashMap<i64, SearchMatches>` — the [search matches](page-search.md#search-matches) of each buffer an `in_place` window shows, with the `changedtick` they were found at.
+- `markdown_cursors: HashMap<i64, MarkdownCursor>` — the editing cursor per source buffer number, which a preview follows.
+- `search_matches: HashMap<i64, SearchMatches>` — the [search matches](page-search.md#search-matches) of each buffer an `in_place` window shows and of each preview scratch a window shows, with the `changedtick` they were found at.
+- `pagers: HashMap<i64, Pager>` — per preview window, its scratch's cursor, its [running counts](preview-navigation.md#the-running-counts) and its [search line](preview-navigation.md#a-search-line).
 - `preview_bodies: HashMap<i64, PreviewBody>` — the body core last rendered per buffer number that a preview or an `in_place` window shows. Core's own renderer writes it, not a notification, and each publish advances `generation` and fires the wake like a facet.
+- `scratch_writes: HashMap<i64, ScratchWritten>` — per source buffer number, core's [last write](preview-navigation.md#the-matches) of its preview's scratch, which core's renderer writes, as it writes `preview_bodies`.
 - `tab_cwd: Option<PathBuf>`, `open_files: Option<TabFiles>` — the tab's working directory and its open files, each `None` until Neovim first reports it.
 - `scroll_rows: HashMap<i64, ScrollRows>` — per window handle, its document's `total` screen rows, the rows `above` its first visible row and its `height`, which [decision 5](#5-scrolling-belongs-to-neovim-the-scrollbar-asks-it-to-scroll) measures a scrollbar in.
 - `theme: ThemeColors` — the optional `WolfCursor` / `WolfTitlebar` colors, `NormalFloat`'s, the groups a preview page's colours fall back through, and Neovim's `background` (see "Theming"); every channel is `Option`.
 
-Each of these facets is replaced wholesale on its notification, `markdown_ticks` and `search_matches` upserting by buffer, so a closed window vanishes rather than going stale.
+Each of these facets is replaced wholesale on its notification, `markdown_ticks`, `markdown_cursors` and `search_matches` upserting by buffer and `pagers` by window, so a closed window vanishes rather than going stale.
 
 Field-level detail is in [`render.rs`](../crates/wolf-core/src/render.rs).
 

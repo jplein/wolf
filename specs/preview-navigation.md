@@ -1,8 +1,8 @@
 # Preview navigation
 
-This spec owns what a preview pane's scratch buffer holds: the rendered text of its page, the writes through which core keeps that text current, and the map from it to the page. It also owns the keys that scroll a preview's page, how the page follows the scratch's cursor, and the view of the page that moves that cursor. A difference between this file and the code is a bug in one of the two.
+This spec owns what a preview pane's scratch buffer holds: the rendered text of its page, the writes through which core keeps that text current, and the map from it to the page. It also owns the keys that scroll a preview's page, how the page follows the scratch's cursor and the view of the page that moves that cursor, and search in a preview: the scratch's matches its page paints, the current one and the page while a search line is open. A difference between this file and the code is a bug in one of the two.
 
-It links what it does not own. The scratch's place in a preview pane and the bodies core renders are in [Preview](preview.md#previews-and-their-bodies), the text a page range counts in [A unit's rendered text](edit-in-place-page.md#a-units-rendered-text), and the helper that writes the scratch in [`wolf_set_preview_text`](init-lua-helpers.md#wolf_set_preview_textsource_buf-buf-tick-first-last-lines).
+It links what it does not own. The scratch's place in a preview pane and the bodies core renders are in [Preview](preview.md#previews-and-their-bodies), the text a page range counts in [A unit's rendered text](edit-in-place-page.md#a-units-rendered-text), the helper that writes the scratch in [`wolf_set_preview_text`](init-lua-helpers.md#wolf_set_preview_textsource_buf-buf-tick-first-last-lines), and the lists of matches `init.lua` sends in [Search matches](page-search.md#search-matches).
 
 ## The text
 
@@ -105,3 +105,49 @@ When the input pump reaches a preview window's view, core maps each position to 
 The helper holds them as the window's view and moves the cursor, when it lies before the first or past the last, to the first, onto the first block in view, a move that counts no `follow`. So a scroll by the wheel, the trackpad, the scrollbar, a key or a followed source cursor moves the cursor only when its place leaves the view, in a window that is not current too, and a search starts from a cursor in view.
 
 A scroll that reaches the page over several frames, as an animated wheel scroll does, can bring a view at each ask a front-end makes during it, and each view the helper takes can move the cursor, since no front-end waits for the scroll to settle ([measurement](../notes/preview-navigation-measurements-scroll.md#a-wheels-scroll)). A key typed before the page has answered a scroll reads the view from before it, as [When the view lags](edit-in-place.md#when-the-view-lags) says of a window that edits in place.
+
+## Search
+
+`/`, `?`, `n`, `N`, `*`, `#`, the search history and the messages, `search hit BOTTOM` among them, are Neovim's own in a preview's window, over its scratch, and Wolf finds no match of its own. The last search pattern is Neovim's one `@/`, so after `/foo<CR>` in an editor pane `n` in a preview moves to its scratch's next `foo`, and with `'hlsearch'` on the preview paints its matches before it is visited.
+
+A window that edits in place searches its buffer's text and a preview the text its page shows, so one pattern can match differently in each: `/click this` matches `click [this link](https://example.com)` in a preview, across the link, and not in its source.
+
+### The matches
+
+`init.lua` sends the matches of each preview scratch a window shows as `wolf_search_matches`, with the scratch's own `changedtick`, as [Search matches](page-search.md#search-matches) says: its own list on `SafeState`, and the typed pattern's at each key of a `/` or `?` line entered from any window. Core keeps a scratch's list in `Snapshot.search_matches` while a preview window shows the scratch.
+
+Core also keeps its last write of each source's scratch, as `Snapshot.scratch_writes`: the scratch's buffer number and `changedtick` after the write, and the version of the body whose text it wrote. A write the helper refused, or one that failed, leaves none, and a session server sends its clients each one.
+
+For a preview window, [`projection::search_paint`](../crates/wolf-core/src/markdown/projection.rs) answers the string [`paint()`](edit-in-place-page.md#painting) takes: the matches of the scratch the window shows, each mapped through the [map](#the-map) of the newest body of its source, in the set `wolf-search`, and the [current match](#the-current-match) after them in the set `wolf-cur-search`. It carries no point, since every match of the scratch covers text its page shows, so a preview's page draws no marker.
+
+It maps a list only through the body whose text the scratch held at the list's tick, which core knows from its last write there, so a highlight never lands on text an edit has moved. While the list holds a match and that write did not leave the window's scratch at the list's tick, or wrote another body's text than the newest's, it answers none, and the page keeps the string it was given before. A list with no match answers the newest body's string with no range at any tick, so `:nohlsearch` clears every preview at once.
+
+### The current match
+
+In the preview whose window is Neovim's current window, `wolf-cur-search` holds the match of the list at the cursor: after a finished search, `n`, `N`, `*` or `#`, the one whose bytes hold the cursor's, and while [a search line](#a-search-line) holds the window, the one that ends at the cursor, where Neovim's incremental search leaves it ([measurement](../notes/preview-navigation-measurements-search.md#the-cursor-while-a-pattern-is-typed)). It is empty in every other preview's string and while no match stands there, so a cursor move changes the string only when it changes its current match.
+
+The theme paints the set over `wolf-search` in `CurSearch`'s [colours](markdown-stylesheet.md#colours). Neovim also draws in `CurSearch` the match under the cursor of a window that is not current ([measurement](../notes/preview-navigation-measurements-search.md#a-window-that-is-not-current)), which a preview, showing no cursor, paints in `Search`'s.
+
+### A search line
+
+A `/` or `?` line entered from a preview's window while `'incsearch'` is on holds the window until the first report after it closed. At a key that comes with no other pending, Neovim's incremental search moves the window's cursor past the end of the match the line would land on and fires no `CursorMoved`, and at one that comes with others it leaves the cursor where it stood ([measurement](../notes/preview-navigation-measurements-search.md#the-cursor-while-a-pattern-is-typed)). With `'incsearch'` off no line holds the window, and nothing moves until `<CR>`.
+
+While the line holds the window, `init.lua` notifies [`wolf_pager`](init-lua-contract.md#when-wolf_pager-is-sent) for it at each `SafeState`, which runs as the line opens and after each key it searches at, with `search` set, and `back` set while the cursor stands where it stood as the line opened ([measurement](../notes/preview-navigation-measurements-search.md#the-cursor-while-a-pattern-is-typed)).
+
+The first report after the line closed, which `CursorMoved` runs when its search moved the cursor and the `SafeState` after it runs otherwise, raises the window's running count `land`, with `land_back` set when the cursor stands where it stood as the line opened: after `<Esc>`, a search that finds nothing and one that lands on its own start, none of which fires `CursorMoved` ([measurement](../notes/preview-navigation-measurements-search.md#the-reports-around-a-search-line)).
+
+The string holds them as `search`, `null` while no line holds the window and `{back}` while one does, and `land`, as `{seq, back}`. While `search` is set, the cursor's place is its current match when core finds one, and its character otherwise, since the cursor stands past the end of that match and can stand past its line's. With `'hlsearch'` off, which leaves the list empty, a match that ends a line whose end maps to nothing on the page is not followed until `<CR>`.
+
+After the keys, `present(p)` takes a line's landing: a `land.seq` above the recorded one, or below it and above `0`, ends the line the page recorded a position for, and with `land.back` set the page scrolls back to that position, exactly, and either way forgets it. It then follows the cursor as above, which a landing elsewhere has raised `follow` for.
+
+Last, while `search` is set, the page records the position it then stands at when it holds none, and scrolls back to it, exactly, while `back` is set, and otherwise follows the cursor as a rise of `follow` does. So a typed pattern scrolls to the match the line would land on by the least scroll or centres it, and `<Esc>`, a typed text that comes to match nothing, a search that finds nothing and one that lands on its own start leave the page exactly where it stood as the line opened.
+
+`view()` answers `null` while the presentation `present(p)` last recorded has `search` set, so no view the page answers while a line holds its window moves a cursor, whenever it reaches Neovim.
+
+### A preview's page
+
+Each front-end hands a preview's page the string core answers for its window as `window.__wolfPager.paint(s, v)`, with `v` the version of the body it last brought into the page, whenever the string or that version differs from what it last handed the page, `s` being the string it last handed while core answers none. It reads nothing in the string, and forgets what it handed where it forgets the presentation it last handed.
+
+`paint(s, v)` takes `v` as the version of the body the page shows and paints `s` as [`paint(s)`](edit-in-place-page.md#painting) does, so a string for another body paints nothing. It scrolls nothing, so a preview that is not the active pane paints a pattern typed in another pane in `Search`'s colours and stays where it stands.
+
+A front-end hands `paint('')` to a page that turns from a preview's to an edit-in-place one before it presents it, as it clears an edit-in-place page that turns into a preview's ([Presenting frames](edit-in-place.md#presenting-frames)), so a pane paints the matches of what it shows, never the other kind's.

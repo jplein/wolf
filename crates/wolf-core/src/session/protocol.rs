@@ -23,7 +23,7 @@ use crate::pane_model::{OtherSide, PaneId, PaneLayout, PaneOp};
 use crate::preview::asset::{image_mime, PreviewAsset};
 use crate::rank::MruRanks;
 use crate::redraw::Event;
-use crate::render::{PreviewBody, Rgb, Snapshot, ToastDismissal};
+use crate::render::{PreviewBody, Rgb, ScratchWritten, Snapshot, ToastDismissal};
 use crate::search::{SearchMatch, SearchOptions};
 use crate::session::wire::{from_value, to_value};
 use crate::session::SessionError;
@@ -40,7 +40,7 @@ use crate::terminal::{
 /// of a body a snapshot carries, which a client's page logic reads. A raise also edits the
 /// version `frozen_messages_are_the_contracts_bytes` in
 /// `crates/wolf-core/tests/session_protocol.rs` pins.
-pub const PROTOCOL_VERSION: u32 = 35;
+pub const PROTOCOL_VERSION: u32 = 36;
 
 /// A client's hello: its first message on a connection. Frozen.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -708,6 +708,13 @@ pub enum Published {
         source_bufnr: i64,
         /// The [`PreviewBody::version`] of the body whose table Neovim took.
         version: u64,
+    },
+    /// Core's last write of `source_bufnr`'s preview scratch, `None` when it took no text.
+    ScratchWritten {
+        /// The source buffer.
+        source_bufnr: i64,
+        /// The write's record.
+        written: Option<ScratchWritten>,
     },
 }
 

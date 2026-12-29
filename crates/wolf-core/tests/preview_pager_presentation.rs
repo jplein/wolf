@@ -29,7 +29,7 @@ use wolf_core::markdown::pager::{build, resolve_view};
 use wolf_core::markdown::preview_text::TextRange;
 use wolf_core::markdown::render_body_with_projection;
 use wolf_core::session::wire;
-use wolf_core::{Pager, PagerScroll, PreviewBody, PreviewInfo, RowAt, Snapshot};
+use wolf_core::{Pager, PagerLand, PagerScroll, PreviewBody, PreviewInfo, RowAt, Snapshot};
 
 /// Paragraphs, a hard break, a task item and a raw-markup block, then a last paragraph.
 const SOURCE: &str = "Alpha first paragraph.\n\nHard  \nbreak line.\n\n- [ ] task item\n\n\
@@ -98,8 +98,16 @@ fn scroll_json() -> Value {
     json!({"seq": 7, "cells": -3, "halves": 2, "pages": -1, "align": 5, "to": "top"})
 }
 
+/// The presentation's `search` and `land` for a window no search line has held, merged into
+/// `want`, which names the other fields.
+fn with_no_line(mut want: Value) -> Value {
+    want["search"] = Value::Null;
+    want["land"] = json!({"seq": 0, "back": false});
+    want
+}
+
 /// A pager of [`SCRATCH`] with the cursor at 1-based `line`, byte column `col`, of a text of
-/// `lines` lines, `follow` 4 and [`scroll`].
+/// `lines` lines, `follow` 4, [`scroll`] and no search line.
 fn pager(line: u32, col: u32, lines: u32) -> Pager {
     Pager {
         scratch_bufnr: SCRATCH,
@@ -108,6 +116,8 @@ fn pager(line: u32, col: u32, lines: u32) -> Pager {
         lines,
         follow: 4,
         scroll: scroll(),
+        search: None,
+        land: PagerLand::default(),
     }
 }
 
@@ -121,6 +131,7 @@ fn snapshot(body: Option<PreviewBody>, pager: Option<Pager>) -> Snapshot {
             source_bufnr: SRC,
             source_path: PathBuf::from("/w/doc.md"),
             source_full_width: false,
+            scratch_bufnr: SCRATCH,
         },
     );
     if let Some(body) = body {
@@ -158,8 +169,9 @@ fn one_byte_place(source: &str, line: u32, col: u32) -> Value {
 /// PN12. The presentation core builds for a preview's window names the window's `follow` and
 /// running counts as its entry holds them, the cursor's place as the page range of the one byte
 /// at its column, and its edge: `"top"` on the first line, `"end"` on the last line but the
-/// first, none between. A body whose text has no line gives no place; a window with no entry,
-/// one no preview holds and a source with no body give no presentation.
+/// first, none between; and for a window no search line has held, a `search` of null and a
+/// `land` of seq 0 and no return. A body whose text has no line gives no place; a window with no
+/// entry, one no preview holds and a source with no body give no presentation.
 #[test]
 fn a_pagers_presentation_names_the_cursors_place_and_edge() {
     let source_lines: Vec<String> = render_body_with_projection(SOURCE, &[]).text.lines;
@@ -213,12 +225,13 @@ fn a_pagers_presentation_names_the_cursors_place_and_edge() {
         let got = built(&snapshot(Some(body_of(source)), Some(pager)));
         assert_eq!(
             got,
-            Some(Ok(want)),
+            Some(Ok(with_no_line(want))),
             "{what}: the presentation for window {WIN} must echo its follow and running \
-             counts, name the place of the byte under the cursor and the cursor's edge; left is \
-             what build answered, parsed, right what it must. A place of null where right has \
-             one means the cursor's byte mapped to nothing; an edge of \"end\" on a one-line \
-             text, that the last line was tested before the first"
+             counts, name the place of the byte under the cursor and the cursor's edge, and a \
+             search of null and a land of 0; left is what build answered, parsed, right what it \
+             must. A place of null where right has one means the cursor's byte mapped to \
+             nothing; an edge of \"end\" on a one-line text, that the last line was tested \
+             before the first; no search or land key, that the string leaves the search line out"
         );
     }
 

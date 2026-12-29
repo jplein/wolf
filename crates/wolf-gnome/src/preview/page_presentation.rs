@@ -528,6 +528,37 @@ pub fn pager_js(presentation: &str) -> String {
     format!("window.__wolfPager && window.__wolfPager.present({presentation});")
 }
 
+/// The script that hands a preview's page `paint`, the string core's
+/// `markdown::projection::search_paint` answers for its window, as a JavaScript string literal,
+/// with `version` the body version the page shows (`specs/preview-navigation.md#a-previews-page`).
+#[must_use]
+pub fn pager_paint_js(paint: &str, version: u64) -> String {
+    let literal = serde_json::Value::from(paint);
+    format!("window.__wolfPager && window.__wolfPager.paint({literal}, {version});")
+}
+
+/// The start of every preview view log line, which [`pager_view_log_line`] writes.
+pub const PAGER_VIEW_LOG_PREFIX: &str = "wolf-pager-view:";
+
+/// One preview view log line, with no newline: [`PAGER_VIEW_LOG_PREFIX`], then `win=<win>
+/// view=<view>`, where `view` is the answer a preview pane forwarded to core, running to the end
+/// of the line.
+#[must_use]
+pub fn pager_view_log_line(win: i64, view: &str) -> String {
+    format!("{PAGER_VIEW_LOG_PREFIX} win={win} view={view}")
+}
+
+/// The start of every preview paint log line, which [`pager_paint_log_line`] writes.
+pub const PAGER_PAINT_LOG_PREFIX: &str = "wolf-pager-paint:";
+
+/// One preview paint log line, with no newline: [`PAGER_PAINT_LOG_PREFIX`], then `win=<win>
+/// version=<version> paint=<paint>`, where `paint` is the match string a pane handed its
+/// preview's page with `version`, running to the end of the line.
+#[must_use]
+pub fn pager_paint_log_line(win: i64, version: u64, paint: &str) -> String {
+    format!("{PAGER_PAINT_LOG_PREFIX} win={win} version={version} paint={paint}")
+}
+
 /// The start of every pager log line, which [`pager_log_line`] writes.
 pub const PAGER_LOG_PREFIX: &str = "wolf-pager:";
 

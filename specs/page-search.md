@@ -6,7 +6,9 @@ This spec owns one part of what passes between [`runtime/nvim/init.lua`](../runt
 
 ## Search matches
 
-For each buffer that a window [`wolf_set_in_place`](edit-in-place.md#which-windows-edit-in-place) lists shows, named and with the `filetype` `markdown`, as the last window scan of [`wolf_setup_window_tracking`](init-lua-contract.md#wolf_setup_window_trackingchan) found them, `init.lua` notifies **`wolf_search_matches`** with `(buf, tick, matches)`: the buffer's `changedtick` and the matches of the search pattern, as one flat list of a 1-based line, a 0-based byte offset and a byte length for each match. It sends no other buffer's.
+For each buffer that a window [`wolf_set_in_place`](edit-in-place.md#which-windows-edit-in-place) lists shows, named and with the `filetype` `markdown`, as the last window scan of [`wolf_setup_window_tracking`](init-lua-contract.md#wolf_setup_window_trackingchan) found them, `init.lua` notifies **`wolf_search_matches`** with `(buf, tick, matches)`: the buffer's `changedtick` and the matches of the search pattern, as one flat list of a 1-based line, a 0-based byte offset and a byte length for each match.
+
+It notifies the same for each [preview scratch](preview-navigation.md#the-matches) a window shows, as that scan found them, and for no other buffer.
 
 The pattern is the last search pattern, `@/`, and the list holds the matches Neovim highlights while `'hlsearch'` is on and `v:hlsearch` is `1`, and is empty otherwise, as after `:nohlsearch` until `n` or a new search. While a `/` or `?` command line that holds text is open with `'incsearch'` and `'hlsearch'` both on, in any window and on any buffer, the pattern is [the one typed in it](#a-typed-pattern), whose matches Neovim highlights whatever `v:hlsearch` is.
 
@@ -16,7 +18,7 @@ The list differs from Neovim's own highlight where it reads every pattern with `
 
 A match of no text is left out, so a pattern that matches only the empty string, such as `\zs`, sends an empty list, and so does one that does not compile, whose error the user never sees.
 
-A list holds at most `MATCH_LIMIT` matches, a constant of `init.lua`, those of no text counted before they are left out: those on the lines nearest the cursor's line, the current window's when it shows the buffer and otherwise the first listed window's that does, so that one send stays short ([measurement](../notes/edit-in-place-measurements-search.md#search-matches)).
+A list holds at most `MATCH_LIMIT` matches, a constant of `init.lua`, those of no text counted before they are left out: those on the lines nearest the cursor's line, the current window's when it shows the buffer and otherwise the first listed window's that does, or for a scratch the first window's that shows it, so that one send stays short ([measurement](../notes/edit-in-place-measurements-search.md#search-matches)).
 
 ### A typed pattern
 
@@ -48,11 +50,13 @@ Where a buffer's last list was sent while the line was open and reached `MATCH_L
 
 ### What core answers
 
-Core keeps each buffer's latest list, its matches in buffer order, with its tick as `Snapshot.search_matches`, keyed by buffer, for a buffer an `in_place` entry shows, and drops it with the buffer's last such entry. A session client folds the notification as its server does.
+Core keeps each buffer's latest list, its matches in buffer order, with its tick as `Snapshot.search_matches`, keyed by buffer, for a buffer an `in_place` entry shows or a scratch a `previews` entry's window shows, and drops it with the buffer's last such entry. A session client folds the notification as its server does.
 
-For a window with a [frame](edit-in-place.md#the-frame), [`projection::search_paint`](../crates/wolf-core/src/markdown/projection.rs) answers the string the page's [`paint()`](edit-in-place-page.md#painting) takes: its buffer's matches, mapped through the projection of the body the frame names, in the set `wolf-search`. It maps them only against a body rendered at their own tick, so a highlight never lands on text an edit has moved: while that body is at another tick it answers none, and the page keeps the string it was given before. A window with no frame has none.
+For a window with a [frame](edit-in-place.md#the-frame), [`projection::search_paint`](../crates/wolf-core/src/markdown/projection.rs) answers the string the page's [`paint()`](edit-in-place-page.md#painting) takes: its buffer's matches, mapped through the projection of the body the frame names, in the set `wolf-search`. It maps them only against a body rendered at their own tick, so a highlight never lands on text an edit has moved: while that body is at another tick it answers none, and the page keeps the string it was given before.
 
 A buffer with no match answers the body's string with no range at any tick, so `:nohlsearch` clears the page at once. The string depends on nothing but the matches and that body, so a cursor move leaves it as it was. It holds no current match, since the match under the cursor lies in the active range, whose rows draw Neovim's own `CurSearch`.
+
+An `in_place` window with no frame has none, and a preview window's string is [its scratch's](preview-navigation.md#the-matches), with its current match.
 
 ### A match with no rendered text
 

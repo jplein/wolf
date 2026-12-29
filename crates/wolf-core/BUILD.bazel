@@ -743,6 +743,15 @@ rust_test(
 )
 
 rust_test(
+    name = "preview_search_paint",
+    srcs = ["tests/preview_search_paint.rs"],
+    crate_root = "tests/preview_search_paint.rs",
+    size = "small",
+    edition = "2021",
+    deps = [":wolf_core"] + all_crate_deps(normal = True, normal_dev = True),
+)
+
+rust_test(
     name = "preview_asset",
     srcs = ["tests/preview_asset.rs"],
     crate_root = "tests/preview_asset.rs",
@@ -758,6 +767,13 @@ wolf_nvim_test(
 )
 
 wolf_nvim_test(name = "preview_push")
+
+wolf_nvim_test(
+    name = "preview_search",
+    compile_data = glob(["tests/testdata/preview-text/*.markdown"]),
+    # Medium: each case starts a core, the served cases a server, and one previews a long document.
+    size = "medium",
+)
 
 wolf_nvim_test(
     name = "preview_text",

@@ -47,12 +47,12 @@ use wolf_core::{
     InPlaceBodies, InPlaceFrame, InPlaceInfo, InputEvent, Key, KeyEvent, LayoutNode, Liveness,
     MarkdownCursor, Message, MouseAction, MouseButton, MouseEvent, MruRanks, NavHistory, NavTarget,
     OtherSide, PageClick, PageLand, PageScroll, PaneBinding, PaneLayout, PaneOp, PreviewBody,
-    PreviewInfo, PreviewTheme, Pum, PumItem, RestorePhase, Rgb, RowAt, ScrollDirection,
-    ScrollEvent, ScrollRows, SearchMatch, SearchOptions, SessionId, Snapshot, SplitOrientation,
-    TabFiles, TabId, TerminalCell, TerminalCellWidth, TerminalCommand, TerminalCursor,
-    TerminalCursorStyle, TerminalId, TerminalMouseEvent, TerminalMouseKind, TerminalScrollEvent,
-    TerminalScrollbar, TerminalTarget, Toast, ToastChunk, WinBuffer, WinInfo, WindowCursor,
-    DRAWER_SHARE,
+    PreviewInfo, PreviewTheme, Pum, PumItem, RestorePhase, Rgb, RowAt, ScratchWritten,
+    ScrollDirection, ScrollEvent, ScrollRows, SearchMatch, SearchOptions, SessionId, Snapshot,
+    SplitOrientation, TabFiles, TabId, TerminalCell, TerminalCellWidth, TerminalCommand,
+    TerminalCursor, TerminalCursorStyle, TerminalId, TerminalMouseEvent, TerminalMouseKind,
+    TerminalScrollEvent, TerminalScrollbar, TerminalTarget, Toast, ToastChunk, WinBuffer, WinInfo,
+    WindowCursor, DRAWER_SHARE,
 };
 
 /// A path with a space and non-ASCII letters.
@@ -754,6 +754,7 @@ fn rich_snapshot() -> Snapshot {
             source_bufnr: 8,
             source_path: odd_path(),
             source_full_width: true,
+            scratch_bufnr: 12,
         },
     );
     snap.in_place.insert(
@@ -1072,6 +1073,7 @@ fn every_server_message_round_trips() {
                     source_bufnr: 3,
                     source_path: odd_path(),
                     source_full_width: false,
+                    scratch_bufnr: 13,
                 }),
                 filetype: String::new(),
                 in_place: None,
@@ -1123,6 +1125,18 @@ fn every_server_message_round_trips() {
         ServerMessage::Published(Published::UnitTable {
             source_bufnr: -8,
             version: u64::MAX,
+        }),
+        ServerMessage::Published(Published::ScratchWritten {
+            source_bufnr: -8,
+            written: Some(ScratchWritten {
+                scratch_bufnr: -9,
+                tick: u64::MAX,
+                version: u64::MAX - 1,
+            }),
+        }),
+        ServerMessage::Published(Published::ScratchWritten {
+            source_bufnr: 8,
+            written: None,
         }),
         ServerMessage::State(Box::new(session_state())),
         ServerMessage::Frame(frame_delta()),
@@ -1430,7 +1444,7 @@ fn frozen_messages_are_the_contracts_bytes() {
     .concat();
 
     assert_eq!(
-        PROTOCOL_VERSION, 35,
+        PROTOCOL_VERSION, 36,
         "the frozen bytes below are unchanged since protocol 1; another PROTOCOL_VERSION needs no \
          change to them, only to this check"
     );

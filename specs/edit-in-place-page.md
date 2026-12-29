@@ -248,7 +248,9 @@ The page shows body `v` from a `present()` whose frame names `v` until `swap()` 
 
 A range in a unit that shares a line with the active range is not painted, since that unit's rendered form is hidden, nor is one whose unit the page lacks or that runs past its unit's text. In the task of each `swap()`, `patch()`, `activate()`, `deactivate()`, `reapply()` and `present()`, the page paints the kept string again on the nodes it shows, so a released unit is painted with no new string and no frame shows a swapped body without its ranges.
 
-Core names one set, `wolf-search`, the search matches and their points. The theme's `::highlight()` rule for it sets `color` and `background-color` alone, which both engines apply in such a rule, from the [colours](markdown-stylesheet.md#colours) of `Search` ([why](../notes/crates-wolf-core-src-markdown-decisions.md#the-projection)). Which string core answers for an `in_place` window's page is in [Search matches](page-search.md#search-matches), and when a front-end hands it over in [Presenting frames](edit-in-place.md#presenting-frames).
+Core names two sets: `wolf-search`, the search matches and their points, and after it, in a preview's string alone, `wolf-cur-search`, the [current match](preview-navigation.md#the-current-match). The theme's `::highlight()` rule for each sets `color` and `background-color` alone, which both engines apply in such a rule, from the [colours](markdown-stylesheet.md#colours) of `Search` and `CurSearch` ([why](../notes/crates-wolf-core-src-markdown-decisions.md#the-projection)).
+
+Which string core answers for an `in_place` window's page is in [Search matches](page-search.md#search-matches), and when a front-end hands it over in [Presenting frames](edit-in-place.md#presenting-frames). A preview's page takes its window's string through `window.__wolfPager.paint(s, v)`, which names the body it shows ([A preview's page](preview-navigation.md#a-previews-page)).
 
 ## Tests
 

@@ -220,6 +220,7 @@ mod preview_pager;
 mod preview_patch;
 mod preview_picker;
 mod preview_render;
+mod preview_search;
 mod preview_theme_label;
 mod preview_trust;
 mod readbacks;
@@ -809,6 +810,9 @@ exit_bands! {
     /// The exit codes `preview::BD_BODY` adds to [`POINTER_PREAMBLE`]'s 11-15 and 40, over
     /// [`Q_EXITS`].
     BD_EXITS = 210..=213;
+    /// The exit codes `preview_search::QG1_BODY` and `preview_search::QG2_BODY` add to
+    /// [`POINTER_PREAMBLE`]'s 11-15 and 40, over [`Q_EXITS`] past [`BD_EXITS`].
+    QG_EXITS = 214..=216;
 }
 
 /// The pairs of [`EXIT_BANDS`], by name, that share exit codes.
@@ -835,6 +839,7 @@ const SHARED_EXIT_BANDS: &[(&str, &str)] = &[
     ("PG_EXITS", "CP_EXITS"),
     ("PW_EXITS", "CW_EXITS"),
     ("BD_EXITS", "Q_EXITS"),
+    ("QG_EXITS", "Q_EXITS"),
 ];
 
 /// No two scenario exit bands share a code but the pairs [`SHARED_EXIT_BANDS`] names, so an

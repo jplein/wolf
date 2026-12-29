@@ -151,6 +151,12 @@ impl Replica {
                 source_bufnr,
                 version,
             } => snap.take_unit_table(source_bufnr, version),
+            Published::ScratchWritten {
+                source_bufnr,
+                written,
+            } => {
+                snap.set_scratch_written(source_bufnr, written);
+            }
         }
     }
 }

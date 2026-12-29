@@ -2,7 +2,8 @@
 //! active range's units behind a slot and draws a presented frame's rows in it, as
 //! specs/edit-in-place-page.md#active-range specifies, and the page logic of a preview, which
 //! scrolls its page for its pager keys and follows its scratch's cursor, as
-//! specs/preview-navigation.md#the-cursor-and-the-page specifies.
+//! specs/preview-navigation.md#the-cursor-and-the-page specifies, and paints its scratch's search
+//! matches, as specs/preview-navigation.md#search specifies.
 //!
 //! The logic is written here once. Each front-end evaluates this source in its page, as it
 //! evaluates its own page functions, and holds no copy of it; [`super::active_range_metrics`]
@@ -53,13 +54,16 @@ pub const OVERSCAN_ROWS: u32 = overscan_rows!();
 /// specifies.
 ///
 /// It also defines `window.__wolfPager`, a preview's page logic, with these functions, whose
-/// behaviour specs/preview-navigation.md#the-cursor-and-the-page and
-/// specs/preview-navigation.md#the-view specify:
+/// behaviour specs/preview-navigation.md#the-cursor-and-the-page,
+/// specs/preview-navigation.md#the-view and specs/preview-navigation.md#search specify:
 ///
-/// - `present(p)` runs a preview's scroll keys and follows its scratch's cursor, for a
-///   presentation [`super::pager::build`] answers.
+/// - `present(p)` runs a preview's scroll keys, takes the landing of a search line, follows its
+///   scratch's cursor, and while a search line holds the window follows the cursor or goes back
+///   where it stood as the line opened, for a presentation [`super::pager::build`] answers.
 /// - `view()` answers the first and the last character of rendered text the viewport shows, as
-///   one string.
+///   one string, and `null` while the presentation it last took names a search line.
+/// - `paint(s, v)` takes `v` as the version of the body the page shows and paints `s` as
+///   `paint(s)` does.
 ///
 /// It is a whole script and also valid as statements inside an async function body, so a test
 /// may run it in one script before another, as the DOM tests run it before `MEASURE_SCRIPT`.
@@ -1709,6 +1713,9 @@ pub const ACTIVE_RANGE_SCRIPT: &str = concat!(
   // A preview's page logic: its keys' scrolls, its scratch's cursor followed, and its view.
   // See specs/preview-navigation.md#the-cursor-and-the-page
   let pagered = null;
+  // The scroll position a search line's presentation recorded, or null for none.
+  // See specs/preview-navigation.md#a-search-line
+  let openedAt = null;
   // The box the kept range lays out from `from` at `start` to `to` at `end`, in the document's
   // coordinates, as `{top, bottom}`, or null for none. A line feed's box has no width.
   const boxOver = (from, start, to, end) => {
@@ -1818,6 +1825,9 @@ pub const ACTIVE_RANGE_SCRIPT: &str = concat!(
       const before = pagered;
       pagered = p;
       if (before === null) {
+        if (p.search) {
+          openedAt = Math.round(window.scrollY);
+        }
         return;
       }
       const start = Math.round(window.scrollY);
@@ -1857,32 +1867,52 @@ pub const ACTIVE_RANGE_SCRIPT: &str = concat!(
         const steps = (s.halves - base.halves) * half + (s.pages - base.pages) * page;
         y = clamp(Math.round(y + (s.cells - base.cells + steps) * cell));
       }
-      const followed = p.follow > before.follow || (p.follow < before.follow && p.follow > 0);
-      if (followed && !aligned) {
+      const follow = (from) => {
         const b = p.edge === null ? place() : null;
         if (p.edge === 'top') {
-          y = 0;
-        } else if (p.edge === 'end') {
-          y = scrollMax();
-        } else if (b !== null && !(b.top >= y && b.bottom <= y + height)) {
-          // Neovim's rule for a cursor that left its window, in cells of the viewport.
-          // See notes/preview-navigation-measurements-scroll.md#neovims-scroll-rule
-          const centre = Math.round((b.top + b.bottom - height) / 2);
-          if (b.top < y) {
-            y = Math.ceil((y - b.top) / cell) < Math.max(half - 1, 2) ? Math.floor(b.top) : centre;
-          } else {
-            const below = Math.ceil((b.bottom - y - height) / cell);
-            y = below <= Math.ceil(n / 2) ? Math.ceil(b.bottom - height) : centre;
-          }
-          y = clamp(y);
+          return 0;
         }
+        if (p.edge === 'end') {
+          return scrollMax();
+        }
+        if (b === null || (b.top >= from && b.bottom <= from + height)) {
+          return from;
+        }
+        // Neovim's rule for a cursor that left its window, in cells of the viewport.
+        // See notes/preview-navigation-measurements-scroll.md#neovims-scroll-rule
+        const centre = Math.round((b.top + b.bottom - height) / 2);
+        if (b.top < from) {
+          const above = Math.ceil((from - b.top) / cell);
+          return clamp(above < Math.max(half - 1, 2) ? Math.floor(b.top) : centre);
+        }
+        const below = Math.ceil((b.bottom - from - height) / cell);
+        return clamp(below <= Math.ceil(n / 2) ? Math.ceil(b.bottom - height) : centre);
+      };
+      // A landing below the recorded count is a restarted Neovim's, as for the scroll counts.
+      const land = p.land || { seq: 0, back: false };
+      const landBefore = before.land || { seq: 0, back: false };
+      if (land.seq > landBefore.seq || (land.seq < landBefore.seq && land.seq > 0)) {
+        if (land.back && openedAt !== null) {
+          y = openedAt;
+        }
+        openedAt = null;
+      }
+      const followed = p.follow > before.follow || (p.follow < before.follow && p.follow > 0);
+      if (followed && !aligned) {
+        y = follow(y);
+      }
+      if (p.search) {
+        if (openedAt === null) {
+          openedAt = y;
+        }
+        y = p.search.back ? openedAt : follow(y);
       }
       if (y !== start) {
         window.scrollTo(Math.round(window.scrollX), y);
       }
     },
     view() {
-      if (keyOf() === null) {
+      if (keyOf() === null || (pagered !== null && pagered.search)) {
         return null;
       }
       const y = -docTop().top;
@@ -1967,6 +1997,10 @@ pub const ACTIVE_RANGE_SCRIPT: &str = concat!(
         return null;
       }
       return JSON.stringify({ first: at(unit, 0), last: at(unit, unit.chars.total - 1) });
+    },
+    paint(s, v) {
+      shown = Number.isFinite(v) ? v : null;
+      window.__wolfInPlace.paint(s);
     },
   };
 })();

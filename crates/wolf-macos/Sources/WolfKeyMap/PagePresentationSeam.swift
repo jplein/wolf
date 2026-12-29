@@ -91,6 +91,11 @@ public enum PagePresentationSeam {
   /// to the page logic's `paint()` unread.
   public static let paintJS = "window.__wolfInPlace&&window.__wolfInPlace.paint(s);"
 
+  /// The `callAsyncJavaScript` function body that hands a preview's page the match string,
+  /// ``paintArgumentName``, with the version of the body the page shows, ``versionArgumentName``,
+  /// to `window.__wolfPager.paint` unread (`specs/preview-navigation.md#a-previews-page`).
+  public static let pagerPaintJS = "window.__wolfPager&&window.__wolfPager.paint(s,v);"
+
   /// Whether a page last handed the match string `held`, `nil` for none since its kind changed or
   /// it loaded, is handed `answer`, core's string for it, `""` for none: when core answers one and
   /// it differs from `held`.

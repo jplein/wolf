@@ -1965,6 +1965,23 @@ impl WolfCoreHandle {
         })
     }
 
+    /// The match string of preview window `win`, which [`projection::search_paint`] answers from
+    /// one snapshot read, for its page's `window.__wolfPager.paint`, as
+    /// specs/preview-navigation.md#a-previews-page says.
+    ///
+    /// A snapshot read with no Neovim call. `""` while core answers none for the window, and once
+    /// the core has been shut down.
+    #[must_use]
+    pub fn preview_paint(&self, win: i64) -> String {
+        guarded(Some(self), String::new(), || {
+            let borrow = self.core.borrow();
+            let Some(core) = borrow.as_ref() else {
+                return String::new();
+            };
+            projection::search_paint(&core.read_snapshot(), win).unwrap_or_default()
+        })
+    }
+
     /// Hands core `hit`, what window `win`'s edit-in-place page answered to `hit(x, y)` at the
     /// pointer, unread with `ev` as [`InputEvent::PageMouse`], as specs/edit-in-place.md#clicks
     /// says. A no-op on an unrecognized button or action discriminant, or once the core is shut

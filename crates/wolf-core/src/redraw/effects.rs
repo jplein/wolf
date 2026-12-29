@@ -289,6 +289,7 @@ impl FacetFields {
                 // A body goes with its last page, rather than at the renderer's next publish.
                 let shown = snap.page_sources();
                 snap.preview_bodies.retain(|bufnr, _| shown.contains(bufnr));
+                snap.scratch_writes.retain(|bufnr, _| shown.contains(bufnr));
             }
             Self::ActiveWin(win) => snap.active_win = win,
             Self::TabCwd(cwd) => snap.tab_cwd = cwd,

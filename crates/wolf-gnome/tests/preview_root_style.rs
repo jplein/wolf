@@ -77,8 +77,16 @@ const COLOURS: PreviewColours = PreviewColours {
     header_background: rgb(0xc2, 0xbf, 0xa5),
     search_text: rgb(0x5a, 0x5a, 0x03),
     search_background: rgb(0x1a, 0x1a, 0x03),
+    current_text: rgb(0x5b, 0x5b, 0x04),
+    current_background: rgb(0x1b, 0x1b, 0x04),
     dark: true,
 };
+
+/// The current match's custom properties, re-typed, with [`COLOURS`]' current match in them.
+const CURRENT_MATCH_PROPERTIES: [(&str, &str); 2] = [
+    ("--wolf-cur-search-fg", "#5b5b04"),
+    ("--wolf-cur-search-bg", "#1b1b04"),
+];
 
 /// An [`Rgb`] of three channels.
 const fn rgb(r: u8, g: u8, b: u8) -> Rgb {
@@ -294,6 +302,16 @@ fn root_style_carries_the_preview_colours() {
             "full width {full_width}: {style:?} must end with `;` and the page's colours as \
              wolf-core writes them, {properties:?}, which the theme reads. Without them the page \
              keeps the theme's palette beside the editor's colours"
+        );
+        let all = declarations(&style);
+        let current = CURRENT_MATCH_PROPERTIES.map(|(name, _)| (name, all.get(name).cloned()));
+        assert_eq!(
+            current,
+            CURRENT_MATCH_PROPERTIES.map(|(name, value)| (name, Some(value.to_owned()))),
+            "full width {full_width}: {style:?} must carry the current match's colours, which the \
+             theme's `::highlight(wolf-cur-search)` rule reads; left is each property's value in \
+             the style, None for none, right the colours' current match. None means the page \
+             paints the current match in the palette's colours, not Neovim's CurSearch"
         );
         let layout = declarations(&style[..style.len() - tail.len()]);
         assert_eq!(

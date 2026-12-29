@@ -16,9 +16,9 @@ use crate::layout::{LayoutIntent, SplitOrientation};
 use crate::markdown::projection::SourceRange;
 use crate::render::{
     Cmdline, CmdlineChunk, CursorShape, DefaultColors, HlAttr, InPlaceFrame, MarkdownCursor,
-    ModeInfo, PageClick, PageLand, PageScroll, Pager, PagerScroll, PreviewGroups, PreviewInfo, Pum,
-    PumItem, Rgb, RowAt, ScrollRows, SearchGroup, SearchMatches, TabFiles, ThemeColors, ThemeFace,
-    ThemeGroup, UnderlineStyle, Viewport, WinBuffer,
+    ModeInfo, PageClick, PageLand, PageScroll, Pager, PagerLand, PagerScroll, PagerSearch,
+    PreviewGroups, PreviewInfo, Pum, PumItem, Rgb, RowAt, ScrollRows, SearchGroup, SearchMatches,
+    TabFiles, ThemeColors, ThemeFace, ThemeGroup, UnderlineStyle, Viewport, WinBuffer,
 };
 use crate::terminal::TerminalId;
 
@@ -36,7 +36,8 @@ const CURRENT_FILE_EVENT: &str = "wolf_current_file";
 /// `[win, buf_name, bufnr, is_drawer, terminal_id, full_width, preview, filetype, in_place]`
 /// tuples for ALL windows of EVERY tabpage (`nvim_list_wins()`), decoded into one
 /// [`WindowReport`] each. `preview` is `false`, or `[source_bufnr, source_abs_path,
-/// source_full_width]` for a window showing a preview scratch. `filetype` is the buffer's
+/// source_full_width]` for a window showing a preview scratch, whose `bufnr` is the scratch's.
+/// `filetype` is the buffer's
 /// `'filetype'`, and `in_place` is `false`, or `[line, char_col]`, the window's cursor, for a
 /// window `wolf_set_in_place` last listed.
 const WINDOWS_EVENT: &str = "wolf_windows";
@@ -145,17 +146,19 @@ const MARKDOWN_CURSOR_EVENT: &str = "wolf_markdown_cursor";
 const REFIT_EVENT: &str = "wolf_refit";
 
 /// Name of the out-of-band notification `init.lua` sends with the search matches of a buffer a
-/// window that edits in place shows, as `[buf, tick, matches]`, `matches` flat triples of a line,
-/// a byte offset and a byte length (specs/page-search.md#search-matches). The fold upserts them
-/// into [`Snapshot::search_matches`](crate::render::Snapshot::search_matches).
+/// window that edits in place shows, or of a preview scratch a window shows, as `[buf, tick,
+/// matches]`, `matches` flat triples of a line, a byte offset and a byte length
+/// (specs/page-search.md#search-matches). The fold upserts them into
+/// [`Snapshot::search_matches`](crate::render::Snapshot::search_matches).
 const SEARCH_MATCHES_EVENT: &str = "wolf_search_matches";
 
 /// Name of the out-of-band notification `init.lua` sends for a window that shows a preview's
 /// scratch, after each change to its cursor or its running counts of the pager keys
 /// (`specs/init-lua-contract.md#when-wolf_pager-is-sent`). The payload is flat scalars, `[win,
-/// buf, line, col, lines, follow, seq, cells, halves, pages, align, to]`, `seq` to `to` the
-/// window's [`PagerScroll`], which the fold keeps as the window's
-/// [`Pager`](crate::render::Pager).
+/// buf, line, col, lines, follow, seq, cells, halves, pages, align, to, search, back, land,
+/// land_back]`, `seq` to `to` the window's [`PagerScroll`], `search` and `back` its
+/// [`PagerSearch`] while `search` is `true`, and `land` and `land_back` its [`PagerLand`], which
+/// the fold keeps as the window's [`Pager`](crate::render::Pager).
 const PAGER_EVENT: &str = "wolf_pager";
 
 /// Name of the out-of-band notification carrying the tab's working directory,
@@ -368,9 +371,10 @@ pub enum Event {
         /// What the refit reported of the window's range.
         frame: InPlaceFrame,
     },
-    /// `wolf_search_matches`: the search matches of a buffer a window that edits in place shows.
+    /// `wolf_search_matches`: the search matches of a buffer a window that edits in place shows,
+    /// or of a preview scratch a window shows.
     SearchMatches {
-        /// The source buffer.
+        /// The buffer.
         bufnr: i64,
         /// Its matches, sorted, with the tick they were found at.
         matches: SearchMatches,
@@ -912,15 +916,17 @@ fn refit(args: &[Value]) -> Option<Event> {
 }
 
 /// Decodes a `wolf_pager` notification, or `None` when `win` or `buf` is no handle, `cells`,
-/// `halves` or `pages` no integer, `to` no string or another argument no unsigned integer. Each
-/// line and count saturates at `u32::MAX`. `to` maps `"top"`, `"middle"` and `"bottom"`, and any
-/// other string to `None`.
+/// `halves` or `pages` no integer, `to` no string, `search`, `back` or `land_back` no boolean or
+/// another argument no unsigned integer. Each line and count saturates at `u32::MAX`. `to` maps
+/// `"top"`, `"middle"` and `"bottom"`, and any other string to `None`.
 fn pager(args: &[Value]) -> Option<Event> {
     let count = |at: usize| {
         args.get(at)
             .and_then(Value::as_u64)
             .map(|n| u32::try_from(n).unwrap_or(u32::MAX))
     };
+    let search = args.get(12).and_then(Value::as_bool)?;
+    let back = args.get(13).and_then(Value::as_bool)?;
     Some(Event::Pager {
         win: args.first().and_then(ext_handle)?,
         pager: Pager {
@@ -941,6 +947,11 @@ fn pager(args: &[Value]) -> Option<Event> {
                     "bottom" => Some(RowAt::Bottom),
                     _ => None,
                 },
+            },
+            search: search.then_some(PagerSearch { back }),
+            land: PagerLand {
+                seq: args.get(14).and_then(Value::as_u64)?,
+                back: args.get(15).and_then(Value::as_bool)?,
             },
         },
     })
@@ -979,6 +990,7 @@ fn windows(args: &[Value]) -> Vec<WindowReport> {
                 source_bufnr: source.unwrap_or_default(),
                 source_path,
                 source_full_width: preview.get(2).and_then(Value::as_bool).unwrap_or(false),
+                scratch_bufnr: entry.get(2).and_then(ext_handle).unwrap_or_default(),
             })
         } else {
             WindowShows::Buffer(WinBuffer {
@@ -1215,6 +1227,7 @@ fn redraw_event(name: &str, params: Vec<Value>) -> Option<RedrawEvent> {
             // [name, hl_id]
             let group = match params.first().and_then(Value::as_str)? {
                 "Search" => SearchGroup::Search,
+                "CurSearch" => SearchGroup::CurSearch,
                 _ => return None,
             };
             Some(RedrawEvent::HlGroupSet {

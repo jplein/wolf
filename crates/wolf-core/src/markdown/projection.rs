@@ -7,18 +7,25 @@
 //! maps source ranges to [`PageRange`]s, [`Projection::to_points`] maps each that covers no
 //! rendered text to a [`PagePoint`], [`Projection::to_source`] maps an offset of a unit's rendered
 //! text back to a [`SourcePosition`], and [`paint_string`] writes the string the page logic's
-//! `paint()` takes, which [`search_paint`] answers for a window's search matches. Every offset
-//! into rendered text counts UTF-8 bytes.
+//! `paint()` takes, which [`search_paint`] answers for a window's search matches: an `in_place`
+//! window's through its frame's projection, and a preview window's, those of its scratch,
+//! through its source's text map. Every offset into rendered text counts UTF-8 bytes.
 
 use std::fmt::Write as _;
 use std::ops::Range;
 
+use super::preview_text::TextRange;
 use super::Unit;
-use crate::render::Snapshot;
+use crate::render::{PreviewBody, Snapshot};
 
 /// The name of the set of search matches in a [`paint_string`], and of the highlight the page
 /// paints them under.
 pub const SEARCH_SET: &str = "wolf-search";
+
+/// The name of the set of a preview's current match in a [`paint_string`], after
+/// [`SEARCH_SET`], and of the highlight the page paints it under
+/// (specs/preview-navigation.md#the-current-match).
+pub const CUR_SEARCH_SET: &str = "wolf-cur-search";
 
 /// A range of the source: a 1-based line and a start and an end byte offset from that line's
 /// first byte, the end past the line's end for a range that runs on into later lines. On the
@@ -386,12 +393,34 @@ pub fn paint_string(version: u64, sets: &[PaintSet<'_>]) -> String {
 }
 
 /// The string the page logic's `paint()` takes for window `win`'s page
-/// (specs/page-search.md#search-matches): its buffer's search matches mapped through the
-/// projection of the body its frame names, with the point of each that covers no rendered text,
-/// in [`SEARCH_SET`]. `None` while the window has no frame, and while its buffer's matches hold a
-/// match and are at another tick than that body.
+/// (specs/page-search.md#search-matches).
+///
+/// For an `in_place` window, its buffer's search matches mapped through the projection of the
+/// body its frame names, with the point of each that covers no rendered text, in [`SEARCH_SET`];
+/// `None` while the window has no frame, and while its buffer's matches hold a match and are at
+/// another tick than that body.
+///
+/// For a preview window, [`preview_matches`]' matches in [`SEARCH_SET`] and its current match
+/// in [`CUR_SEARCH_SET`], neither with a point (specs/preview-navigation.md#the-matches); `None`
+/// when [`preview_matches`] answers none.
 #[must_use]
 pub fn search_paint(snap: &Snapshot, win: i64) -> Option<String> {
+    if snap.previews.contains_key(&win) {
+        let found = preview_matches(snap, win)?;
+        let sets = [
+            PaintSet {
+                name: SEARCH_SET,
+                ranges: &found.pages,
+                points: &[],
+            },
+            PaintSet {
+                name: CUR_SEARCH_SET,
+                ranges: found.current.as_slice(),
+                points: &[],
+            },
+        ];
+        return Some(paint_string(found.body.version, &sets));
+    }
     let (frame, body) = snap.in_place_frame(win)?;
     let found = snap.search_matches.get(&frame.source_bufnr);
     let ranges: &[SourceRange] = found.map_or(&[], |m| &m.ranges);
@@ -408,6 +437,76 @@ pub fn search_paint(snap: &Snapshot, win: i64) -> Option<String> {
         points: &points,
     };
     Some(paint_string(body.version, &[set]))
+}
+
+/// A preview window's search matches on its page, as [`preview_matches`] answers them.
+pub(crate) struct PreviewMatches<'a> {
+    /// The newest body of the window's source, whose page the ranges are of.
+    pub(crate) body: &'a PreviewBody,
+    /// The page ranges of the scratch's matches, in the list's order.
+    pub(crate) pages: Vec<PageRange>,
+    /// The page range of the current match, `None` for none.
+    pub(crate) current: Option<PageRange>,
+}
+
+/// Preview window `win`'s scratch's search matches mapped through the text map of its source's
+/// newest body, with its current match (specs/preview-navigation.md#the-matches). `None` when
+/// `snap` holds no preview in the window or no body of its source, and while the scratch's list
+/// holds a match and core's last write of the scratch did not leave it at the list's tick with
+/// that body's text. A scratch with no list has no match.
+///
+/// The current match is found only in the window [`Snapshot::active_win`] names, from its
+/// [`Pager`](crate::render::Pager) of the same scratch: while a search line holds the window,
+/// the match on the cursor's line that ends at its column, and otherwise the one that holds it
+/// (specs/preview-navigation.md#the-current-match).
+pub(crate) fn preview_matches(snap: &Snapshot, win: i64) -> Option<PreviewMatches<'_>> {
+    let preview = snap.previews.get(&win)?;
+    let body = snap.preview_bodies.get(&preview.source_bufnr)?;
+    let scratch = preview.scratch_bufnr;
+    let found = snap.search_matches.get(&scratch);
+    let ranges: &[SourceRange] = found.map_or(&[], |m| &m.ranges);
+    if let Some(found) = found.filter(|_| !ranges.is_empty()) {
+        let written = snap.scratch_writes.get(&preview.source_bufnr)?;
+        if written.scratch_bufnr != scratch
+            || written.tick != found.tick
+            || written.version != body.version
+        {
+            return None;
+        }
+    }
+    let to_page = |range: &SourceRange| TextRange {
+        line: range.line,
+        start: range.start,
+        end: range.end,
+    };
+    let texts: Vec<TextRange> = ranges.iter().map(to_page).collect();
+    let pages = body.text_map.to_page(&body.units, &texts);
+    let pager = snap
+        .pagers
+        .get(&win)
+        .filter(|pager| snap.active_win == Some(win) && pager.scratch_bufnr == scratch);
+    let current = pager
+        .and_then(|pager| {
+            ranges.iter().find(|range| {
+                range.line == pager.line
+                    && if pager.search.is_some() {
+                        range.end == pager.col
+                    } else {
+                        range.start <= pager.col && pager.col < range.end
+                    }
+            })
+        })
+        .and_then(|range| {
+            body.text_map
+                .to_page(&body.units, &[to_page(range)])
+                .first()
+                .copied()
+        });
+    Some(PreviewMatches {
+        body,
+        pages,
+        current,
+    })
 }
 
 /// The projection [`super::render_body_with_projection`]'s render fills, one stretch at a time in

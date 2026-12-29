@@ -1,8 +1,9 @@
 //! The edit-in-place search smoke: an edit pane that edits in place paints Neovim's search
 //! matches on its page's rendered text and its rows draw those of the active range, `n` moves
-//! which are painted, `:nohlsearch` clears them, and a page that becomes a preview's paints none
-//! and one that comes back paints them again (`specs/page-search.md#search-matches`), its view
-//! then naming a newer body than before. Its marker scenario checks that a match in a link's
+//! which are painted, `:nohlsearch` clears them, a page that becomes a preview's paints its
+//! scratch's matches (`specs/preview-navigation.md#the-matches`), and one that comes back paints
+//! its own again (`specs/page-search.md#search-matches`), its view then naming a newer body than
+//! before. Its marker scenario checks that a match in a link's
 //! address, which renders no text, is marked after the link's text in a unit outside the active
 //! range, and that the marker follows `n` and a resize
 //! (`specs/page-search.md#a-match-with-no-rendered-text`).
@@ -185,9 +186,9 @@ fn sh_ranges(pairs: &[(&str, &str)]) -> Vec<(String, String)> {
 }
 
 /// **An edit-in-place page paints the search matches outside its active range and its rows draw
-/// the one inside it, `n` moves which it paints, `:nohlsearch` clears them, and a page that
-/// becomes a preview's paints none and paints them again once it comes back
-/// (`specs/page-search.md#search-matches`).**
+/// the one inside it, `n` moves which it paints, `:nohlsearch` clears them, a page that becomes
+/// a preview's paints every match of its text, and one that comes back paints its own again
+/// (`specs/page-search.md#search-matches`, `specs/preview-navigation.md#the-matches`).**
 ///
 /// ## The scenario
 ///
@@ -196,7 +197,8 @@ fn sh_ranges(pairs: &[(&str, &str)]) -> Vec<(String, String)> {
 /// answering [`SH_READINGS`] in turn and [`SH_MARKERS`] splitting the cage log. V reads
 /// `[win_getid(), synIDattr(synIDtrans(hlID('Search')), 'bg#')]`. "The registry" is a reading's
 /// `wolf-search` ranges as (unit, text), sorted. A view is a `wolf-page-view:` line of the cage
-/// log, `win=<n> view=<json>`, whose JSON's `frame.version` is the body version it names.
+/// log, `win=<n> view=<json>`, whose JSON's `frame.version` is the body version it names, `None`
+/// when it names none.
 ///
 /// ## Assertions
 ///
@@ -211,18 +213,18 @@ fn sh_ranges(pairs: &[(&str, &str)]) -> Vec<(String, String)> {
 /// | SH2 | R1's slot row `0` holds a run from column 14 painting `Search`'s background | discriminator |
 /// | SH3 | R2's registry is `3-4`'s two `alpha`s and `7-8`'s | discriminator |
 /// | SH4 | R3's registry is empty | discriminator |
-/// | SH5 | R4's registry is empty | discriminator |
+/// | SH5 | R4's registry is every `alpha` of the page's text: `3-4`'s two, `5-6`'s and `7-8`'s | discriminator |
 /// | SH6 | R5's registry is `3-4`'s two `alpha`s and `5-6`'s | discriminator |
-/// | SH7 | the body version V's window's first view after M4 that names one is above the one its last such view before M4 names | discriminator |
+/// | SH7 | V's window's first view after M4 names a body version, above the one its last view before M4 names | discriminator |
 ///
 /// ## Premises
 ///
 /// - `:WolfPreview` over the pane keeps its window and its web view, as `edit_in_place_frames`
 ///   measured, so R4 and R5 run in V's window's page.
-/// - A preview's page is asked its view, `{first, last}`, which names no frame and so no body
-///   version (`specs/preview-navigation.md#the-view`), so SH7 reads only the views that name
-///   one, an edit-in-place page's. Every such view of V's window after M4 comes after
-///   `:WolfEdit`.
+/// - A preview's page forwards its view, `{first, last}`, which names no body version
+///   (`specs/preview-navigation.md#the-view`), and the app logs it under a prefix of its own, so
+///   every view SH7 reads is an edit-in-place page's, and every view of V's window after M4
+///   comes after `:WolfEdit`.
 /// - Neovim draws the match under the cursor in `CurSearch` and another in `Search`, whose
 ///   backgrounds differ, so SH2 reads the active unit's second match, measured with the probe
 ///   command in `notes/edit-in-place-measurements-search.md#search-matches`.
@@ -392,10 +394,18 @@ fn edit_in_place_pages_paint_the_search_matches_under_cage() {
         )
     });
 
-    pt_check(&mut failures, "SH5", r4.0.is_empty(), || {
+    let on_preview = sh_ranges(&[
+        ("3-4", "alpha"),
+        ("3-4", "alpha"),
+        ("5-6", "alpha"),
+        ("7-8", "alpha"),
+    ]);
+    pt_check(&mut failures, "SH5", r4.0 == on_preview, || {
         format!(
             "after n turns the highlight on again and :WolfPreview shows the pane's preview, R4's \
-             registry must be empty; it is {:?}",
+             registry must be {on_preview:?}, every alpha of the page's text, since the preview \
+             has no active range; it is {:?}. Empty means the preview's page was handed no match \
+             string, or painted one for another body",
             r4.0
         )
     });
@@ -408,19 +418,14 @@ fn edit_in_place_pages_paint_the_search_matches_under_cage() {
         )
     });
 
-    // M4 is the fourth marker, so a view that follows it has four markers before its line. A
-    // preview's view names no body version, so only the views that name one are compared.
+    // M4 is the fourth marker, so a view that follows it has four markers before its line.
     let versions = log.view_versions(win);
-    let named: Vec<(usize, u64)> = versions
-        .iter()
-        .filter_map(|&(seen, version)| Some((seen, version?)))
-        .collect();
-    let before = named
+    let before = versions
         .iter()
         .rev()
         .find(|&&(seen, _)| seen < 4)
-        .map(|&(_, version)| version);
-    let after = named
+        .and_then(|&(_, version)| version);
+    let after = versions
         .iter()
         .find(|&&(seen, _)| seen >= 4)
         .map(|&(_, version)| version);
@@ -428,15 +433,15 @@ fn edit_in_place_pages_paint_the_search_matches_under_cage() {
         &mut failures,
         "SH7",
         before
-            .zip(after)
+            .zip(after.flatten())
             .is_some_and(|(before, after)| before < after),
         || {
             format!(
-                "the body version that window {win}'s first view naming one forwarded after M4, \
-                 once :WolfEdit brought the page back, names must be above the one its last such \
-                 view before M4 names; after M4 it is {after:?}, before {before:?}, None for no \
-                 such view. Every view of the window as (markers before it, version), a \
-                 preview's naming None: {versions:?}"
+                "window {win}'s first view after M4, once :WolfEdit brought the page back, must \
+                 name a body version above the one its last view before M4 names; after M4 it \
+                 names {after:?}, Some(None) for no version and None for no view, and before \
+                 {before:?}. Every view of the window as (markers before it, version): \
+                 {versions:?}"
             )
         },
     );

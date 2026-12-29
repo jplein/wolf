@@ -42,6 +42,8 @@ const BUF_A: i64 = 3;
 const BUF_B: i64 = 4;
 /// The Markdown source [`WIN_C`] previews.
 const SOURCE_C: i64 = 5;
+/// The scratch buffer [`WIN_C`] shows.
+const SCRATCH_C: i64 = 10;
 /// The placeholder buffer [`WIN_D`] shows.
 const BUF_D: i64 = 6;
 /// The placeholder buffer [`WIN_F`] shows.
@@ -94,6 +96,7 @@ fn preview_c() -> PreviewInfo {
         source_bufnr: SOURCE_C,
         source_path: source_c(),
         source_full_width: true,
+        scratch_bufnr: SCRATCH_C,
     }
 }
 
@@ -321,6 +324,7 @@ fn a_preview_with_no_source_enters_neither_map() {
         source_bufnr: SOURCE_C,
         source_path: PathBuf::new(),
         source_full_width: false,
+        scratch_bufnr: SCRATCH_C,
     };
     let mut fold = fold();
 
