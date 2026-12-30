@@ -20,6 +20,18 @@ macro_rules! overscan_rows {
 /// adds to the rows it answers.
 pub const OVERSCAN_ROWS: u32 = overscan_rows!();
 
+/// Expands to [`HOLD_MS`]'s value, which [`ACTIVE_RANGE_SCRIPT`] writes into its source.
+macro_rules! hold_ms {
+    () => {
+        150
+    };
+}
+
+/// How long, in milliseconds, `present()` holds back presentations wrapped at other columns than
+/// their range's slot fits before it draws the latest as it is, as
+/// specs/edit-in-place-page.md#page-rules specifies.
+pub const HOLD_MS: u32 = hold_ms!();
+
 /// The script that installs the active range's page logic: it defines `window.__wolfInPlace`,
 /// unless the page defines it already, and touches no node of the document and measures nothing.
 ///
@@ -37,9 +49,12 @@ pub const OVERSCAN_ROWS: u32 = overscan_rows!();
 ///   presentation [`super::presentation::build`] answers, or draws the window whole over the
 ///   viewport while its frame says so, and runs its frame's scroll commands. It places a search
 ///   line's frame by Neovim's view of its window, and sends the event `wolfgrid` on `window` when
-///   the columns that fit its slot differ from those `metrics()` last answered.
+///   the columns `metrics()` answers differ from those it last answered. It holds back a
+///   presentation of another range wrapped at other columns than that range's slot fits, showing
+///   what it showed until one that fits comes, or for at most [`HOLD_MS`].
 /// - `metrics()` answers the active range's cell and the grid that fits its slot, or the body's
-///   cell and the grid that fits the content column with no range active.
+///   cell and the grid that fits the content column with no range active, or while `present()`
+///   holds a presentation back, the cell and the grid of the slot that presentation's range takes.
 /// - `slot()` answers the slot's box in the document's coordinates.
 /// - `cell(row, col)` answers the box of a cell of the presented grid in the viewport's
 ///   coordinates.
@@ -81,6 +96,9 @@ pub const ACTIVE_RANGE_SCRIPT: &str = concat!(
   }
   const OVERSCAN_ROWS = "##,
     overscan_rows!(),
+    r##";
+  const HOLD_MS = "##,
+    hold_ms!(),
     r##";
   // A tag counts only with the key the body's first node declares, which a document cannot know.
   // See specs/preview.md#the-key
@@ -1431,6 +1449,71 @@ pub const ACTIVE_RANGE_SCRIPT: &str = concat!(
       window.dispatchEvent(new Event('wolfgrid'));
     }
   };
+  // The geometry and left edge of the slot a range would take, read with no slot placed for it,
+  // or null when the range shares a line with no unit. See specs/edit-in-place-page.md#the-cell
+  const slotFor = (first, last) => {
+    let head = null;
+    visit(partsOver(first, last), (tag) => {
+      if (tag.lines[0] <= last && tag.lines[1] >= first) {
+        head = tag;
+        return false;
+      }
+      return true;
+    });
+    if (head === null) {
+      return null;
+    }
+    const geo = geometryOf(head);
+    const host = head.kind === 'item' ? head.node : head.node.parentElement;
+    const s = getComputedStyle(host);
+    const left = docBox(host).left + px(s.borderLeftWidth) + px(s.paddingLeft) + geo.indent;
+    return { geo, left };
+  };
+  // The presentation `present()` holds back with its bound's timer, and the one the bound drew.
+  // See specs/edit-in-place-page.md#page-rules
+  let waiting = null;
+  let lapsed = null;
+  const dropWaiting = () => {
+    if (waiting !== null) {
+      clearTimeout(waiting.timer);
+      waiting = null;
+    }
+  };
+  // Whether `p` is held back, as it names another range at columns that range's slot would not
+  // fit; a swap or a patch leaves no slot, so the range that stands is first applied again.
+  const holdsBack = (p, y) => {
+    const f = p.frame;
+    if (p === lapsed || f.whole || presented === null || range === null || !(f.columns > 0)) {
+      return false;
+    }
+    if (range.first === f.first && range.last === f.last) {
+      return false;
+    }
+    const want = slotFor(f.first, f.last);
+    const cell = want === null ? null : measure(want.geo);
+    if (cell === null || !cell.loaded || columnsAt(cell, want.left) === f.columns) {
+      return false;
+    }
+    if (!(applied.slot && applied.slot.isConnected)) {
+      window.__wolfInPlace.reapply(y);
+      if (!applied.slot) {
+        return false;
+      }
+    }
+    if (waiting === null) {
+      waiting = { p, timer: setTimeout(lapse, HOLD_MS) };
+    } else {
+      waiting.p = p;
+    }
+    announce();
+    return true;
+  };
+  // The bound passed since the page first held a presentation back, so it draws the latest.
+  const lapse = () => {
+    lapsed = waiting.p;
+    waiting = null;
+    window.__wolfInPlace.present(lapsed);
+  };
 
   window.__wolfInPlace = {
     activate(first, last, height) {
@@ -1441,6 +1524,7 @@ pub const ACTIVE_RANGE_SCRIPT: &str = concat!(
         range.last === last &&
         applied.slot !== null &&
         applied.slot.isConnected;
+      dropWaiting();
       dropRows();
       if (same) {
         range.height = height;
@@ -1458,6 +1542,7 @@ pub const ACTIVE_RANGE_SCRIPT: &str = concat!(
     },
     deactivate() {
       const y = Math.round(window.scrollY);
+      dropWaiting();
       dropRows();
       release();
       range = null;
@@ -1572,9 +1657,14 @@ pub const ACTIVE_RANGE_SCRIPT: &str = concat!(
     },
     present(p, at) {
       const y = Math.round(Number.isFinite(at) ? at : window.scrollY);
+      shown = p.frame.version;
+      if (holdsBack(p, y)) {
+        return;
+      }
+      lapsed = null;
+      dropWaiting();
       const before = presented;
       presented = p;
-      shown = p.frame.version;
       if (p.frame.whole) {
         searched = null;
         // The range, its slot's height and every unit stay as they stand, so the turn lays out
@@ -1705,15 +1795,19 @@ pub const ACTIVE_RANGE_SCRIPT: &str = concat!(
       announce();
     },
     metrics() {
-      // The cell and columns of the slot that stands, else of the content column at the body's
-      // size, and rows of the body's lines. See specs/edit-in-place-page.md#the-cell
+      // The cell and columns of the slot a held-back presentation's range takes, else of the one
+      // that stands, else of the content column. See specs/edit-in-place-page.md#the-cell
       const stands = applied.slot !== null && applied.slot.isConnected;
-      const geo = stands && range !== null && range.geo ? range.geo : null;
+      const want = waiting === null ? null : slotFor(waiting.p.frame.first, waiting.p.frame.last);
+      const standing = stands && range !== null && range.geo ? range.geo : null;
+      const geo = want !== null ? want.geo : standing;
       const cell = measure(geo);
       if (!cell.loaded) {
         return null;
       }
-      answered = columnsAt(cell, geo === null ? column().left : docBox(applied.slot).left);
+      const left =
+        want !== null ? want.left : geo !== null ? docBox(applied.slot).left : column().left;
+      answered = columnsAt(cell, left);
       return {
         width: cell.width,
         height: cell.height,

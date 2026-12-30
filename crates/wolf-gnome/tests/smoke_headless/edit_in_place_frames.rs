@@ -1522,7 +1522,7 @@ fn edit_in_place_grid_takes_the_wider_pages_answer_under_cage() {
 // --- FE: the grid follows the cursor's block ---------------------------------------------------
 
 /// The markers [`FE_BODY`] writes to stderr, in order; each splits the cage log.
-const FE_MARKERS: [&str; 7] = [
+const FE_MARKERS: [&str; 9] = [
     "FE_M1_ARRIVED",
     "FE_M2_ON_HEADING",
     "FE_M3_LONG_HEADING",
@@ -1530,6 +1530,8 @@ const FE_MARKERS: [&str; 7] = [
     "FE_M5_BACK_ON_HEADING",
     "FE_M6_ON_LINE_3",
     "FE_M7_ON_LONG_H2",
+    "FE_M8_ON_LINE_122",
+    "FE_M9_EDITED_ON_THE_H2",
 ];
 
 /// What each of [`FE_BODY`]'s exit codes means, for failure messages.
@@ -1542,7 +1544,8 @@ const FE_CODES: &str = "Exit 177: Neovim did not answer readback W1, on the head
 /// Open [`FR_DOC_FILE`] on line 3 and toggle it in place, M1. Move to line 1, M2, read W1; set
 /// line 1 to `# ` and as many `x` as the window is wide, M3. Move to line 6, M4, read W2; move to
 /// line 1, M5, read W3. Move to line 3, M6; set line 120 to `## ` and three fewer `x` than the
-/// window is wide and move to its end, M7. Each marker follows a settle.
+/// window is wide and move to its end, M7. Move to line 122, M8; `x2k` there, which deletes the
+/// paragraph's `F` and moves to the `h2` on line 120, M9. Each marker follows a settle.
 ///
 /// ## Exit codes it adds to [`POINTER_PREAMBLE`]'s 11-15
 ///
@@ -1584,6 +1587,14 @@ nvim_ex "call cursor(120, 9999)"
 sleep "$EDIT_SETTLE"
 echo "$FE_M7" >&2
 
+# --- A paragraph below it, then a key that edits there and moves to the h2 ------
+nvim_ex "call cursor(122, 1)"
+sleep "$MOVE_SETTLE"
+echo "$FE_M8" >&2
+nvim_ex "normal! x2k"
+sleep "$EDIT_SETTLE"
+echo "$FE_M9" >&2
+
 hsend quit
 exit 0
 "#;
@@ -1602,8 +1613,9 @@ fn heading_rows(marks: &str, count: usize, cols: usize) -> Vec<String> {
 
 /// **The grid of an edit pane that shows its page follows the cursor's block: a heading's slot
 /// fits fewer columns than an indented paragraph's, the grid takes each block's as the cursor
-/// moves between them, and the rows wrap there; and once the grid follows one move to a long
-/// heading below the viewport, the cursor shows.**
+/// moves between them, and the rows wrap there; once the grid follows one move to a long
+/// heading below the viewport, the cursor shows; and no presentation leaves a row past the right
+/// edge of the slot that stands.**
 ///
 /// ## The scenario
 ///
@@ -1611,8 +1623,15 @@ fn heading_rows(marks: &str, count: usize, cols: usize) -> Vec<String> {
 /// [`FE_BODY`] moves the cursor from line 3 to the heading on line 1, makes that line a heading
 /// as long as the window is wide, moves to the indented paragraph on line 6 and back to the
 /// heading, then from line 3 moves once to the end of line 120, made an `h2` exactly as long as
-/// line 3's window is wide. A readback `W` is `[winwidth(0), winheight(0)]`, W1 also naming the
-/// window whose lines are read.
+/// line 3's window is wide. It moves to the paragraph on line 122, then gives one key that edits
+/// that paragraph and moves to the `h2`, so the frame of the move comes with a new body. A
+/// readback `W` is `[winwidth(0), winheight(0)]`, W1 also naming the window whose lines are read.
+///
+/// Each reading's `reach` is how far the standing slot's rightmost run ends past its right edge,
+/// as `PAGE_READING_JS`'s doc defines it. FR16 reads it after every `present` the pane sends, and
+/// leaves out a `swap-present` or a `patch-present`: a body brought in can come with a frame of
+/// the range that stands wrapped at another count, which the page draws at once by design
+/// (specs/edit-in-place-page.md#page-rules).
 ///
 /// ## Assertions
 ///
@@ -1625,6 +1644,9 @@ fn heading_rows(marks: &str, count: usize, cols: usize) -> Vec<String> {
 /// | — | the last reading to M2 presents `1-2` with `["# Alpha heading", ""]`; the last to M4 presents `6-7` with `["Charlie paragraph", ""]` | premise |
 /// | FR14 | W1 is `[cell.columns, cell.rows]` of the last reading to M2, W2 that of the last to M4, W3 equals W1, and W1's columns are fewer than W2's; the last readings to M3 and to M5 present `1-2` with line 1's `#` and its `x`s wrapped at W1's columns | discriminator |
 /// | FR15 | the last reading to M7 presents `120-121` with line 120's `##` and its `x`s wrapped at its own `cell.columns`, on more than one row of text, those columns fewer than the last reading to M6's; its cursor's box lies within the viewport | discriminator |
+/// | — | the last reading to each of M2 to M9 carries a numeric `reach` | precondition |
+/// | FR16 | every `present` line of window `win` between M1 and M9 has a `reach` that is `null` or at most [`FR_TOLERANCE_PX`] | discriminator |
+/// | FR17 | the lines between M8 and M9 hold a `swap-present` or a `patch-present`; the last reading to M8 presents `122-123` with `["Filler paragraph 57.", ""]`, and the last to M9 presents `120-121` with line 120's `##` and its `x`s wrapped at that reading's own `cell.columns` | premise |
 ///
 /// ## Premises
 ///
@@ -1636,6 +1658,9 @@ fn heading_rows(marks: &str, count: usize, cols: usize) -> Vec<String> {
 /// - In each theme a heading is set larger than a paragraph and the paragraph on line 6 follows
 ///   one, so its slot fits more columns than the heading's: the premise row and FR14 read both.
 /// - Line 120 lies below the viewport while the cursor is on line 3, so the move to it scrolls.
+/// - `x` on line 122 changes the buffer, so the frame of the move to line 120 names a new body,
+///   which the pane brings in with it: FR17 reads that a body-bringing line came between M8 and
+///   M9.
 #[test]
 fn edit_in_place_grid_follows_the_cursors_block_under_cage() {
     const SMOKE: &str = "edit_in_place_grid_follows_the_cursors_block_under_cage";
@@ -1684,6 +1709,24 @@ fn edit_in_place_grid_follows_the_cursors_block_under_cage() {
     let log = FrLog::read(SMOKE, &runtime_dir, &FE_MARKERS);
     log.print(SMOKE);
     eprintln!("{SMOKE} readings: W1 {w1:?}, W2 {w2:?}, W3 {w3:?}; window {win}");
+    let edited: Vec<String> = log
+        .segment(win, 9)
+        .iter()
+        .map(|line| match line.call.as_str() {
+            "present" => line.call.clone(),
+            _ => format!("{} hiding {:?}", line.call, line.hidden()),
+        })
+        .collect();
+    eprintln!("{SMOKE} readings: the calls between M8 and M9: {edited:?}");
+    for k in 2..=9 {
+        let line = log.last_before(win, k);
+        assert!(
+            line.is_some_and(|line| line.number("reach").is_some()),
+            "{SMOKE}: precondition: window {win}'s last reading to M{k} must carry a numeric \
+             `reach`, or FR16 passes on readings that lack the key; it is {}",
+            line.map_or_else(|| "none".to_owned(), FrLine::text)
+        );
+    }
 
     // --- The assertions, collected ------------------------------------------------------
     let mut failures = Vec::new();
@@ -1783,6 +1826,54 @@ fn edit_in_place_grid_follows_the_cursors_block_under_cage() {
                  3's, on more than one row of text, and its cursor's box must lie within the \
                  viewport. It is {}",
                 text(long)
+            )
+        },
+    );
+
+    let past: Vec<String> = (2..=9)
+        .flat_map(|k| log.segment(win, k).into_iter().map(move |line| (k, line)))
+        .filter(|(_, line)| line.call == "present")
+        .filter(|(_, line)| {
+            line.number("reach")
+                .is_some_and(|reach| reach > FR_TOLERANCE_PX)
+        })
+        .map(|(k, line)| format!("to M{k}: {}", line.text()))
+        .collect();
+    pt_check(&mut failures, "FR16", past.is_empty(), || {
+        format!(
+            "after every `present` window {win}'s pane sent between M1 and M9, the slot that \
+             stands must hold no run ending more than {FR_TOLERANCE_PX} px past its right edge; \
+             these readings' `reach` is past it: {}",
+            past.join("; ")
+        )
+    });
+
+    let brought = log
+        .segment(win, 9)
+        .iter()
+        .any(|line| matches!(line.call.as_str(), "swap-present" | "patch-present"));
+    let on_line_122 = log.last_before(win, 8);
+    let filler = ["Filler paragraph 57.", ""];
+    let edited_h2 = log.last_before(win, 9);
+    let h2_cols = edited_h2.and_then(|line| line.cell("columns"));
+    let h2_rows = h2_cols.map(|c| heading_rows("##", count, c as usize));
+    let on_h2 = edited_h2.zip(h2_rows.as_ref()).is_some_and(|(line, want)| {
+        let want: Vec<&str> = want.iter().map(String::as_str).collect();
+        line.presents("120-121", &want)
+    });
+    pt_check(
+        &mut failures,
+        "FR17",
+        brought && on_line_122.is_some_and(|line| line.presents("122-123", &filler)) && on_h2,
+        || {
+            format!(
+                "premise: the lines between M8 and M9 must hold a swap-present or a \
+                 patch-present ({brought}), as `x2k` edits line 122; window {win}'s last reading \
+                 to M8 must present 122-123 with {filler:?}, and its last to M9 120-121 with the \
+                 rows {h2_rows:?}, `##` and {count} `x`s wrapped at its own cell.columns \
+                 {h2_cols:?}. They are {} and {}",
+                text(on_line_122),
+                text(edited_h2)
             )
         },
     );

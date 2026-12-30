@@ -253,6 +253,9 @@ pub const PAGE_GRID_JS: &str = "(function () {
 /// - `cursor`, the cursor drawn in the slot as `{width, left, top, height, border, background}`,
 ///   its box's width, its client rect's left, top and height, its computed `borderTopStyle` and
 ///   its computed `backgroundColor`, or `null`;
+/// - `reach`, how far right of the right edge of the slot that stands its rows' rightmost run
+///   ends, in CSS pixels, below `0` short of it, leaving out the rows of a slot fixed over the
+///   viewport, or `null` while it holds no run;
 /// - `tops`, for each unit, the top in the document's coordinates of its first element that is
 ///   no run of source and lays out a box.
 pub const PAGE_READING_JS: &str = "(function () {
@@ -300,6 +303,17 @@ pub const PAGE_READING_JS: &str = "(function () {
       background: style.backgroundColor
     };
   }
+  var standing = Array.prototype.slice.call(document.querySelectorAll('.wolf-slot'))
+    .filter(function (s) { return getComputedStyle(s).position !== 'fixed'; })[0];
+  var reach = null;
+  if (standing) {
+    var edge = standing.getBoundingClientRect().right;
+    Array.prototype.forEach.call(standing.querySelectorAll('.wolf-row > span'), function (run) {
+      if (run.closest('.wolf-slot') !== standing) { return; }
+      var past = run.getBoundingClientRect().right - edge;
+      reach = reach === null ? past : Math.max(reach, past);
+    });
+  }
   return JSON.stringify({
     slot: logic ? logic.slot() : null,
     hidden: hidden,
@@ -310,6 +324,7 @@ pub const PAGE_READING_JS: &str = "(function () {
     cell: logic ? logic.metrics() : null,
     rows: rows,
     cursor: cursor,
+    reach: reach,
     tops: tops
   });
 })()";

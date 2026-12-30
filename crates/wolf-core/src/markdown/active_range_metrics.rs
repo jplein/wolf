@@ -13,6 +13,9 @@
 //! A step may declare a premise about where its slot, or the cursor's row in it, lies against
 //! the viewport, which `check` judges too, so a viewport that does not set up the step's case
 //! fails rather than passing it.
+//!
+//! `check` keeps the rule by which `present()` holds a presentation back, and judges a step it
+//! holds back against the page as it stood before the step, and a `lapse` step against the bound.
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -20,7 +23,7 @@ use std::fmt;
 use serde::Deserialize;
 use serde_json::Value;
 
-use super::active_range::ACTIVE_RANGE_SCRIPT;
+use super::active_range::{ACTIVE_RANGE_SCRIPT, HOLD_MS};
 use super::presentation::Presentation;
 use super::projection::{paint_string, PagePoint, PageRange, PaintSet, SourceRange, SEARCH_SET};
 use super::raw_text::{RawNode, RawTexts};
@@ -36,6 +39,11 @@ mod rows;
 /// How far apart two positions may read and still be equal: below WebKit's 1/64 px layout
 /// unit, as the stylesheet check's.
 const TOLERANCE_PX: f64 = 0.01;
+
+/// How long a `lapse` step waits, in milliseconds from the present step before it, for the page
+/// to draw the presentation it holds back: far past [`HOLD_MS`], since a page never shown, as a
+/// worker's web view is, can run its timers late.
+const LAPSE_CEILING_MS: u32 = 5000;
 
 /// The opening line of a fixture's expectation block, trimmed.
 const EXPECT_OPEN: &str = "<!-- expect";
@@ -909,15 +917,30 @@ const ofMarks = (r) =>
   isMarks(r.target) ||
   (r.type === 'childList' && [...r.addedNodes, ...r.removedNodes].every(isMarks));
 const logic = window.__wolfInPlace;
+// The `wolfgrid` events the page sent during the step being run.
+let grids = 0;
+window.addEventListener('wolfgrid', () => {
+  grids += 1;
+});
 // The first measurement starts the code face's load, which `fonts.ready` then awaits.
 logic.metrics();
 await document.fonts.ready;
 const before = read([], [[0, 0]], null, null);
+before.grids = 0;
 const readings = [];
 // The top the latest text hit answered, which a present step's click carries.
 let hitTop = 0;
+// The latest present step's presentation and when it was handed over, which `lapse` waits on.
+let handed = null;
 for (const step of STEPS) {
   calls.length = 0;
+  grids = 0;
+  // Asked before the observers start, as asking can add the probe to the body.
+  if (step.grid) {
+    const m = logic.metrics();
+    step.presentation.frame.columns = m === null ? 0 : m.columns;
+  }
+  let lapsed;
   let unsettled = null;
   let restyled = null;
   let views = null;
@@ -937,7 +960,7 @@ for (const step of STEPS) {
       characterData: true,
     });
   }
-  const presenting = step.op === 'present' || step.op === 'swap-present';
+  const presenting = step.op === 'present' || step.op === 'swap-present' || step.op === 'lapse';
   const bodyObserver = presenting ? new MutationObserver(() => {}) : null;
   if (bodyObserver) {
     bodyObserver.observe(document.body, { subtree: true, childList: true, attributes: true });
@@ -951,11 +974,30 @@ for (const step of STEPS) {
     swapBody();
     logic.reapply(y);
   } else if (step.op === 'present') {
+    handed = { at: performance.now(), p: step.presentation };
     logic.present(step.presentation);
   } else if (step.op === 'swap-present') {
     const y = window.scrollY;
     swapBody();
+    handed = { at: performance.now(), p: step.presentation };
     logic.present(step.presentation, y);
+  } else if (step.op === 'lapse') {
+    // The page draws what it held back by itself, which `view()` then names.
+    const f = handed.p.frame;
+    const drawn = () => {
+      const v = logic.view();
+      const frame = v === null ? null : JSON.parse(v).frame;
+      return frame !== null && frame.version === f.version && frame.first === f.first &&
+        frame.last === f.last;
+    };
+    lapsed = null;
+    while (performance.now() - handed.at < LAPSE_CEILING_MS) {
+      if (drawn()) {
+        lapsed = performance.now() - handed.at;
+        break;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
   } else if (step.op === 'cut') {
     const key = keyOf();
     for (const el of document.querySelectorAll('[data-wolf-unit="' + step.unit + ' ' + key + '"]')) {
@@ -1048,7 +1090,15 @@ for (const step of STEPS) {
     bodyObserver.disconnect();
   }
   const mutated = presenting ? records.map(mutation) : [];
+  const announced = grids;
   const reading = read(mutated, step.cells, unsettled, views);
+  reading.grids = announced;
+  if (presenting) {
+    reading.frameColumns = (step.presentation ?? handed.p).frame.columns;
+  }
+  if (lapsed !== undefined) {
+    reading.lapsed = lapsed;
+  }
   if (paintMutations !== null) {
     reading.paintMutations = paintMutations;
   }
@@ -1225,14 +1275,19 @@ enum Op {
     /// `cut <label>`: every element tagged with the unit, `first..=last`, removed from the page.
     Cut((u32, u32)),
     /// `present` of the presentation the step composes, or with `swap` a body swap first and
-    /// then `present` with the scroll position read before it.
+    /// then `present` with the scroll position read before it; with `grid` its frame's columns
+    /// those `metrics()` answers before it, and with `waits` the premise that it is held back.
     Present {
         swap: bool,
         presentation: Presentation,
         change: Option<usize>,
         scrolled: bool,
+        grid: bool,
+        waits: bool,
         premise: Option<Premise>,
     },
+    /// `lapse`: a wait until the page draws the presentation the step before held back.
+    Lapse,
     /// `fail-face`: the code blocks' face becomes one whose load fails.
     FailFace,
     /// `restyle`: every face loaded, then a sheet holding a rule added to the page's head and
@@ -1389,7 +1444,7 @@ impl Fixture {
     /// - `present <range> <rows> [anchor <a>] [lines <n>] [cursor <row> <col> <shape>
     ///   [<percent>]] [unfocused] [scrolled] [change <k>] [commands <seq> <cells> [<align>
     ///   <to>]] [click <seq>] [land <seq> [hold <row>]] [whole] [search [row <r>]] [version <v>]
-    ///   [columns <n>] [<premise>]`, the options in that order, which
+    ///   [columns <n>|columns grid] [waits] [<premise>]`, the options in that order, which
     ///   presents the range as `activate` takes it, `<rows>` rows tall with `<a>` of them above
     ///   the window, drawing `<n>` lines of sample rows, none on a line above the range while `<a>`
     ///   is below `0`, with the cursor at that line and column,
@@ -1402,11 +1457,16 @@ impl Fixture {
     ///   frame's landing count `<seq>` and, with `hold`, the landing's row `<row>`, `0` and none
     ///   without it, with `whole` a frame of the window shown whole, with `search` a frame of a
     ///   search line and `<r>` its `search_row`, none without `row`, for the body version `<v>`,
-    ///   `1` without it, and with `<n>` a whole number the grid's columns its rows wrap at, `0`
-    ///   without it. Its frame's `act` is one more than the largest a step composed before it,
-    ///   or with `scrolled`, `click` or `whole` the latest present step's, `0` when there is none;
+    ///   `1` without it, and with `<n>` a whole number the grid's columns its rows wrap at, or with
+    ///   `grid` the columns `metrics()` answers just before the step, or before its swap, `0` while
+    ///   it answers `null`, `0` without either, with `waits` the premise that `present()` holds it
+    ///   back by the rule `check` keeps, refused with no `columns` or with `whole`. Its frame's
+    ///   `act` is one more than the largest a step composed before it, or with `scrolled`, `click`
+    ///   or `whole` the latest present step's, `0` when there is none;
     /// - `swap-present`, with `present`'s words, which swaps the pushed body into the page and
     ///   presents with the scroll position read before the swap;
+    /// - `lapse`, right after a present or swap-present step with `waits`, which waits until the
+    ///   page draws the presentation it holds back, and is judged as a present step of it;
     /// - `scroll top`, or `scroll <label>` to the top of the label's unit;
     /// - `scroll slot <n>`, `<n>` a whole number, possibly negative, to `<n>` cells below the
     ///   slot's top, rounded down to a whole pixel, or to the top with no slot;
@@ -1485,6 +1545,7 @@ impl Fixture {
     /// without `click` or anywhere else, a search line's premise on a present step with no
     /// `search row`, but for `stays` and `moves` with `land` and `hold`, or on another step, a
     /// `click` with no text hit before it, a `whole` step whose range is not the range in force,
+    /// `waits` with no `columns` or with `whole`, a `lapse` not right after a step that `waits`,
     /// `hit cell` or `hit indent` with no present step in force, a hit needle that occurs other
     /// than once or maps to other than one page range, but for an `at` needle on a raw-markup
     /// block's text before `read`, a `raw` label naming no raw-markup unit or named twice, a bad
@@ -1596,6 +1657,8 @@ impl Fixture {
         // The anchor of the present step in force, and whether a text hit came before.
         let mut presented_anchor: Option<i32> = None;
         let mut text_hit = false;
+        // Whether the step before is a present step that `waits`, which a `lapse` must follow.
+        let mut waited = false;
         for line in block {
             let words: Vec<&str> = line.split_whitespace().collect();
             let Some((&first, rest)) = words.split_first() else {
@@ -1729,8 +1792,19 @@ impl Fixture {
                         presentation: present.presentation,
                         change: present.change,
                         scrolled: present.scrolled,
+                        grid: present.grid,
+                        waits: present.waits,
                         premise: present.premise,
                     }
+                }
+                ("lapse", []) => {
+                    if !waited {
+                        return Err(format!(
+                            "`{line}` comes after no present or swap-present step that `waits`, \
+                             so no presentation is held back for the `lapse` to wait on"
+                        ));
+                    }
+                    Op::Lapse
                 }
                 ("scroll", ["top"]) => Op::Scroll(None),
                 ("scroll", ["slot", rows]) => Op::ScrollSlot(rows.parse().map_err(|_| {
@@ -1815,6 +1889,7 @@ impl Fixture {
                 }
                 _ => return Err(format!("the unknown step `{line}`")),
             };
+            waited = matches!(op, Op::Present { waits: true, .. });
             fixture.steps.push(step_text(&op));
             fixture.ops.push(op);
         }
@@ -1833,11 +1908,12 @@ impl Fixture {
     /// `resize`, `F-L` the range's first and last line and `H` the height in Rust's `{}` form,
     /// `present F-L R anchor A lines N[ cursor ROW COL SHAPE P][ unfocused][ scrolled][ change
     /// K][ commands SEQ CELLS[ ALIGN TO]][ click SEQ][ land SEQ[ hold ROW]][ whole][ search[ row
-    /// R]][ version V][ columns N][ premise]` for a `present`, every option written out but
-    /// `commands` and `click`, each written only with a `SEQ` above `0`, `land`, written only with
-    /// a `SEQ` above `0` or a `hold`, `whole` and `search`, written only when set, `row`, written
-    /// only with a search row, `version`, written only when not `1`, and `columns`, written only
-    /// when above `0`, the same after `swap-present` for one,
+    /// R]][ version V][ columns N| columns grid][ waits][ premise]` for a `present`, every option
+    /// written out but `commands` and `click`, each written only with a `SEQ` above `0`, `land`,
+    /// written only with a `SEQ` above `0` or a `hold`, `whole`, `search` and `waits`, written
+    /// only when set, `row`, written only with a search row, `version`, written only when not
+    /// `1`, and `columns N`, written only when above `0` and without `grid`, the same after
+    /// `swap-present` for one, `lapse`,
     /// `scroll top`, `scroll F-L`, `scroll slot N`, `view[ premise]`, `swap`, `cut F-L`,
     /// `fail-face`, `restyle`, `hit` with its words as given, `read`, `open F-L`, or `deactivate`.
     /// The scenario's readings name their steps by these texts.
@@ -1907,6 +1983,14 @@ impl Fixture {
     /// a click count sets its frame's click `top` to the `top` of the latest text answer `hit()`
     /// gave, `0` before any.
     ///
+    /// A present step with `columns grid` sets its frame's columns from `metrics()` before the
+    /// step's observers start. A `lapse` step asks `view()` every 5 ms, awaiting a timer between,
+    /// until it names the latest presentation handed to `present()`, or until
+    /// [`LAPSE_CEILING_MS`] have passed since it was handed. Each reading holds the `wolfgrid`
+    /// events the page sent during its step, a present or `lapse` step's the columns of that
+    /// presentation's frame, and a `lapse` step's the milliseconds it waited, `null` past the
+    /// ceiling. A `lapse` step's reading holds a present step's records too.
+    ///
     /// Each reading lists, under `painted`, each highlight the registry holds under a name that
     /// starts `wolf-`, with its priority and, for each range, its text, the unit of the
     /// keyed carrier holding its start or `null`, and whether both its boundary nodes are on the
@@ -1964,13 +2048,18 @@ impl Fixture {
                     "text": text, "op": "cut", "unit": format!("{first}-{last}"), "cells": cells,
                 }),
                 Op::Present {
-                    swap, presentation, ..
+                    swap,
+                    presentation,
+                    grid,
+                    ..
                 } => serde_json::json!({
                     "text": text,
                     "op": if *swap { "swap-present" } else { "present" },
                     "presentation": presentation,
+                    "grid": grid,
                     "cells": cells,
                 }),
+                Op::Lapse => serde_json::json!({ "text": text, "op": "lapse", "cells": cells }),
                 Op::FailFace => {
                     serde_json::json!({ "text": text, "op": "fail-face", "cells": cells })
                 }
@@ -2015,7 +2104,7 @@ impl Fixture {
             .collect();
         format!(
             "{SCENARIO_HEAD}{ACTIVE_RANGE_SCRIPT}const STEPS = {};\nconst WATCHED = {};\n\
-             const PUSHED = {};\n{SCENARIO_TAIL}",
+             const PUSHED = {};\nconst LAPSE_CEILING_MS = {LAPSE_CEILING_MS};\n{SCENARIO_TAIL}",
             Value::Array(steps),
             Value::Array(watched),
             Value::from(self.pushed.as_str())
@@ -2495,14 +2584,18 @@ fn step_text(op: &Op) -> String {
             };
             format!("paint{version}{words}")
         }
+        Op::Lapse => "lapse".to_string(),
         Op::Present {
             swap,
             presentation,
             change,
             scrolled,
+            grid,
+            waits,
             premise,
         } => {
-            let words = rows::present_text(presentation, *change, *scrolled, *premise);
+            let flags = (*grid, *waits);
+            let words = rows::present_text(presentation, *change, *scrolled, flags, *premise);
             let frame = &presentation.frame;
             let op = if *swap { "swap-present" } else { "present" };
             format!("{op} {}-{} {words}", frame.first, frame.last)
@@ -2530,7 +2623,8 @@ pub enum Rule {
     Cell,
     /// § Page rules: what stays where across a change, the least whole scroll, the scroll a
     /// presentation's commands leave, the act a frame wrapped at other columns than its slot fits
-    /// passes on, and every scroll a whole-pixel `scrollTo`.
+    /// passes on, what a presentation held back leaves as it stands and when the page draws it,
+    /// and every scroll a whole-pixel `scrollTo`.
     PageRules,
     /// § The view: what `view()` answers, what its `shows` names at each row around the viewport,
     /// and its `grown` against how far the first unit below the slot moved since the latest
@@ -2736,6 +2830,17 @@ struct Reading {
     /// The markers' layers, the markers, and the latest paint step's points.
     #[serde(default)]
     match_marks: MatchMarks,
+    /// The `wolfgrid` events the page sent during the step.
+    #[serde(default)]
+    grids: u32,
+    /// A present or `lapse` step's frame's columns, as the scenario handed them; absent at any
+    /// other step.
+    #[serde(default)]
+    frame_columns: Option<usize>,
+    /// A `lapse` step's milliseconds from the present step before it to the poll that saw the
+    /// page draw its presentation, `None` past [`LAPSE_CEILING_MS`] and at any other step.
+    #[serde(default)]
+    lapsed: Option<f64>,
 }
 
 /// The block whose size and line height a reading's cell takes
@@ -2772,6 +2877,52 @@ impl Reading {
     /// The height of the cell the reading is in: the line height of [`Reading::in_force`].
     fn line(&self) -> f64 {
         self.in_force().line
+    }
+
+    /// The slot `range` would take, read with no slot placed for it: its first block is the first
+    /// tag sharing a line with `range`, and its left edge where that block's text stood in the
+    /// latest of `bare`, the readings with nothing active, that lays it out. `None` when no tag
+    /// shares a line with `range`.
+    fn slot_for<'a>(&'a self, range: (u32, u32), bare: &[&Reading]) -> Option<SlotFor<'a>> {
+        let tag = self.units.iter().find(|tag| shares(tag.lines(), range))?;
+        let left = bare
+            .iter()
+            .rev()
+            .find_map(|was| was.units.iter().find(|t| t.unit == tag.unit)?.text);
+        Some(SlotFor {
+            head: &tag.unit,
+            size: tag.size.as_deref(),
+            line: tag.line.unwrap_or(self.baseline),
+            advance: tag
+                .size
+                .as_deref()
+                .and_then(|size| self.advances.get(size))
+                .copied(),
+            left,
+        })
+    }
+}
+
+/// The slot a presentation `present()` holds back would take, as [`Reading::slot_for`] reads it.
+struct SlotFor<'a> {
+    /// The unit, `F-L`, of its first block.
+    head: &'a str,
+    /// The block's computed font size, `None` where the reading carries none.
+    size: Option<&'a str>,
+    /// The block's line height, the baseline unit where the reading carries none.
+    line: f64,
+    /// The code face's advance at the block's size, `None` where the reading measured none.
+    advance: Option<f64>,
+    /// Its left edge, `None` while no reading with nothing active laid the block out.
+    left: Option<f64>,
+}
+
+impl SlotFor<'_> {
+    /// Whether a frame wrapped at `columns` fits the slot of `reading`'s content column, by
+    /// [`rows::fits`]; `None` while the slot's advance or left edge is unknown.
+    fn fits(&self, reading: &Reading, columns: usize) -> Option<bool> {
+        let span = reading.column.right - self.left?;
+        Some(rows::fits(columns as f64, self.advance?, span))
     }
 }
 
@@ -3242,6 +3393,12 @@ impl Judge<'_> {
 /// first block's text stood in the latest reading with no slot that read it, and is not judged
 /// without one. The cell, and every count in cells, is in the line height of the slot's first
 /// block, or the body's with no slot.
+/// A present step is held back when [`holds_back`] says so, with its columns those its reading
+/// carries. It then changes nothing `check` keeps but the body version shown, the cell is judged
+/// against the slot its range would take until a later present step, an `activate` or a
+/// `deactivate`, and the page against [`check_held`]; a `lapse` step is judged as a present step
+/// of what it held back, by [`check_lapsed`] too. A step with `waits` it does not hold back fails
+/// its premise.
 /// [`Rule::Marks`] judges each reading's markers against the points of the latest paint step,
 /// those the page draws while that step's version is shown and neither unit a point names shares
 /// a line with the range in force or was cut, within half a pixel of each caret. It judges no
@@ -3281,7 +3438,7 @@ pub fn check(fixture: &Fixture, readings: &str) -> Result<Vec<Violation>, CheckE
     }
     check_watched_premise(&mut judge, fixture);
     check_footnotes_premise(&mut judge, fixture);
-    rows::check_cell(&mut judge, before);
+    rows::check_cell(&mut judge, before, None);
     rows::check_cells(&mut judge, before, None, &asked_cells(None));
 
     let mut in_force: Option<(u32, u32, Height)> = None;
@@ -3311,6 +3468,30 @@ pub fn check(fixture: &Fixture, readings: &str) -> Result<Vec<Violation>, CheckE
     let mut turned_from: Option<f64> = None;
     // The scroll position before a search line's first frame, forgotten as its frames end.
     let mut searched_from: Option<f64> = None;
+    // The presentation `present()` holds back, with the columns its frame carried.
+    let mut waiting: Option<(&Presentation, usize)> = None;
+    // The cell width of the rows drawn, which `metrics()` answers but while a presentation waits.
+    let mut drawn_width = before.cell.map_or(before.advance, |cell| cell.width());
+    // A `lapse` step is judged as a present step of what the step before held back, not swapped.
+    let lapses: Vec<Option<Op>> = fixture
+        .ops
+        .iter()
+        .enumerate()
+        .map(
+            |(index, op)| match (op, index.checked_sub(1).map(|k| &fixture.ops[k])) {
+                (Op::Lapse, Some(Op::Present { presentation, .. })) => Some(Op::Present {
+                    swap: false,
+                    presentation: presentation.clone(),
+                    change: None,
+                    scrolled: false,
+                    grid: false,
+                    waits: false,
+                    premise: None,
+                }),
+                _ => None,
+            },
+        )
+        .collect();
     let asked = fixture.asked_cells();
     for (index, ((op, step), asked)) in fixture
         .ops
@@ -3322,12 +3503,54 @@ pub fn check(fixture: &Fixture, readings: &str) -> Result<Vec<Violation>, CheckE
         judge.step = Some(index);
         judge.step_text = Some(step.step.clone());
         let reading = &step.reading;
+        let lapse = matches!(op, Op::Lapse);
+        let op = match &lapses[index] {
+            Some(drawn) if waiting.is_some() => drawn,
+            _ => op,
+        };
         let left = in_force.map(|(first, last, _)| (first, last));
         let was_presented = presented;
         let was_whole = shown_whole;
-        let turn = turn_of(op, was_presented, turned_from, searched_from);
+        // The columns the step's frame carried, which a `columns grid` step sets as it runs.
+        let columns = match op {
+            Op::Present { presentation, .. } => {
+                reading.frame_columns.unwrap_or(presentation.frame.columns)
+            }
+            _ => 0,
+        };
+        let held_back = !lapse && holds_back(op, reading, left, was_presented, columns, &bare);
+        if let Op::Present { waits: true, .. } = op {
+            if !held_back {
+                judge.fail(
+                    Rule::Premise,
+                    "the step `waits`, and present() would draw it: it names the range in force, \
+                     carries no columns, comes first since activate() or deactivate(), shows the \
+                     window whole, or its columns fit the slot its range would take"
+                        .to_string(),
+                );
+            }
+        }
+        if lapse {
+            check_lapsed(&mut judge, reading);
+        }
+        let turn = if held_back {
+            Turn::Stay
+        } else {
+            turn_of(op, was_presented, turned_from, searched_from)
+        };
         let mut change = None;
         match op {
+            Op::Present {
+                swap, presentation, ..
+            } if held_back => {
+                // The page shows what it showed, and only the body version it shows changes.
+                waiting = Some((presentation, columns));
+                painting.shown = Some(presentation.frame.version);
+                if *swap {
+                    cut = false;
+                    painting.cut.clear();
+                }
+            }
             Op::Activate {
                 first,
                 last,
@@ -3339,6 +3562,7 @@ pub fn check(fixture: &Fixture, readings: &str) -> Result<Vec<Violation>, CheckE
                 shown_whole = None;
                 turned_from = None;
                 searched_from = None;
+                waiting = None;
             }
             Op::Deactivate => {
                 in_force = None;
@@ -3346,6 +3570,7 @@ pub fn check(fixture: &Fixture, readings: &str) -> Result<Vec<Violation>, CheckE
                 shown_whole = None;
                 turned_from = None;
                 searched_from = None;
+                waiting = None;
             }
             Op::Present {
                 swap,
@@ -3354,6 +3579,7 @@ pub fn check(fixture: &Fixture, readings: &str) -> Result<Vec<Violation>, CheckE
                 ..
             } => {
                 let frame = &presentation.frame;
+                waiting = None;
                 if frame.whole {
                     // The range and its slot's height stay as they stand under the window.
                     shown_whole = Some(((frame.first, frame.last), presentation));
@@ -3390,7 +3616,12 @@ pub fn check(fixture: &Fixture, readings: &str) -> Result<Vec<Violation>, CheckE
                 cut = true;
                 painting.cut.push(*unit);
             }
-            Op::Scroll(_) | Op::ScrollSlot(_) | Op::View(_) | Op::Hit(_) | Op::Open(_) => {}
+            Op::Scroll(_)
+            | Op::ScrollSlot(_)
+            | Op::View(_)
+            | Op::Hit(_)
+            | Op::Open(_)
+            | Op::Lapse => {}
             Op::FailFace => check_failed_face(&mut judge, reading),
             Op::Restyle => check_restyled(&mut judge, reading),
             Op::Paint(paint) => painting.latest = Some(paint),
@@ -3430,16 +3661,26 @@ pub fn check(fixture: &Fixture, readings: &str) -> Result<Vec<Violation>, CheckE
         if let (Op::Present { .. }, [slot]) = (op, reading.slots.as_slice()) {
             rows::check_grid_below(&mut judge, reading, slot.rect);
         }
-        rows::check_cell(&mut judge, reading);
+        let waits_for =
+            waiting.and_then(|(p, _)| reading.slot_for((p.frame.first, p.frame.last), &bare));
+        rows::check_cell(&mut judge, reading, waits_for.as_ref());
+        let width = match waiting {
+            Some(_) => drawn_width,
+            None => reading.cell.map_or(reading.advance, |cell| cell.width()),
+        };
+        drawn_width = width;
         // The page answers no view and no point while the window is shown whole.
         let answering = presented.filter(|_| shown_whole.is_none());
         if let Some(presentation) = answering {
-            rows::check_rows(&mut judge, reading, presentation, change);
+            rows::check_rows(&mut judge, reading, presentation, width, change);
         }
         rows::check_cells(&mut judge, reading, presented, asked);
         check_whole(&mut judge, op, reading, previous, shown_whole);
         if let Some((_, whole)) = shown_whole {
-            rows::check_whole_rows(&mut judge, reading, whole);
+            rows::check_whole_rows(&mut judge, reading, whole, width);
+        }
+        if held_back {
+            check_held(&mut judge, op, previous, reading);
         }
         let landing = matches!(turn, Turn::Back(_) | Turn::Hold(_) | Turn::Land(_));
         if let (true, Some((whole_range, _))) = (landing, was_whole) {
@@ -3465,6 +3706,11 @@ pub fn check(fixture: &Fixture, readings: &str) -> Result<Vec<Violation>, CheckE
             unslotted = Some(reading);
             bare.push(reading);
         }
+        if held_back {
+            // A presentation held back leaves the act it carries, and the scroll, as they stand.
+            previous = reading;
+            continue;
+        }
         let acted = match op {
             Op::Present { presentation, .. } => {
                 let frame = &presentation.frame;
@@ -3473,11 +3719,12 @@ pub fn check(fixture: &Fixture, readings: &str) -> Result<Vec<Violation>, CheckE
                     acted
                 } else {
                     let acted = acted || carried;
-                    let columns = frame.columns as f64;
                     carried = acted
-                        && frame.columns > 0
+                        && columns > 0
                         && !reading.slots.is_empty()
-                        && reading.cell.is_some_and(|cell| cell.columns() != columns);
+                        && reading
+                            .cell
+                            .is_some_and(|cell| cell.columns() != columns as f64);
                     acted
                 }
             }
@@ -3669,6 +3916,126 @@ fn check_whole(
         }
     }
     check_body_untouched(judge, reading, "the turn to the window shown whole");
+}
+
+/// Whether `present()` holds back `op`, a present step, by the rule of
+/// specs/edit-in-place-page.md#page-rules: its frame is not whole, a presentation was drawn since
+/// the latest `activate()` or `deactivate()`, the range in force, `left`, is another, and its
+/// `columns`, above `0`, do not fit the slot its range would take in `reading`, as
+/// [`Reading::slot_for`] reads it from `bare`. A `swap-present` is held back only while `left`
+/// shares a line with a tag of the new body, since the page applies that range to it first.
+fn holds_back(
+    op: &Op,
+    reading: &Reading,
+    left: Option<(u32, u32)>,
+    was_presented: Option<&Presentation>,
+    columns: usize,
+    bare: &[&Reading],
+) -> bool {
+    let Op::Present {
+        swap, presentation, ..
+    } = op
+    else {
+        return false;
+    };
+    let frame = &presentation.frame;
+    let range = (frame.first, frame.last);
+    let Some(standing) = left.filter(|&standing| standing != range) else {
+        return false;
+    };
+    if frame.whole || was_presented.is_none() || columns == 0 {
+        return false;
+    }
+    if *swap && !holds(reading, standing) {
+        return false;
+    }
+    reading
+        .slot_for(range, bare)
+        .and_then(|slot| slot.fits(reading, columns))
+        == Some(false)
+}
+
+/// `PageRules`, at a present step `present()` holds back: the scroll position, the slot's box and
+/// the rows read as in `previous`, the reading before the step; a `present` touches nothing in
+/// the slot and none of the body's children or units; the page sent one `wolfgrid` when the
+/// columns `metrics()` answers differ from `previous`'s, and none otherwise; and every scroll call
+/// is a whole-pixel `scrollTo`.
+fn check_held(judge: &mut Judge, op: &Op, previous: &Reading, reading: &Reading) {
+    let rule = Rule::PageRules;
+    if !eq(reading.scroll_y, previous.scroll_y) {
+        judge.fail(
+            rule,
+            format!(
+                "scrollY reads {}, wants {}, as before the presentation held back",
+                reading.scroll_y, previous.scroll_y
+            ),
+        );
+    }
+    let slot = |r: &Reading| match r.slots.as_slice() {
+        [slot] => Some(slot.rect),
+        _ => None,
+    };
+    if !same_rect(slot(reading), slot(previous)) {
+        judge.fail(
+            rule,
+            format!(
+                "the slot reads the box {:?}, wants its box before the presentation held back, \
+                 {:?}",
+                slot(reading),
+                slot(previous)
+            ),
+        );
+    }
+    rows::check_rows_kept(judge, reading, previous);
+    if matches!(op, Op::Present { swap: false, .. }) {
+        if !reading.mutated.is_empty() {
+            judge.fail(
+                rule,
+                format!(
+                    "the presentation held back mutated {:?} in the slot, wants nothing",
+                    reading.mutated
+                ),
+            );
+        }
+        check_body_untouched(judge, reading, "the presentation held back");
+    }
+    let columns = |r: &Reading| r.cell.map(|cell| cell.columns());
+    let want = u32::from(columns(reading) != columns(previous));
+    if reading.grids != want {
+        judge.fail(
+            rule,
+            format!(
+                "{} wolfgrid event(s) read, wants {want}, as metrics() answers {:?} columns, and \
+                 {:?} before the step",
+                reading.grids,
+                columns(reading),
+                columns(previous)
+            ),
+        );
+    }
+    check_calls(judge, reading);
+}
+
+/// `PageRules`, at a `lapse` step: the page drew the presentation it held back within
+/// [`LAPSE_CEILING_MS`] of the present step before, and no sooner than [`HOLD_MS`] after it.
+fn check_lapsed(judge: &mut Judge, reading: &Reading) {
+    match reading.lapsed {
+        None => judge.fail(
+            Rule::PageRules,
+            format!(
+                "the page drew nothing it held back within {LAPSE_CEILING_MS} ms of the present \
+                 step before, wants it drawn once HOLD_MS, {HOLD_MS} ms, has passed"
+            ),
+        ),
+        Some(ms) if ms < f64::from(HOLD_MS) => judge.fail(
+            Rule::PageRules,
+            format!(
+                "the page drew what it held back {ms} ms after the present step before, wants no \
+                 sooner than HOLD_MS, {HOLD_MS} ms"
+            ),
+        ),
+        Some(_) => {}
+    }
 }
 
 /// `PageRules`: `what`, a present step, took no record on the body that adds or removes one of
@@ -5152,7 +5519,8 @@ fn check_page(
         | Op::View(_)
         | Op::Hit(_)
         | Op::Read { .. }
-        | Op::Restyle => Some(u32::MAX),
+        | Op::Restyle
+        | Op::Lapse => Some(u32::MAX),
         // A `details` opened moves only what stands below its unit's first line.
         Op::Open((first, _)) => Some(*first),
         // `Painting` judges a paint step's boxes.
@@ -5225,7 +5593,13 @@ fn check_page(
         }
         (Op::Present { .. }, _, None) => Some(held),
         (
-            Op::Swap | Op::View(_) | Op::Hit(_) | Op::Paint(_) | Op::Read { .. } | Op::Restyle,
+            Op::Swap
+            | Op::View(_)
+            | Op::Hit(_)
+            | Op::Paint(_)
+            | Op::Read { .. }
+            | Op::Restyle
+            | Op::Lapse,
             _,
             _,
         ) => Some(s0),
@@ -5290,6 +5664,7 @@ fn check_page(
             | Op::Read { .. }
             | Op::Open(_)
             | Op::Restyle
+            | Op::Lapse
     ) {
         if !reading.calls.is_empty() {
             let names: Vec<&str> = reading.calls.iter().map(|c| c.name.as_str()).collect();

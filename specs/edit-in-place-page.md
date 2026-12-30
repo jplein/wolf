@@ -13,8 +13,11 @@ The page of an edit pane that edits in place shows the active range, the units u
 - `swap(html, version)` replaces the body's children with those of `html` parsed as a document's body, in their order, as the body of version `version`, and answers whether it did. A front-end swaps a pushed body into an edit-in-place page through it when it does not patch the page ([Presenting frames](edit-in-place.md#presenting-frames)), and a preview's page takes one by the preview's patch rule ([Loading a page](preview.md#loading-a-page)).
 - `patch(p)` turns the body the page holds into a later one by a [patch](#the-patch) `p` that core answers, and answers whether it did. It refuses, and changes nothing, a patch for any other body.
 - `reapply(y)` applies the active range to the body as it stands and holds the scroll position `y`, or `window.scrollY` when `y` is no number. A front-end that swaps or patches a pushed body into an edit-in-place page calls it, or `present()` when it presents a frame on that body, with the `window.scrollY` it read before, in the same JavaScript task, so no frame shows the new body with nothing active. The position is read first because the body without its slot can leave the page too short for it, and the engine then clamps the scroll.
-- `present(presentation, y)` makes the range of a [presentation](#the-presentation) active behind a slot of its rows, as `activate` does, and draws the rows in the slot, as [The rows](#the-rows) says, in one JavaScript task. It also runs the scroll commands its frame counts, as [Page rules](#page-rules) says. Given the active range again, it changes only what differs, and while its frame says the window is shown whole it draws the window whole instead. It holds `y` as `reapply` does, so a front-end that brings a pushed body in before it presents passes the position it read first.
-- `metrics()` answers [the cell](#the-cell) and the grid that fits the active range's slot, or the content column with no range active.
+- `present(presentation, y)` makes the range of a [presentation](#the-presentation) active behind a slot of its rows, as `activate` does, draws the rows in the slot, as [The rows](#the-rows) says, and runs the scroll commands its frame counts, in one JavaScript task, or holds the presentation back to draw later, as [Page rules](#page-rules) says.
+
+  Given the active range again, it changes only what differs, and while its frame says the window is shown whole it draws the window whole instead. It holds `y` as `reapply` does, so a front-end that brings a pushed body in before it presents passes the position it read first.
+
+- `metrics()` answers [the cell](#the-cell) and the grid that fits the active range's slot, or while `present()` holds a presentation back the slot of that presentation's range, or the content column with no range active.
 - `slot()` answers the slot's box in the document's coordinates, as `{top, left, width, height}`, or `null` when no slot stands.
 - `cell(row, col)` answers the box of a cell of the presented grid in the viewport's coordinates, as [The cell](#the-cell) says.
 - `view()` answers where the page is scrolled against the presented slot, and what it shows at each row around the viewport, as [The view](#the-view) says.
@@ -135,9 +138,11 @@ A `div.wolf-cursor` among the rows draws the cursor at its cell: a block one cel
 
 The cell is the page's own and the active range's: its width is the advance of one character of the code face at the font size of the range's first block, measured in the page and possibly fractional, and its height is that block's line height, as [The rows](#the-rows) sets them. With no range active it is the body's font size and line height. No front-end's native cell size enters it, but for the editor's font size and cell height, which Manuscript takes from the page's root.
 
-`metrics()`, `cell()`, `view()`, `hit()`, the cursor's box and a presented slot's height each take the cell of the range that stands, so each changes as the range does.
+`metrics()`, `cell()`, `view()`, `hit()`, the cursor's box and a presented slot's height each take the cell of the range that stands, so each changes as the range does, but for `metrics()` while `present()` holds a presentation back ([Page rules](#page-rules)).
 
 `metrics()` answers `{width, height, columns, rows}`: the cell's size in CSS pixels; the whole cells between the left edge of the slot that stands and the content column's right edge, at least one, or the whole cells of the content column with no slot; and the rows of the body's line height that cover `window.innerHeight`, plus core's `OVERSCAN_ROWS`. So the rows are the same whichever range is active, and since no theme gives a block lines shorter than the body's, they cover the viewport at every range's cell.
+
+While `present()` holds a presentation back, `metrics()` answers the cell and the columns of the slot that presentation's range would take, its left edge where [The slot](#the-slot) places it, read with no slot placed for it, so a front-end sizes the grid for the frame the presentation waits for.
 
 It answers `null` while the code face's load has not settled, since the cell would then measure a fallback face, and asking starts the load, so a caller asks again once `document.fonts.ready` settles.
 
@@ -193,6 +198,14 @@ A presentation says the user acted when its frame's `act` differs from that of t
 
 A presentation also says the user acted when the one `present()` drew before said so and was wrapped at other columns than its slot fits: its frame's `columns` above `0`, and not the columns `metrics()` answers for that slot. So the frame the resized grid brings, which counts no act of its own, follows the cursor as the first would have, had its columns fitted.
 
+`present()` holds a presentation back, and draws nothing, when it names another range than the one that stands, by its first and last line, at columns that range's slot would not fit: its frame's `columns` above `0`, and not the columns `metrics()` answers for that slot ([The cell](#the-cell)). It never holds back the first presentation since the last `activate()` or `deactivate()`, one of the range that stands, so typing in a block is drawn as it comes, or one whose frame says the window is shown whole.
+
+A presentation held back changes nothing on the page: the slot that stands, its rows, the cursor, the scroll position and a window shown whole stay as they stand, and `view()` and `hit()` answer for the presentation drawn before. `present()` sends `wolfgrid` by the rule it follows after any presentation, so a front-end learns the columns the held presentation waits for ([The pane's grid](edit-in-place.md#the-panes-grid)). A search line's frame and a landing are held back by the same rule.
+
+A later presentation takes the held one's place, held back in its turn or presented by these rules. Since the page drew neither, the frame the resized grid brings says the user acted, follows a click, lands and runs the scroll commands as the held one would have. Once core's `HOLD_MS` has passed since the page held one back with none drawn since, it draws the latest as it is, so a grid that never takes the columns cannot stall the page, and `activate()` and `deactivate()` drop it.
+
+A presentation that comes with a body a `swap()` or a `patch()` brought in, which left no slot, is held back by the same rule once the page has applied the range that stands to the new body as `reapply()` does, holding `y`. So the page shows the new body with that range's slot and the rows drawn before, and draws the presentation at once when that range places no slot there. The range is named by its lines, so after an edit that moved lines its slot can hide other units than it did until the presentation is drawn.
+
 A presentation whose frame's `click.seq` is above that of the presentation `present()` drew before, or below it and above `0`, as a restarted Neovim's count is, follows a click on rendered text, and `present()` first scrolls so the slot's top stands at the click's `top` in the viewport: to `round(slotTop - top)`, with `slotTop` in the document's coordinates, clamped to `[0, max(0, scrollHeight - innerHeight)]`. So the clicked unit's top edge stays under the pointer, where a retarget by keyboard holds the scroll position. The scroll commands and the cursor-follow rule apply from that position.
 
 A presentation whose frame says the window is shown whole ([A search command line](page-search.md#a-search-command-line)) draws in a second slot, a `div.wolf-slot` fixed over the viewport and covering it, which stands inside the active range's slot, so no node joins the body's children.
@@ -243,7 +256,7 @@ It judges the units each step hides, whether each word its fixture watches shows
 
 It judges the slot's left edge against where its first block's text stood in the latest reading with nothing active, read from the box, the insets and the first-line indent of the block's element, and its right edge against the content column's. It judges the cell against that block's computed font size and line height, its width against the code face's advance at that size as a probe of the reading's own measures it, and the columns `metrics()` answers against the slot.
 
-It judges a point in a row's indent against the row's first cell, and which presentation follows the cursor after one wrapped at other columns than its slot fits.
+It judges a point in a row's indent against the row's first cell, and which presentation follows the cursor after one wrapped at other columns than its slot fits. It judges which presentations `present()` holds back, that the page then shows what it showed while `metrics()` answers the held range's grid and `wolfgrid` goes out for new columns, and after a `lapse` step that the page drew the held one no sooner than `HOLD_MS` after holding it back.
 
 It judges each entry of `view()`'s `shows`, and its `grown` against how far the first unit below the slot moved since the latest reading with no slot.
 

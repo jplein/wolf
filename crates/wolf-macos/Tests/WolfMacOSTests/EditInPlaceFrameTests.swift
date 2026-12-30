@@ -16,7 +16,8 @@ import XCTest
 /// and on a key change, a preview is presented nothing, and a reload pass reads no body for a
 /// framed page and keeps its selection. A selection across a unit's end shows both units raw
 /// with the selection drawn, and its end renders the unit left. The grid follows the cursor's
-/// block, a heading's columns and a paragraph's, and the cursor shows once it follows a move.
+/// block, a heading's columns and a paragraph's, and the cursor shows once it follows a move. No
+/// presentation leaves a row past the slot's right edge while the grid follows.
 ///
 /// Each test builds an `EditInPlaceViewFixture` over `EditInPlaceActiveRangeTests.source`, waits
 /// for its page, and polls `EditInPlaceViewFixture.PageRead`s with render wakes, which run the
@@ -58,6 +59,7 @@ import XCTest
 /// | EF14 | `testVThenJAcrossAUnitsEndShowsBothUnitsRawAndEscRendersTheLeftOne` |
 /// | EF15 | `testTheGridFollowsTheCursorFromAHeadingToAParagraphAndBack` |
 /// | EF16 | `testAMoveToALongHeadingBelowShowsTheCursorOnceTheGridFollows` |
+/// | EF17 | `testNoPresentationLeavesARowPastItsSlotsRightEdge` |
 @MainActor
 final class EditInPlaceFrameTests: XCTestCase {
 
@@ -1150,5 +1152,137 @@ final class EditInPlaceFrameTests: XCTestCase {
       "once the grid follows the move to line 120, the cursor's box must lie wholly in the"
         + " \(viewport) px viewport; it reads top \(String(describing: cursor?.top)) and height"
         + " \(String(describing: cursor?.height)), nil for no cursor")
+  }
+
+  // MARK: - EF17
+
+  /// The script that wraps the page logic's `present()`, so that each call, once it returns,
+  /// records its frame's `first`, `last` and `columns` and the page's `reach`: the largest right
+  /// edge of a `.wolf-row > span` whose nearest `.wolf-slot` is the first slot not fixed over the
+  /// viewport, less that slot's right edge, or `null` with none. It answers `installed`.
+  private static let recorderScript = """
+    const logic = window.__wolfInPlace;
+    if (!logic) { return 'no page logic'; }
+    window.__wolfPresentRecords = [];
+    const seen = new WeakSet();
+    const present = logic.present;
+    logic.present = function (p) {
+      const answer = present.apply(this, arguments);
+      if (p && typeof p === 'object' && !seen.has(p)) {
+        seen.add(p);
+        const slot = Array.from(document.querySelectorAll('.wolf-slot'))
+          .find((s) => getComputedStyle(s).position !== 'fixed');
+        let reach = null;
+        if (slot) {
+          const edge = slot.getBoundingClientRect().right;
+          for (const run of slot.querySelectorAll('.wolf-row > span')) {
+            if (run.closest('.wolf-slot') !== slot) { continue; }
+            const past = run.getBoundingClientRect().right - edge;
+            reach = reach === null ? past : Math.max(reach, past);
+          }
+        }
+        const f = p.frame || {};
+        window.__wolfPresentRecords.push(
+          { first: f.first, last: f.last, columns: f.columns, reach });
+      }
+      return answer;
+    };
+    return 'installed';
+    """
+
+  /// The script that answers what `recorderScript` recorded, as JSON, `null` with no recorder.
+  private static let recordsScript =
+    "return JSON.stringify(window.__wolfPresentRecords || null);"
+
+  /// One call of `present()` as `recorderScript` records it.
+  private struct PresentRecord: Decodable, CustomStringConvertible {
+    let first: Int
+    let last: Int
+    let columns: Int
+    let reach: Double?
+
+    var description: String {
+      "\(first)-\(last) at \(columns) columns, reach \(reach.map { "\($0)" } ?? "null")"
+    }
+  }
+
+  /// EF17. No presentation the front-end hands the page leaves a row past the right edge of the
+  /// slot that stands: on the move back from the paragraph to a heading line as long as the
+  /// heading's columns, whose first frame comes wrapped at the paragraph's, the page shows what
+  /// it showed until the frame at the heading's columns comes
+  /// (specs/edit-in-place-page.md#page-rules). The test reads the page after each `present()` the
+  /// front-end makes, through a wrapper it installs in the page, and records each presentation
+  /// object once: the page's own draw at the bound hands `present()` the object it held, which
+  /// the rule lets it draw as it came.
+  func testNoPresentationLeavesARowPastItsSlotsRightEdge() {
+    guard let fixture = loadedFixture() else { return }
+    defer { fixture.shutdown() }
+    guard let heading = awaitHeadingGrid(fixture) else { return }
+    let hc = heading.cols
+    fixture.base.typeEx("call setline(1, '# ' . repeat('x', \(hc)))")
+    let alpha = headingRows("#", hc, at: hc)
+    guard
+      awaitPresented(fixture, unit: "1-2", rows: alpha, "with line 1 `# ` and \(hc) `x`s") != nil,
+      let web = fixture.web,
+      let installed = evaluateInLoadedPage(
+        Self.recorderScript, in: web, file: #filePath, line: #line)
+    else { return }
+    guard installed == "installed" else {
+      XCTFail(
+        "premise: the recorder must wrap the page logic's present(); it answered \(installed)")
+      return
+    }
+
+    guard fixture.moveCursor(to: 6),
+      awaitPresented(fixture, unit: "6-7", rows: charlie, "on line 6") != nil,
+      let paragraph = awaitGridFollows(fixture, "after a move to the paragraph on line 6")
+    else { return }
+    let pc = paragraph.cols
+    guard pc > hc + 2 else {
+      XCTFail(
+        "premise: the paragraph's slot must fit more columns than the heading's \(hc) and its"
+          + " `# `, or line 1 wraps alike at both and no frame of it runs past the heading's"
+          + " slot; it fits \(pc)")
+      return
+    }
+
+    guard fixture.moveCursor(to: 1) else { return }
+    var seen: Fixture.GridCells?
+    guard
+      fixture.base.wake(until: {
+        seen = fixture.gridCells()
+        return seen == heading
+      })
+    else {
+      XCTFail(
+        "premise: back on the heading the pane's grid must be the heading's \(heading) again; it"
+          + " reads \(String(describing: seen)), \(paragraph) being the paragraph's")
+      return
+    }
+    guard awaitPresented(fixture, unit: "1-2", rows: alpha, "back on the heading") != nil,
+      let raw = evaluateInLoadedPage(Self.recordsScript, in: web, file: #filePath, line: #line)
+    else { return }
+    guard let records = try? JSONDecoder().decode([PresentRecord].self, from: Data(raw.utf8))
+    else {
+      XCTFail(
+        "premise: the recorder's records must decode, each a frame's first, last and columns and"
+          + " a reach; they read \(raw), null for a page that lost the recorder")
+      return
+    }
+    let listing = records.map(\.description).joined(separator: "; ")
+    guard records.contains(where: { $0.first == 1 && $0.last == 2 && $0.columns == pc }) else {
+      XCTFail(
+        "premise: a record must name 1-2 at the paragraph's \(pc) columns, the first frame of the"
+          + " move back wrapped at the paragraph's count, or this test reads no frame the page"
+          + " must hold back; the records are \(listing)")
+      return
+    }
+    let past = records.filter { ($0.reach ?? -.infinity) > Fixture.tolerance }
+    XCTAssertTrue(
+      past.isEmpty,
+      "after every present() the front-end made, the rightmost run of the slot that stands must"
+        + " end at most \(Fixture.tolerance) px past its right edge, or no slot or run must stand;"
+        + " the heading fits \(hc) columns and the paragraph \(pc). Past it:"
+        + " \(past.map(\.description)). Every record, in order: \(listing)")
   }
 }

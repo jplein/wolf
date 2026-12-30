@@ -80,7 +80,7 @@ The page logic that presents a frame is core's `ACTIVE_RANGE_SCRIPT`, and what i
 
 The page of an `in_place` window takes the body its window's frame names, and the frame chooses its active range. Each front-end presents the frame of each such window whose page it shows with `present()`, and again whenever the presentation changes, so the slot holds the frame's rows and is as tall as they are. It reads the presentation, the body the frame names and the window's [match string](page-search.md#what-core-answers) in one snapshot read, which macOS makes through wolf-ffi's `in_place_frame`.
 
-A presentation says the user acted when its frame's `act` differs from that of the presentation the page drew before, and `present()` follows the cursor only then ([Page rules](edit-in-place-page.md#page-rules)).
+A presentation says the user acted when its frame's `act` differs from that of the presentation the page drew before, and `present()` follows the cursor only then ([Page rules](edit-in-place-page.md#page-rules)). A presentation handed to the page may be drawn later than it was handed, or never when a later one takes its place ([Page rules](edit-in-place-page.md#page-rules)).
 
 Before the window's first frame its page takes each body pushed for its buffer by the page logic's [`swap()`](edit-in-place-page.md#active-range) with no version, with nothing active. Once it has a frame, the front-end brings no body into the page but one a frame names: when the page shows another body, one script brings the named body in and presents, in one JavaScript task.
 

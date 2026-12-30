@@ -223,10 +223,10 @@ public enum PagePresentationSeam {
     + "window.__wolfInPlace&&window.__wolfInPlace.paint('');"
 
   /// The `callAsyncJavaScript` function body that answers the grid that fits the page's active
-  /// range, or the content column with none (`specs/edit-in-place-page.md#the-cell`), as
-  /// `[columns, rows]`, or `null` while the page logic answers none. `metrics()` answers `null`
-  /// while the code face loads, and asking starts the load, so it asks again once
-  /// `document.fonts.ready` settles.
+  /// range, or the range of a presentation the page holds back, or the content column with none
+  /// (`specs/edit-in-place-page.md#the-cell`), as `[columns, rows]`, or `null` while the page
+  /// logic answers none. `metrics()` answers `null` while the code face loads, and asking starts
+  /// the load, so it asks again once `document.fonts.ready` settles.
   public static let metricsJS =
     "if (!window.__wolfInPlace) { return null; }\n"
     + "var m = window.__wolfInPlace.metrics();\n"

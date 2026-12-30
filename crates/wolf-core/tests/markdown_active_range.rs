@@ -8,7 +8,8 @@
 //! its premise. It tests that `check` judges the cell by the slot's first block's size and line
 //! height, the columns from the slot's left edge and the rows by the body's lines, the slot's left
 //! edge against where that block's text stood, a point in a row's indent against its first cell,
-//! and the act a frame wrapped at other columns than its slot fits passes on.
+//! and the act a frame wrapped at other columns than its slot fits passes on. It tests that a
+//! `lapse` step parses only after a present step that `waits`.
 //!
 //! Pure: no Neovim and no web view. What a real page does under `ACTIVE_RANGE_SCRIPT` is the
 //! front-ends' tests', which run these fixtures' scenarios and judge the readings with `check`
@@ -43,6 +44,7 @@
 //! | AR16 | [`check_judges_the_slots_left_edge_against_its_blocks_text`] |
 //! | AR17 | [`a_point_in_a_rows_indent_wants_its_first_cell`] |
 //! | AR18 | [`a_frame_wrapped_at_other_columns_passes_its_act_on`] |
+//! | AR19 | [`a_lapse_parses_only_after_a_step_that_waits`] |
 
 use std::path::{Path, PathBuf};
 
@@ -1545,4 +1547,82 @@ fn a_frame_wrapped_at_other_columns_passes_its_act_on() {
             first + INNER_HEIGHT
         );
     }
+}
+
+/// A fixture of two paragraphs whose expectation block runs `steps`, one step a line.
+fn stepping_fixture(steps: &str) -> String {
+    format!("Alpha bravo.\n\nCharlie delta.\n\n<!-- expect\n{steps}\n-->\n")
+}
+
+/// AR19: `columns grid` parses on a present step, and `lapse` parses only right after a present
+/// step that `waits`, which parses only with `columns` and without `whole`, so no fixture waits
+/// for the page to draw a presentation it never declared held back, or declares one held that
+/// the hold's rule never holds (specs/edit-in-place-page.md#page-rules). A refusal must name the
+/// word it refuses and not call it unknown, so a grammar that lacks the word passes no case.
+#[test]
+fn a_lapse_parses_only_after_a_step_that_waits() {
+    let accepted: [(&str, &str, usize); 2] = [
+        ("A1", "present Alpha 1 cursor 0 0 block columns grid", 1),
+        (
+            "A2",
+            "present Alpha 1 cursor 0 0 block columns grid\npresent Charlie 1 cursor 0 0 block \
+             columns grid waits\nlapse",
+            3,
+        ),
+    ];
+    for (case, steps, count) in accepted {
+        let fixture = Fixture::parse(&stepping_fixture(steps)).unwrap_or_else(|e| {
+            panic!(
+                "premise: {case}, the steps {steps:?}, must parse, so each refusal below is its \
+                 own; parse said: {e}"
+            )
+        });
+        assert_eq!(
+            fixture.steps().len(),
+            count,
+            "{case}: the steps {steps:?} must parse into one step a line, so a `lapse` is a step \
+             the scenario runs and reads; left is the steps parsed, {:?}, right the lines",
+            fixture.steps()
+        );
+    }
+    let present = "present Alpha 1 cursor 0 0 block columns grid";
+    let waiting = "present Charlie 1 cursor 0 0 block columns grid waits";
+    let cases: [(&str, String, &str); 5] = [
+        ("L1", format!("lapse\n{present}"), "lapse"),
+        ("L2", format!("{present}\nlapse"), "lapse"),
+        ("L3", format!("{present}\n{waiting}\nlapse\nlapse"), "lapse"),
+        (
+            "W1",
+            format!("{present}\npresent Charlie 1 cursor 0 0 block waits"),
+            "waits",
+        ),
+        (
+            "W2",
+            format!("{present}\npresent Alpha 2 whole columns grid waits"),
+            "waits",
+        ),
+    ];
+    let mut failures = Vec::new();
+    for (case, steps, word) in &cases {
+        match Fixture::parse(&stepping_fixture(steps)) {
+            Ok(fixture) => failures.push(format!(
+                "{case}, the steps {steps:?}, parsed into {:?}",
+                fixture.steps()
+            )),
+            Err(e) if !e.contains(word) || e.contains("unknown") => failures.push(format!(
+                "{case}, the steps {steps:?}, failed without naming `{word}`, or calling it \
+                 unknown: {e}"
+            )),
+            Err(_) => {}
+        }
+    }
+    assert!(
+        failures.is_empty(),
+        "each of these steps must fail to parse with an error naming the word it refuses: L1 a \
+         `lapse` first, L2 one after a present step with no `waits`, L3 one after a `lapse`, W1 \
+         `waits` on a step with no `columns`, W2 `waits` on a step with `whole`. One that parsed \
+         lets a fixture wait on, or declare held, a presentation the page draws at once; one that \
+         failed otherwise was refused by another check, or by a grammar that lacks the word:\n{}",
+        failures.join("\n")
+    );
 }
