@@ -1644,7 +1644,7 @@ const CODE_SIDES: f64 = 24.0;
 /// The code block's own computed background in AR20 to AR22's readings, which no run paints.
 const CODE_BACKGROUND: &str = "rgb(44, 46, 51)";
 
-/// The strips each of the three rows of AR20 to AR22.s slot holds, as the scenario reads them.
+/// The strips each of the three rows of AR20 to AR22's slot holds, as the scenario reads them.
 type RowStrips = [Vec<Value>; 3];
 
 /// An alteration of a tag as the scenario reads it.
