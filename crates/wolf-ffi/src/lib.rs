@@ -4132,6 +4132,10 @@ const ACTIVE_RANGE_FIXTURES: &[(&str, &str)] = &[
         include_str!("../../wolf-core/tests/testdata/active-range/slice.markdown"),
     ),
     (
+        "strip",
+        include_str!("../../wolf-core/tests/testdata/active-range/strip.markdown"),
+    ),
+    (
         "swap",
         include_str!("../../wolf-core/tests/testdata/active-range/swap.markdown"),
     ),

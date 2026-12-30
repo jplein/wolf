@@ -9,7 +9,9 @@
 //! height, the columns from the slot's left edge and the rows by the body's lines, the slot's left
 //! edge against where that block's text stood, a point in a row's indent against its first cell,
 //! and the act a frame wrapped at other columns than its slot fits passes on. It tests that a
-//! `lapse` step parses only after a present step that `waits`.
+//! `lapse` step parses only after a present step that `waits`, and that `check` judges the strip
+//! beside each row of a slot whose first block paints a background: where a row wants one, its
+//! box and its colour, and that a block painting none wants none.
 //!
 //! Pure: no Neovim and no web view. What a real page does under `ACTIVE_RANGE_SCRIPT` is the
 //! front-ends' tests', which run these fixtures' scenarios and judge the readings with `check`
@@ -45,6 +47,9 @@
 //! | AR17 | [`a_point_in_a_rows_indent_wants_its_first_cell`] |
 //! | AR18 | [`a_frame_wrapped_at_other_columns_passes_its_act_on`] |
 //! | AR19 | [`a_lapse_parses_only_after_a_step_that_waits`] |
+//! | AR20 | [`check_wants_a_strip_beside_each_row_whose_last_run_has_a_bg`] |
+//! | AR21 | [`check_judges_a_strips_box_and_colour`] |
+//! | AR22 | [`check_wants_no_strip_beside_a_block_that_paints_none`] |
 
 use std::path::{Path, PathBuf};
 
@@ -1625,4 +1630,322 @@ fn a_lapse_parses_only_after_a_step_that_waits() {
          failed otherwise was refused by another check, or by a grammar that lacks the word:\n{}",
         failures.join("\n")
     );
+}
+
+/// The fixture AR20 to AR22 check: a fenced code block on lines 1 to 3, then a paragraph, the
+/// block presented in three rows.
+const STRIPPED: &str = "```text\nAlpha code.\n```\n\nBravo paragraph.\n\n<!-- expect\npresent \
+                        Alpha 3 cursor 0 0 block\n-->\n";
+
+/// The code block's left border and padding in AR20 to AR22's readings, where its box starts at
+/// the column's left edge, so its slot and its text stand this far right of that edge.
+const CODE_SIDES: f64 = 24.0;
+
+/// The code block's own computed background in AR20 to AR22's readings, which no run paints.
+const CODE_BACKGROUND: &str = "rgb(44, 46, 51)";
+
+/// The strips each of the three rows of AR20 to AR22.s slot holds, as the scenario reads them.
+type RowStrips = [Vec<Value>; 3];
+
+/// An alteration of a tag as the scenario reads it.
+type Alteration = fn(&mut Value);
+
+/// `#rrggbb` as the page computes a colour, `rgb(r, g, b)`; panics as a premise on any other text.
+fn computed_rgb(hex: &str) -> String {
+    let channel = |at: usize| {
+        hex.strip_prefix('#')
+            .filter(|digits| digits.len() == 6)
+            .and_then(|digits| u8::from_str_radix(digits.get(at..at + 2)?, 16).ok())
+            .unwrap_or_else(|| panic!("premise: the run's bg {hex:?} must be #rrggbb"))
+    };
+    format!("rgb({}, {}, {})", channel(0), channel(2), channel(4))
+}
+
+/// The `bg` of the last run of row `k` of [`STRIPPED`]'s presentation, as `fixture` composes it,
+/// computed as [`computed_rgb`] reads it, or `None` when that run has none.
+fn last_run_bg(fixture: &Fixture, k: usize) -> Option<String> {
+    let [p] = fixture.presentations()[..] else {
+        panic!("premise: the stripped fixture composes one presentation");
+    };
+    let p = serde_json::to_value(p)
+        .unwrap_or_else(|e| panic!("premise: the stripped presentation must serialize: {e}"));
+    let line = p["lines"][k]
+        .as_array()
+        .unwrap_or_else(|| panic!("premise: the stripped presentation has a line {k}: {p}"));
+    let tail = line
+        .last()
+        .unwrap_or_else(|| panic!("premise: line {k} of the stripped presentation has runs"));
+    tail["bg"].as_str().map(computed_rgb)
+}
+
+/// A strip as the scenario reads it: its box in the document, from `top` to `bottom` and from
+/// `left` to `right`, and its computed `background`.
+fn strip_json(top: f64, bottom: f64, left: f64, right: f64, background: &str) -> Value {
+    serde_json::json!({
+        "rect": { "top": top, "bottom": bottom, "left": left, "right": right },
+        "background": background,
+    })
+}
+
+/// The strip row `k` of AR20 to AR22's slot wants in `background`: from the code block's left
+/// edge, the column's, to the slot's, and as tall as the row.
+fn row_strip(k: usize, background: &str) -> Value {
+    let top = k as f64 * BODY_LINE;
+    strip_json(top, top + BODY_LINE, 0.0, CODE_SIDES, background)
+}
+
+/// Readings of [`STRIPPED`]: before the step the code block laid out with nothing active, a
+/// `pre` from 0 to 72 px whose box starts at the column's left edge, [`CODE_SIDES`] of left
+/// border and padding, painting [`CODE_BACKGROUND`], as `block` then alters it; at the step that
+/// tag hidden behind a slot from [`CODE_SIDES`] holding three rows of [`BODY_LINE`], each with no
+/// run and row `k` holding `strips[k]`.
+fn stripped_readings(
+    fixture: &Fixture,
+    block: impl Fn(&mut Value),
+    strips: [Vec<Value>; 3],
+) -> String {
+    let (code, bravo) = (unit_holding(STRIPPED, 2), unit_holding(STRIPPED, 5));
+    let mut laid = tag_json(&code, "pre", Some([0.0, 72.0]), "14px", BODY_LINE);
+    laid["text"] = serde_json::json!(CODE_SIDES);
+    laid["edge"] = serde_json::json!(0.0);
+    laid["sides"] = serde_json::json!(CODE_SIDES);
+    laid["background"] = serde_json::json!(CODE_BACKGROUND);
+    block(&mut laid);
+    let mut hidden = laid.clone();
+    for key in ["rect", "text", "edge"] {
+        hidden[key] = Value::Null;
+    }
+    hidden["displayed"] = serde_json::json!(false);
+    let mut paragraph = tag_json(&bravo, "p", Some([96.0, 120.0]), "16px", BODY_LINE);
+    paragraph["text"] = serde_json::json!(0.0);
+    paragraph["edge"] = serde_json::json!(0.0);
+    paragraph["sides"] = serde_json::json!(0.0);
+    paragraph["background"] = serde_json::json!("rgba(0, 0, 0, 0)");
+    let measured = serde_json::json!({
+        "column": { "left": 0.0, "right": COLUMN_RIGHT },
+        "cell": cell_json(BODY_ADVANCE, BODY_LINE, 97, rows_of(BODY_LINE)),
+        "advance": BODY_ADVANCE,
+        "bodySize": "16px",
+        "bodyLine": BODY_LINE,
+        "advances": { "16px": BODY_ADVANCE },
+    });
+    let mut before = reading_over(measured.clone());
+    before["units"] = serde_json::json!([laid, paragraph]);
+    let mut step = reading_over(measured);
+    step["units"] = serde_json::json!([hidden, paragraph]);
+    for (key, value) in slot_fields(0.0, 72.0, CODE_SIDES, [None, Some(&code)], false)
+        .as_object()
+        .into_iter()
+        .flatten()
+    {
+        step[key] = value.clone();
+    }
+    let lines: Vec<Value> = strips
+        .into_iter()
+        .enumerate()
+        .map(|(k, strips)| {
+            let top = k as f64 * BODY_LINE;
+            let rect = serde_json::json!({
+                "top": top, "bottom": top + BODY_LINE, "left": CODE_SIDES, "right": COLUMN_RIGHT,
+            });
+            serde_json::json!({
+                "row": k,
+                "rect": rect,
+                "runs": [],
+                "strips": strips,
+            })
+        })
+        .collect();
+    step["rows"] = serde_json::json!({
+        "family": "iA Writer Mono S, monospace", "size": "14px", "lineHeight": "24px",
+        "ligatures": "none", "kerning": "none", "whiteSpace": "pre", "userSelect": "none",
+        "cursor": Value::Null, "lines": lines,
+    });
+    readings_of(fixture, &before.to_string(), &[step.to_string()])
+}
+
+/// The `Rows` details of the present step of `readings` that name a strip, leaving out what the
+/// hand-built rows break otherwise, such as their runs.
+fn strip_details(fixture: &Fixture, readings: &str) -> Vec<String> {
+    flagged(fixture, readings, Rule::Rows, 0, "")
+        .into_iter()
+        .filter(|detail| detail.contains("strip"))
+        .collect()
+}
+
+/// [`STRIPPED`] parsed, and the computed `bg` of its presentation's row 2's last run, after
+/// checking as premises that rows 0 and 1's last runs have none.
+fn stripped_fixture() -> (Fixture, String) {
+    let fixture = Fixture::parse(STRIPPED)
+        .unwrap_or_else(|e| panic!("premise: the stripped fixture must parse: {e}"));
+    for k in [0, 1] {
+        if let Some(bg) = last_run_bg(&fixture, k) {
+            panic!(
+                "premise: row {k}'s last run must have no bg, so it wants no strip; it has {bg}"
+            );
+        }
+    }
+    let bg = last_run_bg(&fixture, 2)
+        .unwrap_or_else(|| panic!("premise: row 2's last run must have a bg, so it wants a strip"));
+    assert_ne!(
+        bg, CODE_BACKGROUND,
+        "premise: row 2's last run's bg must differ from the code block's own background, so a \
+         strip of the block's colour is told from one of the run's"
+    );
+    (fixture, bg)
+}
+
+/// AR20: in a slot whose first block is a code block painting a background, `check` wants one
+/// strip beside each row whose last run has a `bg`, here row 2 alone, and none beside any other.
+/// Case (i), a strip of that `bg` beside row 2 and none beside rows 0 and 1, flags no strip; (ii)
+/// row 2 with none flags it, which a checker skipping a row with no strip passes; (iii) row 0
+/// with one flags row 0, which a checker letting one strip through where none is wanted passes;
+/// and (iv) row 2 with two flags it, which a checker judging only a row's first strip passes. A
+/// checker that wants the strip in any other colour than the run's fails (i).
+#[test]
+fn check_wants_a_strip_beside_each_row_whose_last_run_has_a_bg() {
+    let (fixture, bg) = stripped_fixture();
+    let strip = |k| row_strip(k, &bg);
+    let cases: [(&str, RowStrips, Option<&str>); 4] = [
+        (
+            "(i) row 2 alone holds one",
+            [vec![], vec![], vec![strip(2)]],
+            None,
+        ),
+        (
+            "(ii) no row holds one",
+            [vec![], vec![], vec![]],
+            Some("row 2 reads 0 strip(s), wants one"),
+        ),
+        (
+            "(iii) rows 0 and 2 hold one each",
+            [vec![strip(0)], vec![], vec![strip(2)]],
+            Some("row 0 reads 1 strip(s), wants none"),
+        ),
+        (
+            "(iv) row 2 holds two",
+            [vec![], vec![], vec![strip(2), strip(2)]],
+            Some("row 2 reads 2 strip(s), wants one"),
+        ),
+    ];
+    for (case, strips, wanted) in cases {
+        let readings = stripped_readings(&fixture, |_| {}, strips);
+        let found = strip_details(&fixture, &readings);
+        let matches = match wanted {
+            None => found.is_empty(),
+            Some(want) => matches!(found.as_slice(), [detail] if detail.starts_with(want)),
+        };
+        assert!(
+            matches,
+            "{case}, beside a code block's slot whose row 2 alone has a last run with the bg \
+             {bg}: the `Rows` details naming a strip are {found:?}, and must be none for \
+             None, else exactly one starting with {wanted:?}"
+        );
+    }
+}
+
+/// AR21: `check` judges a wanted strip's box and colour, so row 2's strip is flagged as `row 2's
+/// strip reads`, naming the one attribute that is wrong and no other, when it starts 2 px right
+/// of the block's left edge at its width, is 20 px wide from that edge, ends 12 px short of the
+/// row's bottom, or paints the block's own background in place of the row's last run's `bg`. A
+/// checker that skips any one of those judgements passes its case.
+#[test]
+fn check_judges_a_strips_box_and_colour() {
+    let (fixture, bg) = stripped_fixture();
+    let top = 2.0 * BODY_LINE;
+    let bottom = top + BODY_LINE;
+    let cases = [
+        (
+            "starting 2 px right of the block's left edge",
+            strip_json(top, bottom, 2.0, CODE_SIDES + 2.0, &bg),
+            "left",
+        ),
+        (
+            "20 px wide",
+            strip_json(top, bottom, 0.0, 20.0, &bg),
+            "width",
+        ),
+        (
+            "from 48 to 60",
+            strip_json(top, top + 12.0, 0.0, CODE_SIDES, &bg),
+            "from",
+        ),
+        (
+            "in the block's own background",
+            strip_json(top, bottom, 0.0, CODE_SIDES, CODE_BACKGROUND),
+            "background",
+        ),
+    ];
+    let prefix = "row 2's strip reads ";
+    for (case, strip, attribute) in cases {
+        let readings = stripped_readings(&fixture, |_| {}, [vec![], vec![], vec![strip]]);
+        let found = strip_details(&fixture, &readings);
+        let named: Vec<Vec<&str>> = found
+            .iter()
+            .map(|detail| {
+                detail
+                    .strip_prefix(prefix)
+                    .map(|wrong| {
+                        wrong
+                            .split("; ")
+                            .filter_map(|part| part.split_whitespace().next())
+                            .collect()
+                    })
+                    .unwrap_or_default()
+            })
+            .collect();
+        assert_eq!(
+            named,
+            vec![vec![attribute]],
+            "row 2's strip {case}, beside a code block's slot, the block's box from 0 with \
+             {CODE_SIDES} px of left border and padding and row 2 from {top} to {bottom}, its last \
+             run's bg {bg}: left is the attributes each `Rows` detail starting {prefix:?} names, \
+             right the one that must be named; the details naming a strip are {found:?}"
+        );
+    }
+}
+
+/// AR22: `check` wants no strip beside a slot whose first block paints no background, or has no
+/// element of its own, whatever its rows' runs carry. With a strip of its last run's `bg` beside
+/// row 2, the code block as it paints flags no strip, the control; (i) the `pre` reading a
+/// transparent background with its 24 px of left border and padding flags row 2, which a checker
+/// taking any background read for a painted one passes; and (ii) the tag a run's, a tight item's
+/// text, whose holding element paints the background, flags row 2, which a checker judging the
+/// block's paint alone passes.
+#[test]
+fn check_wants_no_strip_beside_a_block_that_paints_none() {
+    let (fixture, bg) = stripped_fixture();
+    let transparent = |tag: &mut Value| tag["background"] = serde_json::json!("rgba(0, 0, 0, 0)");
+    let run = |tag: &mut Value| {
+        tag["kind"] = serde_json::json!("run");
+        tag["tag"] = serde_json::json!("span");
+    };
+    let cases: [(&str, Alteration, Option<&str>); 3] = [
+        ("the control, the code block as it paints", |_| {}, None),
+        (
+            "(i) the pre reading a transparent background",
+            transparent,
+            Some("row 2 reads 1 strip(s), wants none"),
+        ),
+        (
+            "(ii) the tag a run's, its holder painting",
+            run,
+            Some("row 2 reads 1 strip(s), wants none"),
+        ),
+    ];
+    for (case, block, wanted) in cases {
+        let readings =
+            stripped_readings(&fixture, block, [vec![], vec![], vec![row_strip(2, &bg)]]);
+        let found = strip_details(&fixture, &readings);
+        let matches = match wanted {
+            None => found.is_empty(),
+            Some(want) => matches!(found.as_slice(), [detail] if detail.starts_with(want)),
+        };
+        assert!(
+            matches,
+            "{case}, with a strip of row 2's last run's bg {bg} beside it: the `Rows` details \
+             naming a strip are {found:?}, and must be none for None, else \
+             exactly one starting with {wanted:?}"
+        );
+    }
 }

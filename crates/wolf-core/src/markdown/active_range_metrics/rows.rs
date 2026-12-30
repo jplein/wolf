@@ -45,7 +45,7 @@ const CURSOR_FILL: &str = "#ffcc00";
 const CURSOR_GLYPH: &str = "#1b1b1b";
 
 /// What a computed background reads where nothing paints one.
-const TRANSPARENT: &str = "rgba(0, 0, 0, 0)";
+pub(super) const TRANSPARENT: &str = "rgba(0, 0, 0, 0)";
 
 /// A present step's parsed words: the presentation it composes, whose `act` the caller sets, the
 /// line its `change` alters, whether it answers a scroll, whether its frame's columns are those
@@ -634,6 +634,34 @@ struct Line {
     row: f64,
     rect: Rect,
     runs: Vec<RunReading>,
+    #[serde(default)]
+    strips: Vec<StripReading>,
+}
+
+/// A row's strip, as the scenario reads it: its box in the document and its computed background.
+#[derive(Deserialize)]
+struct StripReading {
+    rect: Rect,
+    background: String,
+}
+
+/// Where the strip of each row of a slot whose first block paints a background stands: its left
+/// edge in the document and its width.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Strip {
+    pub(super) left: f64,
+    pub(super) width: f64,
+}
+
+/// The strips a slot's rows want, by the slot's first block as laid out with nothing active.
+#[derive(Clone, Copy, Debug)]
+pub(super) enum Strips {
+    /// No reading with nothing active laid the block out, so no strip is judged.
+    Unjudged,
+    /// The block is no element of its own, or paints no background: no row holds a strip.
+    Unpainted,
+    /// Each row whose last run has a `bg` holds one strip, standing here, and no other row does.
+    At(Strip),
 }
 
 #[derive(Deserialize)]
@@ -925,13 +953,14 @@ pub(super) fn check_grid_below(judge: &mut Judge, reading: &Reading, slot: Rect)
 
 /// `Rows`, while a presentation is in force: the rows' container, a row per line in the range,
 /// line `k` at `data-row` `k` and its cell, each run at its column in its colours and
-/// attributes, and the cursor at its cell, `width` px wide. With
-/// `change`, a present step's changed line, every mutation it made is that row's.
+/// attributes, each row's strip as `strips` wants it, and the cursor at its cell, `width` px
+/// wide. With `change`, a present step's changed line, every mutation it made is that row's.
 pub(super) fn check_rows(
     judge: &mut Judge,
     reading: &Reading,
     p: &Presentation,
     width: f64,
+    strips: Strips,
     change: Option<usize>,
 ) {
     let rule = Rule::Rows;
@@ -993,6 +1022,7 @@ pub(super) fn check_rows(
         slot,
         width,
         anchor,
+        strips,
     };
     for (k, runs) in p.lines.iter().enumerate().skip(skip) {
         match rows.lines.iter().find(|line| line.row == k as f64) {
@@ -1039,9 +1069,9 @@ pub(super) fn check_rows(
 
 /// `Rows` and `Cell` while the window is shown whole by `p`: the slot fixed over the viewport
 /// draws a row per line of `p`, line `k` `k` cells below the viewport's top at the content
-/// column's left edge, its text the line's runs' text, and each cell the reading asked of a drawn
-/// row answers the box `col` cells of `width` px right of that edge and `row` cells below the
-/// viewport's top.
+/// column's left edge, its text the line's runs' text and no strip, and each cell the reading
+/// asked of a drawn row answers the box `col` cells of `width` px right of that edge and `row`
+/// cells below the viewport's top.
 pub(super) fn check_whole_rows(judge: &mut Judge, reading: &Reading, p: &Presentation, width: f64) {
     // `check_whole` fails a reading with no fixed slot.
     let Some(whole) = &reading.whole else {
@@ -1069,6 +1099,16 @@ pub(super) fn check_whole_rows(judge: &mut Judge, reading: &Reading, p: &Present
                     "the fixed slot's row #{k} reads data-row {} at ({}, {}) in the viewport with \
                      the text {:?}, wants row {k} at ({left}, {top}) with {text:?}",
                     row.row, row.left, row.top, row.text
+                ),
+            );
+        }
+        if row.strips > 0 {
+            judge.fail(
+                Rule::Rows,
+                format!(
+                    "the fixed slot's row #{k} reads {} strip(s), wants none, as the window shown \
+                     whole draws none",
+                    row.strips
                 ),
             );
         }
@@ -1146,16 +1186,18 @@ pub(super) fn check_rows_kept(judge: &mut Judge, reading: &Reading, previous: &R
     }
 }
 
-/// Where a presentation's rows stand: the slot's box, the cell's width and the frame's anchor.
+/// Where a presentation's rows stand: the slot's box, the cell's width, the frame's anchor and
+/// the strips its rows want.
 #[derive(Clone, Copy)]
 struct Place {
     slot: Rect,
     width: f64,
     anchor: f64,
+    strips: Strips,
 }
 
-/// `Rows` for line `k`: its row at its cell and its runs at their columns as the presentation
-/// draws them.
+/// `Rows` for line `k`: its row at its cell, its runs at their columns as the presentation
+/// draws them and its strip.
 fn check_line(
     judge: &mut Judge,
     reading: &Reading,
@@ -1169,9 +1211,19 @@ fn check_line(
         slot,
         width,
         anchor,
+        strips,
     } = place;
     let base = reading.line();
     let top = slot.top + (anchor + k as f64) * base;
+    let tail = runs.last().and_then(|run| run.bg.as_deref());
+    match strips {
+        Strips::Unjudged => {}
+        Strips::Unpainted => check_strip(judge, k, &line.strips, None, top, base),
+        Strips::At(strip) => {
+            let want = tail.map(|bg| (strip, bg));
+            check_strip(judge, k, &line.strips, want, top, base);
+        }
+    }
     if line.row != k as f64
         || !eq(line.rect.top, top)
         || !eq(line.rect.bottom - line.rect.top, base)
@@ -1255,6 +1307,66 @@ fn check_line(
         if !wrong.is_empty() {
             judge.fail(rule, format!("{name} reads {}", wrong.join("; ")));
         }
+    }
+}
+
+/// `Rows` for line `k`'s strips, `strips`: with `want`, where the slot's strip stands and the
+/// line's last run's `bg`, one, from that left edge and as wide, as tall as the row, which starts
+/// at `top` and is `base` px tall, and in that `bg`; without it, none.
+fn check_strip(
+    judge: &mut Judge,
+    k: usize,
+    strips: &[StripReading],
+    want: Option<(Strip, &str)>,
+    top: f64,
+    base: f64,
+) {
+    let rule = Rule::Rows;
+    let (read, (strip, bg)) = match (strips, want) {
+        ([], None) => return,
+        ([read], Some(want)) => (read, want),
+        _ => {
+            let wants = if want.is_some() {
+                "one, as its last run has a bg and the slot's first block paints a background"
+            } else {
+                "none, as its last run has no bg or the slot's first block paints no background"
+            };
+            judge.fail(
+                rule,
+                format!("row {k} reads {} strip(s), wants {wants}", strips.len()),
+            );
+            return;
+        }
+    };
+    let mut wrong: Vec<String> = Vec::new();
+    if !near(read.rect.left, strip.left) {
+        wrong.push(format!(
+            "left {}, wants the block's left edge {}",
+            read.rect.left, strip.left
+        ));
+    }
+    let span = read.rect.right - read.rect.left;
+    if !near(span, strip.width) {
+        wrong.push(format!(
+            "width {span}, wants the block's left border and padding, {}",
+            strip.width
+        ));
+    }
+    if !eq(read.rect.top, top) || !eq(read.rect.bottom - read.rect.top, base) {
+        wrong.push(format!(
+            "from {} to {}, wants the row's, from {top}, {base} px tall",
+            read.rect.top, read.rect.bottom
+        ));
+    }
+    let background = colour(Some(bg), TRANSPARENT);
+    if read.background != background {
+        wrong.push(format!(
+            "background {:?}, wants the last run's {background:?}",
+            read.background
+        ));
+    }
+    if !wrong.is_empty() {
+        judge.fail(rule, format!("row {k}'s strip reads {}", wrong.join("; ")));
     }
 }
 

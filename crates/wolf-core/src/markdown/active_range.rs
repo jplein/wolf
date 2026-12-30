@@ -326,16 +326,21 @@ pub const ACTIVE_RANGE_SCRIPT: &str = concat!(
   // a run's or a raw-markup block's nodes. See specs/edit-in-place-page.md#the-rows
   const blockOf = (tag) =>
     tag.kind === 'element' || tag.kind === 'item' ? tag.node : tag.node.parentElement;
-  // A block's size and line height as previewed, and how far right of a slot placed before it its
-  // text starts: its insets and first-line indent. See specs/edit-in-place-page.md#the-slot
+  // A computed colour that paints nothing: alpha 0 in `rgba()` or after a slash, never an opaque
+  // `rgb()` whose last channel reads 0.
+  const CLEAR = /^transparent$|^rgba\(.*,\s*0\)$|\/\s*0\)$/;
+  // A block's size and line height as previewed, how far right of a slot placed before it its
+  // text starts, and the strip its rows paint left of it. See specs/edit-in-place-page.md#the-slot
   const geometryOf = (tag) => {
     const s = getComputedStyle(blockOf(tag));
     const size = px(s.fontSize) || px(getComputedStyle(document.body).fontSize);
     const line = px(s.lineHeight) || baseline();
     const first = s.textIndent.endsWith('px') ? Math.max(0, px(s.textIndent)) : 0;
-    const inset =
-      tag.kind === 'element' ? px(s.marginLeft) + px(s.borderLeftWidth) + px(s.paddingLeft) : 0;
-    return { size, line, indent: inset + first };
+    const own = tag.kind === 'element';
+    const sides = own ? px(s.borderLeftWidth) + px(s.paddingLeft) : 0;
+    const inset = own ? px(s.marginLeft) + sides : 0;
+    const strip = own && !CLEAR.test(s.backgroundColor) ? sides : 0;
+    return { size, line, indent: inset + first, strip };
   };
   // The body's font size and line height, the cell's with no range active.
   const bodyGeometry = () => {
@@ -822,6 +827,22 @@ pub const ACTIVE_RANGE_SCRIPT: &str = concat!(
     span.textContent = run.text;
     return span;
   };
+  // A row's strip: `colour` over the `width` px left of the slot, out of flow.
+  const stripSpan = (colour, width, cell) => {
+    const span = document.createElement('span');
+    span.className = 'wolf-strip';
+    for (const [property, value] of [
+      ['position', 'absolute'],
+      ['top', '0'],
+      ['left', -width + 'px'],
+      ['width', width + 'px'],
+      ['height', cell.height + 'px'],
+      ['background-color', colour],
+    ]) {
+      put(span, property, value);
+    }
+    return span;
+  };
   const cursorBox = (p, cell, colours) => {
     const c = p.cursor;
     const box = document.createElement('div');
@@ -924,6 +945,9 @@ pub const ACTIVE_RANGE_SCRIPT: &str = concat!(
       put(container, 'color', colours.text);
       drawn.face = face;
     }
+    // Rows in the range's slot paint their strip, and the window shown whole paints none.
+    // See specs/edit-in-place-page.md#the-rows
+    const strip = host === applied.slot && range !== null && range.geo ? range.geo.strip : 0;
     p.lines.forEach((runs, k) => {
       // A row above the range lies above the slot, where no row is drawn.
       // See specs/edit-in-place-page.md#the-rows
@@ -956,9 +980,16 @@ pub const ACTIVE_RANGE_SCRIPT: &str = concat!(
         put(row.el, 'height', cell.height + 'px');
         row.top = top;
       }
-      const key = JSON.stringify(runs) + '|' + cell.width + '|' + cell.height;
+      const key = JSON.stringify(runs) + '|' + cell.width + '|' + cell.height + '|' + strip;
       if (row.key !== key) {
-        row.el.replaceChildren(...runs.map((run) => runSpan(run, cell)));
+        const spans = runs.map((run) => runSpan(run, cell));
+        const tail = runs[runs.length - 1];
+        // The last run's colour is the line's own past its text, which a selection leaves.
+        // See notes/crates-wolf-core-src-markdown-decisions-active-range-strip.md#the-strip
+        if (strip > 0 && tail && tail.bg) {
+          spans.push(stripSpan(tail.bg, strip, cell));
+        }
+        row.el.replaceChildren(...spans);
         row.key = key;
       }
     });

@@ -8,7 +8,8 @@
 //! once, for both front-ends; a front-end's test asserts that `check` finds no violation.
 //!
 //! A present step composes a [`Presentation`] from sample rows, and `check` judges the rows,
-//! runs and cursor the page draws against it, and the cell `metrics()` answers at every reading.
+//! runs, strips and cursor the page draws against it, and the cell `metrics()` answers at every
+//! reading.
 //!
 //! A step may declare a premise about where its slot, or the cursor's row in it, lies against
 //! the viewport, which `check` judges too, so a viewport that does not set up the step's case
@@ -185,17 +186,20 @@ const pxOf = (value) => {
   const n = parseFloat(value);
   return Number.isFinite(n) ? n : 0;
 };
-// A tag's block's computed size and px line height, and where its text starts while it lays out a
-// box: inside its border and padding, plus a positive first-line indent.
+// A tag's block's computed size and px line height, where its box's left edge and its text start
+// while it lays out a box, its left border and padding, and its background colour.
 const blockGeometry = (block) => {
   const s = getComputedStyle(block);
   const indent = s.textIndent.endsWith('px') ? Math.max(0, pxOf(s.textIndent)) : 0;
-  const inset = pxOf(s.borderLeftWidth) + pxOf(s.paddingLeft) + indent;
-  const laid = block.getClientRects().length > 0;
+  const sides = pxOf(s.borderLeftWidth) + pxOf(s.paddingLeft);
+  const edge = block.getClientRects().length > 0 ? toDoc(block.getBoundingClientRect()).left : null;
   return {
     size: s.fontSize,
     line: s.lineHeight.endsWith('px') ? parseFloat(s.lineHeight) : null,
-    text: laid ? toDoc(block.getBoundingClientRect()).left + inset : null,
+    text: edge === null ? null : edge + sides + indent,
+    edge,
+    sides,
+    background: s.backgroundColor,
   };
 };
 const tags = (root) => {
@@ -307,10 +311,11 @@ const rowsReading = () => {
     return null;
   }
   const cs = getComputedStyle(container);
+  const strip = (el) => el.classList.contains('wolf-strip');
   const lines = Array.from(container.querySelectorAll('.wolf-row'), (row) => ({
     row: Number(row.getAttribute('data-row')),
     rect: toDoc(row.getBoundingClientRect()),
-    runs: Array.from(row.children, (span) => {
+    runs: Array.from(row.children).filter((el) => !strip(el)).map((span) => {
       const s = getComputedStyle(span);
       return {
         rect: toDoc(span.getBoundingClientRect()),
@@ -324,6 +329,10 @@ const rowsReading = () => {
         decorationColor: s.textDecorationColor,
       };
     }),
+    strips: Array.from(row.children).filter(strip).map((el) => ({
+      rect: toDoc(el.getBoundingClientRect()),
+      background: getComputedStyle(el).backgroundColor,
+    })),
   })).sort((a, b) => a.row - b.row);
   const box = container.querySelector('.wolf-cursor');
   const s = box ? getComputedStyle(box) : null;
@@ -638,7 +647,8 @@ const wholeReading = () => {
     rows: Array.from(slot.querySelectorAll('.wolf-row'), (el) => {
       const b = el.getBoundingClientRect();
       const row = Number(el.getAttribute('data-row'));
-      return { row, top: b.top, left: b.left, text: el.textContent };
+      const strips = el.querySelectorAll('.wolf-strip').length;
+      return { row, top: b.top, left: b.left, text: el.textContent, strips };
     }).sort((a, b) => a.row - b.row),
   };
 };
@@ -2996,14 +3006,16 @@ struct WholeReading {
     rows: Vec<WholeRow>,
 }
 
-/// A row of the window shown whole: its `data-row`, its top and left in the viewport, and its
-/// text.
+/// A row of the window shown whole: its `data-row`, its top and left in the viewport, its text and
+/// how many strips it holds.
 #[derive(Deserialize)]
 struct WholeRow {
     row: f64,
     top: f64,
     left: f64,
     text: String,
+    #[serde(default)]
+    strips: usize,
 }
 
 /// What a present step's records on the body touched: how many added or removed the body's own
@@ -3164,6 +3176,15 @@ struct Tag {
     /// border and padding, plus a positive first-line indent; `None` while it lays out no box.
     #[serde(default)]
     text: Option<f64>,
+    /// The left edge of the block's border box in the document; `None` while it lays out no box.
+    #[serde(default)]
+    edge: Option<f64>,
+    /// The block's left border and padding, in px.
+    #[serde(default)]
+    sides: f64,
+    /// The block's computed `background-color`, `None` where the reading carries none.
+    #[serde(default)]
+    background: Option<String>,
 }
 
 impl Tag {
@@ -3390,9 +3411,10 @@ impl Judge<'_> {
 /// A view's `grown` is judged against the latest earlier reading in which no slot stands, the one
 /// before the first step included, unless a `swap`, `swap-present`, `cut` or `fail-face` step
 /// came after it, and is not judged without one. A slot's left edge is judged against where its
-/// first block's text stood in the latest reading with no slot that read it, and is not judged
-/// without one. The cell, and every count in cells, is in the line height of the slot's first
-/// block, or the body's with no slot.
+/// first block's text stood in the latest reading with no slot that read it, and its rows' strips
+/// against that block as that reading laid it out, and neither is judged without one. The cell,
+/// and every count in cells, is in the line height of the slot's first block, or the body's with
+/// no slot.
 /// A present step is held back when [`holds_back`] says so, with its columns those its reading
 /// carries. It then changes nothing `check` keeps but the body version shown, the cell is judged
 /// against the slot its range would take until a later present step, an `activate` or a
@@ -3672,7 +3694,8 @@ pub fn check(fixture: &Fixture, readings: &str) -> Result<Vec<Violation>, CheckE
         // The page answers no view and no point while the window is shown whole.
         let answering = presented.filter(|_| shown_whole.is_none());
         if let Some(presentation) = answering {
-            rows::check_rows(&mut judge, reading, presentation, width, change);
+            let strips = strips_for(reading, &bare);
+            rows::check_rows(&mut judge, reading, presentation, width, strips, change);
         }
         rows::check_cells(&mut judge, reading, presented, asked);
         check_whole(&mut judge, op, reading, previous, shown_whole);
@@ -4845,6 +4868,36 @@ fn text_left(reading: &Reading, bare: &[&Reading]) -> Option<f64> {
     bare.iter()
         .rev()
         .find_map(|was| was.units.iter().find(|tag| tag.unit == head)?.text)
+}
+
+/// The strips the rows of `reading`'s one slot want, by its first block in the latest of `bare`,
+/// the readings with no slot, that lays that block out: one from the block's left edge, as wide
+/// as its left border and padding, while it is an element of its own that paints a background,
+/// and none otherwise. With no such reading no strip is judged.
+fn strips_for(reading: &Reading, bare: &[&Reading]) -> rows::Strips {
+    let Some(head) = reading.in_force().head else {
+        return rows::Strips::Unjudged;
+    };
+    let laid = bare.iter().rev().find_map(|was| {
+        was.units
+            .iter()
+            .find(|tag| tag.unit == head)
+            .filter(|tag| tag.edge.is_some())
+    });
+    let Some(tag) = laid else {
+        return rows::Strips::Unjudged;
+    };
+    let paints = tag
+        .background
+        .as_deref()
+        .is_some_and(|background| background != rows::TRANSPARENT);
+    match tag.edge {
+        Some(left) if tag.kind == "element" && paints => rows::Strips::At(rows::Strip {
+            left,
+            width: tag.sides,
+        }),
+        _ => rows::Strips::Unpainted,
+    }
 }
 
 /// `Slot`: the slot stands before the first tag of `range`'s first unit, so the tag after it

@@ -20,8 +20,8 @@ import XCTest
 /// It also reads what the edit-in-place tests compare: a window's page as a `PageRead`, its
 /// rendered text through `renderedText`, the frame core holds for the window as a `CoreFrame`,
 /// the pane's grid as Neovim holds it, as the page's `metrics()` answers it and as the native
-/// cells give it, and `Visual`'s background and the slot rows' paint; and it dispatches a mouse
-/// event in a page.
+/// cells give it, and a highlight group's background and the slot rows' paint; and it dispatches
+/// a mouse event in a page.
 @MainActor
 final class EditInPlaceViewFixture {
   /// The fixture the container, window and core come from.
@@ -39,14 +39,16 @@ final class EditInPlaceViewFixture {
   /// The web view hosting the pane's page, while there is one.
   var web: WKWebView? { container.previewWebViews[win] }
 
-  /// Writes `source`, a Markdown source, to `probe.md`, edits it in the lone pane, turns the pane
-  /// in place unless it already is, and runs render wakes until core publishes the page's entry
-  /// for the pane's window.
+  /// Writes `source`, a Markdown source, to `probe.md`, edits it in the lone pane of a core
+  /// started over `initLua` when given, turns the pane in place unless it already is, and runs
+  /// render wakes until core publishes the page's entry for the pane's window.
   init?(
-    source: String = PreviewViewFixture.probeSource, file: StaticString = #filePath,
-    line: UInt = #line
+    source: String = PreviewViewFixture.probeSource, initLua: String? = nil,
+    file: StaticString = #filePath, line: UInt = #line
   ) {
-    guard let base = TerminalViewFixture(file: file, line: line) else { return nil }
+    guard let base = TerminalViewFixture(initLua: initLua, file: file, line: line) else {
+      return nil
+    }
     let handle = base.handle
     let container = base.container
     var cwd = ""
@@ -184,12 +186,15 @@ final class EditInPlaceViewFixture {
 
   // MARK: - Loading and moving
 
-  /// A fixture over `source` whose page has loaded; `nil`, with the test failed, when either does
-  /// not happen. The caller shuts the fixture down.
-  static func loaded(source: String, file: StaticString = #filePath, line: UInt = #line)
-    -> EditInPlaceViewFixture?
-  {
-    guard let fixture = EditInPlaceViewFixture(source: source, file: file, line: line) else {
+  /// A fixture over `source`, its core started over `initLua` when given, whose page has loaded;
+  /// `nil`, with the test failed, when either does not happen. The caller shuts the fixture down.
+  static func loaded(
+    source: String, initLua: String? = nil, file: StaticString = #filePath, line: UInt = #line
+  ) -> EditInPlaceViewFixture? {
+    guard
+      let fixture = EditInPlaceViewFixture(
+        source: source, initLua: initLua, file: file, line: line)
+    else {
       return nil
     }
     guard fixture.waitForPage(file: file, line: line) else {
@@ -481,13 +486,22 @@ final class EditInPlaceViewFixture {
   /// The computed background of an element that paints none.
   static let transparent = "rgba(0, 0, 0, 0)"
 
-  /// `Visual`'s background as the page computes a run's, `rgb(r, g, b)`, read from Neovim through
-  /// a typed `writefile`; `nil`, with the test failed as a premise, when it never lands or is no
-  /// `#rrggbb`. It types a command line, so it runs before any selection.
+  /// `Visual`'s background as `background(of:)` reads it. It types a command line, so it runs
+  /// before any selection.
   func visualBackground(file: StaticString = #filePath, line: UInt = #line) -> String? {
-    let path = (probePath as NSString).deletingLastPathComponent + "/visual.txt"
+    background(of: "Visual", file: file, line: line)
+  }
+
+  /// The background of the highlight group `group`, its links followed, as the page computes a
+  /// run's, `rgb(r, g, b)`, read from Neovim through a typed `writefile`; `nil`, with the test
+  /// failed as a premise, when it never lands or is no `#rrggbb`. It types a command line, so it
+  /// runs before any selection.
+  func background(of group: String, file: StaticString = #filePath, line: UInt = #line)
+    -> String?
+  {
+    let path = (probePath as NSString).deletingLastPathComponent + "/background.txt"
     try? FileManager.default.removeItem(atPath: path)
-    base.typeEx("call writefile([synIDattr(synIDtrans(hlID('Visual')), 'bg#')], '\(path)')")
+    base.typeEx("call writefile([synIDattr(synIDtrans(hlID('\(group)')), 'bg#')], '\(path)')")
     var hex = ""
     _ = base.wake(until: {
       hex =
@@ -498,8 +512,8 @@ final class EditInPlaceViewFixture {
     let digits = hex.dropFirst()
     guard hex.hasPrefix("#"), digits.count == 6, let value = Int(digits, radix: 16) else {
       XCTFail(
-        "premise: Neovim must write `Visual`'s background as #rrggbb; it wrote \(hex)", file: file,
-        line: line)
+        "premise: Neovim must write \(group)'s background as #rrggbb; it wrote \(hex)",
+        file: file, line: line)
       return nil
     }
     return "rgb(\(value >> 16), \((value >> 8) & 0xff), \(value & 0xff))"

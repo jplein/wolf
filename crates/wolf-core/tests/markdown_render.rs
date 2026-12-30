@@ -777,10 +777,11 @@ fn no_theme_styles_a_link_under_the_pointer() {
 
 /// The selectors of the page logic's own elements and of the search highlight, which a theme's
 /// own sheet must not name, re-typed from `ACTIVE_RANGE_SCRIPT`'s class names.
-const PAGE_LOGIC_SELECTORS: [&str; 7] = [
+const PAGE_LOGIC_SELECTORS: [&str; 8] = [
     ".wolf-slot",
     ".wolf-rows",
     ".wolf-row",
+    ".wolf-strip",
     ".wolf-cursor",
     ".wolf-marks",
     ".wolf-mark",
