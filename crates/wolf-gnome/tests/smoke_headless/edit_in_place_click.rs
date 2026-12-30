@@ -619,7 +619,8 @@ const CK_A_MARKERS: [&str; 7] = [
 /// Open [`CK_DOC_FILE`] on line 3, toggle it in place and read V; R0, move the pointer off the
 /// page and then over it at [`ck_probe`], R0b. CK1: R1, M1, click `three`,
 /// read C1, R1b, M2. CK2: move to line 71, R2, click the cell, read C2, M3. CK13: move to line
-/// 71, R13, click its point, read C13. CK3: move to line 71, R3; press the first cell, settle, move to the second, R3a; move to `here.`, release, R3b,
+/// 71, R13, click its point, read C13. CK3: move to line 71, R3; press the first cell, settle,
+/// move to the second, R3a; move to `here.`, release, R3b,
 /// read C3, M4, then Escape. CK4: move to line 71, read C4a, R4; press at the first point, move
 /// to the second and release; read C4b, R4b, M5. CK6: move to line 71, read C6a, R6; click the
 /// link, read C6b, M6; hold Alt, click it again, M7, read C6c. Each step follows a settle.
@@ -749,9 +750,9 @@ exit 0
 /// [`CK_DOC_FILE`] through its legs, the page answering [`CK_A_READINGS`] in turn and
 /// [`CK_A_MARKERS`] splitting the cage log. Each leg sets its own start by keys. V reads
 /// `[win_getid(), synIDattr(synIDtrans(hlID('Visual')), 'bg#')]`; C1, C2, C13, C4a, C4b and C6a
-/// read `[line('.'), col('.')]`, C6b and C6c that and `:messages` a line each, and C3 `[visualmode(),
-/// line("'<"), col("'<"), line("'>"), col("'>")]`. A unit's or the slot's top is in the
-/// viewport; "the refusal" is [`CK_LINK_REFUSAL`].
+/// read `[line('.'), col('.')]`, C6b and C6c that and `:messages` a line each, and C3
+/// `[visualmode(), line("'<"), col("'<"), line("'>"), col("'>")]`. A unit's or the slot's top is
+/// in the viewport; "the refusal" is [`CK_LINK_REFUSAL`].
 ///
 /// R3a paints `Visual` as the selection from row 0, column 2 to the cursor at row 2, column 8
 /// does: row 0 from column 2, rows 1 and 2 from column 0, and row 2 to column 7, the cursor's

@@ -1405,8 +1405,8 @@ exit 0
 /// [`ACTIVE_RANGE_LOG_ENV`] set. [`FD_BODY`] toggles [`FR_DOC_FILE`] in place, flips it to full
 /// width and moves the cursor to line 10, `Filler paragraph 01.`, a paragraph after a heading
 /// as `3-5` is, so that the page is presented again under the wider root with a slot that starts
-/// where `3-5`'s did. G is `[winwidth(0), winheight(0), win_getid()]`, read after the move; only the
-/// lines of the window it names are read.
+/// where `3-5`'s did. G is `[winwidth(0), winheight(0), win_getid()]`, read after the move; only
+/// the lines of the window it names are read.
 ///
 /// ## Assertions
 ///

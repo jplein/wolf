@@ -1485,14 +1485,14 @@ impl Fixture {
     /// without `click` or anywhere else, a search line's premise on a present step with no
     /// `search row`, but for `stays` and `moves` with `land` and `hold`, or on another step, a
     /// `click` with no text hit before it, a `whole` step whose range is not the range in force,
-    /// `hit cell` or `hit indent` with no present step in force, a hit needle that occurs other than once or maps
-    /// to other than one page range, but for an `at` needle on a raw-markup block's text before
-    /// `read`, a `raw` label naming no raw-markup unit or named twice, a bad node, a second `read`,
-    /// an `open` whose unit's source holds no `<details`, `every-kind`, `watch`, `footnotes` or
-    /// `highlight` given twice, `watch` with no label or with an `@N` one, a bad count, a needle
-    /// that occurs nowhere outside the block or whose expected texts do not number the page ranges
-    /// each of its occurrences maps to, a bad escape, a second block or an unclosed one is an error
-    /// naming it.
+    /// `hit cell` or `hit indent` with no present step in force, a hit needle that occurs other
+    /// than once or maps to other than one page range, but for an `at` needle on a raw-markup
+    /// block's text before `read`, a `raw` label naming no raw-markup unit or named twice, a bad
+    /// node, a second `read`, an `open` whose unit's source holds no `<details`, `every-kind`,
+    /// `watch`, `footnotes` or `highlight` given twice, `watch` with no label or with an `@N` one,
+    /// a bad count, a needle that occurs nowhere outside the block or whose expected texts do not
+    /// number the page ranges each of its occurrences maps to, a bad escape, a second block or an
+    /// unclosed one is an error naming it.
     pub fn parse(text: &str) -> Result<Fixture, String> {
         let mut outside: Vec<(u32, &str)> = Vec::new();
         let mut block: Vec<&str> = Vec::new();
@@ -1833,11 +1833,11 @@ impl Fixture {
     /// `resize`, `F-L` the range's first and last line and `H` the height in Rust's `{}` form,
     /// `present F-L R anchor A lines N[ cursor ROW COL SHAPE P][ unfocused][ scrolled][ change
     /// K][ commands SEQ CELLS[ ALIGN TO]][ click SEQ][ land SEQ[ hold ROW]][ whole][ search[ row
-    /// R]][ version V][ columns N][ premise]` for a `present`, every option written out but `commands` and
-    /// `click`, each written only with a `SEQ` above `0`, `land`, written only with a `SEQ` above
-    /// `0` or a `hold`, `whole` and `search`, written only when set, `row`, written only with a
-    /// search row, `version`, written only when not `1`, and `columns`, written only when above
-    /// `0`, the same after `swap-present` for one,
+    /// R]][ version V][ columns N][ premise]` for a `present`, every option written out but
+    /// `commands` and `click`, each written only with a `SEQ` above `0`, `land`, written only with
+    /// a `SEQ` above `0` or a `hold`, `whole` and `search`, written only when set, `row`, written
+    /// only with a search row, `version`, written only when not `1`, and `columns`, written only
+    /// when above `0`, the same after `swap-present` for one,
     /// `scroll top`, `scroll F-L`, `scroll slot N`, `view[ premise]`, `swap`, `cut F-L`,
     /// `fail-face`, `restyle`, `hit` with its words as given, `read`, `open F-L`, or `deactivate`.
     /// The scenario's readings name their steps by these texts.
@@ -1884,15 +1884,16 @@ impl Fixture {
     ///
     /// Each reading also holds `metrics()`'s answer, a code block's advance and face measured by
     /// a probe of the scenario's own, the code face's advance at the body's font size and at each
-    /// tag's block's, measured there, the body's font size and line height, the statuses of the loaded faces of that face's first
-    /// family, the baseline unit, the body's top and text colour, the document's origin in the
-    /// viewport, the rows the page draws, and for a present step the mutations, row by row, that
-    /// a `MutationObserver` on the slot standing before the step recorded. It holds what `cell()`
-    /// answers for the first column of each run of each line of the latest presentation the
-    /// steps composed up to it, and for the row below its last line, column 0; before any
-    /// present step, for row 0, column 0. A `fail-face` step's reading also holds what its second
-    /// ask answered, with the code face's load statuses and `document.fonts.status` then, and a
-    /// `restyle` step's the load status of each face before the style came and after it went.
+    /// tag's block's, measured there, the body's font size and line height, the statuses of the
+    /// loaded faces of that face's first family, the baseline unit, the body's top and text colour,
+    /// the document's origin in the viewport, the rows the page draws, and for a present step the
+    /// mutations, row by row, that a `MutationObserver` on the slot standing before the step
+    /// recorded. It holds what `cell()` answers for the first column of each run of each line of
+    /// the latest presentation the steps composed up to it, and for the row below its last line,
+    /// column 0; before any present step, for row 0, column 0. A `fail-face` step's reading also
+    /// holds what its second ask answered, with the code face's load statuses and
+    /// `document.fonts.status` then, and a `restyle` step's the load status of each face before the
+    /// style came and after it went.
     ///
     /// A `read` step hands the page logic's `read()` its two questions in one task and its reading
     /// holds what the first answered under `read`. An `open` step sets `open` on the first
@@ -2518,9 +2519,9 @@ pub enum Rule {
     HiddenUnits,
     /// § The slot: one slot of the caller's height, or a presentation's rows, while a range the
     /// page holds is in force, from where its first block's text stands as previewed to the
-    /// content column's right edge, in the body's colour, whose box `slot()` reports, standing before the range's first tag, or inside the empty item that is
-    /// its first unit, empty unless a presentation is in force, with every block below a
-    /// presented one on the baseline grid.
+    /// content column's right edge, in the body's colour, whose box `slot()` reports, standing
+    /// before the range's first tag, or inside the empty item that is its first unit, empty unless
+    /// a presentation is in force, with every block below a presented one on the baseline grid.
     Slot,
     /// § The rows: a presentation's rows in the slot, each run at its column in its colours and
     /// attributes, the cursor at its cell, and a changed row the only one a presentation touches.
