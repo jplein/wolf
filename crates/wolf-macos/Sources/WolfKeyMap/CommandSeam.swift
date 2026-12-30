@@ -49,7 +49,9 @@ public enum CommandKind: CaseIterable {
   case newTab
   /// Render the active Markdown buffer as HTML in a preview pane.
   case preview
-  /// Navigate from a preview pane back to its source file (inverse of preview).
+  /// Navigate from a preview pane back to its source file (inverse of preview), or make a pane
+  /// that edits in place a plain edit pane where it stands; nothing from any other pane
+  /// (`specs/pane-model.md#the-edit-in-place-command`).
   case edit
   /// Toggle the terminal drawer.
   case terminal

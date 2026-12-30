@@ -104,8 +104,9 @@ declare_commands! {
         /// Render the active Markdown buffer as HTML and show it in a preview pane
         /// (only available when the active buffer is a Markdown file).
         Preview,
-        /// Navigate from a preview pane back to its source file (the inverse of
-        /// `Preview`; only has an effect when the active pane is a preview pane).
+        /// Navigate from a preview pane back to its source file (the inverse of `Preview`), or
+        /// make a pane that edits in place a plain edit pane where it stands; nothing from any
+        /// other pane (`specs/pane-model.md#the-edit-in-place-command`).
         Edit,
         /// Toggle the terminal drawer (a bottom split showing the core's drawer session).
         Terminal,

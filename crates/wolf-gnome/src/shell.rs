@@ -1238,12 +1238,13 @@ impl AppShell {
         }
     }
 
-    /// Returns the active preview pane to its source file, or says why it did
-    /// not.
+    /// Returns the active preview pane to its source file, or makes a pane that edits in place a
+    /// plain edit pane where it stands, or says why it did neither.
     ///
     /// **The return is a BLOCKING RPC on the GTK main thread**
     /// (`WolfCore::edit_source` over `block_on_queued`), gated by
-    /// [`preview_ui::edit_press`]. [`AppShell::open_preview`]'s shape, with the
+    /// [`preview_ui::edit_press`], whose gate [`preview_ui::offers_edit`] opens.
+    /// [`AppShell::open_preview`]'s shape, with the
     /// polarity inverted where the seam inverts it.
     fn edit_source(&self) {
         let liveness = self.read_liveness();
@@ -1264,8 +1265,8 @@ impl AppShell {
                 let cell = self.selected_core();
                 let core_ref = cell.borrow();
                 if let Some(core) = core_ref.as_ref() {
-                    // Discarded for the same reason `open_preview`'s is: the bind the
-                    // source lands in arrives with the next wake's notifications.
+                    // Discarded for the same reason `open_preview`'s is: what Edit
+                    // changes arrives with the next wake's notifications.
                     let _ = core.edit_source();
                 }
             }

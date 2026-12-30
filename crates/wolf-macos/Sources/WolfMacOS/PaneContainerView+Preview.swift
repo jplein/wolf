@@ -1182,7 +1182,8 @@ extension PaneContainerView {
 
   /// Navigates from the active PREVIEW pane back to its source file IN PLACE:
   /// the active pane becomes an edit pane (core's `edit_source()`, no placement
-  /// decision — the inverse of `openPreview`).
+  /// decision — the inverse of `openPreview`). From a pane that edits in place it
+  /// makes the pane a plain edit pane where it stands.
   ///
   /// The front-end learns the updated snapshot on the next wake (via
   /// `previews()` / the current-file notification), so no synchronous window

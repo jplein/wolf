@@ -136,8 +136,9 @@ pub enum UiAction {
     /// Bind the Markdown preview for the focused buffer into its own pane, at the
     /// gate [`crate::preview_ui::preview_press`] gives.
     OpenPreview,
-    /// Return the focused preview pane to its source file, at the gate
-    /// [`crate::preview_ui::edit_press`] gives.
+    /// Return the focused preview pane to its source file, or make a pane that edits in place a
+    /// plain edit pane, at the gate [`crate::preview_ui::edit_press`] gives, which
+    /// [`crate::preview_ui::offers_edit`] opens.
     EditSource,
     /// Bind the Markdown preview for the focused buffer into ANOTHER pane, leaving
     /// the source on screen and focused. Gated by

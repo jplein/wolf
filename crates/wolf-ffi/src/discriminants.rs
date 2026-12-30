@@ -183,7 +183,9 @@ pub(crate) mod command_kind {
         NEW_TAB = 17,
         /// Render the active Markdown buffer as HTML in a preview pane.
         PREVIEW = 18,
-        /// Navigate from a preview pane back to its source file (inverse of preview).
+        /// Navigate from a preview pane back to its source file (inverse of preview), or make a
+        /// pane that edits in place a plain edit pane where it stands; nothing from any other
+        /// pane.
         EDIT = 19,
         /// Toggle the terminal drawer (a bottom split on the core's drawer session).
         TERMINAL = 20,
