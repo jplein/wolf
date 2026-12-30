@@ -434,9 +434,9 @@ final class EditInPlaceCompletionTests: XCTestCase {
     defer { fixture.shutdown() }
     let container = fixture.container
     let win = fixture.win
-    container.toggleEditInPlace()
+    container.editSource()
     guard fixture.base.wake(until: { container.previewWebViews[win] == nil }) else {
-      XCTFail("premise: the pane turned plain must leave its page, so it hosts no web view")
+      XCTFail("premise: the pane Edit made plain must leave its page, so it hosts no web view")
       return
     }
     guard let grid = fixture.boundGrid(), let view = popup(fixture) else {

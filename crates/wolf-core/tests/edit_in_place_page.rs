@@ -7,18 +7,14 @@
 //! notifications Neovim sends; a Neovim restart; the page's images; the body's unit table and
 //! tags as the buffer's lines change; and the projection it carries of the buffer's text.
 //!
-//! Every core of the binary reads the edit-in-place setting from the binary's hermetic
-//! `wolf.sqlite`, so each case holds [`hold_setting`]'s lock for its whole run and writes the
-//! setting it starts from before it starts its core.
-//!
 //! A poll calls `sync_panes` before it reads the snapshot, since an in-process core advances its
 //! pane model, and so tells Neovim which windows edit in place, only on its caller's thread. A
 //! page that must stay away is read after [`sync_settle`] for [`NEGATIVE_SETTLE`].
 //!
 //! A case whose assertions hold for any client takes any `CoreApi` and runs twice: `<name>` on a
 //! `WolfCore` in process, and `<name>_through_server` on a `SessionClient` through a session
-//! server. I11 runs in process alone: its subject is the first sync after a restart, which it
-//! makes on its own thread, while a server syncs on its own wakes.
+//! server. I11 runs in process alone: its subject is the pane the first sync after a restart binds,
+//! a sync an in-process core makes on the case's own thread, while a server syncs on its own wakes.
 //!
 //! ## Premises about the components
 //!
@@ -33,7 +29,7 @@
 //! - P-d: a restarted Neovim gives its first window the handle the dead one's first window had,
 //!   so I11's pane binds after the restart to the handle it had before. I11 asserts it.
 //! - `preview_in_other(0)` splits a pane for the preview and keeps the source's window active, as
-//!   `preview_push.rs` relies on too, so I6's toggle flips the source's pane.
+//!   `preview_push.rs` relies on too, so I6's Edit makes the source's pane plain.
 
 mod common;
 
@@ -41,10 +37,10 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use common::{
-    count_notifications, edit_in, ex_command, flip, focus_pane_now, grid_of_win, hold_setting,
-    insert_text, key, notification_count, pane_window, poll_layout, poll_synced, poll_until,
-    preview_in_another_pane, probe_values, self_sigkill, set_setting, split_by_op, start_panes,
-    start_served_panes, sync_settle, type_str, FlushWaiter, Panes,
+    count_notifications, edit_in, ex_command, focus_pane_now, grid_of_win, insert_text, key,
+    notification_count, pane_window, poll_synced, poll_until, preview_in_another_pane,
+    probe_values, self_sigkill, split_by_op, start_panes, start_served_panes, sync_settle,
+    turn_in_place, turn_in_place_at, turn_plain, type_str, wait_edit_mode, FlushWaiter, Panes,
 };
 use wolf_core::markdown::projection::{PageRange, SourceRange};
 use wolf_core::markdown::{preview_page, unit_key, PreviewTheme};
@@ -86,30 +82,21 @@ struct Case<C> {
     win: i64,
 }
 
-/// Writes the setting `on`, starts a core from `start`, writes [`DOC`] into its cwd and waits for
-/// the first pane's mode, which must be the setting's. The caller holds [`hold_setting`]'s lock.
+/// Starts a core from `start`, writes [`DOC`] into its cwd, and turns the first pane in place when
+/// `on`, else waits for it to bind plain.
 fn start_case<C: CoreApi>(on: bool, start: fn() -> Panes<C>) -> Case<C> {
-    set_setting(on);
     let (core, waiter, cwd, layout) = start();
     std::fs::write(cwd.join(DOC), DOC_TEXT).expect("failed to write doc.md");
     let pane = layout
         .active
         .expect("the starter returned only with an active first pane");
     let win = pane_window(&layout, pane);
-    let layout = poll_layout(&core, &waiter, "the first pane to have a mode", |l| {
-        l.pane(pane).and_then(|p| p.edit_mode).is_some()
-    });
-    let mode = layout.pane(pane).and_then(|p| p.edit_mode);
-    let expected = if on {
-        EditMode::InPlace
+    if on {
+        turn_in_place(&core, &waiter, pane, "the first pane");
     } else {
-        EditMode::Plain
-    };
-    assert_eq!(
-        mode,
-        Some(expected),
-        "premise: the setting {on} gives the first pane {expected:?}"
-    );
+        let (mode, _) = wait_edit_mode(&core, &waiter, pane, "the first pane");
+        assert_eq!(mode, EditMode::Plain, "premise: the first pane is plain");
+    }
     Case {
         core,
         waiter,
@@ -278,17 +265,16 @@ fn an_in_place_pane_publishes_its_entry_and_body_and_a_plain_one_neither_through
     an_in_place_pane_publishes_case(start_served_panes);
 }
 
-/// I1's body: a plain pane on [`DOC`] publishes no page; flipped in place, its window gets the
+/// I1's body: a plain pane on [`DOC`] publishes no page; turned in place, its window gets the
 /// entry, which reads the buffer and the window's cursor, and the buffer a body, which the page
 /// core composes wraps; and the buffer's full-width flag reaches the entry.
 fn an_in_place_pane_publishes_case<C: CoreApi>(start: fn() -> Panes<C>) {
-    let _lock = hold_setting();
     let Case {
         core,
         waiter,
         cwd,
+        pane,
         win,
-        ..
     } = start_case(false, start);
     let b = open_doc(&core, &waiter, win);
     ex_command(&core, "call cursor(3, 3)");
@@ -301,8 +287,8 @@ fn an_in_place_pane_publishes_case<C: CoreApi>(start: fn() -> Panes<C>) {
          and buffer {b}'s body None; the entry is {entry:?} and the body's version {body:?}"
     );
 
-    flip(&core, "from plain to in place");
-    let entry = wait_entry(&core, &waiter, win, "after the flip", |_| true);
+    turn_in_place(&core, &waiter, pane, "from plain to in place");
+    let entry = wait_entry(&core, &waiter, win, "after Edit in Place", |_| true);
     let expected = InPlaceInfo {
         source_bufnr: b,
         source_path: cwd.join(DOC),
@@ -368,7 +354,6 @@ fn typing_in_an_in_place_pane_republishes_its_body_through_server() {
 /// I2's body: an insert in the in-place pane gives its buffer a body holding the edit, at a
 /// higher version and a later tick than the first.
 fn typing_republishes_case<C: CoreApi>(start: fn() -> Panes<C>) {
-    let _lock = hold_setting();
     let Case {
         core, waiter, win, ..
     } = start_case(true, start);
@@ -404,19 +389,22 @@ fn flipping_to_plain_drops_the_entry_and_body_until_it_flips_back_through_server
     flipping_to_plain_case(start_served_panes);
 }
 
-/// I3's body: the pane's page goes when Toggle Edit in Place flips it plain and comes back when
-/// it flips it in place again.
+/// I3's body: the pane's page goes when Edit makes it plain and comes back when Edit in Place
+/// turns it in place again.
 fn flipping_to_plain_case<C: CoreApi>(start: fn() -> Panes<C>) {
-    let _lock = hold_setting();
     let Case {
-        core, waiter, win, ..
+        core,
+        waiter,
+        pane,
+        win,
+        ..
     } = start_case(true, start);
     let b = open_doc(&core, &waiter, win);
-    wait_page(&core, &waiter, win, b, "before the flip");
+    wait_page(&core, &waiter, win, b, "before Edit");
 
-    flip(&core, "from in place to plain");
+    turn_plain(&core, &waiter, pane, "from in place to plain");
     wait_page_gone(&core, &waiter, win, b, "once the pane is plain");
-    flip(&core, "from plain back in place");
+    turn_in_place(&core, &waiter, pane, "from plain back in place");
     wait_page(&core, &waiter, win, b, "once the pane is in place again");
     core.shutdown().expect("shutdown should be Ok");
 }
@@ -436,7 +424,6 @@ fn a_buffer_that_is_not_markdown_drops_the_entry_and_body_until_markdown_returns
 /// I4's body: the page goes when the window shows a file that is not Markdown and when the
 /// buffer's filetype is set to another, and comes back with Markdown each time.
 fn not_markdown_case<C: CoreApi>(start: fn() -> Panes<C>) {
-    let _lock = hold_setting();
     let Case {
         core,
         waiter,
@@ -487,7 +474,6 @@ fn closing_the_window_drops_its_entry_and_body_through_server() {
 /// I5's body: the first pane shows a file that is not Markdown, its split shows [`DOC`] in place,
 /// and closing the split takes its entry and the buffer's body.
 fn closing_the_window_case<C: CoreApi>(start: fn() -> Panes<C>) {
-    let _lock = hold_setting();
     let Case {
         core,
         waiter,
@@ -520,10 +506,9 @@ fn a_preview_and_an_in_place_pane_share_one_body_while_either_shows_it_through_s
 }
 
 /// I6's body: one body serves a preview and the in-place pane P1 on one buffer, and stays, at the
-/// version it had, when the preview closes and when P1 flips plain; it goes once neither shows
+/// version it had, when the preview closes and when Edit makes P1 plain; it goes once neither shows
 /// the buffer. A body dropped and rendered again comes back at a higher version.
 fn shared_body_case<C: CoreApi>(start: fn() -> Panes<C>) {
-    let _lock = hold_setting();
     let Case {
         core,
         waiter,
@@ -557,7 +542,7 @@ fn shared_body_case<C: CoreApi>(start: fn() -> Panes<C>) {
         Some(pane),
         "premise: P1, pane {pane}, stays active beside the preview it made"
     );
-    flip(&core, "P1 from in place to plain");
+    turn_plain(&core, &waiter, pane, "P1 from in place to plain");
     poll_synced(
         &core,
         &waiter,
@@ -600,7 +585,6 @@ fn the_cursor_follows_moves_in_normal_and_insert_mode_through_server() {
 /// I7's body: the entry's cursor follows each move of the window's cursor, an insert past the
 /// end of a line and the step back at Escape included.
 fn the_cursor_follows_case<C: CoreApi>(start: fn() -> Panes<C>) {
-    let _lock = hold_setting();
     let Case {
         core, waiter, win, ..
     } = start_case(true, start);
@@ -647,7 +631,6 @@ fn two_in_place_panes_on_one_buffer_each_report_their_own_cursor_through_server(
 /// I8's body: P1 and its split P2 show [`DOC`] in place; a move in either moves its own entry's
 /// cursor and leaves the other's where it was.
 fn each_its_own_cursor_case<C: CoreApi>(start: fn() -> Panes<C>) {
-    let _lock = hold_setting();
     let Case {
         core,
         waiter,
@@ -701,9 +684,12 @@ fn typing_in_a_markdown_buffer_only_a_plain_pane_shows_sends_no_notification_thr
 /// Neovim sends, since a notification that repeats a published value leaves the snapshot as it
 /// was.
 fn plain_pane_sends_nothing_case<C: CoreApi>(start: fn() -> Panes<C>) {
-    let _lock = hold_setting();
     let Case {
-        core, waiter, win, ..
+        core,
+        waiter,
+        pane,
+        win,
+        ..
     } = start_case(false, start);
     open_doc(&core, &waiter, win);
     let probe_dir = tempfile::tempdir().expect("failed to create the count probe dir");
@@ -722,7 +708,7 @@ fn plain_pane_sends_nothing_case<C: CoreApi>(start: fn() -> Panes<C>) {
          wolf_markdown_cursor and no wolf_markdown_dirty; left is how many of each Neovim sent"
     );
 
-    flip(&core, "from plain to in place");
+    turn_in_place(&core, &waiter, pane, "from plain to in place");
     wait_entry(&core, &waiter, win, "once the pane is in place", |_| true);
     count_notifications(&core);
     type_str(&core, "jix");
@@ -753,7 +739,6 @@ fn a_nameless_markdown_buffer_gets_no_entry_until_it_is_named_through_server() {
 /// I10's body: an in-place pane on a nameless buffer whose filetype is Markdown publishes no
 /// page, and `:file` naming the buffer brings the entry, with the new name, and a body.
 fn a_nameless_buffer_case<C: CoreApi>(start: fn() -> Panes<C>) {
-    let _lock = hold_setting();
     let Case {
         core, waiter, win, ..
     } = start_case(true, start);
@@ -801,13 +786,12 @@ fn a_nameless_buffer_case<C: CoreApi>(start: fn() -> Panes<C>) {
     core.shutdown().expect("shutdown should be Ok");
 }
 
-/// I11: after a Neovim restart, the in-place pane that binds to the restarted Neovim's window
-/// publishes its page again. In process alone, since its subject is the first sync after the
-/// restart: it reads the snapshot with no call that publishes the layout until that sync can
-/// bind the pane and settle its mode at once.
+/// I11: after a Neovim restart, the pane that binds to the restarted Neovim's window is plain, and
+/// Edit in Place there publishes its page again. In process alone, since its subject is the pane
+/// the first sync after the restart binds: it reads the snapshot with no call that publishes the
+/// layout until that sync can bind the pane and settle its mode at once.
 #[test]
-fn a_pane_that_binds_in_place_after_a_restart_publishes_again() {
-    let _lock = hold_setting();
+fn edit_in_place_after_a_restart_publishes_the_page_again() {
     let Case {
         core,
         waiter,
@@ -856,7 +840,14 @@ fn a_pane_that_binds_in_place_after_a_restart_publishes_again() {
         .map(|b| b.bufnr)
         .expect("the poll returned only once the window showed a buffer");
 
-    let (entry, _) = wait_page(&core, &waiter, w, bufnr, "after the restart");
+    turn_in_place_at(&core, &waiter, w, "the pane bound after the restart");
+    let (entry, _) = wait_page(
+        &core,
+        &waiter,
+        w,
+        bufnr,
+        "after Edit in Place after the restart",
+    );
     assert_eq!(
         entry.source_path,
         cwd.join(DOC),
@@ -880,13 +871,12 @@ fn an_in_place_windows_page_is_served_its_images_through_server() {
 /// I12's body: an image beside [`DOC`] is served for the in-place window, and no longer once the
 /// pane is plain.
 fn images_case<C: CoreApi>(start: fn() -> Panes<C>) {
-    let _lock = hold_setting();
     let Case {
         core,
         waiter,
         cwd,
+        pane,
         win,
-        ..
     } = start_case(true, start);
     std::fs::write(cwd.join("img.png"), IMG_BYTES).expect("failed to write img.png");
     let b = open_doc(&core, &waiter, win);
@@ -914,7 +904,7 @@ fn images_case<C: CoreApi>(start: fn() -> Panes<C>) {
         )
     );
 
-    flip(&core, "from in place to plain");
+    turn_plain(&core, &waiter, pane, "from in place to plain");
     poll_synced(
         &core,
         &waiter,
@@ -971,7 +961,6 @@ fn the_body_carries_its_buffers_unit_table_through_server() {
 /// tags name, and once an empty line is appended after the last, the table and tags that count
 /// it as Neovim does.
 fn unit_table_case<C: CoreApi>(start: fn() -> Panes<C>) {
-    let _lock = hold_setting();
     let Case {
         core, waiter, win, ..
     } = start_case(true, start);
@@ -1047,7 +1036,6 @@ fn the_body_carries_its_buffers_projection_through_server() {
 /// body's projection maps the word's bytes in the source to its unit and its offsets in that
 /// unit's rendered text, past the `**` before it, which renders no text.
 fn projection_case<C: CoreApi>(start: fn() -> Panes<C>) {
-    let _lock = hold_setting();
     let Case {
         core, waiter, win, ..
     } = start_case(true, start);

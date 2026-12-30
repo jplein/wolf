@@ -86,8 +86,8 @@ enum CommandDispatcher {
       controller?.splitPane(.vertical)
     case .zoomPane:
       controller?.zoomPane()
-    case .toggleEditInPlace:
-      controller?.toggleEditInPlace()
+    case .editInPlace:
+      controller?.editInPlace()
     case .newTerminal:
       controller?.newTerminal()
     case .showTerminal:

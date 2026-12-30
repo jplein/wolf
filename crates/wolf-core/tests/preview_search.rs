@@ -10,10 +10,9 @@
 //!
 //! Each case writes its document into a temp cwd, edits it in the first pane, previews it in
 //! another pane with `preview_in_other(0)` and waits for the scratch to hold its page's text
-//! ([`previewed`]), but QS14, whose pane turns into the preview itself. Every case but QS14 writes
-//! the edit-in-place setting off, so that the source's window shows its plain grid, and every
-//! case holds [`hold_setting`]'s lock for its whole run. A case reads the scratch's number as
-//! `_G.wolf_preview_bufs[<source>]` through `probe_values`, a list from
+//! ([`previewed`]), but QS14, whose pane turns into the preview itself. Every case but QS14 keeps
+//! its source's window a plain edit pane, which shows its plain grid. A case reads the scratch's
+//! number as `_G.wolf_preview_bufs[<source>]` through `probe_values`, a list from
 //! `read_snapshot().search_matches` and a pager from `read_snapshot().pagers`, polling, since each
 //! arrives out of band, and a page's string from `search_paint` over the snapshot it reads. The
 //! page ranges a case expects are the newest body's text map's, which `markdown_projection.rs`
@@ -72,9 +71,9 @@ use std::time::Duration;
 use serde_json::Value;
 
 use common::{
-    ch, edit_in, ex_command, feed, first_pane, focus_pane_now, hold_setting, key, pane_window,
-    poll_layout, poll_synced, poll_until, probe_values, set_setting, settle_for, start_panes,
-    start_served_panes, window_bufnr, FlushWaiter, Panes,
+    ch, edit_in, ex_command, feed, first_pane, focus_pane_now, key, pane_window, poll_layout,
+    poll_synced, poll_until, probe_values, settle_for, start_panes, start_served_panes,
+    window_bufnr, FlushWaiter, Panes,
 };
 use wolf_core::markdown::preview_text::TextRange;
 use wolf_core::markdown::projection::{search_paint, SourceRange, CUR_SEARCH_SET, SEARCH_SET};
@@ -277,7 +276,7 @@ struct Previewed<C> {
 
 /// Starts a core by `start`, writes `text` as `name` into its cwd, edits it in the first pane,
 /// previews it in another pane and waits for the scratch to hold the page's text, the source's
-/// pane staying active. The caller holds [`hold_setting`]'s lock and has written the setting.
+/// pane staying active.
 fn previewed<C: CoreApi>(start: fn() -> Panes<C>, name: &str, text: &str) -> Previewed<C> {
     let (core, waiter, cwd, layout) = start();
     std::fs::write(cwd.join(name), text).unwrap_or_else(|e| panic!("failed to write {name}: {e}"));
@@ -542,8 +541,6 @@ impl<C: CoreApi> Previewed<C> {
 /// QS1.
 #[test]
 fn a_search_across_a_link_matches_the_text_its_page_shows() {
-    let _lock = hold_setting();
-    set_setting(false);
     let p = previewed(start_panes, DOC, BLOCKS);
     across_case(&p);
     p.shutdown();
@@ -553,8 +550,6 @@ fn a_search_across_a_link_matches_the_text_its_page_shows() {
 /// resync.
 #[test]
 fn a_search_across_a_link_matches_the_text_its_page_shows_through_server() {
-    let _lock = hold_setting();
-    set_setting(false);
     let p = previewed(start_served_panes, DOC, BLOCKS);
     across_case(&p);
     assert_no_divergence(
@@ -639,8 +634,6 @@ fn across_case<C: CoreApi>(p: &Previewed<C>) {
 /// QS3.
 #[test]
 fn the_scratch_takes_the_typed_list_at_each_key_typed_in_the_preview() {
-    let _lock = hold_setting();
-    set_setting(false);
     let p = previewed(start_panes, DOC, DOC_TEXT);
     typed_in_preview_case(&p);
     p.shutdown();
@@ -649,8 +642,6 @@ fn the_scratch_takes_the_typed_list_at_each_key_typed_in_the_preview() {
 /// QS4: QS3 through a session server, whose client's replica folds it with no resync.
 #[test]
 fn the_scratch_takes_the_typed_list_at_each_key_typed_in_the_preview_through_server() {
-    let _lock = hold_setting();
-    set_setting(false);
     let p = previewed(start_served_panes, DOC, DOC_TEXT);
     typed_in_preview_case(&p);
     assert_no_divergence(&p.core, "the scratch's typed lists");
@@ -695,8 +686,6 @@ const EDITOR_TEXT: &str = "foo in the editor\n";
 /// QS5.
 #[test]
 fn n_in_a_preview_finds_the_pattern_an_editor_pane_searched() {
-    let _lock = hold_setting();
-    set_setting(false);
     let p = previewed(start_panes, DOC, DOC_TEXT);
     editor_search(&p);
     n_in_preview_case(&p);
@@ -706,8 +695,6 @@ fn n_in_a_preview_finds_the_pattern_an_editor_pane_searched() {
 /// QS6: QS5 through a session server, whose client's replica folds it with no resync.
 #[test]
 fn n_in_a_preview_finds_the_pattern_an_editor_pane_searched_through_server() {
-    let _lock = hold_setting();
-    set_setting(false);
     let p = previewed(start_served_panes, DOC, DOC_TEXT);
     editor_search(&p);
     n_in_preview_case(&p);
@@ -770,8 +757,6 @@ fn n_in_preview_case<C: CoreApi>(p: &Previewed<C>) {
 /// QS7.
 #[test]
 fn nohlsearch_clears_the_previews_string() {
-    let _lock = hold_setting();
-    set_setting(false);
     let p = previewed(start_panes, DOC, DOC_TEXT);
     editor_search(&p);
     nohlsearch_case(&p);
@@ -781,8 +766,6 @@ fn nohlsearch_clears_the_previews_string() {
 /// QS8: QS7 through a session server, whose client's replica folds it with no resync.
 #[test]
 fn nohlsearch_clears_the_previews_string_through_server() {
-    let _lock = hold_setting();
-    set_setting(false);
     let p = previewed(start_served_panes, DOC, DOC_TEXT);
     editor_search(&p);
     nohlsearch_case(&p);
@@ -837,8 +820,6 @@ fn nohlsearch_case<C: CoreApi>(p: &Previewed<C>) {
 /// was, with no search line.
 #[test]
 fn a_pattern_typed_in_a_plain_editor_pane_paints_the_preview_beside_it() {
-    let _lock = hold_setting();
-    set_setting(false);
     let p = previewed(start_panes, DOC, DOC_TEXT);
     assert_eq!(
         p.lines, DOC_LINES,
@@ -885,8 +866,6 @@ fn a_pattern_typed_in_a_plain_editor_pane_paints_the_preview_beside_it() {
 /// the cursor, where the line would land.
 #[test]
 fn the_current_match_follows_n_and_the_typed_key_and_goes_when_the_cursor_leaves() {
-    let _lock = hold_setting();
-    set_setting(false);
     let p = previewed(start_panes, DOC, DOC_TEXT);
     assert_eq!(
         p.lines, DOC_LINES,
@@ -947,8 +926,6 @@ fn the_current_match_follows_n_and_the_typed_key_and_goes_when_the_cursor_leaves
 /// which finds nothing, a landing that went back.
 #[test]
 fn a_search_line_in_a_preview_reports_its_state_and_its_landing() {
-    let _lock = hold_setting();
-    set_setting(false);
     let p = previewed(start_panes, DOC, DOC_TEXT);
     assert_eq!(
         p.lines, DOC_LINES,
@@ -1063,8 +1040,6 @@ fn a_search_line_in_a_preview_reports_its_state_and_its_landing() {
 /// among them line [`LONG_CURSOR`]'s and not line 1's.
 #[test]
 fn a_scratch_list_is_cut_around_the_cursor_of_the_window_that_shows_it() {
-    let _lock = hold_setting();
-    set_setting(false);
     let text: String = (1..=LONG_PARAGRAPHS)
         .map(|n| format!("alpha {n}\n\n"))
         .collect();
@@ -1126,8 +1101,6 @@ fn a_scratch_list_is_cut_around_the_cursor_of_the_window_that_shows_it() {
 /// same scratch and gives it its list again with no new search.
 #[test]
 fn a_scratch_shown_again_takes_its_list_again() {
-    let _lock = hold_setting();
-    set_setting(false);
     let p = previewed(start_panes, DOC, DOC_TEXT);
     p.focus_preview();
     feed(&p.core, "/alpha<CR>");
@@ -1178,14 +1151,11 @@ fn a_scratch_shown_again_takes_its_list_again() {
 
 // --- QS14 --------------------------------------------------------------------------------------
 
-/// QS14. With the setting on, over `blocks.markdown` in one pane: as a preview, after
-/// `/click this<CR>` in it, the pane's string holds QS1's range; after Edit, in place, a string
-/// with no range, since the source does not match across its link's markup; after Preview again,
-/// QS1's range.
+/// QS14. Over `blocks.markdown` in one pane: as a preview, after `/click this<CR>` in it, the
+/// pane's string holds QS1's range; after Edit in Place, a string with no range, since the source
+/// does not match across its link's markup; after Preview again, QS1's range.
 #[test]
 fn a_pane_that_turns_from_a_preview_to_edit_in_place_and_back_answers_each_kinds_matches() {
-    let _lock = hold_setting();
-    set_setting(true);
     let (core, waiter, cwd, layout) = start_panes();
     std::fs::write(cwd.join(DOC), BLOCKS).expect("failed to write doc.md");
     let pane = first_pane(&layout);
@@ -1223,17 +1193,17 @@ fn a_pane_that_turns_from_a_preview_to_edit_in_place_and_back_answers_each_kinds
         |s| set_ranges(s, SEARCH_SET).as_ref() == Some(&want),
     );
 
-    let edited = p.core.edit_source();
-    assert_eq!(
-        edited, src,
-        "premise: Edit turns the preview's pane back to its source {src}; edit_source answered \
-         {edited}"
+    let changed = p.core.edit_in_place();
+    assert!(
+        changed,
+        "premise: Edit in Place turns the preview's pane to edit its source {src} in place; \
+         edit_in_place answered false"
     );
     poll_synced(
         &p.core,
         &p.waiter,
         &format!(
-            "window {win}, edited in place again, to have a frame and a string holding no range, \
+            "window {win}, edited in place, to have a frame and a string holding no range, \
              since the source does not match {ACROSS:?}; the last observation is (previewed, \
              framed, string), None for no string"
         ),

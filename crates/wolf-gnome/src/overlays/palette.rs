@@ -1864,26 +1864,26 @@ mod tests {
         }
     }
 
-    /// The palette offers Toggle Edit in Place, which has no primary-menu row and no chord, under
-    /// its registry title for the words of that title.
+    /// The palette offers Edit in Place, which has no primary-menu row and no chord, under its
+    /// registry title for the words of that title.
     #[test]
-    fn the_edit_in_place_query_offers_the_toggle_row() {
+    fn the_edit_in_place_query_offers_the_command_row() {
         let rows = palette_rows(&[], &[], &[], "edit in place", PALETTE_MAX_ROWS);
         let Some(row) = rows
             .iter()
-            .find(|row| row.command == Some(Command::ToggleEditInPlace))
+            .find(|row| row.command == Some(Command::EditInPlace))
         else {
             panic!(
-                "palette_rows for \"edit in place\" must offer the Toggle Edit in Place row; it \
-                 offers {:?}. None means the command is not dispatched on GTK, or its title \
-                 does not hold the query",
+                "palette_rows for \"edit in place\" must offer the Edit in Place row; it offers \
+                 {:?}. None means the command is not dispatched on GTK, or its title does not \
+                 hold the query",
                 rows.iter().map(|row| &row.display).collect::<Vec<_>>()
             )
         };
         assert_eq!(
-            row.display, "Toggle Edit in Place",
-            "the Toggle Edit in Place row must show its registry title; another means the \
-             registry row's title changed or the palette shows another field"
+            row.display, "Edit in Place",
+            "the Edit in Place row must show its registry title; another means the registry \
+             row's title changed or the palette shows another field"
         );
     }
 

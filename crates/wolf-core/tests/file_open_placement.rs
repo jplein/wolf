@@ -1,15 +1,13 @@
 //! Integration tests of where `CoreApi::place_file` puts a file by the kind of the tab's active
 //! pane, `specs/cli-and-file-open.md#52-choosing-the-pane`, against a real, hermetic Neovim: an
 //! active editor pane, in place or plain, opens the file and keeps its mode; an active preview
-//! pane previews a Markdown file, and opens a file it cannot preview, which makes it an editor
-//! pane that takes the setting; and an editor pane already on the file, in either mode, is
-//! focused over an active preview of it.
+//! pane previews a Markdown file, and opens a file it cannot preview, which makes it a plain
+//! editor pane; and an editor pane already on the file, in either mode, is focused over an active
+//! preview of it.
 //!
-//! Every core of the binary reads the edit-in-place setting from the binary's hermetic
-//! `wolf.sqlite`, so each case holds [`hold_setting`]'s lock for its whole run and writes the
-//! setting it starts from before it starts its core. A case flips the setting before it places,
-//! to the value opposite the mode it expects, so a pane that took the setting where it should have
-//! kept its mode shows the wrong mode. An expected mode is computed by [`mode_for`].
+//! A pane that becomes an editor pane with no split or restore to give it a mode is plain, so a
+//! case turns its panes in place by Edit in Place where the mode it expects is in place, or where
+//! a pane that kept a mode it should have dropped would show it.
 //!
 //! Each case takes any `CoreApi` and runs twice: `<name>` on a `WolfCore` in process, and
 //! `<name>_through_server` on a `SessionClient` through a session server. The file L1 to L3 place
@@ -32,9 +30,9 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use common::{
-    edit_in, first_pane, focus_pane_now, hold_setting, in_previews, mode_for, pane_edit_mode,
-    pane_window, poll_layout, poll_until, set_setting, split_by_op, start_panes,
-    start_served_panes, sync_settle, wait_edit_mode, window_file, FlushWaiter, Panes,
+    edit_in, first_pane, focus_pane_now, in_previews, pane_edit_mode, pane_window, poll_layout,
+    poll_until, split_by_op, start_panes, start_served_panes, sync_settle, turn_in_place,
+    wait_edit_mode, window_file, FlushWaiter, Panes,
 };
 use wolf_core::{CoreApi, EditMode, PaneId, PaneLayout, SplitOrientation};
 
@@ -64,19 +62,23 @@ fn write(cwd: &Path, name: &str, text: &str) -> PathBuf {
     path
 }
 
-/// Panes A and B as L2 and L3 need them: A, the first pane, on [`A_FILE`], and B, split right of
-/// it and active, previewing [`DOC`] in its own window with no mode. Returns A, B and B's mode
-/// before the preview.
+/// Panes A and B as L2 and L3 need them: A, the first pane, on [`A_FILE`], turned in place when
+/// `a_in_place`, and B, split right of it and active, previewing [`DOC`] in its own window with no
+/// mode. Returns A, B and B's mode before the preview.
 fn a_beside_a_preview<C: CoreApi>(
     core: &C,
     waiter: &FlushWaiter,
     cwd: &Path,
     layout: &PaneLayout,
+    a_in_place: bool,
 ) -> (PaneId, PaneId, EditMode) {
     write(cwd, A_FILE, "# A\n");
     write(cwd, DOC, "# Doc\n\nA paragraph.\n");
     let a = first_pane(layout);
     edit_in(core, waiter, pane_window(layout, a), A_FILE);
+    if a_in_place {
+        turn_in_place(core, waiter, a, "A");
+    }
     let (b, layout) = split_by_op(core, waiter, SplitOrientation::Vertical);
     let b_win = pane_window(&layout, b);
     edit_in(core, waiter, b_win, DOC);
@@ -101,36 +103,22 @@ fn a_beside_a_preview<C: CoreApi>(
     (a, b, b_mode)
 }
 
-/// L1i: an active in-place pane takes the placed file and stays in place under the setting off.
+/// L1i: an active in-place pane takes the placed file and stays in place.
 #[test]
 fn the_active_in_place_pane_takes_the_file() {
-    the_active_editor_pane_case(true, start_panes);
+    the_active_editor_pane_case(start_panes);
 }
 
 /// L1i through a session server.
 #[test]
 fn the_active_in_place_pane_takes_the_file_through_server() {
-    the_active_editor_pane_case(true, start_served_panes);
+    the_active_editor_pane_case(start_served_panes);
 }
 
-/// L1p: an active plain pane takes the placed file and stays plain under the setting on.
-#[test]
-fn the_active_plain_pane_takes_the_file() {
-    the_active_editor_pane_case(false, start_panes);
-}
-
-/// L1p through a session server.
-#[test]
-fn the_active_plain_pane_takes_the_file_through_server() {
-    the_active_editor_pane_case(false, start_served_panes);
-}
-
-/// L1's body: A on `a.md` and B, split right of it and active, on `b.md`, both in the mode of
-/// `on`; `f.md` is placed under `!on`. `f.md` in A means the active pane was passed over for the
-/// leftmost editor; the mode of `!on` on B, that B took the setting rather than keeping its mode.
-fn the_active_editor_pane_case<C: CoreApi>(on: bool, start: fn() -> Panes<C>) {
-    let _lock = hold_setting();
-    set_setting(on);
+/// L1i's body: A on `a.md`, turned in place, and B, split right of it and active, on `b.md`,
+/// in place with it; `f.md` is placed. `f.md` in A means the active pane was passed over for the
+/// leftmost editor; Plain on B, that B took the mode of a new pane rather than keeping its own.
+fn the_active_editor_pane_case<C: CoreApi>(start: fn() -> Panes<C>) {
     let (core, waiter, cwd, layout) = start();
     write(&cwd, A_FILE, "# A\n");
     write(&cwd, "b.md", "# B\n");
@@ -138,18 +126,17 @@ fn the_active_editor_pane_case<C: CoreApi>(on: bool, start: fn() -> Panes<C>) {
     let a = first_pane(&layout);
     let a_win = pane_window(&layout, a);
     edit_in(&core, &waiter, a_win, A_FILE);
+    turn_in_place(&core, &waiter, a, "A");
     let (b, layout) = split_by_op(&core, &waiter, SplitOrientation::Vertical);
     let b_win = pane_window(&layout, b);
     edit_in(&core, &waiter, b_win, "b.md");
     let (b_mode, _) = wait_edit_mode(&core, &waiter, b, "B");
     assert_eq!(
         b_mode,
-        mode_for(on),
-        "premise: B, split from A under the setting {on}, is {:?}",
-        mode_for(on)
+        EditMode::InPlace,
+        "premise: B, split from A in place, is InPlace"
     );
 
-    set_setting(!on);
     core.place_file(f, None, None);
     poll_until(
         &waiter,
@@ -164,11 +151,9 @@ fn the_active_editor_pane_case<C: CoreApi>(on: bool, start: fn() -> Panes<C>) {
     let after = (layout.leaves(), layout.active, pane_edit_mode(&layout, b));
     assert_eq!(
         after,
-        (vec![a, b], Some(b), Some(mode_for(on))),
+        (vec![a, b], Some(b), Some(EditMode::InPlace)),
         "after f.md opens in B, the tab must keep its panes [A, B] = [{a}, {b}], B active, and B \
-         its mode {:?} under the setting {}; it has leaves, active and B's mode {after:?}",
-        mode_for(on),
-        !on
+         its mode InPlace; it has leaves, active and B's mode {after:?}"
     );
     core.shutdown().expect("shutdown should be Ok");
 }
@@ -191,10 +176,8 @@ fn a_markdown_file_is_previewed_in_the_active_preview_pane_through_server() {
 /// showing `f.md` but not previewing it after the settle, that the file was opened over its
 /// preview.
 fn a_markdown_file_is_previewed_case<C: CoreApi>(start: fn() -> Panes<C>) {
-    let _lock = hold_setting();
-    set_setting(false);
     let (core, waiter, cwd, layout) = start();
-    let (a, b, _) = a_beside_a_preview(&core, &waiter, &cwd, &layout);
+    let (a, b, _) = a_beside_a_preview(&core, &waiter, &cwd, &layout, false);
     let layout = core.pane_layout();
     let (a_win, b_win) = (pane_window(&layout, a), pane_window(&layout, b));
     let f = write(&cwd, "f.md", "# F\n\nThe second line is above.\n");
@@ -238,32 +221,34 @@ fn a_markdown_file_is_previewed_case<C: CoreApi>(start: fn() -> Panes<C>) {
 }
 
 /// L3: a file the active preview pane cannot preview opens in it at its line, and the pane, now
-/// an editor pane, takes the setting.
+/// an editor pane, is plain.
 #[test]
-fn a_file_the_preview_pane_cannot_show_opens_in_it() {
+fn a_file_the_preview_pane_cannot_show_opens_in_it_plain() {
     a_file_the_preview_pane_cannot_show_case(start_panes);
 }
 
 /// L3 through a session server.
 #[test]
-fn a_file_the_preview_pane_cannot_show_opens_in_it_through_server() {
+fn a_file_the_preview_pane_cannot_show_opens_in_it_plain_through_server() {
     a_file_the_preview_pane_cannot_show_case(start_served_panes);
 }
 
-/// L3's body: A on `a.md`, made under the setting off, and B previewing `doc.md` and active;
-/// `notes.txt` is placed at line 2 under the setting on. A timeout with `notes.txt` in A means
-/// the leftmost editor was preferred to the active preview; one with B still a preview, that no
-/// open followed the declined preview.
+/// L3's body: A on `a.md`, turned in place, and B, its split, in place before it previews
+/// `doc.md`, active; `notes.txt` is placed at line 2. A timeout with `notes.txt` in A means the
+/// leftmost editor was preferred to the active preview; one with B still a preview, that no open
+/// followed the declined preview; InPlace on B, that B kept the mode it had before its preview.
 fn a_file_the_preview_pane_cannot_show_case<C: CoreApi>(start: fn() -> Panes<C>) {
-    let _lock = hold_setting();
-    set_setting(false);
     let (core, waiter, cwd, layout) = start();
-    let (a, b, b_before) = a_beside_a_preview(&core, &waiter, &cwd, &layout);
+    let (a, b, b_before) = a_beside_a_preview(&core, &waiter, &cwd, &layout, true);
+    assert_eq!(
+        b_before,
+        EditMode::InPlace,
+        "premise: B, split from A in place, is InPlace before its preview"
+    );
     let layout = core.pane_layout();
     let (a_win, b_win) = (pane_window(&layout, a), pane_window(&layout, b));
     let notes = write(&cwd, "notes.txt", "first\nsecond\nthird\n");
 
-    set_setting(true);
     core.place_file(notes, Some((2, 0)), None);
     let layout = poll_layout(
         &core,
@@ -284,14 +269,14 @@ fn a_file_the_preview_pane_cannot_show_case<C: CoreApi>(start: fn() -> Panes<C>)
     assert_eq!(
         after,
         (
-            Some(EditMode::InPlace),
+            Some(EditMode::Plain),
             Some(A_FILE.to_owned()),
             vec![a, b],
             Some(b)
         ),
-        "B ({b}), the preview pane notes.txt opened in, must take the setting on, InPlace, A \
-         ({a}) keep a.md, and the tab keep [A, B] with B active; it has B's mode, A's file, \
-         leaves and active {after:?}, and B was {b_before:?} before its preview"
+        "B ({b}), the preview pane notes.txt opened in, must be Plain, A ({a}) keep a.md, and \
+         the tab keep [A, B] with B active; it has B's mode, A's file, leaves and active \
+         {after:?}, and B was {b_before:?} before its preview"
     );
     poll_until(
         &waiter,
@@ -326,17 +311,21 @@ fn a_plain_pane_on_the_file_is_focused_over_the_active_preview_through_server() 
     a_pane_on_the_file_is_focused_case(false, start_served_panes);
 }
 
-/// L4's body: A, in the mode of `on`, edits `f.md`, which B previews beside it; B is focused and
-/// `f.md` is placed under `!on`. A timeout with B still active means the preview was chosen over
-/// the editor pane already on the file.
+/// L4's body: A, turned in place when `on` and plain otherwise, edits `f.md`, which B previews
+/// beside it; B is focused and `f.md` is placed. A timeout with B still active means the preview
+/// was chosen over the editor pane already on the file.
 fn a_pane_on_the_file_is_focused_case<C: CoreApi>(on: bool, start: fn() -> Panes<C>) {
-    let _lock = hold_setting();
-    set_setting(on);
     let (core, waiter, cwd, layout) = start();
     let f = write(&cwd, "f.md", "# F\n\nA paragraph.\n");
     let a = first_pane(&layout);
     let a_win = pane_window(&layout, a);
     edit_in(&core, &waiter, a_win, "f.md");
+    let mode = if on {
+        turn_in_place(&core, &waiter, a, "A");
+        EditMode::InPlace
+    } else {
+        EditMode::Plain
+    };
 
     let previewed = core.preview_in_other(0);
     assert!(
@@ -366,7 +355,6 @@ fn a_pane_on_the_file_is_focused_case<C: CoreApi>(on: bool, start: fn() -> Panes
     let b_win = pane_window(&layout, b);
     focus_pane_now(&core, &waiter, b);
 
-    set_setting(!on);
     core.place_file(f, None, None);
     poll_until(
         &waiter,
@@ -385,12 +373,9 @@ fn a_pane_on_the_file_is_focused_case<C: CoreApi>(on: bool, start: fn() -> Panes
     );
     assert_eq!(
         after,
-        (vec![a, b], Some("f.md".to_owned()), Some(mode_for(on))),
+        (vec![a, b], Some("f.md".to_owned()), Some(mode)),
         "after A ({a}) is focused, the tab must keep its panes [A, B], B ({b}) still previewing \
-         f.md, and A its mode {:?} under the setting {}; it has leaves, B's preview source and \
-         A's mode {after:?}",
-        mode_for(on),
-        !on
+         f.md, and A its mode {mode:?}; it has leaves, B's preview source and A's mode {after:?}"
     );
     core.shutdown().expect("shutdown should be Ok");
 }

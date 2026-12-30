@@ -592,7 +592,7 @@ page_script() {
 /// Body of [`a_scroll_through_a_tall_block_shows_its_rows_under_cage`], appended to
 /// [`POINTER_PREAMBLE`], [`EXTRAS_HELPERS`], [`FR_HELPERS`] and [`SL_HELPERS`].
 ///
-/// Open [`SL_DOC_FILE`] on [`SL_BLOCK_ROW_LINE`] and toggle it in place; R1, M1. R2, which
+/// Open [`SL_DOC_FILE`] on [`SL_BLOCK_ROW_LINE`] and run `:WolfEditInPlace`; R1, M1. R2, which
 /// scrolls the slot's middle to the viewport's, R3, M2; an idle settle, R4, M3. R5, which scrolls
 /// past the slot, R6, M4, read C1. Type `k`, R7, M5, read C2. Move to [`SL_FIT_LINE`], read F0,
 /// M6; R8, which scrolls into the unit's first cell, M7, read F1. Move to [`SL_WHEEL_LINE`], read
@@ -617,7 +617,7 @@ fi
 
 nvim_ex "e $SL_DOC"
 nvim_ex "call cursor($SL_BLOCK_ROW, 1)"
-nvim_ex "WolfToggleEditInPlace"
+nvim_ex "WolfEditInPlace"
 sleep "$FR_PAGE_SETTLE"
 page_script "$SL_R1"
 echo "$SL_M1" >&2
@@ -1178,8 +1178,8 @@ impl SlbReading {
 /// Body of [`a_restored_edit_in_place_pane_shows_its_cursors_unit_under_cage`], appended to
 /// [`POINTER_PREAMBLE`], [`EXTRAS_HELPERS`], [`FR_HELPERS`] and [`SL_HELPERS`].
 ///
-/// Run 1 opens [`SL_DOC_FILE`] on [`SL_RESTORED_LINE`], toggles it in place and quits; M1. Run 2
-/// relaunches in the same cage with the same state; after the page's settle, S, M2, then read R.
+/// Run 1 opens [`SL_DOC_FILE`] on [`SL_RESTORED_LINE`], runs `:WolfEditInPlace` and quits; M1. Run
+/// 2 relaunches in the same cage with the same state; after the page's settle, S, M2, then read R.
 /// S comes before R, since R's typed command line presents the window with no cursor.
 ///
 /// ## Exit codes it adds to [`POINTER_PREAMBLE`]'s 11-15 and `quit_app`'s 241 and 242
@@ -1196,7 +1196,7 @@ fi
 
 nvim_ex "e $SL_DOC"
 nvim_ex "call cursor($SL_RESTORED, 1)"
-nvim_ex "WolfToggleEditInPlace"
+nvim_ex "WolfEditInPlace"
 sleep "$FR_PAGE_SETTLE"
 quit_app "wolf-gnome restored edit-in-place smoke run 1"
 echo "$SLB_M1" >&2
@@ -1238,7 +1238,7 @@ exit 0
 ///
 /// ## Premises
 ///
-/// - A saved edit pane's cursor and its edit-in-place setting are restored with its tab, which
+/// - A saved edit pane's cursor and its mode are restored with its tab, which
 ///   R's line and S's slot check on every run.
 #[test]
 fn a_restored_edit_in_place_pane_shows_its_cursors_unit_under_cage() {
@@ -1525,7 +1525,7 @@ const GK_CODES: &str = "Exit 16: a page script did not run: gdbus is not on PATH
 /// Body of [`the_scroll_commands_scroll_the_page_under_cage`], appended to [`POINTER_PREAMBLE`],
 /// [`EXTRAS_HELPERS`], [`FR_HELPERS`] and [`SL_HELPERS`].
 ///
-/// Open [`GK_DOC_FILE`] on [`GK_START_LINE`] and toggle it in place; R1, M1. Type `zt`; R2, M2.
+/// Open [`GK_DOC_FILE`] on [`GK_START_LINE`] and run `:WolfEditInPlace`; R1, M1. Type `zt`; R2, M2.
 /// Type Ctrl+D; R3, M3. Type `L`; R4, M4. Each reading follows a settle, which also lets the view
 /// the page answers after it presents reach Neovim before the next key.
 ///
@@ -1542,7 +1542,7 @@ fi
 
 nvim_ex "e $GK_DOC"
 nvim_ex "call cursor($GK_START, 1)"
-nvim_ex "WolfToggleEditInPlace"
+nvim_ex "WolfEditInPlace"
 sleep "$FR_PAGE_SETTLE"
 page_script "$GK_R1"
 echo "$GK_M1" >&2
@@ -1817,7 +1817,7 @@ const FV_CODES: &str = "Exit 16: a page script did not run: gdbus is not on PATH
 /// Body of [`a_selection_across_a_units_end_shows_both_units_raw_under_cage`], appended to
 /// [`POINTER_PREAMBLE`], [`EXTRAS_HELPERS`], [`FR_HELPERS`] and [`SL_HELPERS`].
 ///
-/// Open [`FR_DOC_FILE`] on line 3 and toggle it in place; have Neovim write V with no wait of
+/// Open [`FR_DOC_FILE`] on line 3 and run `:WolfEditInPlace`; have Neovim write V with no wait of
 /// its own. Move to line 61, then 49; R1, M1. Type `v`, then `j`; R2, M2. Press Escape; M3.
 /// Each step follows a settle, and V stands before `v`, since a typed command line ends Visual
 /// mode.
@@ -1835,7 +1835,7 @@ fi
 
 nvim_ex "e $FR_DOC"
 nvim_ex "call cursor(3, 1)"
-nvim_ex "WolfToggleEditInPlace"
+nvim_ex "WolfEditInPlace"
 sleep "$FR_PAGE_SETTLE"
 nvim_ex "call writefile([win_getid(), synIDattr(synIDtrans(hlID('Visual')), 'bg#')], '$FV_V')"
 sleep "$MOVE_SETTLE"

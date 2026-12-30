@@ -2,18 +2,16 @@
 //! against a real, hermetic Neovim: the first pane, a split of an in-place and of a plain pane, a
 //! preview made an edit pane by Edit and by Edit in Another Pane into a preview and into a split,
 //! a placed file's whole-tab split, another file in an edit pane, a terminal pane whose shell
-//! exits, a pane bound after a Neovim restart, and the modes a session client reads.
+//! exits, a pane bound after a Neovim restart, the modes a session client reads, and a
+//! `wolf.sqlite` that holds the `settings` table an older Wolf made.
 //!
-//! Every core of the binary reads the edit-in-place setting from the binary's hermetic
-//! `wolf.sqlite`, so each case holds [`hold_setting`]'s lock for its whole run and writes the
-//! setting it starts from before it starts its core. A case flips the setting mid-run, to the value
-//! opposite the mode it expects, so a pane that took the setting at the wrong moment shows the
-//! wrong mode. An expected mode is computed by [`mode_for`], never by the `EditMode::from_setting`
-//! under test.
+//! A pane that becomes an edit pane with no split or restore to give it a mode is plain. So a case
+//! that expects a plain pane first turns the pane it comes from in place by [`turn_in_place`], and
+//! a pane that kept or inherited the wrong mode shows `InPlace`.
 //!
 //! A case whose assertions hold for any client takes any `CoreApi` and runs twice: `<name>` on a
 //! `WolfCore` in process, and `<name>_through_server` on a `SessionClient` through a session
-//! server. E9 and E10 run once, each doc saying why.
+//! server. E9, E10 and E11 run once, each doc saying why.
 //!
 //! ## Premises about the components
 //!
@@ -29,9 +27,9 @@ use std::path::Path;
 use std::time::Duration;
 
 use common::{
-    ex_command, first_pane, hold_setting, in_previews, interactive_sh, mode_for, open_session,
-    pane_edit_mode, pane_window, poll_layout, poll_until, self_sigkill, set_setting, sh_script,
-    split_by_op, start_panes, start_served_panes, sync_settle, term_key, wait_edit_mode,
+    ex_command, first_pane, hermetic_state_dir, in_previews, interactive_sh, open_session,
+    pane_edit_mode, pane_window, poll_layout, poll_until, self_sigkill, sh_script, split_by_op,
+    start_panes, start_served_panes, sync_settle, term_key, turn_in_place, wait_edit_mode,
     wait_for_text, win_terminal, window_file, FlushWaiter, Panes,
 };
 use wolf_core::{CoreApi, EditMode, Key, Liveness, PaneId, SplitOrientation, TerminalTarget};
@@ -64,112 +62,82 @@ fn wait_previewing<C: CoreApi>(core: &C, waiter: &FlushWaiter, pane: PaneId, win
     );
 }
 
-/// E1a: the first pane takes the setting, on.
+/// E1: the first pane is plain.
 #[test]
-fn first_pane_takes_the_setting_on() {
-    first_pane_takes_the_setting_case(true, start_panes);
+fn the_first_pane_is_plain() {
+    the_first_pane_is_plain_case(start_panes);
 }
 
-/// E1a through a session server.
+/// E1 through a session server.
 #[test]
-fn first_pane_takes_the_setting_on_through_server() {
-    first_pane_takes_the_setting_case(true, start_served_panes);
+fn the_first_pane_is_plain_through_server() {
+    the_first_pane_is_plain_case(start_served_panes);
 }
 
-/// E1b: the first pane takes the setting, off.
-#[test]
-fn first_pane_takes_the_setting_off() {
-    first_pane_takes_the_setting_case(false, start_panes);
-}
-
-/// E1b through a session server.
-#[test]
-fn first_pane_takes_the_setting_off_through_server() {
-    first_pane_takes_the_setting_case(false, start_served_panes);
-}
-
-/// E1's body: the setting `on`, then a core from `start`.
-fn first_pane_takes_the_setting_case<C: CoreApi>(on: bool, start: fn() -> Panes<C>) {
-    let _lock = hold_setting();
-    set_setting(on);
-    let (core, waiter, _cwd, layout) = start();
-    let first = first_pane(&layout);
-    let (mode, _) = wait_edit_mode(&core, &waiter, first, "the first pane");
-    assert_eq!(
-        mode,
-        mode_for(on),
-        "with the setting {on}, the first pane must take {:?}; it took {mode:?}",
-        mode_for(on)
-    );
-    core.shutdown().expect("shutdown should be Ok");
-}
-
-/// E2a: a split of an in-place pane is in place, though the setting is off when it is made.
-#[test]
-fn a_split_of_an_in_place_pane_stays_in_place_under_the_setting_off() {
-    a_split_of_an_in_place_pane_case(start_panes);
-}
-
-/// E2a through a session server.
-#[test]
-fn a_split_of_an_in_place_pane_stays_in_place_under_the_setting_off_through_server() {
-    a_split_of_an_in_place_pane_case(start_served_panes);
-}
-
-/// E2a's body, on a core from `start`. A Plain split took the setting rather than the mode of the
-/// pane it split.
-fn a_split_of_an_in_place_pane_case<C: CoreApi>(start: fn() -> Panes<C>) {
-    let _lock = hold_setting();
-    set_setting(true);
-    let (core, waiter, _cwd, layout) = start();
-    let first = first_pane(&layout);
-    let (mode, _) = wait_edit_mode(&core, &waiter, first, "the first pane");
-    assert_eq!(
-        mode,
-        EditMode::InPlace,
-        "premise: the setting on gives the first pane InPlace"
-    );
-
-    set_setting(false);
-    let (second, _) = split_by_op(&core, &waiter, SplitOrientation::Vertical);
-    let (split_mode, layout) = wait_edit_mode(&core, &waiter, second, "the split");
-    let first_mode = pane_edit_mode(&layout, first);
-    assert_eq!(
-        (split_mode, first_mode),
-        (EditMode::InPlace, Some(EditMode::InPlace)),
-        "a split of the in-place pane {first} must be InPlace under the setting off, and {first} \
-         must stay InPlace; the split is {split_mode:?} and {first} is {first_mode:?}"
-    );
-    core.shutdown().expect("shutdown should be Ok");
-}
-
-/// E2b: a typed `:new` from a plain pane gives a plain pane, though the setting is on.
-#[test]
-fn a_new_window_from_a_plain_pane_stays_plain_under_the_setting_on() {
-    a_new_window_from_a_plain_pane_case(start_panes);
-}
-
-/// E2b through a session server.
-#[test]
-fn a_new_window_from_a_plain_pane_stays_plain_under_the_setting_on_through_server() {
-    a_new_window_from_a_plain_pane_case(start_served_panes);
-}
-
-/// E2b's body, on a core from `start`. An InPlace pane took the setting rather than the mode of
-/// the pane it split.
-fn a_new_window_from_a_plain_pane_case<C: CoreApi>(start: fn() -> Panes<C>) {
-    let _lock = hold_setting();
-    set_setting(false);
+/// E1's body, on a core from `start`.
+fn the_first_pane_is_plain_case<C: CoreApi>(start: fn() -> Panes<C>) {
     let (core, waiter, _cwd, layout) = start();
     let first = first_pane(&layout);
     let (mode, _) = wait_edit_mode(&core, &waiter, first, "the first pane");
     assert_eq!(
         mode,
         EditMode::Plain,
-        "premise: the setting off gives the first pane Plain"
+        "a tab's first pane must be Plain; it took {mode:?}"
     );
+    core.shutdown().expect("shutdown should be Ok");
+}
 
-    set_setting(true);
+/// E2a: a split of an in-place pane is in place.
+#[test]
+fn a_split_of_an_in_place_pane_stays_in_place() {
+    a_split_of_an_in_place_pane_case(start_panes);
+}
+
+/// E2a through a session server.
+#[test]
+fn a_split_of_an_in_place_pane_stays_in_place_through_server() {
+    a_split_of_an_in_place_pane_case(start_served_panes);
+}
+
+/// E2a's body, on a core from `start`. A Plain split took the mode a new pane takes rather than
+/// the mode of the pane it split.
+fn a_split_of_an_in_place_pane_case<C: CoreApi>(start: fn() -> Panes<C>) {
+    let (core, waiter, _cwd, layout) = start();
+    let first = first_pane(&layout);
+    turn_in_place(&core, &waiter, first, "the first pane");
+
+    let (second, _) = split_by_op(&core, &waiter, SplitOrientation::Vertical);
+    let (split_mode, layout) = wait_edit_mode(&core, &waiter, second, "the split");
+    let first_mode = pane_edit_mode(&layout, first);
+    assert_eq!(
+        (split_mode, first_mode),
+        (EditMode::InPlace, Some(EditMode::InPlace)),
+        "a split of the in-place pane {first} must be InPlace, and {first} must stay InPlace; the \
+         split is {split_mode:?} and {first} is {first_mode:?}"
+    );
+    core.shutdown().expect("shutdown should be Ok");
+}
+
+/// E2b: a typed `:new` from a plain pane gives a plain pane.
+#[test]
+fn a_new_window_from_a_plain_pane_stays_plain() {
+    a_new_window_from_a_plain_pane_case(start_panes);
+}
+
+/// E2b through a session server.
+#[test]
+fn a_new_window_from_a_plain_pane_stays_plain_through_server() {
+    a_new_window_from_a_plain_pane_case(start_served_panes);
+}
+
+/// E2b's body, on a core from `start`. An InPlace pane took another mode than that of the pane it
+/// split.
+fn a_new_window_from_a_plain_pane_case<C: CoreApi>(start: fn() -> Panes<C>) {
+    let (core, waiter, _cwd, layout) = start();
+    let first = first_pane(&layout);
+    let (mode, _) = wait_edit_mode(&core, &waiter, first, "the first pane");
+    assert_eq!(mode, EditMode::Plain, "premise: the first pane is Plain");
+
     ex_command(&core, "new");
     let layout = poll_layout(
         &core,
@@ -188,55 +156,33 @@ fn a_new_window_from_a_plain_pane_case<C: CoreApi>(start: fn() -> Panes<C>) {
     assert_eq!(
         new_mode,
         Some(EditMode::Plain),
-        "the window :new makes from the plain pane {first} must be Plain under the setting on; \
-         it is {new_mode:?}"
+        "the window :new makes from the plain pane {first} must be Plain; it is {new_mode:?}"
     );
     core.shutdown().expect("shutdown should be Ok");
 }
 
-/// E3a: Edit on a preview pane makes an edit pane that takes the setting, on.
+/// E3: Edit on a preview pane that edited in place before it previewed makes a plain edit pane.
 #[test]
-fn edit_on_a_preview_takes_the_setting_on() {
-    edit_on_a_preview_case(true, start_panes);
+fn edit_on_a_preview_makes_a_plain_pane() {
+    edit_on_a_preview_case(start_panes);
 }
 
-/// E3a through a session server.
+/// E3 through a session server.
 #[test]
-fn edit_on_a_preview_takes_the_setting_on_through_server() {
-    edit_on_a_preview_case(true, start_served_panes);
+fn edit_on_a_preview_makes_a_plain_pane_through_server() {
+    edit_on_a_preview_case(start_served_panes);
 }
 
-/// E3b: Edit on a preview pane makes an edit pane that takes the setting, off.
-#[test]
-fn edit_on_a_preview_takes_the_setting_off() {
-    edit_on_a_preview_case(false, start_panes);
-}
-
-/// E3b through a session server.
-#[test]
-fn edit_on_a_preview_takes_the_setting_off_through_server() {
-    edit_on_a_preview_case(false, start_served_panes);
-}
-
-/// E3's body: the pane starts in the mode of `!on`, previews, and is edited under `on`. A
-/// timeout while it previews, with its window in the snapshot's previews, means a preview pane
-/// keeps a mode; the mode of `!on` after the edit, that it was kept through the preview.
-fn edit_on_a_preview_case<C: CoreApi>(on: bool, start: fn() -> Panes<C>) {
-    let _lock = hold_setting();
-    set_setting(!on);
+/// E3's body: the pane is turned in place, previews, and is edited. A timeout while it previews,
+/// with its window in the snapshot's previews, means a preview pane keeps a mode; InPlace after
+/// the edit, that it was kept through the preview.
+fn edit_on_a_preview_case<C: CoreApi>(start: fn() -> Panes<C>) {
     let (core, waiter, cwd, layout) = start();
     let first = first_pane(&layout);
     let win = pane_window(&layout, first);
-    let (mode, _) = wait_edit_mode(&core, &waiter, first, "the first pane");
-    assert_eq!(
-        mode,
-        mode_for(!on),
-        "premise: the first pane takes the setting {}",
-        !on
-    );
+    turn_in_place(&core, &waiter, first, "the first pane");
     edit_doc(&core, &waiter, &cwd, win);
 
-    set_setting(on);
     let preview = core.open_preview();
     assert!(
         preview > 0,
@@ -251,51 +197,33 @@ fn edit_on_a_preview_case<C: CoreApi>(on: bool, start: fn() -> Panes<C>) {
     let (edited, _) = wait_edit_mode(&core, &waiter, first, "the pane Edit made an edit pane");
     assert_eq!(
         edited,
-        mode_for(on),
-        "the preview pane Edit made an edit pane must take the setting {on}, {:?}; it is \
-         {edited:?}, and it was {mode:?} before the preview",
-        mode_for(on)
+        EditMode::Plain,
+        "the preview pane Edit made an edit pane must be Plain; it is {edited:?}, and it was \
+         InPlace before the preview"
     );
     core.shutdown().expect("shutdown should be Ok");
 }
 
-/// E4a: Edit in Another Pane into a preview pane makes it an edit pane that takes the setting,
-/// on.
+/// E4: Edit in Another Pane into a preview pane makes it a plain edit pane.
 #[test]
-fn edit_in_another_pane_into_a_preview_takes_the_setting_on() {
-    edit_in_another_pane_into_a_preview_case(true, start_panes);
+fn edit_in_another_pane_into_a_preview_makes_it_plain() {
+    edit_in_another_pane_into_a_preview_case(start_panes);
 }
 
-/// E4a through a session server.
+/// E4 through a session server.
 #[test]
-fn edit_in_another_pane_into_a_preview_takes_the_setting_on_through_server() {
-    edit_in_another_pane_into_a_preview_case(true, start_served_panes);
+fn edit_in_another_pane_into_a_preview_makes_it_plain_through_server() {
+    edit_in_another_pane_into_a_preview_case(start_served_panes);
 }
 
-/// E4b: Edit in Another Pane into a preview pane makes it an edit pane that takes the setting,
-/// off.
-#[test]
-fn edit_in_another_pane_into_a_preview_takes_the_setting_off() {
-    edit_in_another_pane_into_a_preview_case(false, start_panes);
-}
-
-/// E4b through a session server.
-#[test]
-fn edit_in_another_pane_into_a_preview_takes_the_setting_off_through_server() {
-    edit_in_another_pane_into_a_preview_case(false, start_served_panes);
-}
-
-/// E4's body: E starts in the mode of `!on` and previews into a split N; E then previews in
-/// place, and Edit in Another Pane binds the source into N under `on`. N in the mode of `!on`
-/// kept the mode it inherited from E's split, or took while its window showed E's buffer.
-fn edit_in_another_pane_into_a_preview_case<C: CoreApi>(on: bool, start: fn() -> Panes<C>) {
-    let _lock = hold_setting();
-    set_setting(!on);
+/// E4's body: E is turned in place and previews into a split N; E then previews in place, and
+/// Edit in Another Pane binds the source into N. N InPlace kept the mode it inherited from E's
+/// split, or took one while its window showed E's buffer.
+fn edit_in_another_pane_into_a_preview_case<C: CoreApi>(start: fn() -> Panes<C>) {
     let (core, waiter, cwd, layout) = start();
     let e = first_pane(&layout);
     let e_win = pane_window(&layout, e);
-    let (mode, _) = wait_edit_mode(&core, &waiter, e, "E");
-    assert_eq!(mode, mode_for(!on), "premise: E takes the setting {}", !on);
+    turn_in_place(&core, &waiter, e, "E");
     edit_doc(&core, &waiter, &cwd, e_win);
 
     let previewed = core.preview_in_other(0);
@@ -336,7 +264,6 @@ fn edit_in_another_pane_into_a_preview_case<C: CoreApi>(on: bool, start: fn() ->
         |_| in_previews(&core, e_win),
     );
 
-    set_setting(on);
     let bound = core.edit_in_other(n_win);
     assert!(
         bound > 0,
@@ -347,50 +274,35 @@ fn edit_in_another_pane_into_a_preview_case<C: CoreApi>(on: bool, start: fn() ->
     let e_mode = pane_edit_mode(&layout, e);
     assert_eq!(
         (n_mode, e_mode),
-        (mode_for(on), None),
-        "the preview pane N that Edit in Another Pane made an edit pane must take the setting \
-         {on}, and E, still a preview, must have no mode; N is {n_mode:?} and E {e_mode:?}, and E \
-         was {mode:?} before it split"
+        (EditMode::Plain, None),
+        "the preview pane N that Edit in Another Pane made an edit pane must be Plain, and E, \
+         still a preview, must have no mode; N is {n_mode:?} and E {e_mode:?}, and E was InPlace \
+         before it split"
     );
     core.shutdown().expect("shutdown should be Ok");
 }
 
-/// E5a: Edit in Another Pane into a split edits in the pane it ran from, which takes the
-/// setting, on; the split keeps the preview and has no mode.
+/// E5: Edit in Another Pane into a split edits in the pane it ran from, which is plain; the split
+/// keeps the preview and has no mode.
 #[test]
-fn edit_in_another_pane_into_a_split_takes_the_setting_on() {
-    edit_in_another_pane_into_a_split_case(true, start_panes);
+fn edit_in_another_pane_into_a_split_leaves_the_pane_it_ran_from_plain() {
+    edit_in_another_pane_into_a_split_case(start_panes);
 }
 
-/// E5a through a session server.
+/// E5 through a session server.
 #[test]
-fn edit_in_another_pane_into_a_split_takes_the_setting_on_through_server() {
-    edit_in_another_pane_into_a_split_case(true, start_served_panes);
+fn edit_in_another_pane_into_a_split_leaves_the_pane_it_ran_from_plain_through_server() {
+    edit_in_another_pane_into_a_split_case(start_served_panes);
 }
 
-/// E5b: as E5a, the setting off.
-#[test]
-fn edit_in_another_pane_into_a_split_takes_the_setting_off() {
-    edit_in_another_pane_into_a_split_case(false, start_panes);
-}
-
-/// E5b through a session server.
-#[test]
-fn edit_in_another_pane_into_a_split_takes_the_setting_off_through_server() {
-    edit_in_another_pane_into_a_split_case(false, start_served_panes);
-}
-
-/// E5's body: E starts in the mode of `!on` and previews in place; Edit in Another Pane splits
-/// under `on`. A timeout while E previews, with its window in the snapshot's previews, means a
-/// preview pane keeps a mode.
-fn edit_in_another_pane_into_a_split_case<C: CoreApi>(on: bool, start: fn() -> Panes<C>) {
-    let _lock = hold_setting();
-    set_setting(!on);
+/// E5's body: E is turned in place and previews in place; Edit in Another Pane splits. A timeout
+/// while E previews, with its window in the snapshot's previews, means a preview pane keeps a
+/// mode.
+fn edit_in_another_pane_into_a_split_case<C: CoreApi>(start: fn() -> Panes<C>) {
     let (core, waiter, cwd, layout) = start();
     let e = first_pane(&layout);
     let e_win = pane_window(&layout, e);
-    let (mode, _) = wait_edit_mode(&core, &waiter, e, "E");
-    assert_eq!(mode, mode_for(!on), "premise: E takes the setting {}", !on);
+    turn_in_place(&core, &waiter, e, "E");
     edit_doc(&core, &waiter, &cwd, e_win);
 
     let preview = core.open_preview();
@@ -400,7 +312,6 @@ fn edit_in_another_pane_into_a_split_case<C: CoreApi>(on: bool, start: fn() -> P
     );
     wait_previewing(&core, &waiter, e, e_win);
 
-    set_setting(on);
     let bound = core.edit_in_other(0);
     assert!(
         bound > 0,
@@ -426,46 +337,34 @@ fn edit_in_another_pane_into_a_split_case<C: CoreApi>(on: bool, start: fn() -> P
     let (e_mode, n_mode) = (pane_edit_mode(&layout, e), pane_edit_mode(&layout, n));
     assert_eq!(
         (e_mode, n_mode),
-        (Some(mode_for(on)), None),
-        "E, the preview pane Edit in Another Pane made an edit pane, must take the setting {on}, \
-         and the split N, showing the preview, must have no mode; E is {e_mode:?} and N \
-         {n_mode:?}, and E was {mode:?} before the preview"
+        (Some(EditMode::Plain), None),
+        "E, the preview pane Edit in Another Pane made an edit pane, must be Plain, and the split \
+         N, showing the preview, must have no mode; E is {e_mode:?} and N {n_mode:?}, and E was \
+         InPlace before the preview"
     );
     core.shutdown().expect("shutdown should be Ok");
 }
 
-/// E6a: the whole-tab split a file placed beside only a terminal makes takes the setting, on.
+/// E6: the whole-tab split a file placed beside only a terminal makes is plain.
 #[test]
-fn the_whole_tab_split_takes_the_setting_on() {
-    the_whole_tab_split_case(true, start_panes);
+fn the_whole_tab_split_is_plain() {
+    the_whole_tab_split_case(start_panes);
 }
 
-/// E6a through a session server.
+/// E6 through a session server.
 #[test]
-fn the_whole_tab_split_takes_the_setting_on_through_server() {
-    the_whole_tab_split_case(true, start_served_panes);
+fn the_whole_tab_split_is_plain_through_server() {
+    the_whole_tab_split_case(start_served_panes);
 }
 
-/// E6b: as E6a, the setting off.
-#[test]
-fn the_whole_tab_split_takes_the_setting_off() {
-    the_whole_tab_split_case(false, start_panes);
-}
-
-/// E6b through a session server.
-#[test]
-fn the_whole_tab_split_takes_the_setting_off_through_server() {
-    the_whole_tab_split_case(false, start_served_panes);
-}
-
-/// E6's body: the only pane, made under `!on`, shows a terminal; a file is placed under `on`.
-fn the_whole_tab_split_case<C: CoreApi>(on: bool, start: fn() -> Panes<C>) {
+/// E6's body: the only pane, turned in place, shows a terminal; a file is placed. InPlace means
+/// the split took the mode the pane had before its terminal.
+fn the_whole_tab_split_case<C: CoreApi>(start: fn() -> Panes<C>) {
     common::pin_default_shell();
-    let _lock = hold_setting();
-    set_setting(!on);
     let (core, waiter, cwd, layout) = start();
     let first = first_pane(&layout);
     let first_win = pane_window(&layout, first);
+    turn_in_place(&core, &waiter, first, "the only pane");
     let session = open_session(&core, TerminalTarget::Window(0), interactive_sh());
     poll_layout(
         &core,
@@ -475,7 +374,6 @@ fn the_whole_tab_split_case<C: CoreApi>(on: bool, start: fn() -> Panes<C>) {
     );
     std::fs::write(cwd.join("d.md"), "# d\n").expect("failed to write d.md");
 
-    set_setting(on);
     core.place_file(cwd.join("d.md"), None, None);
     let layout = poll_layout(
         &core,
@@ -494,56 +392,35 @@ fn the_whole_tab_split_case<C: CoreApi>(on: bool, start: fn() -> Panes<C>) {
     let new_mode = pane_edit_mode(&layout, new);
     assert_eq!(
         new_mode,
-        Some(mode_for(on)),
-        "the whole-tab split a placed file makes must take the setting {on}; it is {new_mode:?}"
+        Some(EditMode::Plain),
+        "the whole-tab split a placed file makes must be Plain; it is {new_mode:?}"
     );
     core.shutdown().expect("shutdown should be Ok");
 }
 
 /// E7i: an in-place pane stays in place as it opens another Markdown file and a file that is not
-/// Markdown, the setting off.
+/// Markdown.
 #[test]
 fn another_file_keeps_an_in_place_pane_in_place() {
-    another_file_keeps_the_mode_case(true, start_panes);
+    another_file_keeps_the_mode_case(start_panes);
 }
 
 /// E7i through a session server.
 #[test]
 fn another_file_keeps_an_in_place_pane_in_place_through_server() {
-    another_file_keeps_the_mode_case(true, start_served_panes);
+    another_file_keeps_the_mode_case(start_served_panes);
 }
 
-/// E7p: a plain pane stays plain as it opens those files, the setting on.
-#[test]
-fn another_file_keeps_a_plain_pane_plain() {
-    another_file_keeps_the_mode_case(false, start_panes);
-}
-
-/// E7p through a session server.
-#[test]
-fn another_file_keeps_a_plain_pane_plain_through_server() {
-    another_file_keeps_the_mode_case(false, start_served_panes);
-}
-
-/// E7's body: the pane takes the mode of `on`, then opens each file under `!on`. `None` after a
-/// file means the file made the pane no edit pane; the mode of `!on`, that it took the setting
-/// again.
-fn another_file_keeps_the_mode_case<C: CoreApi>(on: bool, start: fn() -> Panes<C>) {
-    let _lock = hold_setting();
-    set_setting(on);
+/// E7i's body: the pane is turned in place, then opens each file. `None` after a file means the
+/// file made the pane no edit pane; Plain, that it took the mode of a new pane again.
+fn another_file_keeps_the_mode_case<C: CoreApi>(start: fn() -> Panes<C>) {
     let (core, waiter, cwd, layout) = start();
     let first = first_pane(&layout);
     let win = pane_window(&layout, first);
-    let (mode, _) = wait_edit_mode(&core, &waiter, first, "the first pane");
-    assert_eq!(
-        mode,
-        mode_for(on),
-        "premise: the first pane takes the setting {on}"
-    );
+    turn_in_place(&core, &waiter, first, "the first pane");
     std::fs::write(cwd.join("other.md"), "# Other\n").expect("failed to write other.md");
     std::fs::write(cwd.join("notes.txt"), "plain notes\n").expect("failed to write notes.txt");
 
-    set_setting(!on);
     for name in ["other.md", "notes.txt"] {
         ex_command(&core, &format!("e {name}"));
         poll_until(
@@ -556,44 +433,34 @@ fn another_file_keeps_the_mode_case<C: CoreApi>(on: bool, start: fn() -> Panes<C
         let after = pane_edit_mode(&layout, first);
         assert_eq!(
             after,
-            Some(mode),
-            "the pane must keep {mode:?} as it opens {name} under the setting {}; it is \
-             {after:?}",
-            !on
+            Some(EditMode::InPlace),
+            "the pane must stay InPlace as it opens {name}; it is {after:?}"
         );
     }
     core.shutdown().expect("shutdown should be Ok");
 }
 
-/// E8: a terminal pane whose shell exits, leaving its window on an empty buffer, takes the
-/// setting.
+/// E8: a terminal pane whose shell exits, leaving its window on an empty buffer, is plain.
 #[test]
-fn a_terminal_pane_whose_shell_exits_takes_the_setting() {
+fn a_terminal_pane_whose_shell_exits_is_plain() {
     a_terminal_pane_whose_shell_exits_case(start_panes);
 }
 
 /// E8 through a session server.
 #[test]
-fn a_terminal_pane_whose_shell_exits_takes_the_setting_through_server() {
+fn a_terminal_pane_whose_shell_exits_is_plain_through_server() {
     a_terminal_pane_whose_shell_exits_case(start_served_panes);
 }
 
-/// E8's body: an in-place pane shows a shell, which exits under the setting off. A timeout while
-/// the session shows, with the pane's window on it, means a terminal pane keeps a mode; InPlace
-/// after the exit, that the pane kept its mode through the terminal.
+/// E8's body: an in-place pane shows a shell, which exits. A timeout while the session shows,
+/// with the pane's window on it, means a terminal pane keeps a mode; InPlace after the exit, that
+/// the pane kept its mode through the terminal.
 fn a_terminal_pane_whose_shell_exits_case<C: CoreApi>(start: fn() -> Panes<C>) {
     common::pin_default_shell();
-    let _lock = hold_setting();
-    set_setting(true);
     let (core, waiter, _cwd, layout) = start();
     let first = first_pane(&layout);
     let win = pane_window(&layout, first);
-    let (mode, _) = wait_edit_mode(&core, &waiter, first, "the first pane");
-    assert_eq!(
-        mode,
-        EditMode::InPlace,
-        "premise: the setting on gives the first pane InPlace"
-    );
+    turn_in_place(&core, &waiter, first, "the first pane");
 
     let id = open_session(
         &core,
@@ -608,7 +475,6 @@ fn a_terminal_pane_whose_shell_exits_case<C: CoreApi>(start: fn() -> Panes<C>) {
         |l| win_terminal(&core, win) == Some(id) && pane_edit_mode(l, first).is_none(),
     );
 
-    set_setting(false);
     core.terminal_key(id, term_key(Key::Enter));
     let layout = poll_layout(
         &core,
@@ -630,29 +496,20 @@ fn a_terminal_pane_whose_shell_exits_case<C: CoreApi>(start: fn() -> Panes<C>) {
     assert_eq!(
         after,
         Some(EditMode::Plain),
-        "the terminal pane whose window comes to show a buffer must take the setting off, Plain; \
-         it is {after:?}, and it was {mode:?} before the terminal"
+        "the terminal pane whose window comes to show a buffer must be Plain; it is {after:?}, \
+         and it was InPlace before the terminal"
     );
     core.shutdown().expect("shutdown should be Ok");
 }
 
-/// E9: after a Neovim restart, the pane that binds takes the setting, not the mode of the pane
-/// before it, whose mode a pane keeping a stale setting would show. In process alone: no case
-/// measures a Neovim restart through a server's client.
+/// E9: after a Neovim restart, the pane that binds is plain, not in the mode of the in-place pane
+/// before it. In process alone: no case measures a Neovim restart through a server's client.
 #[test]
-fn a_pane_bound_after_a_restart_takes_the_setting() {
-    let _lock = hold_setting();
-    set_setting(true);
+fn a_pane_bound_after_a_restart_is_plain() {
     let (core, waiter, _cwd, layout) = start_panes();
     let first = first_pane(&layout);
-    let (mode, _) = wait_edit_mode(&core, &waiter, first, "the first pane");
-    assert_eq!(
-        mode,
-        EditMode::InPlace,
-        "premise: the setting on gives the first pane InPlace"
-    );
+    turn_in_place(&core, &waiter, first, "the first pane");
 
-    set_setting(false);
     self_sigkill(&core);
     poll_until(
         &waiter,
@@ -680,33 +537,27 @@ fn a_pane_bound_after_a_restart_takes_the_setting() {
     assert_eq!(
         after,
         Some(EditMode::Plain),
-        "the pane bound after the restart must take the setting off, Plain; it is {after:?}, \
-         and the pane before the restart was {mode:?}"
+        "the pane bound after the restart must be Plain; it is {after:?}, and the pane before \
+         the restart was InPlace"
     );
     core.shutdown().expect("shutdown should be Ok");
 }
 
-/// E10: a session client reads each pane's mode from the state it takes: the first pane's, and
-/// none for a preview beside it. Through a server alone, since the client is its subject. A
-/// timeout on the first pane's mode means the session state carries no mode.
+/// E10: a session client reads each pane's mode from the state it takes: the first pane's, which
+/// Edit in Place turned in place, and none for a preview beside it. Through a server alone, since
+/// the client is its subject. A timeout on the first pane's mode means the session state carries
+/// no mode.
 #[test]
 fn a_client_reads_each_panes_mode_from_its_state() {
-    let _lock = hold_setting();
-    set_setting(true);
     let (client, waiter, cwd, layout) = start_served_panes();
     let first = first_pane(&layout);
     let win = pane_window(&layout, first);
-    let layout = poll_layout(
-        &client,
-        &waiter,
-        "the client's layout to give the first pane a mode",
-        |l| pane_edit_mode(l, first).is_some(),
-    );
+    let layout = turn_in_place(&client, &waiter, first, "the first pane");
     let mode = pane_edit_mode(&layout, first);
     assert_eq!(
         mode,
         Some(EditMode::InPlace),
-        "the client must read the first pane InPlace, the setting on; it read {mode:?}"
+        "the client must read the first pane InPlace after Edit in Place; it read {mode:?}"
     );
     edit_doc(&client, &waiter, &cwd, win);
 
@@ -735,4 +586,74 @@ fn a_client_reads_each_panes_mode_from_its_state() {
         "beside the preview, the client must still read the first pane InPlace; it read {after:?}"
     );
     client.shutdown().expect("shutdown should be Ok");
+}
+
+/// The `wolf.sqlite` every core of this binary opens.
+fn hermetic_db() -> rusqlite::Connection {
+    rusqlite::Connection::open(hermetic_state_dir().join("wolf.sqlite"))
+        .expect("failed to open the binary's wolf.sqlite")
+}
+
+/// The `value` of the `edit_in_place` row of `settings` and the `version` of the `settings` row
+/// of `schema`, each `None` when its row or table is gone.
+fn older_settings(db: &rusqlite::Connection) -> (Option<i64>, Option<i64>) {
+    let read = |sql: &str| db.query_row(sql, [], |row| row.get::<_, i64>(0)).ok();
+    (
+        read("SELECT value FROM settings WHERE name = 'edit_in_place'"),
+        read("SELECT version FROM schema WHERE name = 'settings'"),
+    )
+}
+
+/// E11: a `wolf.sqlite` that holds the `settings` table an older Wolf made, its `edit_in_place`
+/// row on, opens: the core's stores read and write it, the first pane is plain, and the table and
+/// its `schema` row are left as they were. In process alone, since its subject is the file the core
+/// opens, not what a client relays.
+///
+/// The seed is the table as that Wolf's `TableSpec` made it: a `schema` row `('settings', 1)` and
+/// the columns `name TEXT PRIMARY KEY, value INTEGER NOT NULL`. The seed reads back as a premise,
+/// so a read of `None` after the core means the core dropped or rewrote it.
+#[test]
+fn an_older_settings_table_is_left_and_the_first_pane_is_plain() {
+    let db = hermetic_db();
+    db.execute_batch(
+        "CREATE TABLE IF NOT EXISTS schema (name TEXT PRIMARY KEY, version INTEGER NOT NULL);
+         INSERT OR REPLACE INTO schema (name, version) VALUES ('settings', 1);
+         CREATE TABLE IF NOT EXISTS settings (name TEXT PRIMARY KEY, value INTEGER NOT NULL);
+         INSERT OR REPLACE INTO settings (name, value) VALUES ('edit_in_place', 1);",
+    )
+    .expect("failed to seed the older settings table");
+    let seeded = older_settings(&db);
+    assert_eq!(
+        seeded,
+        (Some(1), Some(1)),
+        "premise: the seeded settings row and its schema row read back; read (value, version)"
+    );
+
+    let (core, waiter, _cwd, layout) = start_panes();
+    let first = first_pane(&layout);
+    let (mode, _) = wait_edit_mode(&core, &waiter, first, "the first pane");
+    let key = "e11_older_settings_table";
+    let mru = core.command_mru();
+    mru.record(key);
+    let recent = mru.recent();
+    assert!(
+        recent.iter().any(|k| k == key),
+        "premise: the core's stores open on the seeded wolf.sqlite, so a command recency recorded \
+         through them reads back; recent() is {recent:?}"
+    );
+    assert_eq!(
+        mode,
+        EditMode::Plain,
+        "over a wolf.sqlite whose older settings table holds edit_in_place on, the first pane must \
+         be Plain; it took {mode:?}"
+    );
+    core.shutdown().expect("shutdown should be Ok");
+
+    let after = older_settings(&db);
+    assert_eq!(
+        after,
+        (Some(1), Some(1)),
+        "the core must leave the older settings table and its schema row as they were; read \
+         (value of edit_in_place, schema version), None for a row or table that is gone"
+    );
 }

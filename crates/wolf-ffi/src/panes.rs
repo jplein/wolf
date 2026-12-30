@@ -9,8 +9,8 @@ use crate::{
 };
 use std::sync::Arc;
 use wolf_core::{
-    DropTarget, FocusDir, LayoutIntent, LayoutNode, PaneBinding, PaneEdge, PaneLayout, PaneStatus,
-    RestorePhase, SplitOrientation, WinInfo,
+    DropTarget, EditMode, FocusDir, LayoutIntent, LayoutNode, PaneBinding, PaneEdge, PaneLayout,
+    PaneStatus, RestorePhase, SplitOrientation, WinInfo,
 };
 
 /// The `orientation` discriminant of `o`.
@@ -224,6 +224,15 @@ impl FfiPaneLayout {
     pub fn pane_themes(&self) -> Vec<String> {
         guarded(None, Vec::new(), || {
             self.per_pane(|p| p.theme.map_or_else(String::new, |t| t.name().to_owned()))
+        })
+    }
+
+    /// Per bound pane: whether it is an edit pane that edits in place, by its
+    /// [`wolf_core::PaneBinding::edit_mode`].
+    #[must_use]
+    pub fn pane_in_place(&self) -> Vec<bool> {
+        guarded(None, Vec::new(), || {
+            self.per_pane(|p| p.edit_mode == Some(EditMode::InPlace))
         })
     }
 

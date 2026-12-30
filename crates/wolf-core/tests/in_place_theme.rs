@@ -5,11 +5,10 @@
 //! buffer shows no page, takes no theme and is left alone by Set Theme; and a restored edit pane
 //! that edits in place takes the theme it was saved in, and is saved in its pane's theme.
 //!
-//! Every core of the binary reads the edit-in-place setting and the default theme from the
-//! binary's hermetic `wolf.sqlite`, so each case holds [`hold_setting`]'s lock for its whole run
-//! and writes both before its core starts. A case starts its core in a directory of its own
-//! holding `a.md`, `b.md`, `c.md` and `c.txt`. A window shows an edit-in-place page while it has
-//! an entry in `Snapshot.in_place`.
+//! Every core of the binary reads the default theme from the binary's hermetic `wolf.sqlite`, so
+//! each case holds [`STORE_LOCK`] for its whole run and writes the default before its core starts.
+//! A case starts its core in a directory of its own holding `a.md`, `b.md`, `c.md` and `c.txt`. A
+//! window shows an edit-in-place page while it has an entry in `Snapshot.in_place`.
 //!
 //! IT2 and IT5 run as `<name>` on a `WolfCore` in process and as `<name>_through_server` on a
 //! `SessionClient`. The other cases run in process alone: what they assert of a client is what
@@ -18,15 +17,14 @@
 //!
 //! ## Premises about the components
 //!
-//! - With the setting on, the first pane's window shows the startup buffer `Untitled.md` in place
-//!   at once, a page, so a case whose pane must show no page before it acts starts its core under
-//!   the setting off and turns the pane in place with Toggle Edit in Place. IT1 and IT3 assert
-//!   the window has no entry before the toggle.
+//! - A pane turned in place on the startup buffer `Untitled.md` shows a page at once, so a case
+//!   whose pane must show no page before it acts turns it in place with Edit in Place only then.
+//!   IT1 asserts the window has no entry before Edit in Place.
 //! - A window in place on `c.txt`, which is no Markdown buffer, has no entry in `Snapshot.in_place`.
 //!   IT3 asserts it.
-//! - A split of a pane that edits in place edits in place on the same file. IT2 asserts it.
-//! - `open_preview` and `edit_source` change what a window shows and keep the window, and so its
-//!   pane. IT4 asserts it.
+//! - A split of a pane that edits in place edits in place on the same file. IT2 and IT3 assert it.
+//! - `open_preview` and Edit in Place from a preview change what a window shows and keep the
+//!   window, and so its pane. IT4 asserts it.
 //!
 //! | ID | Test |
 //! | --- | --- |
@@ -41,13 +39,13 @@
 mod common;
 
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use common::{
-    ex_command, flip, hermetic_state_dir, hold_setting, pane_edit_mode, pane_window, poll_until,
-    set_setting, split_by_op, start_core_at, start_served_at, sync_settle, wait_first_pane,
-    FlushWaiter, FLUSH_TIMEOUT,
+    ex_command, hermetic_state_dir, pane_edit_mode, pane_window, poll_until, split_by_op,
+    start_core_at, start_served_at, sync_settle, turn_in_place, wait_first_pane, FlushWaiter,
+    FLUSH_TIMEOUT,
 };
 use wolf_core::app_state::{Layout, Node, Pane, PaneOrientation, TabContent};
 use wolf_core::{
@@ -57,6 +55,15 @@ use wolf_core::{
 
 /// How long a change that must not happen is given to happen anyway.
 const SETTLE: Duration = Duration::from_millis(1500);
+
+/// Held for its whole run by every case, since every core of the binary reads the default from one
+/// `wolf.sqlite`.
+static STORE_LOCK: Mutex<()> = Mutex::new(());
+
+/// Takes [`STORE_LOCK`], whether or not a case that held it panicked.
+fn lock_store() -> MutexGuard<'static, ()> {
+    STORE_LOCK.lock().unwrap_or_else(PoisonError::into_inner)
+}
 
 /// A store over the `wolf.sqlite` every core of this binary opens.
 fn theme_store() -> PreviewThemeStore {
@@ -87,14 +94,12 @@ struct Started<C> {
     cwd: PathBuf,
 }
 
-/// Writes the setting `on` and the default `default`, builds the directory and starts a core in
-/// it by `start`, without waiting for any pane.
+/// Writes the default `default`, builds the directory and starts a core in it by `start`, without
+/// waiting for any pane.
 fn unsynced<C: CoreApi>(
     start: impl FnOnce(PathBuf) -> (C, FlushWaiter),
-    on: bool,
     default: PreviewTheme,
 ) -> Started<C> {
-    set_setting(on);
     write_default(default);
     let dir = tempfile::tempdir().expect("failed to create the temp dir");
     let cwd = std::fs::canonicalize(dir.path()).expect("failed to canonicalize the temp dir");
@@ -114,14 +119,20 @@ fn unsynced<C: CoreApi>(
     }
 }
 
-/// [`unsynced`], then waits for the core's first pane.
+/// [`unsynced`], then waits for the core's first pane, and turns it in place when `on`.
 fn started<C: CoreApi>(
     start: impl FnOnce(PathBuf) -> (C, FlushWaiter),
     on: bool,
     default: PreviewTheme,
 ) -> Started<C> {
-    let t = unsynced(start, on, default);
-    wait_first_pane(&t.core, &t.waiter);
+    let t = unsynced(start, default);
+    let layout = wait_first_pane(&t.core, &t.waiter);
+    if on {
+        let pane = layout
+            .active
+            .expect("wait_first_pane returned only with an active first pane");
+        turn_in_place(&t.core, &t.waiter, pane, "the first pane");
+    }
     t
 }
 
@@ -235,7 +246,7 @@ fn theme_of(layout: &PaneLayout, pane: PaneId) -> Option<PreviewTheme> {
 /// module's doc says.
 #[test]
 fn a_pane_that_edits_in_place_takes_the_default_at_its_first_page() {
-    let _lock = hold_setting();
+    let _lock = lock_store();
     let t = started(start_core_at, false, PreviewTheme::Traditional);
     t.open("a.md");
     let pane = t.active();
@@ -249,13 +260,13 @@ fn a_pane_that_edits_in_place_takes_the_default_at_its_first_page() {
     assert_eq!(
         before,
         (Some(EditMode::Plain), None, None),
-        "premise: under the setting off, pane {pane} on a.md is plain, its window {win} shows no \
-         page and the pane has no theme; read (mode, page, theme)"
+        "premise: pane {pane} on a.md is plain, its window {win} shows no page and the pane has \
+         no theme; read (mode, page, theme)"
     );
 
     write_default(PreviewTheme::Modern);
-    flip(&t.core, "on a.md");
-    let layout = t.poll_page(pane, win, "a.md", "Toggle Edit in Place turned it in place");
+    turn_in_place(&t.core, &t.waiter, pane, "on a.md");
+    let layout = t.poll_page(pane, win, "a.md", "Edit in Place turned it in place");
     let theme = theme_of(&layout, pane);
     assert_eq!(
         theme,
@@ -269,14 +280,14 @@ fn a_pane_that_edits_in_place_takes_the_default_at_its_first_page() {
 /// IT2.
 #[test]
 fn set_theme_sets_a_pane_that_edits_in_place_and_the_default_alone() {
-    let _lock = hold_setting();
+    let _lock = lock_store();
     set_theme_sets_a_pane_that_edits_in_place_and_the_default_alone_case(start_core_at);
 }
 
 /// IT2 through a session server.
 #[test]
 fn set_theme_sets_a_pane_that_edits_in_place_and_the_default_alone_through_server() {
-    let _lock = hold_setting();
+    let _lock = lock_store();
     set_theme_sets_a_pane_that_edits_in_place_and_the_default_alone_case(start_served_at);
 }
 
@@ -320,20 +331,19 @@ fn set_theme_sets_a_pane_that_edits_in_place_and_the_default_alone_case<C: CoreA
 }
 
 /// IT3: a pane in place on `c.txt` shows no page, so it takes no theme, and Set Theme sets
-/// neither it nor the default. In process alone, as the module's doc says.
+/// neither it nor the default. Edit in Place runs on Markdown alone, so the pane is the split of
+/// a pane turned in place on `a.md` and then opened on `c.txt`, a new pane that has shown no page.
+/// In process alone, as the module's doc says.
 #[test]
 fn a_pane_in_place_with_no_page_takes_no_theme_and_set_theme_does_nothing() {
-    let _lock = hold_setting();
+    let _lock = lock_store();
     let t = started(start_core_at, false, PreviewTheme::Traditional);
+    t.open("a.md");
+    let first = t.active();
+    turn_in_place(&t.core, &t.waiter, first, "the first pane on a.md");
     t.open("c.txt");
-    let pane = t.active();
-    let win = pane_window(&t.core.pane_layout(), pane);
-    let page = t.page_of(win);
-    assert_eq!(
-        page, None,
-        "premise: under the setting off, window {win} on c.txt shows no page, but shows {page:?}"
-    );
-    flip(&t.core, "on c.txt");
+    let (pane, layout) = split_by_op(&t.core, &t.waiter, SplitOrientation::Vertical);
+    let win = pane_window(&layout, pane);
     let layout = sync_settle(&t.core, &t.waiter, SETTLE);
     let (mode, page) = (pane_edit_mode(&layout, pane), t.page_of(win));
     assert_eq!(
@@ -368,7 +378,7 @@ fn a_pane_in_place_with_no_page_takes_no_theme_and_set_theme_does_nothing() {
 /// place, while the stored default is Modern. In process alone, as the module's doc says.
 #[test]
 fn a_pane_keeps_its_theme_from_its_page_to_a_preview_and_back() {
-    let _lock = hold_setting();
+    let _lock = lock_store();
     let t = started(start_core_at, true, PreviewTheme::Traditional);
     let (pane, win, _) = t.open_in_place("a.md");
     t.set_theme(pane, PreviewTheme::Manuscript);
@@ -404,16 +414,16 @@ fn a_pane_keeps_its_theme_from_its_page_to_a_preview_and_back() {
          {theme:?}; Modern is the stored default"
     );
 
-    let edited = t.core.edit_source();
+    let changed = t.core.edit_in_place();
     assert!(
-        edited > 0,
-        "premise: edit_source on the preview edits a.md, but it answered {edited}"
+        changed,
+        "premise: Edit in Place on the preview edits a.md in place, but it answered false"
     );
     t.poll_page(
         pane,
         win,
         "a.md",
-        "edit_source returned it to its source in place",
+        "Edit in Place returned it to its source in place",
     );
     let layout = sync_settle(&t.core, &t.waiter, SETTLE);
     let theme = theme_of(&layout, pane);
@@ -429,14 +439,14 @@ fn a_pane_keeps_its_theme_from_its_page_to_a_preview_and_back() {
 /// IT5.
 #[test]
 fn a_restored_pane_that_edits_in_place_takes_its_saved_theme_and_saves_it() {
-    let _lock = hold_setting();
+    let _lock = lock_store();
     a_restored_pane_that_edits_in_place_takes_its_saved_theme_and_saves_it_case(start_core_at);
 }
 
 /// IT5 through a session server.
 #[test]
 fn a_restored_pane_that_edits_in_place_takes_its_saved_theme_and_saves_it_through_server() {
-    let _lock = hold_setting();
+    let _lock = lock_store();
     a_restored_pane_that_edits_in_place_takes_its_saved_theme_and_saves_it_case(start_served_at);
 }
 
@@ -479,7 +489,7 @@ fn saved_edit(pane: &Pane) -> Option<(String, bool, PreviewTheme)> {
 fn a_restored_pane_that_edits_in_place_takes_its_saved_theme_and_saves_it_case<C: CoreApi>(
     start: impl FnOnce(PathBuf) -> (C, FlushWaiter),
 ) {
-    let t = unsynced(start, false, PreviewTheme::Manuscript);
+    let t = unsynced(start, PreviewTheme::Manuscript);
     let root = Node::Layout(Layout {
         orientation: PaneOrientation::Vertical,
         weights: vec![0.25, 0.25, 0.5],
@@ -569,7 +579,7 @@ fn a_restored_pane_that_edits_in_place_takes_its_saved_theme_and_saves_it_case<C
 /// module's doc says.
 #[test]
 fn a_lone_empty_pane_saved_in_place_gives_the_bound_pane_its_theme() {
-    let _lock = hold_setting();
+    let _lock = lock_store();
     let t = started(start_core_at, false, PreviewTheme::Traditional);
     let first = t.active();
     t.core.restore_panes(&TabContent {
@@ -616,7 +626,7 @@ fn a_lone_empty_pane_saved_in_place_gives_the_bound_pane_its_theme() {
 /// module's doc says.
 #[test]
 fn the_preview_theme_commands_set_an_active_pane_that_edits_in_place() {
-    let _lock = hold_setting();
+    let _lock = lock_store();
     let t = started(start_core_at, true, PreviewTheme::Traditional);
     let (pane, _, _) = t.open_in_place("a.md");
     let _ = t.core.drain_commands();

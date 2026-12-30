@@ -50,8 +50,8 @@ const EM_PARAGRAPHS_BELOW: usize = 100;
 /// it on every run.
 const EM_DOWN_DETENTS: usize = 30;
 
-/// A cold page's budget from a toggle: the wake, the web view's WebProcess spawn, core's render
-/// and the full load.
+/// A cold page's budget from Edit in Place: the wake, the web view's WebProcess spawn, core's
+/// render and the full load.
 const EM_PAGE_SETTLE: &str = "3.0";
 
 /// How far the popup may sit from the place wanted, in px: its margins are whole pixels.
@@ -68,7 +68,7 @@ const EM_MARKERS: [&str; 6] = [
 ];
 
 /// What each of [`EM_BODY`]'s exit codes means, for failure messages.
-const EM_CODES: &str = "Exit 29: Neovim did not answer readback G, after the toggle.";
+const EM_CODES: &str = "Exit 29: Neovim did not answer readback G, after Edit in Place.";
 
 /// The body of [`EM_DOC_FILE`]: a heading, forty one-line paragraphs, the paragraph of
 /// [`EM_ANCHOR_ROWS`] on [`EM_ANCHOR_LINE`], then [`EM_PARAGRAPHS_BELOW`] one-line paragraphs,
@@ -88,10 +88,10 @@ fn em_body() -> String {
 /// Body of [`edit_in_place_menu_opens_under_the_cursors_cell_under_cage`], appended to
 /// [`POINTER_PREAMBLE`] and [`EXTRAS_HELPERS`].
 ///
-/// Set `completeopt=menuone,noinsert`, open [`EM_DOC_FILE`] on line 3, toggle it in place and
+/// Set `completeopt=menuone,noinsert`, open [`EM_DOC_FILE`] on line 3, run `:WolfEditInPlace` and
 /// read G. Move to [`EM_ANCHOR_LINE`], type `A`, a space and Ctrl+N, M1. Wheel one detent up over
 /// the page, M2; wheel [`EM_DOWN_DETENTS`] down, M3. Kill the page's web process and type Ctrl+N,
-/// M4, then Ctrl+N again, M5. Press Escape, toggle plain, type `A`, a space and Ctrl+N, M6. Each
+/// M4, then Ctrl+N again, M5. Press Escape, `:WolfEdit`, type `A`, a space and Ctrl+N, M6. Each
 /// marker follows a settle.
 ///
 /// ## Exit codes it adds to [`POINTER_PREAMBLE`]'s 11-15
@@ -116,7 +116,7 @@ open_menu() {
 nvim_ex "set completeopt=menuone,noinsert"
 nvim_ex "e $EM_DOC"
 nvim_ex "call cursor(3, 1)"
-nvim_ex "WolfToggleEditInPlace"
+nvim_ex "WolfEditInPlace"
 sleep "$EM_PAGE_SETTLE"
 wtype -- ":call writefile([win_getid()], '$EM_G')"
 wtype -k Return
@@ -158,7 +158,7 @@ echo "$EM_M5" >&2
 # --- M6: the menu over the plain grid ------------------------------------------
 wtype -k Escape
 sleep "$SETTLE"
-nvim_ex "WolfToggleEditInPlace"
+nvim_ex "WolfEdit"
 sleep "$MOVE_SETTLE"
 open_menu
 echo "$EM_M6" >&2

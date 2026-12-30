@@ -7,12 +7,12 @@
 //! stands, the rows where a slice Neovim moved landed, and the count of acts that tells the page
 //! to follow the cursor, and the grid's columns it carries.
 //!
-//! Every case writes the edit-in-place setting on, so it holds [`hold_setting`]'s lock for its
-//! whole run. It writes its document into the cwd as [`DOC`], edits it in the first pane's
-//! window, asserts the units its body carries as a premise, and builds each presentation from one
-//! snapshot, read once a frame of that document's buffer stands in it. Before the edit the window
-//! shows another listed buffer, which has a frame of its own, so every read filters frames by the
-//! case's buffer. A case reads the presentation as the page does, as JSON.
+//! Every case turns its first pane in place by Edit in Place. It writes its document into the cwd
+//! as [`DOC`], edits it in the first pane's window, asserts the units its body carries as a
+//! premise, and builds each presentation from one snapshot, read once a frame of that document's
+//! buffer stands in it. Before the edit the window shows another listed buffer, which has a frame
+//! of its own, so every read filters frames by the case's buffer. A case reads the presentation as
+//! the page does, as JSON.
 //!
 //! `build` reads only the snapshot it is given, and a session client's snapshot is a replica of
 //! its server's, so each case runs in process alone.
@@ -132,16 +132,13 @@ use std::time::Duration;
 use serde_json::Value;
 
 use common::{
-    edit_in, ex_command, feed, first_pane, focus_pane_now, hold_setting, pane_window, poll_until,
-    probe_values, set_setting, split_by_op, start_panes, sync_settle, wait_edit_mode, window_bufnr,
-    FlushWaiter,
+    edit_in, ex_command, feed, first_pane, focus_pane_now, pane_window, poll_until, probe_values,
+    split_by_op, start_panes, sync_settle, turn_in_place, window_bufnr, FlushWaiter,
 };
 use wolf_core::markdown::active_range::OVERSCAN_ROWS;
 use wolf_core::markdown::presentation::build;
 use wolf_core::markdown::slice::{PageView, ViewedFrame};
-use wolf_core::{
-    EditMode, InPlaceFrame, InputEvent, PaneId, Rgb, Snapshot, SplitOrientation, WolfCore,
-};
+use wolf_core::{InPlaceFrame, InputEvent, PaneId, Rgb, Snapshot, SplitOrientation, WolfCore};
 
 /// How long a change that must not happen is given to happen anyway.
 const NEGATIVE_SETTLE: Duration = Duration::from_millis(1500);
@@ -182,9 +179,8 @@ struct Case {
     buf: i64,
 }
 
-/// Writes the setting on, starts a core, writes `text` as [`DOC`] into its cwd, edits it in the
-/// first pane's window, which must be in place, and asserts as a premise that its body carries
-/// `units`. The caller holds [`hold_setting`]'s lock.
+/// Starts a core, turns its first pane in place, writes `text` as [`DOC`] into its cwd, edits it
+/// in the pane's window and asserts as a premise that its body carries `units`.
 fn start_case(text: &str, units: &[(u32, u32)]) -> Case {
     start_case_made(|_, _| text.to_owned(), units)
 }
@@ -192,17 +188,11 @@ fn start_case(text: &str, units: &[(u32, u32)]) -> Case {
 /// [`start_case`] with the document `text` makes from the core and the first pane's window before
 /// the window edits it.
 fn start_case_made(text: impl FnOnce(&WolfCore, i64) -> String, units: &[(u32, u32)]) -> Case {
-    set_setting(true);
     let (core, waiter, cwd, layout) = start_panes();
     let pane = first_pane(&layout);
     let win = pane_window(&layout, pane);
+    turn_in_place(&core, &waiter, pane, "the first pane");
     std::fs::write(cwd.join(DOC), text(&core, win)).expect("failed to write the case's document");
-    let (mode, _) = wait_edit_mode(&core, &waiter, pane, "the first pane");
-    assert_eq!(
-        mode,
-        EditMode::InPlace,
-        "premise: the setting on gives the first pane InPlace"
-    );
     edit_in(&core, &waiter, win, DOC);
     let buf = window_bufnr(&core, win).expect("edit_in returned only once the window showed it");
     poll_until(
@@ -369,7 +359,6 @@ fn run_json(run: &Value) -> Value {
 /// each the grid row's text, and no line of the grid below the range.
 #[test]
 fn a_presentation_holds_the_ranges_rows_and_none_below() {
-    let _lock = hold_setting();
     let case = start_case(ROWS_DOC, &ROWS_UNITS);
     feed(&case.core, "4G");
     let snap = pinned_on(&case, case.win, (3, 6));
@@ -466,7 +455,6 @@ fn a_presentation_holds_the_ranges_rows_and_none_below() {
 /// at its column.
 #[test]
 fn a_wide_characters_run_starts_at_its_own_column() {
-    let _lock = hold_setting();
     let case = start_case(WIDE_DOC, &ONE_LINE_UNITS);
     feed(&case.core, "3G");
     let snap = pinned_on(&case, case.win, (3, 4));
@@ -529,7 +517,6 @@ fn a_wide_characters_run_starts_at_its_own_column() {
 /// none; each carries the focus its caller gives.
 #[test]
 fn the_cursor_is_presented_only_on_its_windows_grid() {
-    let _lock = hold_setting();
     let case = start_case(ROWS_DOC, &ROWS_UNITS);
     let (core, waiter, other) = (&case.core, &case.waiter, case.win);
     feed(core, "4G0lll");
@@ -614,7 +601,6 @@ fn the_cursor_is_presented_only_on_its_windows_grid() {
 /// grid cell at its column, and its background too, but none where that is the default.
 #[test]
 fn a_runs_colours_are_its_highlights_with_the_default_background_as_none() {
-    let _lock = hold_setting();
     let case = start_case(STYLED_DOC, &ONE_LINE_UNITS);
     feed(&case.core, "3G");
     let snap = pinned_on(&case, case.win, (3, 4));
@@ -671,7 +657,6 @@ fn a_runs_colours_are_its_highlights_with_the_default_background_as_none() {
 /// highlight changes.
 #[test]
 fn every_cell_of_a_run_has_the_runs_highlight() {
-    let _lock = hold_setting();
     let case = start_case(STYLED_DOC, &ONE_LINE_UNITS);
     feed(&case.core, "3G");
     let snap = pinned_on(&case, case.win, (3, 4));
@@ -925,7 +910,6 @@ fn inside_anchor(map: &[(usize, usize, usize)], rows: usize) -> usize {
 /// presents every row but the last as the grid holds it, and the last with no run.
 #[test]
 fn a_slice_in_a_wrapped_line_presents_no_marker_row() {
-    let _lock = hold_setting();
     let (case, frame, rows, map) = start_wrap();
     let inside = inside_anchor(&map, rows);
     // View B's window lies below view A's, since core asks no slice for a view whose covered rows
@@ -1041,7 +1025,6 @@ fn settled_act(case: &Case) -> (u64, Value) {
 /// move's from its `CursorMoved`, by premise P4.
 #[test]
 fn only_an_act_asks_the_page_to_follow() {
-    let _lock = hold_setting();
     let case = start_case(&tall_doc(), &TALL_UNITS);
     let (core, waiter, win) = (&case.core, &case.waiter, case.win);
     feed(core, "3G");
@@ -1163,7 +1146,6 @@ fn cursor_at(case: &Case, win: i64, row: usize, col: Option<usize>, after: &str)
 /// the grid holds it and presents the cursor there.
 #[test]
 fn the_cursors_row_on_the_windows_last_row_is_presented() {
-    let _lock = hold_setting();
     let case = start_case(&tall_doc(), &TALL_UNITS);
     feed(&case.core, "3G");
     let snap = pinned_on(&case, case.win, TALL_UNITS[1]);
@@ -1203,7 +1185,6 @@ fn the_cursors_row_on_the_windows_last_row_is_presented() {
 /// since Neovim marks no row 0 of a view that starts at a line's start.
 #[test]
 fn a_slice_neovim_moves_presents_the_rows_where_it_landed() {
-    let _lock = hold_setting();
     let (case, frame, rows, map) = start_wrap();
     let cols = grid_cols(&case.core, case.win);
     let inside = (1..map.len())
@@ -1284,7 +1265,6 @@ fn a_slice_neovim_moves_presents_the_rows_where_it_landed() {
 /// the marker, as the grid holds it there, and presents the cursor on it.
 #[test]
 fn the_cursors_row_under_neovims_first_row_marker_is_presented_past_it() {
-    let _lock = hold_setting();
     let (case, frame, rows, map) = start_wrap();
     let (_, sliced, _) = slice_at(&case, &frame, inside_anchor(&map, rows));
     assert!(
@@ -1359,7 +1339,6 @@ const TALLER_UNITS: [(u32, u32); 3] = [(1, 2), (3, 26), (27, 27)];
 /// row as the grid holds it and presents the cursor there.
 #[test]
 fn a_line_taller_than_the_window_presents_its_last_row() {
-    let _lock = hold_setting();
     let case = start_case_made(
         |core, win| {
             let snap = core.read_snapshot();
@@ -1415,7 +1394,6 @@ fn a_line_taller_than_the_window_presents_its_last_row() {
 /// Neovim marks a row while its `:` line is open.
 #[test]
 fn a_window_shown_whole_presents_its_marked_rows_as_the_grid_holds_them() {
-    let _lock = hold_setting();
     let (case, frame, rows, map) = start_wrap();
     let inside = inside_anchor(&map, rows);
     let (_, sliced, _) = slice_at(&case, &frame, inside);
@@ -1458,7 +1436,6 @@ fn a_window_shown_whole_presents_its_marked_rows_as_the_grid_holds_them() {
 /// range's rows, and holds the fewer columns once the grid is resized narrower.
 #[test]
 fn a_presentation_holds_its_grids_columns() {
-    let _lock = hold_setting();
     let case = start_case(ROWS_DOC, &ROWS_UNITS);
     feed(&case.core, "4G");
     let snap = pinned_on(&case, case.win, (3, 6));

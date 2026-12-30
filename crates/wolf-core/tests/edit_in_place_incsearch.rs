@@ -13,9 +13,9 @@
 //! buffer's own matches are sent only when what they are found from changed, by
 //! `specs/page-search.md#search-matches`.
 //!
-//! Every case writes the edit-in-place setting before it starts its core, so it holds
-//! [`hold_setting`]'s lock for its whole run, and every read is of the case's own buffer, since
-//! the first pane's window shows the startup buffer in place before the case's `:e`. A count that
+//! Every case turns its first pane in place by Edit in Place before its `:e`, and every read is of
+//! the case's own buffer, since the pane's window shows the startup buffer in place before the
+//! case's `:e`. A count that
 //! must stay at zero, and a frame that must not change, is read after [`sync_settle`] for
 //! [`NEGATIVE_SETTLE`].
 //!
@@ -242,14 +242,13 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use common::{
-    count_notifications, ctrl, ex_command, feed, flip, hold_setting, key, notification_count,
-    pane_window, poll_layout, poll_synced, poll_until, probe_values, record_refits,
-    recorded_refits, set_setting, start_panes, sync_settle, zeta_text, FlushWaiter, Panes,
-    DEFAULT_COLS, HEADING, OPEN_LINE, OPEN_TEXT, OPEN_UNIT, ZETA, ZETA_LINE, ZETA_PARAGRAPHS,
-    ZETA_UNIT,
+    count_notifications, ctrl, ex_command, feed, key, notification_count, pane_window, poll_synced,
+    poll_until, probe_values, record_refits, recorded_refits, start_panes, sync_settle,
+    turn_in_place, turn_plain, wait_edit_mode, zeta_text, FlushWaiter, Panes, DEFAULT_COLS,
+    HEADING, OPEN_LINE, OPEN_TEXT, OPEN_UNIT, ZETA, ZETA_LINE, ZETA_PARAGRAPHS, ZETA_UNIT,
 };
 use wolf_core::markdown::presentation::{build, Presentation};
-use wolf_core::{CoreApi, EditMode, InPlaceFrame, Key};
+use wolf_core::{CoreApi, EditMode, InPlaceFrame, Key, PaneId};
 
 /// How long a change that must not happen is given to happen anyway.
 const NEGATIVE_SETTLE: Duration = Duration::from_millis(1500);
@@ -269,43 +268,36 @@ const DOC_TEXT: &str = "# Search\n\nalpha one and alpha two\n\nThe second unit h
 /// Every `alp` of [`DOC_TEXT`], in buffer order, as `(line, start, end)`.
 const ALPS: [(u32, u32, u32); 5] = [(3, 0, 3), (3, 14, 17), (5, 22, 25), (7, 0, 3), (13, 0, 3)];
 
-/// A started case: its core, its waiter, its cwd holding [`DOC`] and its first pane's window.
+/// A started case: its core, its waiter, its cwd holding [`DOC`], and its first pane and that
+/// pane's window.
 struct Case<C> {
     core: C,
     waiter: FlushWaiter,
     cwd: PathBuf,
+    pane: PaneId,
     win: i64,
 }
 
-/// Writes the setting `on`, starts a core from `start`, writes `text` into its cwd as [`DOC`]
-/// and waits for the first pane's mode, which must be the setting's. The caller holds
-/// [`hold_setting`]'s lock.
+/// Starts a core from `start`, writes `text` into its cwd as [`DOC`], and turns the first pane in
+/// place when `on`, else waits for it to bind plain.
 fn start_case<C: CoreApi>(on: bool, start: fn() -> Panes<C>, text: &str) -> Case<C> {
-    set_setting(on);
     let (core, waiter, cwd, layout) = start();
     std::fs::write(cwd.join(DOC), text).expect("failed to write doc.md");
     let pane = layout
         .active
         .expect("the starter returned only with an active first pane");
     let win = pane_window(&layout, pane);
-    let layout = poll_layout(&core, &waiter, "the first pane to have a mode", |l| {
-        l.pane(pane).and_then(|p| p.edit_mode).is_some()
-    });
-    let mode = layout.pane(pane).and_then(|p| p.edit_mode);
-    let expected = if on {
-        EditMode::InPlace
+    if on {
+        turn_in_place(&core, &waiter, pane, "the first pane");
     } else {
-        EditMode::Plain
-    };
-    assert_eq!(
-        mode,
-        Some(expected),
-        "premise: the setting {on} gives the first pane {expected:?}"
-    );
+        let (mode, _) = wait_edit_mode(&core, &waiter, pane, "the first pane");
+        assert_eq!(mode, EditMode::Plain, "premise: the first pane is plain");
+    }
     Case {
         core,
         waiter,
         cwd,
+        pane,
         win,
     }
 }
@@ -657,13 +649,13 @@ fn start_zeta() -> (Case<wolf_core::WolfCore>, i64) {
 /// typed `alp`'s were (premise P9), a list far short of `init.lua`'s `MATCH_LIMIT`.
 #[test]
 fn return_moves_the_cursor_and_the_frame_to_the_match_and_sends_the_own_matches() {
-    let _lock = hold_setting();
     let case = start_case(true, start_panes, DOC_TEXT);
     let Case {
         core,
         waiter,
         cwd,
         win,
+        ..
     } = &case;
     let win = *win;
     let b = open_framed(core, waiter, win);
@@ -713,7 +705,6 @@ fn incsearch<C: CoreApi>(case: &Case<C>) -> String {
 /// `'incsearch'` on and sends no refit.
 #[test]
 fn every_line_from_the_page_reads_the_users_options() {
-    let _lock = hold_setting();
     let case = start_case(true, start_panes, DOC_TEXT);
     let Case {
         core, waiter, win, ..
@@ -778,11 +769,11 @@ fn every_line_from_the_page_reads_the_users_options() {
     );
 
     ex_command(core, "set incsearch");
-    flip(core, "to plain");
+    turn_plain(core, waiter, case.pane, "to plain");
     poll_synced(
         core,
         waiter,
-        &format!("premise: window {win} to leave the snapshot's in_place after the flip"),
+        &format!("premise: window {win} to leave the snapshot's in_place after Edit"),
         |c| c.read_snapshot().in_place.contains_key(&win),
         |listed| !*listed,
     );
@@ -807,7 +798,6 @@ fn every_line_from_the_page_reads_the_users_options() {
 /// its presentation holds the range's two lines, the first `para 2`.
 #[test]
 fn a_search_line_opens_on_the_range_it_opened_from() {
-    let _lock = hold_setting();
     let (case, b) = start_zeta();
     let (core, waiter, win) = (&case.core, &case.waiter, case.win);
 
@@ -852,7 +842,6 @@ fn a_search_line_opens_on_the_range_it_opened_from() {
 /// the window (premise P7).
 #[test]
 fn a_typed_pattern_frames_the_units_of_its_match() {
-    let _lock = hold_setting();
     let (case, b) = start_zeta();
     let (inc, search) = match_colours(&case);
     let before = buf_frame(&case.core, case.win, b).expect("start_zeta waited for the frame");
@@ -914,7 +903,6 @@ fn record_held(record: &str) -> bool {
 /// and its `land.row` none, with no search line holding the window (premise P13).
 #[test]
 fn escape_lands_back_on_the_range_the_line_opened_from() {
-    let _lock = hold_setting();
     let (case, b) = start_zeta();
     let seq = buf_frame(&case.core, case.win, b)
         .expect("start_zeta waited for the frame")
@@ -971,7 +959,6 @@ fn escape_lands_back_on_the_range_the_line_opened_from() {
 /// range the line opened from.
 #[test]
 fn return_lands_on_the_matchs_unit_with_the_row_the_window_drew_it_on() {
-    let _lock = hold_setting();
     let (case, b) = start_zeta();
     record_refits(&case.core);
     feed(&case.core, &format!("/{ZETA}"));
@@ -1042,7 +1029,6 @@ fn return_lands_on_the_matchs_unit_with_the_row_the_window_drew_it_on() {
 /// and no search line, and the cursor stays on line 5 (premise P13).
 #[test]
 fn a_pattern_with_no_match_lands_back() {
-    let _lock = hold_setting();
     let (case, b) = start_zeta();
     forget_line(&case);
     feed(&case.core, "/nomatchword");
@@ -1090,7 +1076,6 @@ fn a_pattern_with_no_match_lands_back() {
 /// row the window drew the match on (premise P14).
 #[test]
 fn a_backward_search_frames_its_match_and_lands_with_its_row() {
-    let _lock = hold_setting();
     let (case, b) = start_zeta();
     let above = (3, 4);
     ex_command(&case.core, &format!("call cursor({}, 1)", above.0));
@@ -1156,7 +1141,6 @@ fn a_backward_search_frames_its_match_and_lands_with_its_row() {
 /// the landing names `5-6`, the range the line opened from.
 #[test]
 fn a_visual_search_lands_once_on_the_selections_range() {
-    let _lock = hold_setting();
     let (case, b) = start_zeta();
     let seq = buf_frame(&case.core, case.win, b)
         .expect("start_zeta waited for the frame")
@@ -1231,7 +1215,6 @@ const TIMER_FILE: &str = "timer.txt";
 /// match's unit `51-52` that says a search line holds the window and not that it is shown whole.
 #[test]
 fn a_held_window_takes_no_slice_and_a_table_frames_its_match() {
-    let _lock = hold_setting();
     let (case, b) = start_zeta();
     count_notifications(&case.core);
     record_refits(&case.core);
@@ -1324,7 +1307,6 @@ fn a_held_window_takes_no_slice_and_a_table_frames_its_match() {
 /// retargets onto the match's unit with the `land.seq` of the frame before the `/`.
 #[test]
 fn with_incsearch_off_a_search_line_changes_nothing() {
-    let _lock = hold_setting();
     let (case, b) = start_zeta();
     ex_command(&case.core, "set noincsearch");
     let before = buf_frame(&case.core, case.win, b).expect("start_zeta waited for the frame");
@@ -1364,7 +1346,6 @@ fn with_incsearch_off_a_search_line_changes_nothing() {
 /// one carries a `land.seq` above that one, the last, back on `5-6` with no `land.row`.
 #[test]
 fn a_nested_line_neither_ends_nor_starts_the_state() {
-    let _lock = hold_setting();
     let (case, b) = start_zeta();
     let seq = buf_frame(&case.core, case.win, b)
         .expect("start_zeta waited for the frame")
@@ -1464,7 +1445,6 @@ fn grid_cols<C: CoreApi>(core: &C, win: i64) -> usize {
 /// first: a line shown whole ends only by a landing, so no frame said whole at any key.
 #[test]
 fn a_colon_line_that_previews_nothing_never_turns() {
-    let _lock = hold_setting();
     let (case, b) = start_zeta();
     let seq = buf_frame(&case.core, case.win, b)
         .expect("start_zeta waited for the frame")
@@ -1500,7 +1480,6 @@ fn a_colon_line_that_previews_nothing_never_turns() {
 /// lines read `para 2` again and the `land.seq` is the one before.
 #[test]
 fn a_substitute_on_the_cursors_line_previews_in_the_ranges_rows() {
-    let _lock = hold_setting();
     let (case, b) = start_zeta();
     let (core, win) = (&case.core, case.win);
     let seq = buf_frame(core, win, b)
@@ -1543,7 +1522,6 @@ fn a_substitute_on_the_cursors_line_previews_in_the_ranges_rows() {
 /// the `land.seq` before it.
 #[test]
 fn with_neither_option_a_colon_line_turns_nothing() {
-    let _lock = hold_setting();
     let (case, b) = start_zeta();
     let (core, win) = (&case.core, case.win);
 
@@ -1587,7 +1565,6 @@ fn with_neither_option_a_colon_line_turns_nothing() {
 /// window whole from the range the line opened from, `5-6`, and its `<Esc>` lands back.
 #[test]
 fn a_visual_substitute_turns_only_past_the_active_range() {
-    let _lock = hold_setting();
     let (case, b) = start_zeta();
     let core = &case.core;
     let seq = buf_frame(core, case.win, b)
@@ -1651,7 +1628,6 @@ fn a_visual_substitute_turns_only_past_the_active_range() {
 /// with a `land.seq` one above.
 #[test]
 fn a_turned_line_stays_whole_until_it_closes() {
-    let _lock = hold_setting();
     let (case, b) = start_zeta();
     let core = &case.core;
 
@@ -1706,7 +1682,6 @@ const ZETA_SUBSTITUTED: &str = "para 25 X";
 /// each unit table core offers once the substitute has edited the buffer refits again.
 #[test]
 fn return_lands_a_substitute_on_its_last_changed_line_with_its_row() {
-    let _lock = hold_setting();
     let (case, b) = start_zeta();
     record_refits(&case.core);
     feed(&case.core, &format!(":%s/{ZETA}/X"));
@@ -1787,7 +1762,6 @@ fn return_lands_a_substitute_on_its_last_changed_line_with_its_row() {
 /// line 5, not whole, with no `land.row`, and the cursor stays on line 5 (premise P19).
 #[test]
 fn a_substitute_with_no_match_lands_back() {
-    let _lock = hold_setting();
     let (case, b) = start_zeta();
     forget_line(&case);
     feed(&case.core, ":%s/nomatchword/X");
@@ -1827,7 +1801,6 @@ const PARA_3_UNIT: (u32, u32) = (7, 8);
 /// `land.seq` before the line.
 #[test]
 fn a_preview_that_wraps_a_line_grows_the_frames_rows() {
-    let _lock = hold_setting();
     let (case, b) = start_zeta();
     let (core, win) = (&case.core, case.win);
     ex_command(core, &format!("call cursor({}, 1)", PARA_3_UNIT.0));
@@ -1891,7 +1864,6 @@ fn wrap_text() -> String {
 /// `<Esc>` the frame says 3 rows again.
 #[test]
 fn a_preview_that_unwraps_a_line_shrinks_the_frames_rows() {
-    let _lock = hold_setting();
     let case = start_case(true, start_panes, &wrap_text());
     let b = open_framed(&case.core, &case.waiter, case.win);
     watch_lines(&case);

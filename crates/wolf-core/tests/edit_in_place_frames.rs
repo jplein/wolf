@@ -13,12 +13,11 @@
 //! key sends, a slice while a `:` command line is open, and a `:` line that shows the window
 //! whole before a row of the window leaves its range.
 //!
-//! Every case writes the edit-in-place setting on, so it holds [`hold_setting`]'s lock for its
-//! whole run. It writes its fixture into the cwd as [`DOC`], edits it in the first pane's window,
-//! asserts the units its body carries as a premise, and waits for that window's first frame. A
-//! wait for a frame reads the snapshot and sends no key, since a key makes Neovim flush, which
-//! would publish a frame that no flush of its own carried. A case that edits between two tables
-//! first types [`HOLD`].
+//! Every case turns its first pane in place by Edit in Place. It writes its fixture into the cwd as
+//! [`DOC`], edits it in the first pane's window, asserts the units its body carries as a premise,
+//! and waits for that window's first frame. A wait for a frame reads the snapshot and sends no key,
+//! since a key makes Neovim flush, which would publish a frame that no flush of its own carried. A
+//! case that edits between two tables first types [`HOLD`].
 //!
 //! A case whose assertions hold for any client takes any `CoreApi` and runs twice: `<name>` on a
 //! `WolfCore` in process, and `<name>_through_server` on a `SessionClient` through a session
@@ -150,12 +149,12 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use common::{
-    ch, config_in, count_notifications, ctrl, edit_in, ex_command, feed, first_pane, flip,
-    focus_pane_now, fresh_cwd, grid_of_win, hold_setting, key, notification_count, pane_window,
+    ch, config_in, count_notifications, ctrl, edit_in, ex_command, feed, first_pane,
+    focus_pane_now, fresh_cwd, grid_of_win, key, notification_count, pane_window,
     poll_states_match, poll_synced, poll_until, preview_in_another_pane, probe_values,
-    self_sigkill, serve, set_setting, settle_for, split_by_op, start_panes, start_served_panes,
-    sync_settle, wait_edit_mode, wait_first_pane, window_bufnr, window_file, FlushWaiter, Panes,
-    RawConnection, RawReader, Served, DEFAULT_COLS, DEFAULT_ROWS, HOLD,
+    self_sigkill, serve, settle_for, split_by_op, start_panes, start_served_panes, sync_settle,
+    turn_in_place, turn_in_place_at, turn_plain, wait_first_pane, window_bufnr, window_file,
+    FlushWaiter, Panes, RawConnection, RawReader, Served, DEFAULT_COLS, DEFAULT_ROWS, HOLD,
 };
 use wolf_core::app_state::Cursor;
 use wolf_core::markdown::active_range::OVERSCAN_ROWS;
@@ -163,8 +162,8 @@ use wolf_core::markdown::presentation::{build, Presentation};
 use wolf_core::markdown::slice::{PageView, ViewedFrame};
 use wolf_core::session::Replica;
 use wolf_core::{
-    CoreApi, EditMode, InPlaceFrame, InputEvent, Key, Liveness, PaneId, ServerOptions,
-    SessionServer, Snapshot, SplitOrientation, WindowCursor,
+    CoreApi, InPlaceFrame, InputEvent, Key, Liveness, PaneId, ServerOptions, SessionServer,
+    Snapshot, SplitOrientation, WindowCursor,
 };
 
 /// How long a change that must not happen is given to happen anyway.
@@ -350,10 +349,9 @@ struct Case<C> {
     probe: PathBuf,
 }
 
-/// Writes the setting on, starts a core from `start`, writes `text` as [`DOC`] into its cwd,
-/// edits it in the first pane's window, which must be in place, asserts as a premise that its
-/// body carries `units`, and waits for the window's first frame. The caller holds
-/// [`hold_setting`]'s lock.
+/// Starts a core from `start`, turns its first pane in place, writes `text` as [`DOC`] into its
+/// cwd, edits it in the pane's window, asserts as a premise that its body carries `units`, and
+/// waits for the window's first frame.
 fn start_on<C: CoreApi>(start: fn() -> Panes<C>, text: &str, units: &[(u32, u32)]) -> Case<C> {
     start_on_made(start, |_, _| text.to_owned(), units).0
 }
@@ -365,18 +363,12 @@ fn start_on_made<C: CoreApi>(
     text: impl FnOnce(&C, i64) -> String,
     units: &[(u32, u32)],
 ) -> (Case<C>, String) {
-    set_setting(true);
     let (core, waiter, cwd, layout) = start();
     let pane = first_pane(&layout);
     let win = pane_window(&layout, pane);
+    turn_in_place(&core, &waiter, pane, "the first pane");
     let text = text(&core, win);
     std::fs::write(cwd.join(DOC), &text).expect("failed to write the case's document");
-    let (mode, _) = wait_edit_mode(&core, &waiter, pane, "the first pane");
-    assert_eq!(
-        mode,
-        EditMode::InPlace,
-        "premise: the setting on gives the first pane InPlace"
-    );
     edit_in(&core, &waiter, win, DOC);
     let buf = window_bufnr(&core, win).expect("edit_in returned only once the window showed it");
     assert_units(&core, &waiter, buf, units);
@@ -634,13 +626,11 @@ struct Recorded {
     buf: i64,
 }
 
-/// Writes the setting on and `text` as [`DOC`] into a fresh cwd, serves a core there with a
-/// [`Recorder`] attached beside its client, edits the document in the first pane's window, which
-/// must be in place, asserts as a premise that its body carries `units`, and waits for the
-/// window's first recorded frame of the document's buffer. The caller holds [`hold_setting`]'s
-/// lock.
+/// Writes `text` as [`DOC`] into a fresh cwd, serves a core there with a [`Recorder`] attached
+/// beside its client, turns the first pane in place, edits the document in its window, asserts
+/// as a premise that its body carries `units`, and waits for the window's first recorded frame of
+/// the document's buffer.
 fn start_recorded(text: &str, units: &[(u32, u32)]) -> Recorded {
-    set_setting(true);
     let cwd = std::fs::canonicalize(fresh_cwd()).expect("failed to canonicalize the cwd");
     std::fs::write(cwd.join(DOC), text).expect("failed to write the case's document");
     let served = serve(
@@ -652,12 +642,7 @@ fn start_recorded(text: &str, units: &[(u32, u32)]) -> Recorded {
     let layout = wait_first_pane(client, waiter);
     let pane = first_pane(&layout);
     let win = pane_window(&layout, pane);
-    let (mode, _) = wait_edit_mode(client, waiter, pane, "the first pane");
-    assert_eq!(
-        mode,
-        EditMode::InPlace,
-        "premise: the setting on gives the first pane InPlace"
-    );
+    turn_in_place(client, waiter, pane, "the first pane");
     edit_in(client, waiter, win, DOC);
     let buf = window_bufnr(client, win).expect("edit_in returned only once the window showed it");
     assert_units(client, waiter, buf, units);
@@ -719,7 +704,6 @@ fn frames_doc_with(change: impl FnOnce(&mut Vec<&'static str>)) -> String {
 /// out, since the check holds only where no line wraps.
 #[test]
 fn an_edit_publishes_its_frame_with_its_rows() {
-    let _lock = hold_setting();
     let Recorded {
         served,
         mut recorder,
@@ -907,7 +891,6 @@ fn edit_row_misses(
 /// entered unit and the grid starting at its first line.
 #[test]
 fn a_move_publishes_the_entered_units_frame_with_its_rows() {
-    let _lock = hold_setting();
     let Recorded {
         served,
         mut recorder,
@@ -976,7 +959,6 @@ fn a_move_publishes_the_entered_units_frame_with_its_rows() {
 /// first line.
 #[test]
 fn a_scroll_that_moves_no_cursor_is_pinned_back_in_its_flush() {
-    let _lock = hold_setting();
     let Recorded {
         served,
         mut recorder,
@@ -1043,7 +1025,6 @@ fn a_scroll_that_moves_no_cursor_is_pinned_back_in_its_flush() {
 /// the window's last row its frame's anchor counts the range's rows above the view.
 #[test]
 fn a_range_taller_than_the_window_frames_its_anchor() {
-    let _lock = hold_setting();
     let text = tall_doc();
     let Recorded {
         served,
@@ -1176,7 +1157,6 @@ fn scrolloffs<C: CoreApi>(core: &C, wins: &[i64], probe: &Path) -> Vec<String> {
 /// local `scrolloff` of 5 typed in the listed window leaves it 0 while listed, and the window
 /// reads 5 once its pane is plain, over the global 3.
 fn scrolloff_case<C: CoreApi>(start: fn() -> Panes<C>) {
-    let _lock = hold_setting();
     let case = start_on(start, FRAMES_DOC, &FRAMES_UNITS);
     let (core, waiter, win, probe) = (&case.core, &case.waiter, case.win, case.probe.as_path());
 
@@ -1194,7 +1174,7 @@ fn scrolloff_case<C: CoreApi>(start: fn() -> Panes<C>) {
          :set gives 3"
     );
 
-    flip(core, "from in place to plain");
+    turn_plain(core, waiter, case.pane, "from in place to plain");
     wait_entry(core, waiter, win, false);
     let read = scrolloffs(core, &[win], probe);
     assert_eq!(
@@ -1204,7 +1184,7 @@ fn scrolloff_case<C: CoreApi>(start: fn() -> Panes<C>) {
          listed, so read the global 3; left is its effective value"
     );
 
-    flip(core, "from plain back in place");
+    turn_in_place(core, waiter, case.pane, "from plain back in place");
     wait_entry(core, waiter, win, true);
     let read = scrolloffs(core, &[win], probe);
     assert_eq!(
@@ -1217,7 +1197,7 @@ fn scrolloff_case<C: CoreApi>(start: fn() -> Panes<C>) {
     let (pane, layout) = split_by_op(core, waiter, SplitOrientation::Vertical);
     let split = pane_window(&layout, pane);
     wait_entry(core, waiter, split, true);
-    flip(core, "the split pane from in place to plain");
+    turn_plain(core, waiter, pane, "the split pane from in place to plain");
     wait_entry(core, waiter, split, false);
     let read = scrolloffs(core, &[split, win], probe);
     assert_eq!(
@@ -1237,7 +1217,12 @@ fn scrolloff_case<C: CoreApi>(start: fn() -> Panes<C>) {
         "with :setlocal scrolloff=5 typed in window {win}, which edits in place, its scrolloff \
          must stay 0; left is its effective value"
     );
-    flip(core, "from in place to plain after the :setlocal");
+    turn_plain(
+        core,
+        waiter,
+        case.pane,
+        "from in place to plain after the :setlocal",
+    );
     wait_entry(core, waiter, win, false);
     let read = scrolloffs(core, &[win], probe);
     assert_eq!(
@@ -1267,7 +1252,6 @@ fn a_grid_width_that_rewraps_the_range_changes_its_rows_through_server() {
 /// W6's body: a resize of the window's grid to a width that rewraps the range changes the
 /// frame's rows, and a resize back restores them, with no key sent.
 fn rewrap_case<C: CoreApi>(start: fn() -> Panes<C>) {
-    let _lock = hold_setting();
     let case = start_on(start, &wide_doc(), &WIDE_UNITS);
     let (core, waiter, win) = (&case.core, &case.waiter, case.win);
     feed(core, "3G");
@@ -1325,7 +1309,6 @@ fn a_join_frames_both_units_by_their_table_lines_through_server() {
 /// W7's body: with the table held, `1GJ` joins the heading and the paragraph, and the frame's
 /// range covers both units, by their lines in the table and as the buffer stands.
 fn join_case<C: CoreApi>(start: fn() -> Panes<C>) {
-    let _lock = hold_setting();
     let case = start_on(start, MARKS_DOC, &MARKS_UNITS);
     let (core, waiter, win) = (&case.core, &case.waiter, case.win);
     ex_command(core, HOLD);
@@ -1358,7 +1341,6 @@ fn a_line_opened_above_a_unit_joins_the_unit_above_through_server() {
 /// the unit above it, and one opened above the first line with the first unit, the view's top
 /// line on the opened line.
 fn opened_above_case<C: CoreApi>(start: fn() -> Panes<C>) {
-    let _lock = hold_setting();
     let case = start_on(start, MARKS_DOC, &MARKS_UNITS);
     let (core, waiter, win) = (&case.core, &case.waiter, case.win);
     ex_command(core, HOLD);
@@ -1411,7 +1393,6 @@ fn an_edit_refits_another_window_from_its_own_cursor_through_server() {
 /// and a line opened inside the other's range below its cursor, which moves neither its cursor
 /// nor its view, grows its range by a row.
 fn other_window_case<C: CoreApi>(start: fn() -> Panes<C>) {
-    let _lock = hold_setting();
     let case = start_on(start, FRAMES_DOC, &FRAMES_UNITS);
     let (core, waiter, probe) = (&case.core, &case.waiter, case.probe.as_path());
     let (other, _) = split_in_place(&case);
@@ -1513,7 +1494,6 @@ fn a_frame_names_the_table_its_marks_came_from_through_server() {
 /// a held table and a dropped one leave the frame's tick and table lines, while its rows follow
 /// the edit.
 fn table_case<C: CoreApi>(start: fn() -> Panes<C>) {
-    let _lock = hold_setting();
     let case = start_on(start, FRAMES_DOC, &FRAMES_UNITS);
     let (core, waiter, win, b, probe) = (
         &case.core,
@@ -1624,12 +1604,11 @@ fn table_case<C: CoreApi>(start: fn() -> Panes<C>) {
 
 // --- W11 ---------------------------------------------------------------------------------------
 
-/// W11: a pane flipped plain, a preview and a window showing a buffer that is not Markdown have
-/// no frame, a window has one again when it shows its document again, and a frame goes in the
+/// W11: a pane made plain by Edit, a preview and a window showing a buffer that is not Markdown
+/// have no frame, a window has one again when it shows its document again, and a frame goes in the
 /// snapshot its window's entry goes in.
 #[test]
 fn only_a_listed_markdown_window_has_a_frame() {
-    let _lock = hold_setting();
     let Recorded {
         served,
         mut recorder,
@@ -1641,7 +1620,7 @@ fn only_a_listed_markdown_window_has_a_frame() {
     let (client, waiter) = (&served.client, &served.waiter);
     std::fs::write(cwd.join(NOTES), "plain notes\n").expect("failed to write notes.txt");
 
-    // (a) A split pane flipped plain.
+    // (a) A split pane made plain by Edit.
     let from = recorder.mark();
     let (other_pane, layout) = split_by_op(client, waiter, SplitOrientation::Vertical);
     let other = pane_window(&layout, other_pane);
@@ -1651,7 +1630,12 @@ fn only_a_listed_markdown_window_has_a_frame() {
         &format!("premise: the split pane's window {other}, listed, to have a frame"),
         |r| r.frame(other).is_some(),
     );
-    flip(client, "the split pane from in place to plain");
+    turn_plain(
+        client,
+        waiter,
+        other_pane,
+        "the split pane from in place to plain",
+    );
     let from = recorder.mark();
     recorder.wait(
         waiter,
@@ -1710,8 +1694,13 @@ fn only_a_listed_markdown_window_has_a_frame() {
         |r| r.frame(win).is_some_and(|f| f.source_bufnr == buf),
     );
 
-    // (d) The pane flipped plain.
-    flip(client, "the first pane from in place to plain");
+    // (d) The pane made plain by Edit.
+    turn_plain(
+        client,
+        waiter,
+        pane,
+        "the first pane from in place to plain",
+    );
     let from = recorder.mark();
     let at = recorder.wait(
         waiter,
@@ -1747,8 +1736,6 @@ fn only_a_listed_markdown_window_has_a_frame() {
 /// same grid rows, folded from the records the client is sent rather than healed by a resync.
 #[test]
 fn a_session_clients_snapshot_holds_the_servers_frames() {
-    let _lock = hold_setting();
-    set_setting(true);
     let cwd = std::fs::canonicalize(fresh_cwd()).expect("failed to canonicalize the cwd");
     std::fs::write(cwd.join(DOC), FRAMES_DOC).expect("failed to write the case's document");
     let served = serve(
@@ -1757,7 +1744,9 @@ fn a_session_clients_snapshot_holds_the_servers_frames() {
     );
     let (client, waiter) = (&served.client, &served.waiter);
     let layout = wait_first_pane(client, waiter);
-    let win = pane_window(&layout, first_pane(&layout));
+    let pane = first_pane(&layout);
+    let win = pane_window(&layout, pane);
+    turn_in_place(client, waiter, pane, "the first pane");
     edit_in(client, waiter, win, DOC);
     feed(client, "5G");
     poll_states_match(
@@ -1779,11 +1768,11 @@ fn a_session_clients_snapshot_holds_the_servers_frames() {
 
 // --- W13 ---------------------------------------------------------------------------------------
 
-/// W13: after a Neovim restart, the window the restarted Neovim shows the document in has a
-/// frame again with no edit, naming its new body's tick.
+/// W13: after a Neovim restart, Edit in Place over the pane the restarted Neovim shows the
+/// document in, which binds plain, gives its window a frame again with no edit, naming its new
+/// body's tick.
 #[test]
 fn a_frame_comes_back_after_a_restart_with_no_edit() {
-    let _lock = hold_setting();
     let case = start_on(start_panes, FRAMES_DOC, &FRAMES_UNITS);
     let (core, waiter) = (&case.core, &case.waiter);
 
@@ -1809,6 +1798,7 @@ fn a_frame_comes_back_after_a_restart_with_no_edit() {
     )
     .expect("poll_until returned only once the active window showed the document");
     let b2 = window_bufnr(core, w).expect("the poll returned only once the window showed a buffer");
+    turn_in_place_at(core, waiter, w, "the pane bound after the restart");
 
     poll_synced(
         core,
@@ -1833,7 +1823,6 @@ fn a_frame_comes_back_after_a_restart_with_no_edit() {
 /// shows another buffer.
 #[test]
 fn a_frame_comes_back_after_a_restart_with_no_edit_through_server() {
-    let _lock = hold_setting();
     let Recorded {
         served,
         mut recorder,
@@ -1864,6 +1853,7 @@ fn a_frame_comes_back_after_a_restart_with_no_edit_through_server() {
     .expect("poll_until returned only once the active window showed the document");
     let b2 =
         window_bufnr(client, w).expect("the poll returned only once the window showed a buffer");
+    turn_in_place_at(client, waiter, w, "the pane bound after the restart");
 
     poll_synced(
         client,
@@ -1902,7 +1892,6 @@ fn a_restored_view_ends_pinned_in_a_window_not_current_through_server() {
 /// cursor in another unit, ends with the window's view pinned to that unit and its frame naming
 /// it.
 fn restored_view_case<C: CoreApi>(start: fn() -> Panes<C>) {
-    let _lock = hold_setting();
     let case = start_on(start, FRAMES_DOC, &FRAMES_UNITS);
     let (core, waiter) = (&case.core, &case.waiter);
     let (other, before) = split_in_place(&case);
@@ -1947,7 +1936,6 @@ fn restored_view_case<C: CoreApi>(start: fn() -> Panes<C>) {
 /// published after the wrap counted its row.
 #[test]
 fn a_frame_keeps_its_rows_while_the_completion_menu_is_open() {
-    let _lock = hold_setting();
     let (case, text) = start_on_made(
         start_panes,
         |core, win| {
@@ -2183,7 +2171,6 @@ fn line_texts(p: &Presentation) -> Vec<Option<String>> {
 /// W16.
 #[test]
 fn a_view_below_the_window_frames_the_slice_that_covers_it() {
-    let _lock = hold_setting();
     let case = view_below_case(start_panes);
     case.core.shutdown().expect("shutdown should be Ok");
 }
@@ -2192,7 +2179,6 @@ fn a_view_below_the_window_frames_the_slice_that_covers_it() {
 /// server's.
 #[test]
 fn a_view_below_the_window_frames_the_slice_that_covers_it_through_server() {
-    let _lock = hold_setting();
     let case = view_below_case(start_served_panes);
     let divergences = case.core.divergences();
     assert_eq!(
@@ -2265,7 +2251,6 @@ fn view_below_case<C: CoreApi>(start: fn() -> Panes<C>) -> Case<C> {
 /// covers.
 #[test]
 fn the_cursor_rides_inside_the_viewport_to_the_ranges_last_line() {
-    let _lock = hold_setting();
     let (case, frame, rows) = start_slice(start_panes);
     let height = viewport(rows);
     let shown = rows - OVERSCAN_ROWS as usize;
@@ -2321,7 +2306,6 @@ fn the_cursor_rides_inside_the_viewport_to_the_ranges_last_line() {
 /// moves no cursor and publishes no other frame.
 #[test]
 fn a_view_of_a_range_that_fits_sends_neovim_nothing() {
-    let _lock = hold_setting();
     let case = start_on(start_panes, &slice_doc(), &SLICE_UNITS);
     let (core, waiter, win, buf) = (&case.core, &case.waiter, case.win, case.buf);
     let before = wait_frame(
@@ -2351,7 +2335,6 @@ fn a_view_of_a_range_that_fits_sends_neovim_nothing() {
 /// after the page computed it, calls no slice helper and leaves the window's view pinned.
 #[test]
 fn a_view_of_a_range_the_window_left_does_nothing() {
-    let _lock = hold_setting();
     let case = start_on(start_panes, &slice_doc(), &SLICE_UNITS);
     let (core, waiter, win, buf) = (&case.core, &case.waiter, case.win, case.buf);
     let left = wait_frame(
@@ -2384,7 +2367,6 @@ fn a_view_of_a_range_the_window_left_does_nothing() {
 /// the view nor the cursor.
 #[test]
 fn a_slice_asked_for_a_range_the_window_left_does_nothing() {
-    let _lock = hold_setting();
     let case = start_on(start_panes, &slice_doc(), &SLICE_UNITS);
     let (core, waiter, win, buf) = (&case.core, &case.waiter, case.win, case.buf);
     feed(core, "3G");
@@ -2414,7 +2396,6 @@ fn a_slice_asked_for_a_range_the_window_left_does_nothing() {
 /// W21: views sent back to back for one window reach Neovim as the last of them alone.
 #[test]
 fn a_run_of_views_reaches_neovim_as_its_last() {
-    let _lock = hold_setting();
     let case = start_on(start_panes, &slice_doc(), &SLICE_UNITS);
     let (core, waiter, win, buf) = (&case.core, &case.waiter, case.win, case.buf);
     feed(core, "3G");
@@ -2524,7 +2505,6 @@ fn record_spans(record: &Record, win: i64, buf: i64) -> Option<((u32, u32), (u32
 /// W22.
 #[test]
 fn a_selection_across_a_units_end_frames_both_units() {
-    let _lock = hold_setting();
     let case = selection_case(start_panes);
     case.core.shutdown().expect("shutdown should be Ok");
 }
@@ -2533,7 +2513,6 @@ fn a_selection_across_a_units_end_frames_both_units() {
 /// server's.
 #[test]
 fn a_selection_across_a_units_end_frames_both_units_through_server() {
-    let _lock = hold_setting();
     let case = selection_case(start_served_panes);
     let divergences = case.core.divergences();
     assert_eq!(
@@ -2616,7 +2595,6 @@ fn selection_case<C: CoreApi>(start: fn() -> Panes<C>) -> Case<C> {
 /// says.
 #[test]
 fn each_selection_mode_frames_the_same_range() {
-    let _lock = hold_setting();
     let case = start_on(start_panes, LIST_DOC, &LIST_UNITS);
     let (core, waiter, win, buf) = (&case.core, &case.waiter, case.win, case.buf);
     let digits = [ch('2'), ch('G')];
@@ -2648,7 +2626,6 @@ fn each_selection_mode_frames_the_same_range() {
 /// leaves, pinned to its first line. In process alone, as the module doc says.
 #[test]
 fn o_keeps_the_range_and_moving_back_shrinks_it() {
-    let _lock = hold_setting();
     let case = start_on(start_panes, LIST_DOC, &LIST_UNITS);
     let (core, waiter, win, buf) = (&case.core, &case.waiter, case.win, case.buf);
     feed(core, "2Gv3j");
@@ -2701,7 +2678,6 @@ fn o_keeps_the_range_and_moving_back_shrinks_it() {
 /// that ends Visual mode, and `gv` grows it again, counting an act.
 #[test]
 fn esc_collapses_the_range_in_its_flush_and_gv_grows_it() {
-    let _lock = hold_setting();
     let Recorded {
         served,
         mut recorder,
@@ -2781,7 +2757,6 @@ fn esc_collapses_the_range_in_its_flush_and_gv_grows_it() {
 /// that ends Visual mode, counting an act, with the table held across the edit.
 #[test]
 fn d_collapses_the_range_in_its_flush_and_counts_an_act() {
-    let _lock = hold_setting();
     let Recorded {
         served,
         mut recorder,
@@ -2893,7 +2868,6 @@ fn tall_window<C: CoreApi>(core: &C, win: i64) -> usize {
 /// In process alone, as the module doc says.
 #[test]
 fn a_selection_of_the_whole_document_is_a_slice_that_follows_k() {
-    let _lock = hold_setting();
     let text = tall_doc();
     let case = start_on(start_panes, &text, &TALL_UNITS);
     let (core, waiter, win, buf) = (&case.core, &case.waiter, case.win, case.buf);
@@ -2952,7 +2926,6 @@ fn a_selection_of_the_whole_document_is_a_slice_that_follows_k() {
 /// frame. In process alone, as the module doc says.
 #[test]
 fn a_slice_far_from_a_selections_cursor_moves_nothing() {
-    let _lock = hold_setting();
     let case = start_on(start_panes, &tall_doc(), &TALL_UNITS);
     let (core, waiter, win, buf) = (&case.core, &case.waiter, case.win, case.buf);
     let h = tall_window(core, win);
@@ -2998,7 +2971,6 @@ fn a_slice_far_from_a_selections_cursor_moves_nothing() {
 /// alone, as the module doc says.
 #[test]
 fn a_slice_over_a_selections_cursor_moves_the_view() {
-    let _lock = hold_setting();
     let case = start_on(start_panes, &tall_doc(), &TALL_UNITS);
     let (core, waiter, win, buf) = (&case.core, &case.waiter, case.win, case.buf);
     let h = tall_window(core, win);
@@ -3047,7 +3019,6 @@ fn a_slice_over_a_selections_cursor_moves_the_view() {
 /// doc says.
 #[test]
 fn a_second_window_keeps_its_own_range_through_a_selection() {
-    let _lock = hold_setting();
     let case = start_on(start_panes, LIST_DOC, &LIST_UNITS);
     let (core, waiter, win, buf) = (&case.core, &case.waiter, case.win, case.buf);
     let (other, _) = split_in_place(&case);
@@ -3086,7 +3057,6 @@ fn a_second_window_keeps_its_own_range_through_a_selection() {
 /// In process alone, as the module doc says.
 #[test]
 fn a_set_option_measures_the_range_again() {
-    let _lock = hold_setting();
     let case = start_on(start_panes, &wide_doc(), &WIDE_UNITS);
     let (core, waiter, win, buf) = (&case.core, &case.waiter, case.win, case.buf);
     feed(core, "3G");
@@ -3134,7 +3104,6 @@ fn a_set_option_measures_the_range_again() {
 /// `d` each in turn. In process alone, as the module doc says.
 #[test]
 fn a_key_sends_one_refit() {
-    let _lock = hold_setting();
     let case = start_on(start_panes, FRAMES_DOC, &FRAMES_UNITS);
     let (core, waiter, win, buf, probe) = (
         &case.core,
@@ -3213,7 +3182,6 @@ const CODE_100_LINE: u32 = 103;
 /// says.
 #[test]
 fn a_slice_while_a_colon_line_is_open_keeps_the_act_and_the_cursor_goes_back() {
-    let _lock = hold_setting();
     let (case, _, rows) = start_slice(start_panes);
     let (core, waiter, win, buf, probe) = (
         &case.core,
@@ -3295,7 +3263,6 @@ fn a_slice_while_a_colon_line_is_open_keeps_the_act_and_the_cursor_goes_back() {
 /// helper. In process alone, as the module doc says.
 #[test]
 fn a_view_reaching_the_windows_unmarked_edge_rows_asks_no_slice() {
-    let _lock = hold_setting();
     let (case, frame, rows) = start_slice(start_panes);
     let (core, waiter, win, buf) = (&case.core, &case.waiter, case.win, case.buf);
     let height = viewport(rows);
@@ -3388,7 +3355,6 @@ fn far_units() -> Vec<(u32, u32)> {
 /// says.
 #[test]
 fn a_colon_line_turns_before_a_slot_row_leaves_its_range_through_server() {
-    let _lock = hold_setting();
     let text = far_doc();
     let Recorded {
         served,

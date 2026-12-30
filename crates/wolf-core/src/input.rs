@@ -410,13 +410,6 @@ pub enum InputEvent {
         /// The text to show.
         message: String,
     },
-    /// Show `message` in the message toast as an ordinary message and keep it in `:messages`,
-    /// through `nvim_echo` with no highlight. Sent by
-    /// [`crate::WolfCore::toggle_edit_in_place`].
-    Echo {
-        /// The text to show.
-        message: String,
-    },
     /// Give Neovim `wins`, the windows of the panes that edit in place, through the init.lua
     /// `wolf_set_in_place` helper, which replaces the list it held. Core's own: sent by
     /// [`crate::WolfCore`] each time it brings its pane layout up to date, when the in-place
@@ -539,7 +532,6 @@ impl InputEvent {
             | InputEvent::SetUiFocus { .. }
             | InputEvent::RegisterWait { .. }
             | InputEvent::EchoError { .. }
-            | InputEvent::Echo { .. }
             | InputEvent::SetInPlace { .. }
             | InputEvent::PageView { .. }
             | InputEvent::RawText { .. } => false,
@@ -584,7 +576,6 @@ impl InputEvent {
             | InputEvent::SetUiFocus { .. }
             | InputEvent::RegisterWait { .. }
             | InputEvent::EchoError { .. }
-            | InputEvent::Echo { .. }
             | InputEvent::SetInPlace { .. }
             | InputEvent::PageView { .. }
             | InputEvent::RawText { .. } => false,
@@ -799,7 +790,6 @@ pub(crate) async fn apply(
         InputEvent::SetUiFocus { gained } => set_ui_focus(nvim, *gained).await,
         InputEvent::RegisterWait { path, id } => register_wait(nvim, path, *id).await,
         InputEvent::EchoError { message } => echo_error(nvim, message).await,
-        InputEvent::Echo { message } => echo(nvim, vec![Value::from(message.as_str())]).await,
         InputEvent::SetInPlace { wins } => set_in_place(nvim, wins).await,
         InputEvent::PageView { win, view } => {
             let (held, request, paged) = {

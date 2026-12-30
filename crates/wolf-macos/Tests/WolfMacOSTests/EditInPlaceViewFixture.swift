@@ -10,12 +10,10 @@ import XCTest
 /// A `TerminalViewFixture` whose lone pane is an edit pane that edits in place on `probe.md`, a
 /// Markdown file, so core publishes its window's page.
 ///
-/// Every core of the process reads the edit-in-place setting from one `wolf.sqlite`, and a toggle
-/// over an edit pane sets it to the pane's mode, so `init` turns the pane in place only when it
-/// is not, and `shutdown()` puts back the setting it found. `init` waits for core's entry for the
-/// window, never for a web view or a page; only a test that calls `waitForPage()` may depend on
-/// the page. Every step that does not happen fails the calling test with a `premise:` message and
-/// makes `init` return `nil`.
+/// `init` turns the pane, plain on `probe.md`, in place by Edit in Place, and waits for core's
+/// entry for the window, never for a web view or a page; only a test that calls `waitForPage()`
+/// may depend on the page. Every step that does not happen fails the calling test with a
+/// `premise:` message and makes `init` return `nil`.
 ///
 /// It also reads what the edit-in-place tests compare: a window's page as a `PageRead`, its
 /// rendered text through `renderedText`, the frame core holds for the window as a `CoreFrame`,
@@ -30,8 +28,6 @@ final class EditInPlaceViewFixture {
   let win: Int64
   /// The absolute path of `probe.md`, the pane's file.
   let probePath: String
-  /// Whether the pane edited in place before `init` turned it, which is the setting it found.
-  private let settingBefore: Bool
 
   var container: PaneContainerView { base.container }
   var handle: WolfCoreHandle { base.handle }
@@ -40,8 +36,8 @@ final class EditInPlaceViewFixture {
   var web: WKWebView? { container.previewWebViews[win] }
 
   /// Writes `source`, a Markdown source, to `probe.md`, edits it in the lone pane of a core
-  /// started over `initLua` when given, turns the pane in place unless it already is, and runs
-  /// render wakes until core publishes the page's entry for the pane's window.
+  /// started over `initLua` when given, turns the pane in place by Edit in Place, and runs render
+  /// wakes until core publishes the page's entry for the pane's window.
   init?(
     source: String = PreviewViewFixture.probeSource, initLua: String? = nil,
     file: StaticString = #filePath, line: UInt = #line
@@ -77,11 +73,14 @@ final class EditInPlaceViewFixture {
       return nil
     }
 
-    // An edit pane is active, so the checkmark is its mode, which took the setting.
-    let settingBefore = handle.is_edit_in_place_active()
-    if !settingBefore {
-      container.toggleEditInPlace()
+    guard base.wake(until: { handle.is_markdown_active() }) else {
+      XCTFail(
+        "premise: \(probePath) never made Markdown the active buffer, so Edit in Place has no"
+          + " page to show", file: file, line: line)
+      base.shutdown()
+      return nil
     }
+    container.editInPlace()
     var win: Int64 = 0
     var rows: [String] = []
     let published = base.wake(until: {
@@ -101,10 +100,9 @@ final class EditInPlaceViewFixture {
     guard published else {
       XCTFail(
         "premise: the active pane, window \(container.activeWin), must edit in place on"
-          + " \(probePath) once toggled, so core publishes its entry; in_place() holds \(rows),"
-          + " the pane's mode reads \(handle.is_edit_in_place_active())", file: file,
-        line: line)
-      Self.restore(settingBefore, base: base)
+          + " \(probePath) after Edit in Place, so core publishes its entry; in_place() holds"
+          + " \(rows), and the layout reads the pane in place: \(container.activePaneEditsInPlace)",
+        file: file, line: line)
       base.shutdown()
       return nil
     }
@@ -112,7 +110,6 @@ final class EditInPlaceViewFixture {
     self.base = base
     self.win = win
     self.probePath = probePath
-    self.settingBefore = settingBefore
   }
 
   /// Runs render wakes until the pane's page has finished loading, and returns whether it did
@@ -170,17 +167,8 @@ final class EditInPlaceViewFixture {
     return last
   }
 
-  /// Puts back the setting `init` found, through a toggle over the active edit pane when its mode
-  /// differs, which sets the setting to the mode after the flip.
-  private static func restore(_ settingBefore: Bool, base: TerminalViewFixture) {
-    if base.handle.is_edit_in_place_active() != settingBefore {
-      base.container.toggleEditInPlace()
-    }
-  }
-
-  /// Puts back the setting `init` found, then shuts the core down.
+  /// Shuts the core down.
   func shutdown() {
-    Self.restore(settingBefore, base: base)
     base.shutdown()
   }
 

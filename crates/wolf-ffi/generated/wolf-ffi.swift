@@ -1728,12 +1728,8 @@ extension WolfCoreHandleRef {
         __swift_bridge__$WolfCoreHandle$is_full_width_active(ptr)
     }
 
-    public func toggle_edit_in_place() {
-        __swift_bridge__$WolfCoreHandle$toggle_edit_in_place(ptr)
-    }
-
-    public func is_edit_in_place_active() -> Bool {
-        __swift_bridge__$WolfCoreHandle$is_edit_in_place_active(ptr)
+    public func edit_in_place() -> Bool {
+        __swift_bridge__$WolfCoreHandle$edit_in_place(ptr)
     }
 
     public func full_width_for_win(_ win: Int64) -> Bool {
@@ -5206,6 +5202,10 @@ extension FfiPaneLayoutRef {
 
     public func pane_themes() -> RustVec<RustString> {
         RustVec(ptr: __swift_bridge__$FfiPaneLayout$pane_themes(ptr))
+    }
+
+    public func pane_in_place() -> RustVec<Bool> {
+        RustVec(ptr: __swift_bridge__$FfiPaneLayout$pane_in_place(ptr))
     }
 
     public func theme_names() -> RustVec<RustString> {

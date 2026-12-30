@@ -11,11 +11,12 @@
 //! bazel run -c opt //crates/wolf-core:search_paint_cost
 //! ```
 //!
-//! It writes the edit-in-place setting on, opens a temp Markdown file of [`PARAGRAPHS`]
-//! paragraphs that each hold `alpha`, searches `/alpha`, and once the buffer's matches of `alpha`,
-//! each five bytes long where those of the typed `a` to `alph` are shorter, and the window's
-//! string are published times [`SAMPLES`] calls on one snapshot read, after [`WARM_UP`]. It exits
-//! `1` unless the list is shorter than the file's `alpha`s, so that the list is at the cap.
+//! It turns its first pane in place with Edit in Place, opens a temp Markdown file of
+//! [`PARAGRAPHS`] paragraphs that each hold `alpha`, searches `/alpha`, and once the buffer's
+//! matches of `alpha`, each five bytes long where those of the typed `a` to `alph` are shorter,
+//! and the window's string are published times [`SAMPLES`] calls on one snapshot read, after
+//! [`WARM_UP`]. It exits `1` unless the list is shorter than the file's `alpha`s, so that the
+//! list is at the cap.
 //! `WOLF_STATE_DIR` always points at a temp directory, so no run touches the user's state. The
 //! paths are found as `local_hop`'s are.
 
@@ -25,7 +26,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use wolf_core::markdown::projection::search_paint;
-use wolf_core::{CoreConfig, InputEvent, Key, KeyEvent, SettingsStore, Snapshot, WakeFn, WolfCore};
+use wolf_core::{CoreConfig, InputEvent, Key, KeyEvent, Snapshot, WakeFn, WolfCore};
 
 /// The grid width.
 const COLS: u16 = 80;
@@ -132,7 +133,6 @@ fn main() {
     }
     let state = tempfile::tempdir().expect("failed to create the state dir");
     std::env::set_var("WOLF_STATE_DIR", state.path());
-    SettingsStore::open(state.path()).set_edit_in_place(true);
 
     let dir = tempfile::tempdir().expect("failed to create the temp dir");
     let file = write_doc(dir.path());
@@ -148,6 +148,15 @@ fn main() {
     wait_for(&core, &rx, "the first flush", |s| {
         (s.seq >= 1).then_some(())
     });
+    wait_for(&core, &rx, "the first pane on Markdown", |s| {
+        let layout = core.pane_layout();
+        let bound = layout
+            .panes
+            .iter()
+            .any(|p| Some(p.id) == layout.active && p.edit_mode.is_some());
+        (bound && s.is_markdown_active()).then_some(())
+    });
+    assert!(core.edit_in_place(), "Edit in Place over the first pane");
     core.send_input(InputEvent::Open { path: file });
     let (win, bufnr) = wait_for(&core, &rx, "the file's in-place frame", |s| {
         s.in_place_frames.keys().find_map(|&win| {

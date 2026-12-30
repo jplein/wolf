@@ -69,7 +69,7 @@ impl Restore {
 /// The mode each pane of `content` was saved in, depth-first: an edit pane's by its
 /// `in_place`, and `None` for a preview or a terminal pane. Read from the tab as saved, since
 /// `app_state::restored_tab` turns a preview whose source is missing into an edit pane, which
-/// takes the setting.
+/// is plain.
 pub(super) fn saved_modes(content: &TabContent) -> Vec<Option<EditMode>> {
     let Some(root) = content.root.as_ref() else {
         return Vec::new();

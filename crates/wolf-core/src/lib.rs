@@ -77,8 +77,6 @@
 //!   the servers' saved-state store, and the client ([`SessionClient`]) with its replica, reached
 //!   as `wolf_core::session::…` but for the names re-exported here.
 //! - [`config`]: the GUI-free user-preferences reader ([`WolfConfig`]).
-//! - [`settings`]: the durable settings in the `settings` table of `state_dir()/wolf.sqlite`
-//!   ([`SettingsStore`]), the edit-in-place setting among them.
 //! - [`state`]: the platform state directory and the directories Wolf keeps under it.
 //! - [`ids`]: the random IDs of a session, a window and a tab ([`SessionId`], [`WindowId`],
 //!   [`TabId`]), which the window state saves and a tab's terminal sessions carry.
@@ -129,7 +127,6 @@ pub mod saved_tab;
 pub mod search;
 pub mod search_tree;
 pub mod session;
-pub mod settings;
 pub mod shared;
 mod socket;
 pub mod state;
@@ -185,11 +182,11 @@ pub use palette::{rank_palette, PaletteRow, PaletteRowKind, PaletteWindow};
 pub use pane_model::{
     bottom_most_leaf, drawer_up_target, drop_target, focus_origin, focus_target, may_drag_pane,
     other_pane_target, pick_initial_window, restore_targets, terminal_restore, zoomed_after,
-    zoomed_other_pane_target, DrawerState, DropTarget, EditInPlaceToggle, EditMode, FocusHold,
-    LayoutNode, OtherPaneTarget, OtherSide, PaneBinding, PaneEdge, PaneId, PaneLayout, PaneOp,
-    PaneRect, PaneTree, PendingFocus, RestorePhase, RestoreTarget, RestoreTargets, TerminalRestore,
-    ZoomEvent, DRAWER_SHARE, DROP_ZONE_SHARE, EDIT_IN_PLACE_OFF_TOAST, EDIT_IN_PLACE_ON_TOAST,
-    MAX_RESTORE_DEPTH, MAX_RESTORE_LEAVES, MIN_PANE_COLS, MIN_PANE_ROWS,
+    zoomed_other_pane_target, DrawerState, DropTarget, EditMode, FocusHold, LayoutNode,
+    OtherPaneTarget, OtherSide, PaneBinding, PaneEdge, PaneId, PaneLayout, PaneOp, PaneRect,
+    PaneTree, PendingFocus, RestorePhase, RestoreTarget, RestoreTargets, TerminalRestore,
+    ZoomEvent, DRAWER_SHARE, DROP_ZONE_SHARE, MAX_RESTORE_DEPTH, MAX_RESTORE_LEAVES, MIN_PANE_COLS,
+    MIN_PANE_ROWS,
 };
 pub use pane_status::{pane_status, PaneStatus, NO_NAME};
 pub use preview_theme::PreviewThemeStore;
@@ -216,7 +213,6 @@ pub use search_tree::{
     SearchFileGroup, SearchProjection, SearchProjectionCache, SEARCH_MAX_BUDGET, SEARCH_MAX_ROWS,
 };
 pub use session::{ClientOptions, ServerOptions, SessionClient, SessionError, SessionServer};
-pub use settings::SettingsStore;
 pub use shared::WakeFn;
 pub use state::{
     backup_dir, parsers_user_dir, runtime_user_dir, seed_runtime_user_dir, spell_dir, state_dir,

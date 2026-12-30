@@ -1491,27 +1491,15 @@ impl WolfCoreHandle {
         })
     }
 
-    /// Toggle Edit in Place, through [`WolfCore::toggle_edit_in_place`]: core flips the active
-    /// edit pane's mode, or the edit-in-place setting with a toast of what it became. A no-op
-    /// once the core has been shut down.
-    pub fn toggle_edit_in_place(&self) {
-        guarded(Some(self), (), || {
-            if let Some(core) = self.core.borrow().as_ref() {
-                core.toggle_edit_in_place();
-            }
-        })
-    }
-
-    /// Whether Toggle Edit in Place's menu item is checked, through
-    /// [`WolfCore::is_edit_in_place_active`]: the active edit pane's mode, else the edit-in-place
-    /// setting. False once the core has been shut down.
-    #[must_use]
-    pub fn is_edit_in_place_active(&self) -> bool {
+    /// Edit in Place, through [`WolfCore::edit_in_place`]: core makes the active pane edit in
+    /// place, a plain edit pane on Markdown where it stands and a preview pane once it edits its
+    /// source, and answers whether it changed a pane. False once the core has been shut down.
+    pub fn edit_in_place(&self) -> bool {
         guarded(Some(self), false, || {
             self.core
                 .borrow()
                 .as_ref()
-                .is_some_and(|core| core.is_edit_in_place_active())
+                .is_some_and(|core| core.edit_in_place())
         })
     }
 
@@ -1627,10 +1615,11 @@ impl WolfCoreHandle {
 
     /// Navigates from the active PREVIEW pane back to its source file in place —
     /// the active pane becomes an edit pane — and returns the source buffer's
-    /// number.
+    /// number; from a pane that edits in place, makes it a plain edit pane and returns the number
+    /// of the buffer it shows.
     ///
-    /// Blocks briefly on the captive nvim. Returns `0` when the active buffer is
-    /// not a preview, on error, or once the core has been shut down.
+    /// Blocks briefly on the captive nvim from a preview. Returns `0` when the active pane is
+    /// neither, on error, or once the core has been shut down.
     #[must_use]
     pub fn edit_source(&self) -> i64 {
         guarded(Some(self), 0, || {

@@ -234,14 +234,14 @@ pub(crate) mod command_kind {
         PREVIEW_THEME_MODERN = 40,
         /// Set the active pane's theme to Manuscript, and the default.
         PREVIEW_THEME_MANUSCRIPT = 41,
-        /// Toggle Edit in Place: flip the active edit pane's mode and the setting with it, or the
-        /// setting alone with a toast when no edit pane is active.
-        TOGGLE_EDIT_IN_PLACE = 42,
+        /// Edit in Place: make the active pane, a plain edit pane on Markdown or a preview pane,
+        /// edit in place.
+        EDIT_IN_PLACE = 43,
     }
 
     /// The values no command holds: a removed command's, never reused. Swift decodes each as
     /// it decodes any value no constant holds.
-    pub(crate) const RETIRED: &[u8] = &[21];
+    pub(crate) const RETIRED: &[u8] = &[21, 42];
 }
 
 /// The palette-row-kind discriminants packed into

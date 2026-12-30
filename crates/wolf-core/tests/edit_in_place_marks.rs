@@ -5,10 +5,10 @@
 //! user edits between two tables; the marks going with the last in-place window and coming back
 //! with it, and after a restart; and the tick a body carries.
 //!
-//! Every case writes the edit-in-place setting on, so it holds [`hold_setting`]'s lock for its
-//! whole run. A poll calls `sync_panes` before it reads ([`poll_synced`]), since an in-process
-//! core tells Neovim which windows edit in place only from its caller's thread. The lookup is read
-//! through [`probe_values`], typed after every key the case sent before it.
+//! Every case turns its first pane in place by Edit in Place. A poll calls `sync_panes` before it
+//! reads ([`poll_synced`]), since an in-process core tells Neovim which windows edit in place only
+//! from its caller's thread. The lookup is read through [`probe_values`], typed after every key the
+//! case sent before it.
 //!
 //! A case that edits between two tables first types [`HOLD`], which keeps core's later tables
 //! from Neovim, so that its answers are those of the marks the first table left.
@@ -56,12 +56,12 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use common::{
-    edit_in, ex_command, feed, first_pane, flip, grid_of_win, hold_setting, pane_window,
-    poll_synced, poll_until, preview_in_another_pane, probe_values, self_sigkill, set_setting,
-    split_by_op, start_panes, start_served_panes, sync_settle, wait_edit_mode, window_bufnr,
+    edit_in, ex_command, feed, first_pane, grid_of_win, pane_window, poll_synced, poll_until,
+    preview_in_another_pane, probe_values, self_sigkill, split_by_op, start_panes,
+    start_served_panes, sync_settle, turn_in_place, turn_in_place_at, turn_plain, window_bufnr,
     window_file, FlushWaiter, HOLD, RELEASE,
 };
-use wolf_core::{CoreApi, EditMode, Liveness, PaneLayout, SplitOrientation};
+use wolf_core::{CoreApi, Liveness, PaneId, PaneLayout, SplitOrientation};
 
 /// How long a body that must not be rendered again, or an edit that must not be reported, is
 /// given to be anyway.
@@ -303,37 +303,31 @@ fn partition_misses(lines: &[Vec<Answer>], units: &[(u32, u32)], tick: u64) -> V
     misses
 }
 
-/// A started case: its core, its waiter, its cwd, the first pane's window, which edits the
+/// A started case: its core, its waiter, its cwd, the first pane and its window, which edits the
 /// case's document in place, the document's buffer and a probe file.
 struct Case<C> {
     core: C,
     waiter: FlushWaiter,
     cwd: PathBuf,
+    pane: PaneId,
     win: i64,
     buf: i64,
     _probe_dir: tempfile::TempDir,
     probe: PathBuf,
 }
 
-/// Writes the setting on, starts a core from `start`, writes `text` as `name` into its cwd and
-/// edits it in the first pane's window, which must be in place. The caller holds
-/// [`hold_setting`]'s lock.
+/// Starts a core from `start`, turns its first pane in place, writes `text` as `name` into its cwd
+/// and edits it in the pane's window.
 fn start_on<C: CoreApi>(
     start: fn() -> (C, FlushWaiter, PathBuf, Arc<PaneLayout>),
     name: &str,
     text: &str,
 ) -> Case<C> {
-    set_setting(true);
     let (core, waiter, cwd, layout) = start();
     std::fs::write(cwd.join(name), text).expect("failed to write the case's document");
     let pane = first_pane(&layout);
     let win = pane_window(&layout, pane);
-    let (mode, _) = wait_edit_mode(&core, &waiter, pane, "the first pane");
-    assert_eq!(
-        mode,
-        EditMode::InPlace,
-        "premise: the setting on gives the first pane InPlace"
-    );
+    turn_in_place(&core, &waiter, pane, "the first pane");
     edit_in(&core, &waiter, win, name);
     let buf = window_bufnr(&core, win).expect("edit_in returned only once the window showed it");
     let probe_dir = tempfile::tempdir().expect("failed to create the probe dir");
@@ -342,6 +336,7 @@ fn start_on<C: CoreApi>(
         core,
         waiter,
         cwd,
+        pane,
         win,
         buf,
         _probe_dir: probe_dir,
@@ -381,7 +376,6 @@ fn a_table_at_the_buffers_tick_is_taken_and_one_at_another_is_dropped_through_se
 /// is dropped and the marks of core's still answer; the same table at the buffer's tick is
 /// taken and answers.
 fn table_at_tick_case<C: CoreApi>(start: fn() -> (C, FlushWaiter, PathBuf, Arc<PaneLayout>)) {
-    let _lock = hold_setting();
     let (case, t) = start_doc(start);
     let (core, b, probe) = (&case.core, case.buf, case.probe.as_path());
     let other = "{{1, 5}, {6, 10}}";
@@ -524,7 +518,6 @@ fn the_lookup_follows_each_edit_between_two_tables_through_server() {
 /// M2's body: with core's later tables held, each edit of [`EDITS`] and its `u` leave the
 /// lookup answering the cursor's units as the buffer stands, from the first table.
 fn lookup_follows_case<C: CoreApi>(start: fn() -> (C, FlushWaiter, PathBuf, Arc<PaneLayout>)) {
-    let _lock = hold_setting();
     let (case, t) = start_doc(start);
     ex_command(&case.core, HOLD);
     for edit in &EDITS {
@@ -552,7 +545,6 @@ fn a_line_no_mark_covers_takes_the_nearest_unit_above_or_the_first_through_serve
 /// M3's body: a line opened above every mark takes the first unit that still has lines, and a
 /// line past the last mark, once that mark is deleted, the nearest unit above it.
 fn nearest_unit_case<C: CoreApi>(start: fn() -> (C, FlushWaiter, PathBuf, Arc<PaneLayout>)) {
-    let _lock = hold_setting();
     let (case, t) = start_doc(start);
     let (core, b, probe) = (&case.core, case.buf, case.probe.as_path());
     ex_command(core, HOLD);
@@ -606,7 +598,6 @@ fn a_blank_line_in_a_paragraph_is_one_unit_until_the_next_table_through_server()
 /// M4's body: a blank line opened inside the paragraph leaves one unit over both halves while
 /// core's tables are held, and two once the next table is taken.
 fn blank_line_case<C: CoreApi>(start: fn() -> (C, FlushWaiter, PathBuf, Arc<PaneLayout>)) {
-    let _lock = hold_setting();
     let (case, t) = start_doc(start);
     let (core, waiter, b, probe) = (&case.core, &case.waiter, case.buf, case.probe.as_path());
     ex_command(core, HOLD);
@@ -665,18 +656,17 @@ fn the_marks_go_when_the_pane_flips_plain_and_come_back_with_it_through_server()
     flip_plain_case(start_served_panes);
 }
 
-/// M5's body: with a preview keeping the buffer's body, the marks go when the pane flips plain,
-/// a table offered then is dropped, and the marks come back when it flips in place again, from
-/// the body that stayed.
+/// M5's body: with a preview keeping the buffer's body, the marks go when Edit makes the pane
+/// plain, a table offered then is dropped, and the marks come back when Edit in Place turns it in
+/// place again, from the body that stayed.
 fn flip_plain_case<C: CoreApi>(start: fn() -> (C, FlushWaiter, PathBuf, Arc<PaneLayout>)) {
-    let _lock = hold_setting();
     let (case, t) = start_doc(start);
     let (core, waiter, b, probe) = (&case.core, &case.waiter, case.buf, case.probe.as_path());
     preview_in_another_pane(core, waiter, case.win, b);
     sync_settle(core, waiter, NEGATIVE_SETTLE);
     let v = body_version(core, b).map(|body| body.0);
 
-    flip(core, "from in place to plain");
+    turn_plain(core, waiter, case.pane, "from in place to plain");
     poll_synced(
         core,
         waiter,
@@ -700,7 +690,7 @@ fn flip_plain_case<C: CoreApi>(start: fn() -> (C, FlushWaiter, PathBuf, Arc<Pane
          dropped; left is wolf_set_unit_table's answer and the lookup at line 1 after it"
     );
 
-    flip(core, "from plain back in place");
+    turn_in_place(core, waiter, case.pane, "from plain back in place");
     poll_synced(
         core,
         waiter,
@@ -735,7 +725,6 @@ fn the_marks_go_when_the_window_shows_another_buffer_and_come_back_through_serve
 /// M6's body: with a preview keeping the buffer's body, the marks go when the in-place window
 /// shows [`NOTES`], and come back when it shows [`DOC`] again, from the body that stayed.
 fn another_buffer_case<C: CoreApi>(start: fn() -> (C, FlushWaiter, PathBuf, Arc<PaneLayout>)) {
-    let _lock = hold_setting();
     let (case, t) = start_doc(start);
     let (core, waiter, win, b, probe) = (
         &case.core,
@@ -799,7 +788,6 @@ fn two_in_place_windows_on_one_buffer_keep_one_set_of_marks_through_server() {
 /// M7's body: two in-place windows on [`DOC`] leave one unit per line, from core's table, before
 /// and after an edit in the second, and closing the second keeps them.
 fn two_windows_case<C: CoreApi>(start: fn() -> (C, FlushWaiter, PathBuf, Arc<PaneLayout>)) {
-    let _lock = hold_setting();
     let (case, t) = start_doc(start);
     let (core, waiter, win, b, probe) = (
         &case.core,
@@ -865,11 +853,11 @@ fn two_windows_case<C: CoreApi>(start: fn() -> (C, FlushWaiter, PathBuf, Arc<Pan
     case.core.shutdown().expect("shutdown should be Ok");
 }
 
-/// M8: after a Neovim restart, the buffer the restarted Neovim shows in place has its marks again
-/// with no edit. In process alone, for I11's reason in `edit_in_place_page.rs`.
+/// M8: after a Neovim restart, Edit in Place over the pane the restarted Neovim shows the buffer
+/// in, which binds plain, gives the buffer its marks again with no edit. In process alone, for
+/// I11's reason in `edit_in_place_page.rs`.
 #[test]
 fn the_marks_come_back_after_a_restart_with_no_edit() {
-    let _lock = hold_setting();
     let (case, _) = start_doc(start_panes);
     let (core, waiter, probe) = (&case.core, &case.waiter, case.probe.as_path());
 
@@ -895,6 +883,7 @@ fn the_marks_come_back_after_a_restart_with_no_edit() {
     )
     .expect("poll_until returned only once the active window showed the document");
     let b2 = window_bufnr(core, w).expect("the poll returned only once the window showed a buffer");
+    turn_in_place_at(core, waiter, w, "the pane bound after the restart");
 
     poll_synced(
         core,
@@ -925,7 +914,6 @@ fn neovim_takes_the_table_of_the_body_core_published_through_server() {
 /// M9's body: on [`LEAVES_TEXT`], every line answers exactly the unit of the body's own table
 /// that holds it, with that table's lines and tick.
 fn published_table_case<C: CoreApi>(start: fn() -> (C, FlushWaiter, PathBuf, Arc<PaneLayout>)) {
-    let _lock = hold_setting();
     let case = start_on(start, "leaves.md", LEAVES_TEXT);
     let (core, waiter, b, probe) = (&case.core, &case.waiter, case.buf, case.probe.as_path());
     let (units, _) = poll_synced(
@@ -983,7 +971,6 @@ fn a_body_read_ahead_of_its_report_carries_its_texts_tick_through_server() {
 /// render a colour change starts reads the edited text, and its body carries that text's tick,
 /// which Neovim takes, and is not rendered again while the report stays behind it.
 fn read_ahead_case<C: CoreApi>(start: fn() -> (C, FlushWaiter, PathBuf, Arc<PaneLayout>)) {
-    let _lock = hold_setting();
     let (case, t1) = start_doc(start);
     let (core, waiter, b, probe) = (&case.core, &case.waiter, case.buf, case.probe.as_path());
     std::fs::write(case.cwd.join(NOTES), "plain notes\n").expect("failed to write notes.txt");

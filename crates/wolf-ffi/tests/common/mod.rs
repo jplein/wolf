@@ -16,10 +16,11 @@
 //! [`send_ex_command`]; the starters [`start_core`] and [`start_attached`], and
 //! [`seed_markdown_cwd`]; the readers [`frame_text`], [`terminal_row_text`],
 //! [`terminal_frame_text`], [`live_windows`], [`live_window_count`], [`ranked_snapshot`],
-//! [`rows_ending_with`], [`bufnr_for_suffix`] and [`in_place_row`]; the polls [`poll_last`], [`poll_until`] and
-//! [`poll`], and the waits built on them, each named `wait_for_…`, with
-//! [`focus_markdown_source`]; [`canonicalize`]; the vendored-tree resolvers, which read their
-//! variables through `wolf_test_support::resolve_test_runfile`; and [`copy_dir_recursive`].
+//! [`rows_ending_with`], [`bufnr_for_suffix`], [`in_place_row`] and [`active_in_place`]; the
+//! polls [`poll_last`], [`poll_until`] and [`poll`], and the waits built on them, each named
+//! `wait_for_…`, with [`focus_markdown_source`] and [`turn_in_place`]; [`canonicalize`]; the
+//! vendored-tree resolvers, which read their variables through
+//! `wolf_test_support::resolve_test_runfile`; and [`copy_dir_recursive`].
 //!
 //! A test waits through these rather than a deadline loop of its own, so that every wait is
 //! bounded by [`FLUSH_TIMEOUT`] and polls every [`POLL_INTERVAL`].
@@ -303,6 +304,42 @@ pub fn wait_for_markdown_active(handle: &WolfCoreHandle, target: bool, desc: &st
     assert_eq!(
         got, target,
         "is_markdown_active() should be {target} ({desc})"
+    );
+}
+
+/// Whether the active pane of `handle`'s published layout edits in place, by its
+/// `pane_in_place()` column; `None` while no bound pane is active.
+pub fn active_in_place(handle: &WolfCoreHandle) -> Option<bool> {
+    let layout = handle.pane_layout();
+    let at = layout
+        .pane_ids()
+        .iter()
+        .position(|&id| id == layout.active())?;
+    layout.pane_in_place().get(at).copied()
+}
+
+/// Runs Edit in Place over the active pane once it is bound and Neovim's current buffer is
+/// Markdown, then polls, syncing the panes, until the layout's `pane_in_place()` column holds it
+/// in place. Panics, as a premise, when Edit in Place answers `false`.
+pub fn turn_in_place(handle: &WolfCoreHandle) {
+    poll(
+        "premise: a bound active pane over a Markdown buffer before Edit in Place",
+        || {
+            handle.sync_panes();
+            active_in_place(handle).is_some() && handle.is_markdown_active()
+        },
+    );
+    assert!(
+        handle.edit_in_place(),
+        "premise: Edit in Place turns the active pane, plain on a Markdown buffer, in place; it \
+         answered false"
+    );
+    poll(
+        "the active pane to edit in place after Edit in Place, by pane_in_place()",
+        || {
+            handle.sync_panes();
+            active_in_place(handle) == Some(true)
+        },
     );
 }
 

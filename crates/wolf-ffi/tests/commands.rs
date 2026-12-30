@@ -47,7 +47,7 @@ use wolf_ffi::{wolf_ffi_command_kind, wolf_ffi_command_kind_end, wolf_ffi_comman
 /// The `command_kind` values a removed command held, which no command may take again. Written
 /// out rather than read from the bridge, so that a renumbering that also drops a retired value
 /// from the bridge's record fails here rather than moving with it.
-const RETIRED_COMMAND_KINDS: &[u8] = &[21];
+const RETIRED_COMMAND_KINDS: &[u8] = &[21, 42];
 
 /// Polls `handle.drain_commands()` until a command drains, and returns the first one's
 /// `kind()`, or panics after [`FLUSH_TIMEOUT`]. Returning the first kind, rather than

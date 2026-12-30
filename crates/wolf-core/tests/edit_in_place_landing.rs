@@ -10,9 +10,9 @@
 //! window's rows of its range, rows above a range that starts below the window's first row empty,
 //! and carries its `search_row`.
 //!
-//! Every case writes the edit-in-place setting before it starts its core, so it holds
-//! [`hold_setting`]'s lock for its whole run, and every read is of the case's own buffer, since the
-//! first pane's window shows the startup buffer in place before the case's `:e`. A command line is
+//! Every case turns its first pane in place by Edit in Place before its `:e`, and every read is of
+//! the case's own buffer, since the pane's window shows the startup buffer in place before the
+//! case's `:e`. A command line is
 //! open while a case reads Neovim, so a case reads Neovim during the line through the autocommands
 //! [`watch_lines`] defines, and core through the snapshot. A frame read after a change that may
 //! leave it as it was is read after [`sync_settle`] for [`SETTLE`]. Every case runs in process
@@ -158,12 +158,12 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use common::{
-    ctrl, ex_command, feed, hold_setting, pane_window, poll_layout, poll_synced, poll_until,
-    probe_values, record_refits, set_setting, start_panes, sync_settle, zeta_text, FlushWaiter,
-    HEADING, OPEN_LINE, OPEN_UNIT, ZETA, ZETA_LINE, ZETA_UNIT,
+    ctrl, ex_command, feed, pane_window, poll_synced, poll_until, probe_values, record_refits,
+    start_panes, sync_settle, turn_in_place, zeta_text, FlushWaiter, HEADING, OPEN_LINE, OPEN_UNIT,
+    ZETA, ZETA_LINE, ZETA_UNIT,
 };
 use wolf_core::markdown::presentation::{build, Presentation};
-use wolf_core::{EditMode, InPlaceFrame, InputEvent, Key, WolfCore};
+use wolf_core::{InPlaceFrame, InputEvent, Key, WolfCore};
 
 /// How long a frame that may be in flight is given to arrive before it is read.
 const SETTLE: Duration = Duration::from_millis(1500);
@@ -194,28 +194,20 @@ fn start_case() -> Case {
     start_case_on(&zeta_text(), OPEN_LINE)
 }
 
-/// Writes the setting on, starts a core, writes `text` into its cwd as [`DOC`], edits it in the
-/// first pane's window, which must edit in place, defines [`watch_lines`]' autocommands, records
+/// Starts a core, turns its first pane in place, writes `text` into its cwd as [`DOC`], edits it
+/// in the pane's window, defines [`watch_lines`]' autocommands, records
 /// every `wolf_refit` from there by [`record_refits`], puts the cursor on `open_line` and waits for
 /// its frame of `open_line` and the line after it, pinned with no line holding the window. `text`
 /// opens with [`HEADING`]'s heading, and `open_line` is a one-line paragraph with a blank line
-/// after it. The caller holds [`hold_setting`]'s lock.
+/// after it.
 fn start_case_on(text: &str, open_line: u32) -> Case {
-    set_setting(true);
     let (core, waiter, cwd, layout) = start_panes();
     std::fs::write(cwd.join(DOC), text).expect("failed to write doc.md");
     let pane = layout
         .active
         .expect("the starter returned only with an active first pane");
     let win = pane_window(&layout, pane);
-    let layout = poll_layout(&core, &waiter, "the first pane to have a mode", |l| {
-        l.pane(pane).and_then(|p| p.edit_mode).is_some()
-    });
-    assert_eq!(
-        layout.pane(pane).and_then(|p| p.edit_mode),
-        Some(EditMode::InPlace),
-        "premise: the setting on gives the first pane InPlace"
-    );
+    turn_in_place(&core, &waiter, pane, "the first pane");
     ex_command(&core, &format!("e {DOC}"));
     let buf = poll_until(
         &waiter,
@@ -472,7 +464,6 @@ fn inc_search_colour(case: &Case) -> String {
 /// sent.
 #[test]
 fn each_key_frames_the_units_of_its_landing_match() {
-    let _lock = hold_setting();
     let case = start_case();
     let a0 = buf_frame(&case)
         .expect("start_case waited for the frame")
@@ -535,7 +526,6 @@ fn each_key_frames_the_units_of_its_landing_match() {
 /// the background Neovim draws an incremental match in.
 #[test]
 fn a_match_in_the_block_the_line_opened_from_keeps_its_range() {
-    let _lock = hold_setting();
     let case = start_case();
     let inc = inc_search_colour(&case);
     let before = buf_frame(&case).expect("start_case waited for the frame");
@@ -582,7 +572,6 @@ fn a_match_in_the_block_the_line_opened_from_keeps_its_range() {
 /// covers, table lines `51-54`, that says a search line holds the window.
 #[test]
 fn a_match_across_two_blocks_frames_both() {
-    let _lock = hold_setting();
     let case = start_case();
     let typed = "/zeta\\n\\npara 26";
 
@@ -609,7 +598,6 @@ fn a_match_across_two_blocks_frames_both() {
 /// search line holding the window; line 5 then reads `zeta`.
 #[test]
 fn an_operator_pending_line_frames_its_match_and_lands_on_the_edit() {
-    let _lock = hold_setting();
     let case = start_case();
     let seq = buf_frame(&case)
         .expect("start_case waited for the frame")
@@ -664,7 +652,6 @@ fn an_operator_pending_line_frames_its_match_and_lands_on_the_edit() {
 /// line, one row a line.
 #[test]
 fn ctrl_g_and_ctrl_t_frame_the_match_they_move_to() {
-    let _lock = hold_setting();
     let case = start_case();
 
     forget_line(&case);
@@ -710,7 +697,6 @@ fn ctrl_g_and_ctrl_t_frame_the_match_they_move_to() {
 /// 0, where it stood as the line opened (premise M3), above the range.
 #[test]
 fn a_range_that_starts_below_the_windows_first_row_presents_its_rows_there() {
-    let _lock = hold_setting();
     let case = start_case();
 
     feed(&case.core, &format!("/{ZETA}"));
@@ -781,7 +767,6 @@ fn a_range_that_starts_below_the_windows_first_row_presents_its_rows_there() {
 /// lines, line `k` reading line `top_line + k` of [`zeta_text`], the last line 52's.
 #[test]
 fn a_range_that_starts_above_the_windows_first_row_presents_the_rows_the_window_holds() {
-    let _lock = hold_setting();
     let case = start_case();
     let range = (OPEN_LINE, ZETA_UNIT.1);
 
@@ -846,7 +831,6 @@ fn zeta_row(f: &InPlaceFrame) -> i64 {
 /// landing frame of its `<Esc>`.
 #[test]
 fn a_searched_key_carries_the_cursors_window_row() {
-    let _lock = hold_setting();
     let case = start_case();
     let before = buf_frame(&case).expect("start_case waited for the frame");
     assert_eq!(
@@ -931,7 +915,6 @@ fn a_searched_key_carries_the_cursors_window_row() {
 /// Neovim puts the cursor at the match's end (premise M2).
 #[test]
 fn a_backward_line_carries_the_cursors_window_row() {
-    let _lock = hold_setting();
     let case = start_case();
 
     feed(&case.core, &format!("?{ZETA}"));
@@ -962,7 +945,6 @@ fn a_backward_line_carries_the_cursors_window_row() {
 /// one of `27-28`.
 #[test]
 fn a_key_typed_with_others_pending_keeps_the_range() {
-    let _lock = hold_setting();
     let case = start_case_on(&pending_text(), PENDING_OPEN_LINE);
     ex_command(
         &case.core,

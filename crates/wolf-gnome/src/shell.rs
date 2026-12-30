@@ -123,12 +123,13 @@
 //!   `WolfCore::copy_visual_selection`, gated by
 //!   [`crate::clipboard_ui::copy_decision`]; in a terminal pane Copy reads the
 //!   session's selection, which issues no RPC and is not gated on liveness.
-//! - The MARKDOWN PREVIEW's: [`AppShell::open_preview`] and
-//!   [`AppShell::edit_source`] funnel through `WolfCore::open_preview` /
-//!   `WolfCore::edit_source`, gated through [`crate::preview_ui`]
-//!   ([`preview_ui::preview_press`], [`preview_ui::edit_press`]).
-//!   Neither press has an [`crate::actions`] accelerator row, so their only routes
-//!   are the command palette and the `:WolfPreview` / `:WolfEdit` Ex commands.
+//! - The MARKDOWN PREVIEW's: [`AppShell::open_preview`], [`AppShell::edit_source`] and
+//!   [`AppShell::edit_in_place`] funnel through `WolfCore::open_preview`,
+//!   `WolfCore::edit_source` and `WolfCore::edit_in_place`, gated through
+//!   [`crate::preview_ui`] ([`preview_ui::preview_press`], [`preview_ui::edit_press`],
+//!   [`preview_ui::edit_in_place_press`]). No press has an [`crate::actions`] accelerator
+//!   row, so their only routes are the command palette and the `:WolfPreview`, `:WolfEdit`
+//!   and `:WolfEditInPlace` Ex commands.
 //!
 //! PASTE adds none: `gdk::Clipboard::read_text_async` resolves on a later main-loop
 //! turn and `WolfCore::paste` is fire-and-forget on the ordered input channel, so
@@ -194,7 +195,9 @@ use gtk::{gio, glib};
 use wolf_core::session::protocol::EndReply;
 #[cfg(doc)]
 use wolf_core::WolfCore;
-use wolf_core::{Command, InputEvent, Liveness, OtherSide, PaneOp, PreviewTheme, SplitOrientation};
+use wolf_core::{
+    Command, EditMode, InputEvent, Liveness, OtherSide, PaneOp, PreviewTheme, SplitOrientation,
+};
 
 use crate::about;
 use crate::actions::{self, BindingStatus};
@@ -209,7 +212,7 @@ use crate::liveness_ui::{restart_outcome, OverlayMode, RestartOutcome};
 use crate::nav_ui::{self, NavAvailability, NavPress};
 use crate::palette::{PaletteAction, PaletteHandle};
 use crate::picker::PickerHandle;
-use crate::preview_ui::{self, EditPress, PreviewPress};
+use crate::preview_ui::{self, EditInPlacePress, EditPress, PreviewPress};
 use crate::refusal;
 use crate::remote_ui::{self, RemoteFolder};
 use crate::save_ui::{self, SaveAsPress, SavePress, SaveTarget};
@@ -297,8 +300,8 @@ const RESTART_DEFER: Duration = Duration::from_millis(50);
 /// Why an other-pane press issued nothing: the active pane is no leaf of the pane tree.
 const NO_OTHER_PANE_REASON: &str = "the active pane is not an editor pane of the pane tree";
 
-/// Everything the two Markdown-preview presses are decided against, read from ONE
-/// snapshot pass by [`AppShell::preview_shape`].
+/// Everything the Preview, Edit and Edit in Place presses are decided against, read by
+/// [`AppShell::preview_shape`] from the published layout and ONE snapshot pass.
 ///
 /// One value rather than two reads, because the two must describe the SAME instant:
 /// Preview and Edit are inverses, so a `markdown_active` taken from one snapshot and
@@ -308,8 +311,11 @@ const NO_OTHER_PANE_REASON: &str = "the active pane is not an editor pane of the
 struct PreviewShape {
     /// `Snapshot::is_markdown_active` — the Preview press's buffer-kind gate.
     markdown_active: bool,
-    /// `Snapshot::is_preview_active` — the Edit press's gate.
+    /// `Snapshot::is_preview_active` — the Edit and Edit in Place presses' gate.
     preview_active: bool,
+    /// Whether the published layout's active pane edits in place — the Edit and Edit in Place
+    /// presses' gate.
+    in_place_active: bool,
 }
 
 /// Everything the two save presses are decided against, read from ONE snapshot pass
@@ -1163,8 +1169,9 @@ impl AppShell {
         snapshot.active_win
     }
 
-    /// The whole window shape both preview presses are decided against, read in ONE
-    /// snapshot pass — or `None` when there is no core.
+    /// The whole window shape the Preview, Edit and Edit in Place presses are decided against,
+    /// read from the published layout and then ONE snapshot pass — or `None` when there is no
+    /// core.
     ///
     /// [`AppShell::read_active_win`]'s idiom: one core borrow, one
     /// `SnapshotReadGuard` bound to a local so it is dropped before the caller takes
@@ -1183,10 +1190,16 @@ impl AppShell {
         let cell = self.selected_core();
         let core_ref = cell.borrow();
         let core = core_ref.as_ref()?;
+        let layout = core.pane_layout();
+        let in_place_active = layout
+            .active
+            .and_then(|active| layout.pane(active))
+            .is_some_and(|pane| pane.edit_mode == Some(EditMode::InPlace));
         let snapshot = core.read_snapshot();
         Some(PreviewShape {
             markdown_active: snapshot.is_markdown_active(),
             preview_active: snapshot.is_preview_active(),
+            in_place_active,
         })
     }
 
@@ -1236,7 +1249,9 @@ impl AppShell {
         let liveness = self.read_liveness();
         let shape = self.preview_shape();
 
-        let press = preview_ui::edit_press(liveness, shape.is_some_and(|s| s.preview_active));
+        let offered =
+            shape.is_some_and(|s| preview_ui::offers_edit(s.preview_active, s.in_place_active));
+        let press = preview_ui::edit_press(liveness, offered);
 
         match press {
             EditPress::Refuse(reason) => {
@@ -2102,7 +2117,7 @@ impl AppShell {
             UiAction::SplitHorizontal => self.pane_op(PaneOp::Split(SplitOrientation::Horizontal)),
             UiAction::SplitVertical => self.pane_op(PaneOp::Split(SplitOrientation::Vertical)),
             UiAction::ZoomPane => self.zoom_pane(),
-            UiAction::ToggleEditInPlace => self.toggle_edit_in_place(),
+            UiAction::EditInPlace => self.edit_in_place(),
             // Over the ordered input channel directly: `WolfCore::toggle_full_width` is a one-line
             // `send_input` onto it, and the neighbouring arms' shape wins.
             UiAction::ToggleFullWidth => self.send_input(InputEvent::ToggleFullWidth),
@@ -2751,11 +2766,26 @@ impl AppShell {
         }
     }
 
-    /// Toggle Edit in Place on the selected tab
-    /// ([`crate::pane_view::PaneHandle::toggle_edit_in_place`]).
-    fn toggle_edit_in_place(&self) {
-        if let Some(tab) = self.inner.tabs.selected() {
-            tab.panes().toggle_edit_in_place();
+    /// Edit in Place on the selected tab ([`crate::pane_view::PaneHandle::edit_in_place`]), or
+    /// says why it did not, gated by [`preview_ui::edit_in_place_press`]: from a preview pane
+    /// core binds the source through Edit's BLOCKING `edit_source`.
+    fn edit_in_place(&self) {
+        let liveness = self.read_liveness();
+        let offered = self.preview_shape().is_some_and(|s| {
+            preview_ui::offers_edit_in_place(s.markdown_active, s.preview_active, s.in_place_active)
+        });
+        match preview_ui::edit_in_place_press(liveness, offered) {
+            EditInPlacePress::Refuse(reason) => {
+                refusal::refuse(
+                    Some(&self.selected_core()),
+                    &format!("source not edited in place: {reason}"),
+                );
+            }
+            EditInPlacePress::Enter => {
+                if let Some(tab) = self.inner.tabs.selected() {
+                    tab.panes().edit_in_place();
+                }
+            }
         }
     }
 

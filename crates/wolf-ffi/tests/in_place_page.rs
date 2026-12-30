@@ -1,11 +1,9 @@
 //! Integration test of the page of an edit pane that edits in place across the bridge,
-//! `WolfCoreHandle::in_place`, against a real, hermetic Neovim: with the edit-in-place setting
-//! on, the window of a Markdown file carries a row naming its buffer, path, base and width flag,
-//! joined to the body core pushed, and no preview; the row's cursor follows the window's; the
-//! toggle takes the row away and brings it back; and once the core is shut down there is none.
-//!
-//! The case writes the setting into the binary's hermetic `wolf.sqlite` before its core starts,
-//! so it is the binary's only `#[test]`.
+//! `WolfCoreHandle::in_place`, against a real, hermetic Neovim: with the first pane turned in
+//! place by Edit in Place, the window of a Markdown file carries a row naming its buffer, path,
+//! base and width flag, joined to the body core pushed, and no preview; the row's cursor follows
+//! the window's; Edit takes the row away and Edit in Place brings it back; and once the core is
+//! shut down there is none.
 
 mod common;
 
@@ -13,9 +11,8 @@ use std::path::Path;
 
 use common::{
     bufnr_for_suffix, canonicalize, in_place_row, poll, poll_last, poll_until, ranked_snapshot,
-    send_ex_command, start_attached, wait_for_current_file,
+    send_ex_command, start_attached, turn_in_place, wait_for_current_file,
 };
-use wolf_core::SettingsStore;
 use wolf_ffi::FfiPreview;
 
 /// The Markdown file the case opens.
@@ -35,13 +32,11 @@ fn an_in_place_window_crosses_the_bridge() {
     if common::nvim_bin_or_skip().is_none() {
         return;
     }
-    let state_dir = wolf_core::state_dir().expect("state_dir() resolves once the funnel set it");
-    SettingsStore::open(&state_dir).set_edit_in_place(true);
-
     let cwd = tempfile::tempdir().expect("failed to create temp cwd directory");
     let doc_path = cwd.path().join(DOC);
     std::fs::write(&doc_path, DOC_TEXT).expect("failed to write doc.md");
     let handle = start_attached(cwd.path());
+    turn_in_place(&handle);
     send_ex_command(&handle, &format!(":e {DOC}"));
     wait_for_current_file(&handle, DOC);
 
@@ -106,14 +101,23 @@ fn an_in_place_window_crosses_the_bridge() {
          (0, 0) for a cursor never reported"
     );
 
-    handle.toggle_edit_in_place();
+    let edited = handle.edit_source();
+    assert!(
+        edited > 0,
+        "premise: edit_source() over the in-place pane makes it plain and answers its buffer; it \
+         answered {edited}"
+    );
     let left = poll_last(|| in_place_row(&handle, win).is_some(), |&present| !present);
     assert!(
         !left,
-        "toggle_edit_in_place() over the in-place pane turns it plain, so window {win} must \
-         leave in_place(); its row stayed"
+        "edit_source() over the in-place pane turns it plain, so window {win} must leave \
+         in_place(); its row stayed"
     );
-    handle.toggle_edit_in_place();
+    assert!(
+        handle.edit_in_place(),
+        "premise: edit_in_place() over the plain pane on {DOC} turns it in place; it answered \
+         false"
+    );
     poll(
         &format!("window {win}'s row to return once the pane edits in place again"),
         || in_place_row(&handle, win).is_some(),

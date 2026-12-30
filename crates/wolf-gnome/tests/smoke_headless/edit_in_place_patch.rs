@@ -363,7 +363,7 @@ const PS1_MARKERS: [&str; 4] = [
 /// Body of [`typing_patches_the_page_and_keeps_its_far_blocks_under_cage`], appended to
 /// [`POINTER_PREAMBLE`], [`EXTRAS_HELPERS`], [`FR_HELPERS`] and [`SL_HELPERS`].
 ///
-/// Open [`PS_DOC_FILE`] on [`PS_EDITED`]'s line at [`PS_EDIT_COL`] and toggle it in place; have
+/// Open [`PS_DOC_FILE`] on [`PS_EDITED`]'s line at [`PS_EDIT_COL`] and run `:WolfEditInPlace`; have
 /// Neovim write V. Type `i` and [`PS_PRIME`]; M1. A, which marks; M2. Type [`PS_NEXT`]; B1, M3.
 /// Type two Returns; B2. Escape; have Neovim write the buffer's lines to T; M4. Each step follows
 /// a settle.
@@ -377,7 +377,7 @@ fi
 
 nvim_ex "e $PS_DOC"
 nvim_ex "call cursor($PS_LINE, $PS_COL)"
-nvim_ex "WolfToggleEditInPlace"
+nvim_ex "WolfEditInPlace"
 sleep "$FR_PAGE_SETTLE"
 nvim_ex "call writefile([win_getid()], '$PS_V')"
 sleep "$MOVE_SETTLE"
@@ -586,7 +586,7 @@ const PS2_MARKERS: [&str; 3] = ["PS2_M1_PRIMED", "PS2_M2_MARKED", "PS2_M3_TYPED"
 /// [`a_patch_the_page_refuses_brings_the_body_by_a_swap_under_cage`], appended to
 /// [`POINTER_PREAMBLE`], [`EXTRAS_HELPERS`], [`FR_HELPERS`] and [`SL_HELPERS`].
 ///
-/// Open [`PS_DOC_FILE`] on [`PS_EDITED`]'s line at [`PS_EDIT_COL`] and toggle it in place; have
+/// Open [`PS_DOC_FILE`] on [`PS_EDITED`]'s line at [`PS_EDIT_COL`] and run `:WolfEditInPlace`; have
 /// Neovim write V. Type `i` and [`PS_PRIME`]; M1. A, which marks; M2. Type [`PS_NEXT`]; B, M3.
 /// Escape. Each step follows a settle.
 ///
@@ -599,7 +599,7 @@ fi
 
 nvim_ex "e $PS_DOC"
 nvim_ex "call cursor($PS_LINE, $PS_COL)"
-nvim_ex "WolfToggleEditInPlace"
+nvim_ex "WolfEditInPlace"
 sleep "$FR_PAGE_SETTLE"
 nvim_ex "call writefile([win_getid()], '$PS_V')"
 sleep "$MOVE_SETTLE"
@@ -765,9 +765,9 @@ const PS3_MARKERS: [&str; 4] = [
 /// Body of [`a_substitute_brings_its_body_by_a_patch_and_lands_under_cage`], appended to
 /// [`POINTER_PREAMBLE`], [`EXTRAS_HELPERS`], [`FR_HELPERS`] and [`SL_HELPERS`].
 ///
-/// Open [`PS_DOC_FILE`] on the last of [`PS_WORD_PARAGRAPHS`]' lines and toggle it in place; have
-/// Neovim write V. Type `A`, `y` and Escape, and put the cursor back at the line's start; M1. A,
-/// which marks; M2. Set `'inccommand'` to `nosplit`, type [`PS_SUBSTITUTE`] and pause; C1, M3.
+/// Open [`PS_DOC_FILE`] on the last of [`PS_WORD_PARAGRAPHS`]' lines and run `:WolfEditInPlace`;
+/// have Neovim write V. Type `A`, `y` and Escape, and put the cursor back at the line's start; M1.
+/// A, which marks; M2. Set `'inccommand'` to `nosplit`, type [`PS_SUBSTITUTE`] and pause; C1, M3.
 /// Return; C2, M4. Each step follows a settle.
 ///
 /// It adds no exit code to [`POINTER_PREAMBLE`]'s and its helpers'.
@@ -779,7 +779,7 @@ fi
 
 nvim_ex "e $PS_DOC"
 nvim_ex "call cursor($PS_LINE, 1)"
-nvim_ex "WolfToggleEditInPlace"
+nvim_ex "WolfEditInPlace"
 sleep "$FR_PAGE_SETTLE"
 nvim_ex "call writefile([win_getid()], '$PS_V')"
 sleep "$MOVE_SETTLE"
@@ -1184,7 +1184,7 @@ fn ps_calls(run: &PsRun, k: usize) -> Vec<&str> {
 /// Body of [`a_full_load_drops_the_kept_body_under_cage`], appended to [`POINTER_PREAMBLE`],
 /// [`EXTRAS_HELPERS`], [`FR_HELPERS`] and [`SL_HELPERS`].
 ///
-/// Open [`PS_DOC_FILE`] on [`PS_EDITED`]'s line at [`PS_EDIT_COL`] and toggle it in place; have
+/// Open [`PS_DOC_FILE`] on [`PS_EDITED`]'s line at [`PS_EDIT_COL`] and run `:WolfEditInPlace`; have
 /// Neovim write V. Type `i` and [`PS_PRIME`]; M1. Type [`PS_NEXT`]; M2. Escape and `:w`; `:e`
 /// [`PS_OTHER_FILE`]; M3. `:b#`; M4. Put the cursor back at [`PS_EDIT_COL`] of the edited line,
 /// type `i` and [`PS_RETYPE`]; M5. Escape. Each step follows a settle.
@@ -1193,7 +1193,7 @@ fn ps_calls(run: &PsRun, k: usize) -> Vec<&str> {
 const PS5_BODY: &str = r#"
 nvim_ex "e $PS_DOC"
 nvim_ex "call cursor($PS_LINE, $PS_COL)"
-nvim_ex "WolfToggleEditInPlace"
+nvim_ex "WolfEditInPlace"
 sleep "$FR_PAGE_SETTLE"
 nvim_ex "call writefile([win_getid()], '$PS_V')"
 sleep "$MOVE_SETTLE"

@@ -44,7 +44,7 @@ No markup a document carries can therefore be a tag, though a raw-markup block o
 
 ## Edit-in-place pages
 
-An edit pane that edits in place ([Edit in place](pane-model.md#edit-in-place)) shows its Markdown buffer as that same page, with the same colours and width rule, in its pane's theme ([Preview themes](pane-model.md#preview-themes)). Its title strip ends in that theme's label, as a preview's does ([Loading a page](#loading-a-page)), while the pane shows the page: the label goes when the pane flips to plain or its window shows a buffer that is not Markdown, and comes back with the page.
+An edit pane that edits in place ([Edit in place](pane-model.md#edit-in-place)) shows its Markdown buffer as that same page, with the same colours and width rule, in its pane's theme ([Preview themes](pane-model.md#preview-themes)). Its title strip ends in that theme's label, as a preview's does ([Loading a page](#loading-a-page)), while the pane shows the page: the label goes when Edit makes the pane plain or its window shows a buffer that is not Markdown, and comes back with the page.
 
 For each window of such a pane that shows a named buffer whose `filetype` is `markdown`, the test of the Preview command's gate applied to the window's own buffer, core reports one `InPlaceInfo { source_bufnr, source_path, source_full_width, cursor }` in `Snapshot.in_place`, keyed by window handle as `previews` is.
 
@@ -74,7 +74,9 @@ What a previewed document may do — the content security policy in that head, p
 
 ## Pane mode
 
-Whether a pane previews or edits is derived, never stored: a pane is in preview mode iff its window appears in `Snapshot.previews`, and in edit mode otherwise. An edit pane's edit-in-place mode is [pane-model state](pane-model.md#edit-in-place). The Preview and Edit commands act in place on the active pane — `open_preview()` replaces its buffer with the preview scratch, and its inverse `edit_source()` replaces the preview with the source. Both return the resulting buffer number, or `0`, and the front-end learns the new bind on the next wake rather than from the return value.
+Whether a pane previews or edits is derived, never stored: a pane is in preview mode iff its window appears in `Snapshot.previews`, and in edit mode otherwise. An edit pane's edit-in-place mode is [pane-model state](pane-model.md#edit-in-place), which [the Edit in Place command](pane-model.md#the-edit-in-place-command) and Edit change.
+
+The Preview and Edit commands act in place on the active pane — `open_preview()` replaces its buffer with the preview scratch, and its inverse `edit_source()` replaces the preview with the source, or makes a pane that edits in place a plain edit pane. Both return the resulting buffer number, or `0`, and the front-end learns the new bind on the next wake rather than from the return value.
 
 Their other-pane flavors, `preview_in_other(target_win)` and `edit_in_other(target_win)`, split the decision across the boundary: the target window comes from the pane model's tree, as `other_pane_window` answers it, and is passed to core, with `0` requesting a split. The split and bind then happen atomically in the Lua helper, and a split surfaces to the shell as an ordinary vertical `Split` intent.
 

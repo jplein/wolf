@@ -2,7 +2,7 @@
 
 This spec owns what passes between [`runtime/nvim/init.lua`](../runtime/nvim/init.lua), core and a front-end for a window of an edit pane that edits in place: which windows those are, the unit marks and their lookup, the refit and the frame it reports, how a front-end presents frames and sizes the pane's grid, the slice of a tall range a page's view asks for, Vim's scroll commands remapped against the page's viewport, and its clicks; [Page search](page-search.md) owns its search matches and command lines. A difference between this file and the code is a bug in one of the two.
 
-It links what it does not own. Which mode a pane takes, and the Toggle Edit in Place command, are in [Edit in place](pane-model.md#edit-in-place). The page itself, its slot, rows, cell and page rules, is in [Edit-in-place page](edit-in-place-page.md), its projection in [Page projection](page-projection.md), and its unit tags in [Unit tags](preview.md#unit-tags). The snapshot fields of an `in_place` window are in [Preview](preview.md), as is the theme its page renders in ([Edit-in-place pages](preview.md#edit-in-place-pages)).
+It links what it does not own. Which mode a pane takes, and the Edit in Place command, are in [Edit in place](pane-model.md#edit-in-place). The page itself, its slot, rows, cell and page rules, is in [Edit-in-place page](edit-in-place-page.md), its projection in [Page projection](page-projection.md), and its unit tags in [Unit tags](preview.md#unit-tags). The snapshot fields of an `in_place` window are in [Preview](preview.md), as is the theme its page renders in ([Edit-in-place pages](preview.md#edit-in-place-pages)).
 
 [The `init.lua` contract](init-lua-contract.md) and its [on-demand helpers](init-lua-helpers.md) list every `_G.wolf_*` helper.
 

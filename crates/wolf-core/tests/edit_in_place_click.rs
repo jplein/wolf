@@ -7,11 +7,11 @@
 //! click after an edit the body has not caught up with; an answer naming a body or frame the
 //! window does not show; and the click's retarget the presentation carries.
 //!
-//! Every case writes the edit-in-place setting on, so it holds [`hold_setting`]'s lock for its
-//! whole run. It writes [`TEXT`] into the cwd as [`DOC`], edits it in the first pane's window,
-//! asserts the units its body carries as a premise, and waits for the window's frame of that
-//! document's buffer. Before the edit the window shows another listed buffer, which has a frame
-//! of its own, so every wait filters frames by the case's buffer.
+//! Every case turns its first pane in place by Edit in Place. It writes [`TEXT`] into the cwd as
+//! [`DOC`], edits it in the first pane's window, asserts the units its body carries as a premise,
+//! and waits for the window's frame of that document's buffer. Before the edit the window shows
+//! another listed buffer, which has a frame of its own, so every wait filters frames by the case's
+//! buffer.
 //!
 //! EC1 asserts only what any client sees, so it also runs through a session server,
 //! `<name>_through_server`, whose client's replica must never diverge. The rest run in process
@@ -84,15 +84,13 @@ use std::path::PathBuf;
 use serde_json::{json, Value};
 
 use common::{
-    edit_in, ex_command, feed, first_pane, hold_setting, pane_window, poll_synced, probe_values,
-    set_setting, split_by_op, start_panes, start_served_panes, wait_edit_mode, window_bufnr,
-    FlushWaiter, Panes, HOLD,
+    edit_in, ex_command, feed, first_pane, pane_window, poll_synced, probe_values, split_by_op,
+    start_panes, start_served_panes, turn_in_place, window_bufnr, FlushWaiter, Panes, HOLD,
 };
 use wolf_core::markdown::presentation::build;
 use wolf_core::markdown::projection::{Side, SourceRange};
 use wolf_core::{
-    CoreApi, EditMode, InPlaceFrame, InputEvent, MouseAction, MouseButton, PreviewBody,
-    SplitOrientation,
+    CoreApi, InPlaceFrame, InputEvent, MouseAction, MouseButton, PreviewBody, SplitOrientation,
 };
 
 /// The name every case's document is written under.
@@ -147,22 +145,15 @@ struct Case<C> {
     probe: PathBuf,
 }
 
-/// Writes the setting on, starts a core from `start`, writes [`TEXT`] as [`DOC`] into its cwd,
-/// edits it in the first pane's window, which must be in place, asserts as a premise that its
-/// body carries [`UNITS`], puts the cursor on [`FIRST`]'s first line and waits for the window's
-/// frame of it. The caller holds [`hold_setting`]'s lock.
+/// Starts a core from `start`, turns its first pane in place, writes [`TEXT`] as [`DOC`] into its
+/// cwd, edits it in the pane's window, asserts as a premise that its body carries [`UNITS`], puts
+/// the cursor on [`FIRST`]'s first line and waits for the window's frame of it.
 fn start_case<C: CoreApi>(start: fn() -> Panes<C>) -> Case<C> {
-    set_setting(true);
     let (core, waiter, cwd, layout) = start();
     let pane = first_pane(&layout);
     let win = pane_window(&layout, pane);
+    turn_in_place(&core, &waiter, pane, "the first pane");
     std::fs::write(cwd.join(DOC), TEXT).expect("failed to write the case's document");
-    let (mode, _) = wait_edit_mode(&core, &waiter, pane, "the first pane");
-    assert_eq!(
-        mode,
-        EditMode::InPlace,
-        "premise: the setting on gives the first pane InPlace"
-    );
     edit_in(&core, &waiter, win, DOC);
     let buf = window_bufnr(&core, win).expect("edit_in returned only once the window showed it");
     poll_synced(
@@ -415,7 +406,6 @@ fn presented<C: CoreApi>(case: &Case<C>) -> Value {
 /// EC1.
 #[test]
 fn a_click_on_rendered_text_moves_the_cursor_and_the_range() {
-    let _lock = hold_setting();
     let case = click_case(start_panes);
     case.core.shutdown().expect("shutdown should be Ok");
 }
@@ -424,7 +414,6 @@ fn a_click_on_rendered_text_moves_the_cursor_and_the_range() {
 /// server's.
 #[test]
 fn a_click_on_rendered_text_moves_the_cursor_and_the_range_through_server() {
-    let _lock = hold_setting();
     let case = click_case(start_served_panes);
     let divergences = case.core.divergences();
     assert_eq!(
@@ -467,7 +456,6 @@ fn click_case<C: CoreApi>(start: fn() -> Panes<C>) -> Case<C> {
 /// page makes its window current and moves its cursor there.
 #[test]
 fn a_click_in_a_window_that_is_not_current_makes_it_current() {
-    let _lock = hold_setting();
     let case = start_case(start_panes);
     let (pane, layout) = split_by_op(&case.core, &case.waiter, SplitOrientation::Vertical);
     let other = pane_window(&layout, pane);
@@ -540,7 +528,6 @@ fn on_third<C: CoreApi>(case: &Case<C>) -> InPlaceFrame {
 /// select characterwise from the press's cell to the drag's.
 #[test]
 fn a_press_drag_and_release_over_cells_select_between_them() {
-    let _lock = hold_setting();
     let case = start_case(start_panes);
     let frame = on_third(&case);
     let line = THIRD.0;
@@ -590,7 +577,6 @@ fn a_press_drag_and_release_over_cells_select_between_them() {
 /// double click, by premise P1.
 #[test]
 fn a_double_click_on_a_cell_selects_the_word() {
-    let _lock = hold_setting();
     let case = start_case(start_panes);
     let frame = on_third(&case);
     let (line, word) = CLICKED;
@@ -637,7 +623,6 @@ fn a_double_click_on_a_cell_selects_the_word() {
 /// EC5: a press on rendered text, a drag over it and a release leave the cursor where it was.
 #[test]
 fn a_drag_that_starts_on_rendered_text_moves_no_cursor() {
-    let _lock = hold_setting();
     let case = start_case(start_panes);
     let (frame, body) = wait_unit(&case, case.win, FIRST);
     let from = aim(&body, CLICKED.0, CLICKED.1);
@@ -695,7 +680,6 @@ fn link_aim(body: &PreviewBody) -> Aim {
 /// EC6: Alt-click on a link's text moves the cursor inside the link's source.
 #[test]
 fn alt_click_on_a_link_puts_the_cursor_inside_its_source() {
-    let _lock = hold_setting();
     let case = start_case(start_panes);
     let (frame, body) = wait_unit(&case, case.win, FIRST);
     let aim = link_aim(&body);
@@ -723,7 +707,6 @@ fn alt_click_on_a_link_puts_the_cursor_inside_its_source() {
 /// EC7: a plain click on a link's text, which the front-end follows, moves no cursor.
 #[test]
 fn a_plain_click_on_a_link_moves_no_cursor() {
-    let _lock = hold_setting();
     let case = start_case(start_panes);
     let (frame, body) = wait_unit(&case, case.win, FIRST);
     let aim = link_aim(&body);
@@ -753,7 +736,6 @@ fn a_plain_click_on_a_link_moves_no_cursor() {
 /// line below the line the body's table names.
 #[test]
 fn after_an_edit_above_a_click_lands_in_the_same_text() {
-    let _lock = hold_setting();
     let case = start_case(start_panes);
     let (before, body) = wait_unit(&case, case.win, FIRST);
     ex_command(&case.core, HOLD);
@@ -814,7 +796,6 @@ fn after_an_edit_above_a_click_lands_in_the_same_text() {
 /// table lines its frame does not, each move no cursor and start no selection.
 #[test]
 fn a_click_naming_a_body_or_frame_the_window_does_not_show_does_nothing() {
-    let _lock = hold_setting();
     let case = start_case(start_panes);
     let (frame, body) = wait_unit(&case, case.win, FIRST);
     let aim = aim(&body, CLICKED.0, CLICKED.1);
@@ -877,7 +858,6 @@ fn a_click_naming_a_body_or_frame_the_window_does_not_show_does_nothing() {
 /// it carries the same click, so the page makes the click's retarget once.
 #[test]
 fn the_presentation_after_a_click_carries_its_retarget_once() {
-    let _lock = hold_setting();
     let case = start_case(start_panes);
     let (frame, body) = wait_unit(&case, case.win, FIRST);
     let before = presented(&case);
@@ -936,7 +916,6 @@ fn the_presentation_after_a_click_carries_its_retarget_once() {
 /// and moves the cursor to the word clicked.
 #[test]
 fn a_click_on_rendered_text_ends_a_selection() {
-    let _lock = hold_setting();
     let case = start_case(start_panes);
     feed(&case.core, "vl");
     wait_visual(&case, "vl", true);
@@ -960,7 +939,6 @@ fn a_click_on_rendered_text_ends_a_selection() {
 /// EC13: a press and a release of the right button on rendered text move no cursor.
 #[test]
 fn another_buttons_click_does_nothing() {
-    let _lock = hold_setting();
     let case = start_case(start_panes);
     let (frame, body) = wait_unit(&case, case.win, FIRST);
     let aim = aim(&body, CLICKED.0, CLICKED.1);

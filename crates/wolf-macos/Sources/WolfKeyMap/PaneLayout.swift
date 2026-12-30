@@ -278,6 +278,8 @@ public struct PublishedLayout: Equatable {
   public let bindings: [PaneId: PaneBinding]
   /// Each bound pane's preview theme by name, for a pane that has previewed.
   public let paneThemes: [PaneId: String]
+  /// The bound panes that are edit panes that edit in place.
+  public let inPlace: Set<PaneId>
   /// Every theme a preview pane may take, Traditional first.
   public let themes: [PreviewThemeChoice]
   /// The pane keys go to.
@@ -290,13 +292,13 @@ public struct PublishedLayout: Equatable {
   /// The layout before core publishes one: version `0` and no pane.
   public static let empty = PublishedLayout(
     version: 0, root: nil, drawer: nil, drawerShare: 0, bindings: [:], paneThemes: [:],
-    themes: [], active: nil, zoomed: nil, restore: .none)
+    inPlace: [], themes: [], active: nil, zoomed: nil, restore: .none)
 
   /// Creates a layout from its components.
   public init(
     version: UInt64, root: PaneLayout?, drawer: PaneId?, drawerShare: Double,
-    bindings: [PaneId: PaneBinding], paneThemes: [PaneId: String], themes: [PreviewThemeChoice],
-    active: PaneId?, zoomed: PaneId?, restore: RestorePhase
+    bindings: [PaneId: PaneBinding], paneThemes: [PaneId: String], inPlace: Set<PaneId>,
+    themes: [PreviewThemeChoice], active: PaneId?, zoomed: PaneId?, restore: RestorePhase
   ) {
     self.version = version
     self.root = root
@@ -304,6 +306,7 @@ public struct PublishedLayout: Equatable {
     self.drawerShare = drawerShare
     self.bindings = bindings
     self.paneThemes = paneThemes
+    self.inPlace = inPlace
     self.themes = themes
     self.active = active
     self.zoomed = zoomed
@@ -325,6 +328,8 @@ public struct PublishedLayout: Equatable {
         grids: Array(layout.pane_grids()), terminals: Array(layout.pane_terminals())),
       paneThemes: PublishedLayout.decodeThemes(
         ids: Array(layout.pane_ids()), themes: layout.pane_themes().map { $0.as_str().toString() }),
+      inPlace: PublishedLayout.decodeInPlace(
+        ids: Array(layout.pane_ids()), inPlace: Array(layout.pane_in_place())),
       themes: PublishedLayout.decodeThemeChoices(
         names: layout.theme_names().map { $0.as_str().toString() },
         titles: layout.theme_titles().map { $0.as_str().toString() }),
@@ -345,6 +350,13 @@ public struct PublishedLayout: Equatable {
       out[ids[i]] = themes[i]
     }
     return out
+  }
+
+  /// Decodes the bound panes' in-place column, parallel to `ids`, into the panes it holds true
+  /// for. Columns of unequal length decode to none.
+  public static func decodeInPlace(ids: [UInt64], inPlace: [Bool]) -> Set<PaneId> {
+    guard inPlace.count == ids.count else { return [] }
+    return Set(ids.indices.filter { inPlace[$0] }.map { ids[$0] })
   }
 
   /// Decodes the themes a pane may take from the layout's name and display-name columns, in

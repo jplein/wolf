@@ -3,8 +3,7 @@
 //! its theme across a link, a source switch and a return to its source, and a restored preview
 //! pane takes and saves the theme its saved pane holds; Set Theme and the Preview Theme commands
 //! set a preview pane's theme and the default, and change nothing on a plain editor pane, which
-//! shows no page. No case writes the edit-in-place setting, which is off unless written, so their
-//! editor panes are plain.
+//! shows no page. Every edit pane here is plain.
 //!
 //! Every case seeds the default in the binary's hermetic `wolf.sqlite` through
 //! [`PreviewThemeStore`] before its core starts, and reads it back the same way, so each holds

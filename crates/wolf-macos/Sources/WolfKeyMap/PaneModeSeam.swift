@@ -22,3 +22,20 @@ public enum PaneModeSeam {
     return .edit
   }
 }
+
+/// The View menu's gates by the kind of the active pane
+/// (`specs/pane-model.md#the-edit-in-place-command`).
+extension PaneModeSeam {
+  /// Whether Edit is offered: from a preview pane and from an edit pane that edits in place.
+  public static func offersEdit(previewActive: Bool, editsInPlace: Bool) -> Bool {
+    previewActive || editsInPlace
+  }
+
+  /// Whether Edit in Place is offered: from a preview pane and from a plain edit pane whose
+  /// buffer is Markdown, which is no pane that edits in place.
+  public static func offersEditInPlace(
+    previewActive: Bool, markdownActive: Bool, editsInPlace: Bool
+  ) -> Bool {
+    previewActive || (markdownActive && !editsInPlace)
+  }
+}

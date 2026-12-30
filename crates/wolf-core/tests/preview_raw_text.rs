@@ -7,10 +7,10 @@
 //! paints on the block's text (specs/raw-markup-text.md#lining-up).
 //!
 //! Each case writes [`DOC_TEXT`] into a temp cwd and edits it in the first pane. A preview case
-//! writes the edit-in-place setting off, previews the document in another pane with
-//! `preview_in_other(0)` and waits for the scratch to hold the page's text with no line for the
-//! block ([`previewed`]); an in-place case writes it on and waits for the window's frame
-//! ([`in_place`]). Every case holds [`hold_setting`]'s lock for its whole run. A case reads a
+//! keeps that pane plain, previews the document in another pane with `preview_in_other(0)` and
+//! waits for the scratch to hold the page's text with no line for the block ([`previewed`]); an
+//! in-place case turns the pane in place by Edit in Place and waits for the window's frame
+//! ([`in_place`]). A case reads a
 //! window's question through `raw_text::question` over the snapshot it reads, and a page's
 //! string through `search_paint`, polling, since each follows a publish out of band. The answer a
 //! case sends is the one a page gives for the block, [`FOXTROT_NODE`], built by [`answer`].
@@ -57,9 +57,9 @@ use std::time::Duration;
 use serde_json::{json, Value};
 
 use common::{
-    edit_in, ex_command, feed, first_pane, focus_pane_now, hold_setting, pane_window, poll_layout,
-    poll_synced, poll_until, probe_values, set_setting, settle_for, start_panes,
-    start_served_panes, window_bufnr, FlushWaiter, Panes,
+    edit_in, ex_command, feed, first_pane, focus_pane_now, pane_window, poll_layout, poll_synced,
+    poll_until, probe_values, settle_for, start_panes, start_served_panes, turn_in_place,
+    window_bufnr, FlushWaiter, Panes,
 };
 use wolf_core::markdown::projection::{search_paint, SEARCH_SET};
 use wolf_core::markdown::raw_text::{question, RAW_TEXT_GROWTH};
@@ -195,14 +195,16 @@ struct Case<C> {
     scratch: i64,
 }
 
-/// Writes the setting `on`, starts a core by `start`, writes [`DOC_TEXT`] into its cwd and edits
-/// it in the first pane. The caller holds [`hold_setting`]'s lock.
+/// Starts a core by `start`, turns the first pane in place when `on`, writes [`DOC_TEXT`] into
+/// its cwd and edits it in that pane.
 fn started<C: CoreApi>(on: bool, start: fn() -> Panes<C>) -> Case<C> {
-    set_setting(on);
     let (core, waiter, cwd, layout) = start();
     std::fs::write(cwd.join(DOC), DOC_TEXT).expect("failed to write doc.md");
     let source_pane = first_pane(&layout);
     let source_win = pane_window(&layout, source_pane);
+    if on {
+        turn_in_place(&core, &waiter, source_pane, "the first pane");
+    }
     edit_in(&core, &waiter, source_win, DOC);
     let src =
         window_bufnr(&core, source_win).expect("edit_in returned only once the window showed it");
@@ -218,7 +220,7 @@ fn started<C: CoreApi>(on: bool, start: fn() -> Panes<C>) -> Case<C> {
     }
 }
 
-/// A core by `start` with the setting off, previewing [`DOC_TEXT`] in another pane, the
+/// A core by `start` with a plain first pane, previewing [`DOC_TEXT`] in another pane, the
 /// document's pane active, its scratch holding [`PLAIN_LINES`].
 fn previewed<C: CoreApi>(start: fn() -> Panes<C>) -> Case<C> {
     let mut case = started(false, start);
@@ -226,7 +228,7 @@ fn previewed<C: CoreApi>(start: fn() -> Panes<C>) -> Case<C> {
     case
 }
 
-/// A core by `start` with the setting on, its first pane's window editing [`DOC_TEXT`] in place
+/// A core by `start` with its first pane turned in place, its window editing [`DOC_TEXT`] in place
 /// with a frame of it, its cursor on line 1.
 fn in_place<C: CoreApi>(start: fn() -> Panes<C>) -> Case<C> {
     let case = started(true, start);
@@ -420,7 +422,6 @@ impl<C: CoreApi> Case<C> {
 /// RX1.
 #[test]
 fn a_previews_scratch_takes_a_raw_blocks_lines_once_its_page_answers() {
-    let _lock = hold_setting();
     let p = previewed(start_panes);
     answered_case(&p);
     found_case(&p);
@@ -430,7 +431,6 @@ fn a_previews_scratch_takes_a_raw_blocks_lines_once_its_page_answers() {
 /// RX2: RX1 through a session server, whose client's replica folds it with no resync.
 #[test]
 fn a_previews_scratch_takes_a_raw_blocks_lines_once_its_page_answers_through_server() {
-    let _lock = hold_setting();
     let p = previewed(start_served_panes);
     answered_case(&p);
     found_case(&p);
@@ -493,7 +493,6 @@ fn found_case<C: CoreApi>(p: &Case<C>) {
 /// RX3.
 #[test]
 fn a_character_typed_elsewhere_asks_nothing_and_an_edit_of_the_block_asks_again() {
-    let _lock = hold_setting();
     let p = previewed(start_panes);
     asks_again_case(&p);
     p.shutdown();
@@ -502,7 +501,6 @@ fn a_character_typed_elsewhere_asks_nothing_and_an_edit_of_the_block_asks_again(
 /// RX4: RX3 through a session server, whose client's replica folds it with no resync.
 #[test]
 fn a_character_typed_elsewhere_asks_nothing_and_an_edit_of_the_block_asks_again_through_server() {
-    let _lock = hold_setting();
     let p = previewed(start_served_panes);
     asks_again_case(&p);
     assert_no_divergence(&p.core, "the bodies and the scratch's writes");
@@ -571,7 +569,6 @@ fn asks_again_case<C: CoreApi>(p: &Case<C>) {
 /// version nor the scratch.
 #[test]
 fn two_windows_on_one_source_ask_once() {
-    let _lock = hold_setting();
     let mut p = in_place(start_panes);
     p.preview();
     let (first, last) = block();
@@ -635,7 +632,6 @@ fn two_windows_on_one_source_ask_once() {
 /// version, no scratch line and no question.
 #[test]
 fn an_answer_that_names_a_block_the_body_lacks_is_refused() {
-    let _lock = hold_setting();
     let p = previewed(start_panes);
     let (first, last) = block();
     let version = p.wait_question(p.win, &[(first, last, true)], "before any answer", |_| true);
@@ -654,7 +650,6 @@ fn an_answer_that_names_a_block_the_body_lacks_is_refused() {
 /// RX6b. An answer for the comment's unit, which core never asks about, changes nothing.
 #[test]
 fn an_answer_core_did_not_ask_for_is_refused() {
-    let _lock = hold_setting();
     let p = previewed(start_panes);
     let (first, last) = block();
     let version = p.wait_question(p.win, &[(first, last, true)], "before any answer", |_| true);
@@ -672,7 +667,6 @@ fn an_answer_core_did_not_ask_for_is_refused() {
 /// and one byte more, past any bound of the block's own bytes, changes nothing.
 #[test]
 fn an_answer_past_a_bound_is_refused() {
-    let _lock = hold_setting();
     let p = previewed(start_panes);
     let (first, last) = block();
     let version = p.wait_question(p.win, &[(first, last, true)], "before any answer", |_| true);
@@ -693,7 +687,6 @@ fn an_answer_past_a_bound_is_refused() {
 /// key typed after it, brings the preview's string the block's foxtrot.
 #[test]
 fn a_search_typed_before_the_answer_paints_the_previews_block_once_it_arrives() {
-    let _lock = hold_setting();
     let p = previewed(start_panes);
     let (first, last) = block();
     let version = p.wait_question(p.win, &[(first, last, true)], "before any answer", |_| true);
@@ -726,7 +719,6 @@ fn a_search_typed_before_the_answer_paints_the_previews_block_once_it_arrives() 
 /// bytes 0 to 7 of the block's text with no point once the page's answer stands.
 #[test]
 fn an_edit_in_place_window_paints_a_raw_blocks_match_with_no_point() {
-    let _lock = hold_setting();
     let p = in_place(start_panes);
     let win = p.source_win;
     let (bravo, _) = unit_of("Bravo");
@@ -787,7 +779,6 @@ fn an_edit_in_place_window_paints_a_raw_blocks_match_with_no_point() {
 /// its cursor stands in the block, and with `read` true once it stands on `Bravo paragraph.`.
 #[test]
 fn an_edit_in_place_window_asks_nothing_of_the_block_its_cursor_is_in() {
-    let _lock = hold_setting();
     let p = in_place(start_panes);
     let win = p.source_win;
     let (first, last) = block();

@@ -4,8 +4,8 @@
 //! source in its slot, is `edit_in_place_frames`'s question.
 //!
 //! The observables are OCR of captures, readbacks the captive Neovim writes, a saved file and
-//! raw pixels. A page is shown with `:WolfToggleEditInPlace` on the active edit pane, whose
-//! setting lands in the smoke's own state directory. The page shows the unit that holds the
+//! raw pixels. A page is shown with `:WolfEditInPlace` on the active edit pane, and the pane goes
+//! back to its grid with `:WolfEdit`. The page shows the unit that holds the
 //! cursor as raw source in its slot, so each capture that reads a term has the cursor in another
 //! unit.
 
@@ -28,7 +28,7 @@ use wolf_core::Liveness;
 use wolf_gnome::editor_inset::{GridRect, EDITOR_PADDING_PX};
 use wolf_gnome::preview_ui::{edit_press, EditPress};
 
-/// A cold page's budget from the toggle: the wake, the web view's WebProcess spawn, core's
+/// A cold page's budget from Edit in Place: the wake, the web view's WebProcess spawn, core's
 /// render and the full load, as the preview smokes' `PREVIEW_SETTLE` is.
 const EP_PAGE_SETTLE: &str = "3.0";
 
@@ -112,12 +112,12 @@ const EP_A_CODES: &str = "Exit 69: Neovim did not answer the `:messages` readbac
 /// Body of [`edit_in_place_page_shows_the_rendered_buffer_under_cage`], appended to
 /// [`POINTER_PREAMBLE`] and [`EXTRAS_HELPERS`].
 ///
-/// Open [`EP_DOC_FILE`], park the cursor on a new last line and capture P0; toggle in place,
+/// Open [`EP_DOC_FILE`], park the cursor on a new last line and capture P0; Edit in Place,
 /// capture I1; type [`EP_TYPED_MARKER`] on a new line and move back up a line, capture I2; save
-/// with Ctrl+Shift+S; move to the first line, toggle plain, capture P1; move to the last line,
-/// toggle in place, capture I3; open [`EP_NOTE_FILE`], capture T; open [`EP_DOC_FILE`] again at
-/// its last line, capture I4. Then run `:WolfEdit` and read `:messages` back, and run
-/// `:WolfPreview` and read the current buffer's name back.
+/// with Ctrl+Shift+S; move to the first line, Edit, capture P1; move to the last line, Edit in
+/// Place, capture I3; open [`EP_NOTE_FILE`], capture T; open [`EP_DOC_FILE`] again at its last
+/// line, capture I4. Then run `:WolfEdit` and read `:messages` back, and run `:WolfPreview` and
+/// read the current buffer's name back.
 ///
 /// ## Exit codes it adds to [`POINTER_PREAMBLE`]'s 11-15
 ///
@@ -140,7 +140,7 @@ sleep "$SETTLE"
 grim "$EP_P0"
 
 # --- I1: the page -------------------------------------------------------------
-nvim_ex "WolfToggleEditInPlace"
+nvim_ex "WolfEditInPlace"
 sleep "$EP_PAGE_SETTLE"
 grim "$EP_I1"
 
@@ -157,13 +157,13 @@ wtype -M ctrl -M shift -k s -m shift -m ctrl
 sleep "$SETTLE"
 
 # --- P1: plain again, then I3: in place again ---------------------------------
-# A flip to plain keeps the view the refit pinned to the cursor's unit: P1's starts at line 1.
+# Edit to plain keeps the view the refit pinned to the cursor's unit: P1's starts at line 1.
 wtype -- gg
-nvim_ex "WolfToggleEditInPlace"
+nvim_ex "WolfEdit"
 grim "$EP_P1"
 # Out of the heading's unit, which the page shows as raw source.
 wtype -- G
-nvim_ex "WolfToggleEditInPlace"
+nvim_ex "WolfEditInPlace"
 sleep "$EP_PAGE_SETTLE"
 grim "$EP_I3"
 
@@ -175,7 +175,7 @@ wtype -- G
 sleep "$EP_PAGE_SETTLE"
 grim "$EP_I4"
 
-# --- Edit refused, Preview offered --------------------------------------------
+# --- Edit, then Preview --------------------------------------------------------
 nvim_ex "WolfEdit"
 wtype -- ":call writefile(['$EP_MARKER'] + split(execute('messages'), \"\\n\"), '$EP_MSG')"
 wtype -k Return
@@ -197,14 +197,14 @@ exit 0
 /// ## The scenario
 ///
 /// One launch in a lone pane at the default font. [`EP_A_BODY`] walks [`EP_DOC_FILE`] through
-/// its plain grid, its page, a typed line, a Save, the two toggles, [`EP_NOTE_FILE`] and back,
-/// then runs `:WolfEdit` and `:WolfPreview` on the pane. The fixture's HTML comment holds
+/// its plain grid, its page, a typed line, a Save, Edit and Edit in Place, [`EP_NOTE_FILE`] and
+/// back, then runs `:WolfEdit` and `:WolfPreview` on the pane. The fixture's HTML comment holds
 /// [`EP_SOURCE_LINE`], which the grid draws and the page does not, so each capture says which of
 /// the two is on screen. The cursor is parked off every asserted row of a grid capture, and out of
 /// the unit of every heading a page capture reads, which the page shows as raw source.
 ///
-/// The flip to plain that P1 captures is made with the cursor on line 1, since a pane flipped to
-/// plain keeps the view `init.lua`'s refit pinned to the first line of the cursor's unit.
+/// The Edit that P1 captures is made with the cursor on line 1, since a pane made plain keeps the
+/// view `init.lua`'s refit pinned to the first line of the cursor's unit.
 ///
 /// ## Assertions
 ///
@@ -224,7 +224,7 @@ exit 0
 /// | EP7 | I3 reads [`EP_OCR_HEAD`] and not [`EP_OCR_SOURCE`] | precondition |
 /// | EP8 | T reads [`EP_OCR_NOTE`] | discriminator |
 /// | EP9 | I4 reads [`EP_OCR_HEAD`] and not [`EP_OCR_SOURCE`] | precondition |
-/// | EP10 | the `:messages` readback holds the reason `edit_press` refuses an edit pane with | discriminator |
+/// | EP10 | the `:messages` readback holds no refusal of `:WolfEdit` from the page's pane | discriminator |
 /// | EP11 | the buffer-name readback starts with [`EP_PREVIEW_PREFIX`] | discriminator |
 ///
 /// ## Premises
@@ -233,13 +233,14 @@ exit 0
 ///   [`EP_OCR_NOTE`] in the grid and [`EP_OCR_TYPED`] in the page, and the page renders the
 ///   comment as nothing. Measured through a preview of the same fixture in the same lone pane,
 ///   which shares the page's hosting, root style and stylesheet.
-/// - `:WolfToggleEditInPlace` typed in the real window flips the active pane's mode. A pane
-///   that stayed plain shows the grid in I1, and EP2 reads [`EP_OCR_SOURCE`] there.
+/// - `:WolfEditInPlace` typed in the real window turns the active pane in place, and `:WolfEdit`
+///   turns it plain. A pane that stayed plain shows the grid in I1, and EP2 reads
+///   [`EP_OCR_SOURCE`] there.
 /// - `'hidden'` is on, as the pinned Neovim's default, which `init.lua` keeps, measured with
 ///   `--clean`: `:e` leaves a modified buffer, so a Save that did not happen still lets the
 ///   scenario reach T.
-/// - A pane flipped to plain keeps the view the refit pinned it to. Measured on this code with
-///   the flip made from the blank line under the paragraph: P1 read the grid from the paragraph
+/// - A pane made plain keeps the view the refit pinned it to. Measured on this code with the
+///   change made from the blank line under the paragraph: P1 read the grid from the paragraph
 ///   down, and not [`EP_OCR_SOURCE`] above it.
 #[test]
 fn edit_in_place_page_shows_the_rendered_buffer_under_cage() {
@@ -350,8 +351,8 @@ fn edit_in_place_page_shows_the_rendered_buffer_under_cage() {
     let reason = match edit_press(Some(Liveness::Alive), false) {
         EditPress::Refuse(reason) => reason,
         EditPress::Edit => panic!(
-            "{SMOKE}: premise: edit_press on a live pane that is no preview must refuse, or \
-             `:WolfEdit` there has nothing to say why about"
+            "{SMOKE}: premise: edit_press with its gate shut must refuse, or EP10 has no refusal \
+             to look for"
         ),
     };
     let ocr = [&p0, &i1, &i2, &p1, &i3, &t, &i4].map(|path| ocr_to_lowercase(path));
@@ -373,7 +374,7 @@ fn edit_in_place_page_shows_the_rendered_buffer_under_cage() {
     let shows_page = |text: &str| text.contains(EP_OCR_HEAD) && !text.contains(EP_OCR_SOURCE);
     pt_check(&mut failures, "EP2", shows_page(i1_text), || {
         format!(
-            "after `:WolfToggleEditInPlace`, I1 must read {EP_OCR_HEAD:?} and not \
+            "after `:WolfEditInPlace`, I1 must read {EP_OCR_HEAD:?} and not \
              {EP_OCR_SOURCE:?}; it reads {i1_text:?}. {EP_OCR_SOURCE:?} present means the grid \
              is on screen: the pane shows no page. Neither term means the pane shows neither."
         )
@@ -420,7 +421,7 @@ fn edit_in_place_page_shows_the_rendered_buffer_under_cage() {
         p1_text.contains(EP_OCR_SOURCE),
         || {
             format!(
-                "after the toggle to plain, P1 must read {EP_OCR_SOURCE:?}, which only the grid \
+                "after `:WolfEdit` to plain, P1 must read {EP_OCR_SOURCE:?}, which only the grid \
                  draws; it reads {p1_text:?}. The page still covers the pane, or the grid's view \
                  does not start at line 1, where `gg` left it."
             )
@@ -428,7 +429,7 @@ fn edit_in_place_page_shows_the_rendered_buffer_under_cage() {
     );
     pt_check(&mut failures, "EP7", shows_page(i3_text), || {
         format!(
-            "after the toggle back in place, I3 must read {EP_OCR_HEAD:?} and not \
+            "after `:WolfEditInPlace` again, I3 must read {EP_OCR_HEAD:?} and not \
              {EP_OCR_SOURCE:?}; it reads {i3_text:?}"
         )
     });
@@ -445,10 +446,10 @@ fn edit_in_place_page_shows_the_rendered_buffer_under_cage() {
              reads {i4_text:?}"
         )
     });
-    pt_check(&mut failures, "EP10", messages.contains(reason), || {
+    pt_check(&mut failures, "EP10", !messages.contains(reason), || {
         format!(
-            "after `:WolfEdit` on the page's pane, the `:messages` readback does not hold \
-             edit_press's refusal of a pane that is no preview, {reason:?}; it reads \
+            "after `:WolfEdit` on the page's pane, which edits in place, the `:messages` readback \
+             holds edit_press's refusal, {reason:?}, so Edit refused the pane; it reads \
              {messages:?}"
         )
     });
@@ -589,11 +590,11 @@ const EP_B_CODES: &str = "Exit 45: Neovim did not answer readback R0, before the
 /// Body of [`edit_in_place_page_pointer_and_cursor_under_cage`], appended to
 /// [`POINTER_PREAMBLE`] and [`EXTRAS_HELPERS`].
 ///
-/// Open [`EP_LEFT_FILE`], split [`EP_FROM_FILE`] off to its right and toggle it in place;
-/// capture B0 and read R0. Wheel over the page, capture B1, read R1; wheel over the right
-/// pane's strip, read R2. Move the cursor to the line under [`ep_far_line`], toggle plain and in
-/// place, read R3. Move to the left pane, press the right pane's strip, read R4. Move the cursor to
-/// [`EP_TOP_HEADING`]'s line and toggle plain and in place, so the page arrives at its top with
+/// Open [`EP_LEFT_FILE`], split [`EP_FROM_FILE`] off to its right and turn it in place by Edit in
+/// Place; capture B0 and read R0. Wheel over the page, capture B1, read R1; wheel over the right
+/// pane's strip, read R2. Move the cursor to the line under [`ep_far_line`], Edit and Edit in
+/// Place, read R3. Move to the left pane, press the right pane's strip, read R4. Move the cursor
+/// to [`EP_TOP_HEADING`]'s line and Edit and Edit in Place, so the page arrives at its top with
 /// the link shown; move to the left pane, capture B4, click the link, read R5.
 ///
 /// ## Exit codes it adds to [`POINTER_PREAMBLE`]'s 11-15
@@ -629,7 +630,7 @@ wheel_at() {
 # --- B0: the page in the right pane --------------------------------------------
 nvim_ex "e $EP_LEFT"
 nvim_ex "vsplit $EP_FROM"
-nvim_ex "WolfToggleEditInPlace"
+nvim_ex "WolfEditInPlace"
 sleep "$EP_PAGE_SETTLE"
 hsend motion 1 1
 sleep "$SETTLE"
@@ -647,8 +648,8 @@ read_lines "$EP_R2" 47
 # The far heading's unit owns the blank line under it, so the refit pins the top line above.
 nvim_ex "call cursor($EP_UNDER_FAR, 1)"
 sleep "$SCROLL_SETTLE"
-nvim_ex "WolfToggleEditInPlace"
-nvim_ex "WolfToggleEditInPlace"
+nvim_ex "WolfEdit"
+nvim_ex "WolfEditInPlace"
 sleep "$EP_PAGE_SETTLE"
 read_lines "$EP_R3" 48
 
@@ -664,8 +665,8 @@ wait_file "$EP_R4" || exit 49
 
 # --- B4: the link, clicked from the left pane ----------------------------------
 nvim_ex "call cursor($EP_TOP, 1)"
-nvim_ex "WolfToggleEditInPlace"
-nvim_ex "WolfToggleEditInPlace"
+nvim_ex "WolfEdit"
+nvim_ex "WolfEditInPlace"
 sleep "$EP_PAGE_SETTLE"
 chord_w h
 hsend motion 1 1
@@ -693,16 +694,15 @@ const EP_LINK_REFUSAL: &str = "Link not followed: an edit pane's page opens no l
 ///
 /// ## The scenario
 ///
-/// One launch at the default font, two panes: [`EP_LEFT_FILE`] on the left and
-/// [`EP_FROM_FILE`] split off to its right and toggled in place, the window the split makes
-/// being the right one. [`EP_B_BODY`] wheels [`EP_WHEEL_DETENTS`] detents over the page's
-/// middle and then over the right pane's strip, moves the cursor to the blank line under
-/// [`ep_far_line`], toggles the pane plain and back, presses the strip from the left pane, and
-/// clicks the page's link from the left pane, reading the right window's lines back between the
-/// legs. Points come from [`preview_theme_pane_area`] and the strip's derived height. The page
-/// shows the unit that holds the cursor as raw source, so before B4 reads the link's ink the
-/// cursor moves out of the link's unit to [`EP_TOP_HEADING`]'s line, and the two toggles bring the
-/// page back at its top.
+/// One launch at the default font, two panes: [`EP_LEFT_FILE`] on the left and [`EP_FROM_FILE`]
+/// split off to its right and turned in place, the window the split makes being the right one.
+/// [`EP_B_BODY`] wheels [`EP_WHEEL_DETENTS`] detents over the page's middle and then over the right
+/// pane's strip, moves the cursor to the blank line under [`ep_far_line`], makes the pane plain and
+/// in place again, presses the strip from the left pane, and clicks the page's link from the left
+/// pane, reading the right window's lines back between the legs. Points come from
+/// [`preview_theme_pane_area`] and the strip's derived height. The page shows the unit that holds
+/// the cursor as raw source, so before B4 reads the link's ink the cursor moves out of the link's
+/// unit to [`EP_TOP_HEADING`]'s line, and Edit and Edit in Place bring the page back at its top.
 ///
 /// `init.lua`'s refit pins the right window's top line to the first line of a cursor's unit that
 /// fits the window. So R3's cursor is on the blank line the far heading's unit owns, a line below
@@ -1037,8 +1037,8 @@ const EP_PRE_HEIGHT_TOLERANCE_PX: usize = 1;
 /// Body of [`edit_in_place_page_width_and_colours_under_cage`], appended to [`POINTER_PREAMBLE`]
 /// and [`EXTRAS_HELPERS`].
 ///
-/// Open `preview_margins`'s fixture, put the cursor on its first paragraph, toggle it in place,
-/// park the pointer and capture A; `:WolfFullWidth`, capture C.
+/// Open `preview_margins`'s fixture, put the cursor on its first paragraph, turn the pane in place
+/// by Edit in Place, park the pointer and capture A; `:WolfFullWidth`, capture C.
 ///
 /// ## Exit codes it adds to [`POINTER_PREAMBLE`]'s 11-15
 ///
@@ -1049,7 +1049,7 @@ TOGGLE_SETTLE=2.0
 
 nvim_ex "e $EP_SOURCE"
 nvim_ex "call cursor($EP_PARA, 1)"
-nvim_ex "WolfToggleEditInPlace"
+nvim_ex "WolfEditInPlace"
 sleep "$EP_PAGE_SETTLE"
 hsend motion 1 1
 sleep "$SETTLE"
@@ -1069,7 +1069,7 @@ exit 0
 /// ## The scenario
 ///
 /// `preview_margins_frame_and_scroll_the_page_under_cage`'s fixture, font and code-block seed, with
-/// the page shown by `:WolfToggleEditInPlace` in place of `:WolfPreview` and the cursor on the
+/// the page shown by `:WolfEditInPlace` in place of `:WolfPreview` and the cursor on the
 /// first paragraph, so the code block the probes sample is not the unit the page shows as raw
 /// source.
 /// [`EP_C_BODY`] captures A capped and C after `:WolfFullWidth`. The geometry and the `pre` extents

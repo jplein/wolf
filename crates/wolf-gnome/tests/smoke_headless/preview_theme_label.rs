@@ -802,7 +802,7 @@ fn eit_last(log: &SlLog, win: i64, k: usize) -> (Option<&FrLine>, String) {
 const EIT_A_CODES: &str = "Exit 16: a page script did not run: gdbus is not on PATH, its \
      org.gtk.Actions.Activate of the page-script action exited non-zero, or the app logged no \
      further answer line. 29: Neovim did not answer readback G0, after the split and the probe \
-     clicks, or GB, after the toggle. 30: Neovim did not answer readback G1, after the label's \
+     clicks, or GB, after Edit in Place. 30: Neovim did not answer readback G1, after the label's \
      press, its drag and the two Escapes, or W, after Manuscript was chosen.";
 
 /// GT1's readings, in order, and whether each sets the probe.
@@ -825,26 +825,26 @@ const EIT_A_MARKERS: [&str; 10] = [
     "EIT_A_T5",
     "EIT_A_M3_TYPED",
     "EIT_A_M4_PREVIEW",
-    "EIT_A_M5_EDIT",
+    "EIT_A_M5_EDIT_IN_PLACE",
 ];
 
 /// Body of [`an_edit_in_place_panes_label_loads_its_page_in_the_chosen_theme_under_cage`],
 /// appended to [`POINTER_PREAMBLE`], [`PD_HELPERS`], [`EXTRAS_HELPERS`], [`FR_HELPERS`] and
 /// [`SL_HELPERS`].
 ///
-/// It opens [`EIT_FILE`], splits it into L and R with `pd_split` and clicks L; G0. It toggles L
-/// in place; GB, C1. The label's press is dragged onto R's bottom zone and two Escapes close the
-/// menu; G1. The cursor goes to [`EIT_SEARCH_LINE`] and `/quagga` is searched; R1, M1. The
-/// chevron's click and `TL_DOWNS` Downs and Return choose Manuscript; W, R2, M2. `i`, then each
-/// of [`EIT_TYPED`] after a settle, a marker after each; Escape, R3, M3. `:WolfPreview`, R4, M4;
-/// `:WolfEdit`, R5, M5. A toggle plain, C3, and back, C4.
+/// It opens [`EIT_FILE`], splits it into L and R with `pd_split` and clicks L; G0. It runs
+/// `:WolfEditInPlace` on L; GB, C1. The label's press is dragged onto R's bottom zone and two
+/// Escapes close the menu; G1. The cursor goes to [`EIT_SEARCH_LINE`] and `/quagga` is searched;
+/// R1, M1. The chevron's click and `TL_DOWNS` Downs and Return choose Manuscript; W, R2, M2. `i`,
+/// then each of [`EIT_TYPED`] after a settle, a marker after each; Escape, R3, M3. `:WolfPreview`,
+/// R4, M4; `:WolfEditInPlace`, R5, M5. `:WolfEdit`, C3, and `:WolfEditInPlace`, C4.
 ///
 /// ## Exit codes it adds to [`POINTER_PREAMBLE`]'s 11-15 and 40
 ///
 /// | code | readback | meaning |
 /// | --- | --- | --- |
 /// | `16` | a reading | a page script did not run, as [`SL_HELPERS`]' `page_script` exits |
-/// | `29` | G0, GB | Neovim did not answer after the split and the probe clicks, or the toggle |
+/// | `29` | G0, GB | Neovim did not answer after the split and the probe clicks, or Edit in Place |
 /// | `30` | G1, W | Neovim did not answer after the label's press, or after Manuscript's load |
 const EIT_A_BODY: &str = r#"
 # The menu's popup, before its first key.
@@ -861,7 +861,7 @@ nvim_ex "e $EIT_DOC"
 pd_split
 click_at "$L_X" "$PROBE_Y"
 pd_layout "$G0" 29 ' %d %d' ', g:pdl, g:pdr'
-nvim_ex "WolfToggleEditInPlace"
+nvim_ex "WolfEditInPlace"
 sleep "$FR_PAGE_SETTLE"
 pd_layout "$GB" 29
 grim "$C1_PNG"
@@ -925,16 +925,16 @@ nvim_ex "WolfPreview"
 sleep "$FR_PAGE_SETTLE"
 page_script "$EIT_R4"
 echo EIT_A_M4_PREVIEW >&2
-nvim_ex "WolfEdit"
+nvim_ex "WolfEditInPlace"
 sleep "$FR_PAGE_SETTLE"
 page_script "$EIT_R5"
-echo EIT_A_M5_EDIT >&2
+echo EIT_A_M5_EDIT_IN_PLACE >&2
 
 # --- plain, then in place again -----------------------------------------------------------
-nvim_ex "WolfToggleEditInPlace"
+nvim_ex "WolfEdit"
 sleep "$FR_PAGE_SETTLE"
 grim "$C3_PNG"
-nvim_ex "WolfToggleEditInPlace"
+nvim_ex "WolfEditInPlace"
 sleep "$FR_PAGE_SETTLE"
 grim "$OUT_PNG"
 
@@ -956,7 +956,7 @@ exit 0
 /// [`SMOKE_PAGE_SCRIPT_ENV`] set. [`EIT_A_BODY`] walks L, which edits in place on [`EIT_FILE`]
 /// beside R, a plain editor of it, through TS's label legs and then the theme's load, the page
 /// answering [`EIT_A_READINGS`] in turn and [`EIT_A_MARKERS`] splitting the cage log. G0, GB and
-/// G1 read the layout as TS's do, G0 before the toggle and GB after it, since the grid of a pane
+/// G1 read the layout as TS's do, G0 before Edit in Place and GB after it, since the grid of a pane
 /// that shows its page is in the page's cells. W reads `[winwidth(g:pdl), winheight(g:pdl)]`.
 /// "The last line before M" is L's last active-range line between the marker before M and M. C1,
 /// C3 and C4 are read by OCR of L's strip band, as TS reads it.
@@ -1333,8 +1333,8 @@ pub(crate) const EIT_B_Q_NAME: &str = "wolf_gnome_eit_b_q.txt";
 /// What GT2's exit codes mean, for failure messages.
 const EIT_B_CODES: &str = "Exit 16: a page script did not run: gdbus is not on PATH, its \
      org.gtk.Actions.Activate of the page-script action exited non-zero, or the app logged no \
-     further answer line. 29: Neovim did not answer readback P, after the toggle. 30: Neovim did \
-     not answer readback Q, after the split.";
+     further answer line. 29: Neovim did not answer readback P, after Edit in Place. 30: Neovim \
+     did not answer readback Q, after the split.";
 
 /// GT2's readings, in order, and whether each sets the probe.
 const EIT_B_READINGS: [(&str, bool); 7] = [
@@ -1361,7 +1361,7 @@ const EIT_B_MARKERS: [&str; 7] = [
 /// Body of [`a_new_pane_takes_the_stored_default_and_a_command_sets_one_pane_under_cage`],
 /// appended to [`POINTER_PREAMBLE`], [`EXTRAS_HELPERS`], [`FR_HELPERS`] and [`SL_HELPERS`].
 ///
-/// It opens [`EIT_FILE`] in the lone pane P and toggles it in place; P, R1, M1. It types
+/// It opens [`EIT_FILE`] in the lone pane P and runs `:WolfEditInPlace`; P, R1, M1. It types
 /// `:WolfPreviewThemeModern`; R2, M2, C1. It runs Preview Theme: Manuscript from the palette,
 /// queried as [`EIT_PALETTE_QUERY`]; R3, M3. `<C-w>v` makes Q; Q, R4, M4. `<C-w>w` goes to P;
 /// R5, M5. `<C-w>w` goes back to Q and `:WolfPreviewThemeModern` is typed there; R6, M6.
@@ -1372,7 +1372,7 @@ const EIT_B_MARKERS: [&str; 7] = [
 /// | code | readback | meaning |
 /// | --- | --- | --- |
 /// | `16` | a reading | a page script did not run, as [`SL_HELPERS`]' `page_script` exits |
-/// | `29` | P | Neovim did not answer after the toggle |
+/// | `29` | P | Neovim did not answer after Edit in Place |
 /// | `30` | Q | Neovim did not answer after the split |
 const EIT_B_BODY: &str = r#"
 # The page's full load in the chosen theme; see THEME_SETTLE in extras.rs.
@@ -1384,7 +1384,7 @@ if ! command -v gdbus >/dev/null 2>&1; then
 fi
 
 nvim_ex "e $EIT_DOC"
-nvim_ex "WolfToggleEditInPlace"
+nvim_ex "WolfEditInPlace"
 sleep "$FR_PAGE_SETTLE"
 read_back "$EIT_P" "[win_getid()]" 29
 page_script "$EIT_R1"
@@ -1637,7 +1637,7 @@ fn a_new_pane_takes_the_stored_default_and_a_command_sets_one_pane_under_cage() 
 /// What GT3's exit codes mean, for failure messages.
 const EIT_C_CODES: &str = "Exit 16: a page script did not run: gdbus is not on PATH, its \
      org.gtk.Actions.Activate of the page-script action exited non-zero, or the app logged no \
-     further answer line. 29: Neovim did not answer readback P, after the toggle. 30: `pkill \
+     further answer line. 29: Neovim did not answer readback P, after Edit in Place. 30: `pkill \
      -STOP -P $app_pid -f WebKitWebProcess` matched no process of the app.";
 
 /// GT3's readings, in order, and whether each sets the probe.
@@ -1649,17 +1649,17 @@ const EIT_C_MARKERS: [&str; 3] = ["EIT_C_M1_KILLED", "EIT_C_M2_TYPED", "EIT_C_M3
 /// Body of [`a_theme_load_whose_web_process_ends_presents_on_the_next_page_under_cage`],
 /// appended to [`POINTER_PREAMBLE`], [`EXTRAS_HELPERS`], [`FR_HELPERS`] and [`SL_HELPERS`].
 ///
-/// It opens [`EIT_FILE`] in the lone pane and toggles it in place; P. It writes the count of the
-/// app's web processes as an [`EIT_PROCESSES_PREFIX`] line, stops them, types
-/// `:WolfPreviewThemeModern`, kills them; M1. It appends `Q` to the heading and leaves insert
-/// mode; M2, R1, M3.
+/// It opens [`EIT_FILE`] in the lone pane and runs `:WolfEditInPlace`; P. It writes the count of
+/// the app's web processes as an [`EIT_PROCESSES_PREFIX`] line, stops them, types
+/// `:WolfPreviewThemeModern`, kills them; M1. It appends `Q` to the heading and leaves insert mode;
+/// M2, R1, M3.
 ///
 /// ## Exit codes it adds to [`POINTER_PREAMBLE`]'s 11-15
 ///
 /// | code | readback | meaning |
 /// | --- | --- | --- |
 /// | `16` | R1 | a page script did not run, as [`SL_HELPERS`]' `page_script` exits |
-/// | `29` | P | Neovim did not answer after the toggle |
+/// | `29` | P | Neovim did not answer after Edit in Place |
 /// | `30` | — | `pkill -STOP` matched no web process of the app |
 const EIT_C_BODY: &str = r#"
 if ! command -v gdbus >/dev/null 2>&1; then
@@ -1668,7 +1668,7 @@ if ! command -v gdbus >/dev/null 2>&1; then
 fi
 
 nvim_ex "e $EIT_DOC"
-nvim_ex "WolfToggleEditInPlace"
+nvim_ex "WolfEditInPlace"
 sleep "$FR_PAGE_SETTLE"
 read_back "$EIT_P" "[win_getid()]" 29
 

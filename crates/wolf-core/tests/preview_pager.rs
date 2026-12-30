@@ -16,8 +16,8 @@
 //! paragraph of the document is one line of the scratch whose text starts at its unit's offset
 //! 0, so an offset into a paragraph's unit is a column of its line.
 //!
-//! Every case writes the edit-in-place setting off, so that the source's window shows its plain
-//! grid with Neovim's own keys, and holds [`hold_setting`]'s lock for its whole run.
+//! Every edit pane here is plain, so the source's window shows its plain grid with Neovim's own
+//! keys.
 //!
 //! ## Premises about Neovim
 //!
@@ -53,9 +53,9 @@ use std::time::Duration;
 use serde_json::json;
 
 use common::{
-    ch, ctrl, edit_in, ex_command, first_pane, focus_pane_now, hold_setting, key, pane_window,
-    poll_layout, poll_synced, poll_until, probe_values, set_setting, settle_for, start_panes,
-    start_served_panes, window_bufnr, FlushWaiter, Panes,
+    ch, ctrl, edit_in, ex_command, first_pane, focus_pane_now, key, pane_window, poll_layout,
+    poll_synced, poll_until, probe_values, settle_for, start_panes, start_served_panes,
+    window_bufnr, FlushWaiter, Panes,
 };
 use wolf_core::markdown::render_body_with_projection;
 use wolf_core::{CoreApi, InputEvent, Key, Pager, PagerScroll, PaneId, RowAt};
@@ -393,16 +393,12 @@ fn aligned(seq: u64, to: RowAt) -> PagerScroll {
 /// PN1.
 #[test]
 fn each_scroll_key_raises_its_count() {
-    let _lock = hold_setting();
-    set_setting(false);
     scroll_keys_case(start_panes);
 }
 
 /// PN1 through a session server.
 #[test]
 fn each_scroll_key_raises_its_count_through_server() {
-    let _lock = hold_setting();
-    set_setting(false);
     scroll_keys_case(start_served_panes);
 }
 
@@ -466,8 +462,6 @@ fn scroll_keys_case<C: CoreApi>(start: fn() -> Panes<C>) {
 /// column, a move that counts no `follow`.
 #[test]
 fn an_alignment_names_its_side_and_clears_the_counts() {
-    let _lock = hold_setting();
-    set_setting(false);
     let p = paged(start_panes, &[]);
     let start = p.settled();
     p.press("jj<C-d><C-f>");
@@ -540,16 +534,12 @@ fn an_alignment_names_its_side_and_clears_the_counts() {
 /// PN3.
 #[test]
 fn a_cursor_move_counts_one_follow() {
-    let _lock = hold_setting();
-    set_setting(false);
     follow_case(start_panes);
 }
 
 /// PN3 through a session server.
 #[test]
 fn a_cursor_move_counts_one_follow_through_server() {
-    let _lock = hold_setting();
-    set_setting(false);
     follow_case(start_served_panes);
 }
 
@@ -599,8 +589,6 @@ fn follow_case<C: CoreApi>(start: fn() -> Panes<C>) {
 /// and `halves` by one, and `Gzt` counts one `follow` and aligns to the top.
 #[test]
 fn keys_in_one_input_each_run_once() {
-    let _lock = hold_setting();
-    set_setting(false);
     let p = paged(start_panes, &[]);
     let start = p.settled();
     p.press("jj<C-d>5j");
@@ -657,8 +645,6 @@ fn keys_in_one_input_each_run_once() {
 /// It types mappings and a jump through Neovim's own keys, so it runs in process alone.
 #[test]
 fn h_m_and_l_pick_the_lines_of_the_held_view() {
-    let _lock = hold_setting();
-    set_setting(false);
     let p = paged(start_panes, &[]);
     p.settled();
     p.send_view(p.win, p.view_of(10, 0, 21, 0));
@@ -751,16 +737,12 @@ fn h_m_and_l_pick_the_lines_of_the_held_view() {
 /// PN6.
 #[test]
 fn a_view_that_leaves_the_cursor_out_moves_it_to_its_first_block() {
-    let _lock = hold_setting();
-    set_setting(false);
     leaves_view_case(start_panes);
 }
 
 /// PN6 through a session server.
 #[test]
 fn a_view_that_leaves_the_cursor_out_moves_it_to_its_first_block_through_server() {
-    let _lock = hold_setting();
-    set_setting(false);
     leaves_view_case(start_served_panes);
 }
 
@@ -826,8 +808,6 @@ fn leaves_view_case<C: CoreApi>(start: fn() -> Panes<C>) {
 /// PN7. A view that holds the cursor's line moves no cursor.
 #[test]
 fn a_view_that_holds_the_cursor_moves_none() {
-    let _lock = hold_setting();
-    set_setting(false);
     let p = paged(start_panes, &[]);
     p.settled();
     p.press("15G");
@@ -862,8 +842,6 @@ fn a_view_that_holds_the_cursor_moves_none() {
 /// none, so the selection keeps its end.
 #[test]
 fn a_view_moves_no_cursor_in_a_selection() {
-    let _lock = hold_setting();
-    set_setting(false);
     let p = paged(start_panes, &[]);
     let before = p.settled();
     p.press("v");
@@ -898,8 +876,6 @@ fn a_view_moves_no_cursor_in_a_selection() {
 /// `&scroll` lines, as Neovim's own do, and the preview's cursor stays.
 #[test]
 fn another_windows_keys_are_neovims_own() {
-    let _lock = hold_setting();
-    set_setting(false);
     let p = paged(start_panes, &[]);
     let preview_before = p.cursor_of(p.win);
     focus_pane_now(&p.core, &p.waiter, p.source_pane);
@@ -964,8 +940,6 @@ const USER_J: &str = "nnoremap j <Cmd>let g:user_j = get(g:, 'user_j', 0) + 1<CR
 /// It maps a key through a typed line, so it runs in process alone.
 #[test]
 fn a_users_global_mapping_keeps_its_meaning_in_a_scratch() {
-    let _lock = hold_setting();
-    set_setting(false);
     let p = paged(start_panes, &[USER_J]);
     let before = p.settled();
     p.press("jk");
@@ -998,8 +972,6 @@ fn a_users_global_mapping_keeps_its_meaning_in_a_scratch() {
 /// It types `:bd` and steers the pane model on the caller's thread, so it runs in process alone.
 #[test]
 fn a_scratch_made_again_takes_the_keys_again() {
-    let _lock = hold_setting();
-    set_setting(false);
     let p = paged(start_panes, &[]);
     p.settled();
     ex_command(&p.core, "bd");

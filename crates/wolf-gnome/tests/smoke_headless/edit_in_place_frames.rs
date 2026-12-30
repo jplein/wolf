@@ -28,7 +28,7 @@ use wolf_gnome::page_presentation::{ACTIVE_RANGE_LOG_ENV, ACTIVE_RANGE_LOG_PREFI
 /// The Markdown buffer every smoke here edits in place. Its name carries no asserted term.
 pub(crate) const FR_DOC_FILE: &str = "frdoc.md";
 
-/// A cold page's budget from a toggle or a split: the wake, the web view's WebProcess spawn,
+/// A cold page's budget from Edit in Place or a split: the wake, the web view's WebProcess spawn,
 /// core's render and the full load, as `edit_in_place_page`'s is.
 pub(crate) const FR_PAGE_SETTLE: &str = "3.0";
 
@@ -387,17 +387,17 @@ const FA_MARKERS: [&str; 11] = [
 ];
 
 /// What each of [`FA_BODY`]'s exit codes means, for failure messages.
-const FA_CODES: &str = "Exit 51: Neovim did not answer readback N, before the toggle. 52: G1, \
-     after it. 53: P, after the toggle to plain. 54: G2, after the toggle back.";
+const FA_CODES: &str = "Exit 51: Neovim did not answer readback N, before Edit in Place. 52: G1, \
+     after it. 53: P, after Edit to plain. 54: G2, after Edit in Place again.";
 
 /// Body of [`edit_in_place_page_presents_the_cursors_unit_under_cage`], appended to
 /// [`POINTER_PREAMBLE`], [`EXTRAS_HELPERS`] and [`FR_HELPERS`].
 ///
-/// Open [`FR_DOC_FILE`] on line 3 and read N; toggle it in place, M1, read G1. Move to line 61,
+/// Open [`FR_DOC_FILE`] on line 3 and read N; run `:WolfEditInPlace`, M1, read G1. Move to line 61,
 /// then 49, M2, type `j`, M3. Move to line 6, M4, type `A` and `X`, M5, Escape, M6. Type `A`,
 /// Return, `Y` and Escape, M7. Set line 6 to a run of `x` one short of the window's width and
-/// move to it, M8, type `A`, `y`, `y` and Escape, M9. Toggle plain and read P; move to line 3,
-/// toggle in place, M10, read G2. `:WolfPreview`, M11. Each marker follows a settle.
+/// move to it, M8, type `A`, `y`, `y` and Escape, M9. `:WolfEdit` and read P; move to line 3,
+/// `:WolfEditInPlace`, M10, read G2. `:WolfPreview`, M11. Each marker follows a settle.
 ///
 /// ## Exit codes it adds to [`POINTER_PREAMBLE`]'s 11-15
 ///
@@ -408,7 +408,7 @@ const FA_BODY: &str = r#"
 nvim_ex "e $FR_DOC"
 nvim_ex "call cursor(3, 1)"
 read_back "$FA_N" "[winwidth(0), winheight(0)]" 51
-nvim_ex "WolfToggleEditInPlace"
+nvim_ex "WolfEditInPlace"
 sleep "$FR_PAGE_SETTLE"
 echo "$FA_M1" >&2
 read_back "$FA_G1" "[winwidth(0), winheight(0), win_getid()]" 52
@@ -456,11 +456,11 @@ sleep "$EDIT_SETTLE"
 echo "$FA_M9" >&2
 
 # --- Plain, then in place again ------------------------------------------------
-nvim_ex "WolfToggleEditInPlace"
+nvim_ex "WolfEdit"
 sleep "$EDIT_SETTLE"
 read_back "$FA_P" "[winwidth(0), winheight(0)]" 53
 nvim_ex "call cursor(3, 1)"
-nvim_ex "WolfToggleEditInPlace"
+nvim_ex "WolfEditInPlace"
 sleep "$FR_PAGE_SETTLE"
 echo "$FA_M10" >&2
 read_back "$FA_G2" "[winwidth(0), winheight(0)]" 54
@@ -589,7 +589,7 @@ fn edit_in_place_page_presents_the_cursors_unit_under_cage() {
         arrival.is_some_and(|line| line.presents("3-5", &FR_BRAVO_ROWS)),
         || {
             format!(
-                "after the toggle with the cursor on line 3, window {win}'s last reading must \
+                "after Edit in Place with the cursor on line 3, window {win}'s last reading must \
                  present 3-5 with the rows {FR_BRAVO_ROWS:?}; its readings to M1 are [{}]. None \
                  means nothing was presented at the load's finish",
                 fr_text(&log.segment(win, 1))
@@ -638,7 +638,7 @@ fn edit_in_place_page_presents_the_cursors_unit_under_cage() {
         page_grid.is_some_and(|grid| g1[..2] == grid) && g1[..2] != n[..],
         || {
             format!(
-                "after the toggle, G1 [w, h] {:?} must be the page's answer [cell.columns, \
+                "after Edit in Place, G1 [w, h] {:?} must be the page's answer [cell.columns, \
                  cell.rows] {page_grid:?}, and differ from N {n:?}, the size the native cells \
                  gave the plain pane. G1 equal to N means the grid kept the native size; equal \
                  to neither, that it took another size; N equal to the page's answer leaves the \
@@ -898,7 +898,7 @@ const FB_CODES: &str = "Exit 55: Neovim did not answer readback W0, before the p
 /// Body of [`edit_in_place_grid_follows_the_pane_width_and_a_preview_beside_it_under_cage`],
 /// appended to [`POINTER_PREAMBLE`], [`EXTRAS_HELPERS`] and [`FR_HELPERS`].
 ///
-/// Open [`FR_DOC_FILE`] on line 6 and toggle it in place; set line 6 to a run of `x` one longer
+/// Open [`FR_DOC_FILE`] on line 6 and run `:WolfEditInPlace`; set line 6 to a run of `x` one longer
 /// than the window's width and read W0. `:WolfPreviewInOtherPane` and read W1, then the marker.
 /// Move to line 3, open [`FB_TYPED_HEADING`] above it and Escape, park the pointer and capture.
 ///
@@ -910,7 +910,7 @@ const FB_CODES: &str = "Exit 55: Neovim did not answer readback W0, before the p
 const FB_BODY: &str = r#"
 nvim_ex "e $FR_DOC"
 nvim_ex "call cursor(6, 1)"
-nvim_ex "WolfToggleEditInPlace"
+nvim_ex "WolfEditInPlace"
 sleep "$FR_PAGE_SETTLE"
 nvim_ex "call setline(6, repeat('x', winwidth(0) + 1))"
 sleep "$EDIT_SETTLE"
@@ -1136,7 +1136,7 @@ const FC_CODES: &str = "Exit 177: Neovim did not answer readback AB, after the s
 /// Body of [`edit_in_place_pages_of_two_panes_and_of_an_unfocused_window_under_cage`], appended
 /// to [`POINTER_PREAMBLE`], [`EXTRAS_HELPERS`] and [`FR_HELPERS`].
 ///
-/// Open [`FR_DOC_FILE`] on line 130, toggle it in place and `:vsplit`; read AB, M1. In the new
+/// Open [`FR_DOC_FILE`] on line 130, run `:WolfEditInPlace` and `:vsplit`; read AB, M1. In the new
 /// window, move to line 3, open a line under it with `Inserted` and Escape, M2. `:WolfNewWindow`
 /// and read W2 from it, M3. `:WolfCloseWindow` and read A2 from window 1, M4.
 ///
@@ -1148,7 +1148,7 @@ const FC_CODES: &str = "Exit 177: Neovim did not answer readback AB, after the s
 const FC_BODY: &str = r#"
 nvim_ex "e $FR_DOC"
 nvim_ex "call cursor(130, 1)"
-nvim_ex "WolfToggleEditInPlace"
+nvim_ex "WolfEditInPlace"
 sleep "$FR_PAGE_SETTLE"
 nvim_ex "vsplit"
 sleep "$FR_PAGE_SETTLE"
@@ -1183,12 +1183,12 @@ exit 0
 ///
 /// ## The scenario
 ///
-/// One launch at the default font, with [`ACTIVE_RANGE_LOG_ENV`] set. [`FC_BODY`] toggles
-/// [`FR_DOC_FILE`] in place on its last line, in window B, and splits it, the new window A
-/// taking the keys. A opens `Inserted` under line 3, so B's cursor line moves from 130 to 131.
-/// Then a second application window opens and takes the keyboard, and closes again. AB reads
-/// `[A, B]`; W2 reads window 2's buffer name, so the keys reached it; A2 reads the current
-/// window once window 2 closed.
+/// One launch at the default font, with [`ACTIVE_RANGE_LOG_ENV`] set. [`FC_BODY`] turns
+/// [`FR_DOC_FILE`] in place on its last line by Edit in Place, in window B, and splits it, the new
+/// window A taking the keys. A opens `Inserted` under line 3, so B's cursor line moves from 130 to
+/// 131. Then a second application window opens and takes the keyboard, and closes again. AB reads
+/// `[A, B]`; W2 reads window 2's buffer name, so the keys reached it; A2 reads the current window
+/// once window 2 closed.
 ///
 /// B's presentations after the split carry no cursor, since Neovim's cursor is in A, so its page
 /// holds its scroll whatever its slot does.
@@ -1208,7 +1208,7 @@ exit 0
 /// ## Premises
 ///
 /// - `:vsplit` makes the new window current and leaves the one split from as `winnr('#')`.
-/// - A pane a split makes takes the pane's edit-in-place setting, which the toggle set.
+/// - A pane a split makes takes the mode of the pane it split, which Edit in Place turned in place.
 /// - Unmeasured: cage gives window 2 the keyboard and GTK then reports window 1 inactive. W2
 ///   checks the first half. If the second is false, FR10b fails at M3 with a filled cursor, or
 ///   with no reading of A after `:WolfNewWindow`.
@@ -1368,7 +1368,7 @@ const FD_CODES: &str = "Exit 169: Neovim did not answer readback G, after the fu
 /// Body of [`edit_in_place_grid_takes_the_wider_pages_answer_under_cage`], appended to
 /// [`POINTER_PREAMBLE`], [`EXTRAS_HELPERS`] and [`FR_HELPERS`].
 ///
-/// Open [`FR_DOC_FILE`] on line 3 and toggle it in place, M1. `:WolfFullWidth`, then move to
+/// Open [`FR_DOC_FILE`] on line 3 and run `:WolfEditInPlace`, M1. `:WolfFullWidth`, then move to
 /// line 10, M2, and read G. Each marker follows a settle.
 ///
 /// ## Exit codes it adds to [`POINTER_PREAMBLE`]'s 11-15
@@ -1379,7 +1379,7 @@ const FD_CODES: &str = "Exit 169: Neovim did not answer readback G, after the fu
 const FD_BODY: &str = r#"
 nvim_ex "e $FR_DOC"
 nvim_ex "call cursor(3, 1)"
-nvim_ex "WolfToggleEditInPlace"
+nvim_ex "WolfEditInPlace"
 sleep "$FR_PAGE_SETTLE"
 echo "$FD_M1" >&2
 
@@ -1402,7 +1402,7 @@ exit 0
 /// ## The scenario
 ///
 /// One launch in a lone pane at [`FULLWIDTH_SMOKE_FONT_PT`], where the column cap binds, with
-/// [`ACTIVE_RANGE_LOG_ENV`] set. [`FD_BODY`] toggles [`FR_DOC_FILE`] in place, flips it to full
+/// [`ACTIVE_RANGE_LOG_ENV`] set. [`FD_BODY`] turns [`FR_DOC_FILE`] in place, flips it to full
 /// width and moves the cursor to line 10, `Filler paragraph 01.`, a paragraph after a heading
 /// as `3-5` is, so that the page is presented again under the wider root with a slot that starts
 /// where `3-5`'s did. G is `[winwidth(0), winheight(0), win_getid()]`, read after the move; only
@@ -1541,7 +1541,7 @@ const FE_CODES: &str = "Exit 177: Neovim did not answer readback W1, on the head
 /// Body of [`edit_in_place_grid_follows_the_cursors_block_under_cage`], appended to
 /// [`POINTER_PREAMBLE`], [`EXTRAS_HELPERS`] and [`FR_HELPERS`].
 ///
-/// Open [`FR_DOC_FILE`] on line 3 and toggle it in place, M1. Move to line 1, M2, read W1; set
+/// Open [`FR_DOC_FILE`] on line 3 and run `:WolfEditInPlace`, M1. Move to line 1, M2, read W1; set
 /// line 1 to `# ` and as many `x` as the window is wide, M3. Move to line 6, M4, read W2; move to
 /// line 1, M5, read W3. Move to line 3, M6; set line 120 to `## ` and three fewer `x` than the
 /// window is wide and move to its end, M7. Move to line 122, M8; `x2k` there, which deletes the
@@ -1555,7 +1555,7 @@ const FE_CODES: &str = "Exit 177: Neovim did not answer readback W1, on the head
 const FE_BODY: &str = r#"
 nvim_ex "e $FR_DOC"
 nvim_ex "call cursor(3, 1)"
-nvim_ex "WolfToggleEditInPlace"
+nvim_ex "WolfEditInPlace"
 sleep "$FR_PAGE_SETTLE"
 echo "$FE_M1" >&2
 

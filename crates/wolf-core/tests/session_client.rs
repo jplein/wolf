@@ -533,28 +533,27 @@ fn the_session_commands_typed_in_neovim_reach_the_client() {
     served.end();
 }
 
-/// TE3. `:WolfToggleEditInPlace` typed in a session's Neovim reaches the client's command queue
-/// as Toggle Edit in Place, the route of the other `:Wolf…` commands.
+/// TE3. `:WolfEditInPlace` typed in a session's Neovim reaches the client's command queue as Edit
+/// in Place, the route of the other `:Wolf…` commands.
 #[test]
-fn the_toggle_edit_in_place_ex_command_reaches_the_client() {
+fn the_edit_in_place_ex_command_reaches_the_client() {
     enter_base();
     let served = serve(config(DEFAULT_COLS, DEFAULT_ROWS), ServerOptions::default());
-    ex_command(&served.client, "WolfToggleEditInPlace");
+    ex_command(&served.client, "WolfEditInPlace");
     let mut drained: Vec<Command> = Vec::new();
     let drained = poll_until(
         &served.waiter,
-        "the ToggleEditInPlace command :WolfToggleEditInPlace queues to reach the client's \
-         drain_commands",
+        "the EditInPlace command :WolfEditInPlace queues to reach the client's drain_commands",
         || {
             drained.extend(served.client.drain_commands());
             drained.clone()
         },
-        |drained| drained.contains(&Command::ToggleEditInPlace),
+        |drained| drained.contains(&Command::EditInPlace),
     );
     assert_eq!(
         drained,
-        vec![Command::ToggleEditInPlace],
-        "the client must drain exactly [ToggleEditInPlace] after :WolfToggleEditInPlace; it \
+        vec![Command::EditInPlace],
+        "the client must drain exactly [EditInPlace] after :WolfEditInPlace; it \
          drained {drained:?} (an extra command means the server sent one this case did not type)"
     );
     served.end();

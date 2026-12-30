@@ -1,15 +1,15 @@
 //! Integration tests of each edit pane's saved mode, by `specs/application-state.md` §4 and §5
 //! and `specs/pane-model.md#restoring-a-saved-tab`, against a real, hermetic Neovim: a capture
-//! writes each edit pane's mode, Toggle Edit in Place saves the tab at once, a restored tab's
-//! edit leaves take their saved modes whatever the setting, and the setting is left as it was;
-//! a lone edit pane with no file gives its saved mode to the bound pane, before the model's first
-//! sync or after it; and of the empty panes a restore puts where a file is missing, one saved as
-//! an edit pane keeps its mode while one saved as a preview takes the setting.
+//! writes each edit pane's mode, Edit in Place and Edit save the tab at once, a restored tab's
+//! edit leaves take their saved modes whatever the mode of the pane bound before; a lone edit
+//! pane with no file gives its saved mode to the bound pane, before the model's first sync or
+//! after it; and of the empty panes a restore puts where a file is missing, one saved as an edit
+//! pane keeps its mode while one saved as a preview is plain.
 //!
-//! Every core of the binary reads the edit-in-place setting from the binary's hermetic
-//! `wolf.sqlite`, so each case holds [`hold_setting`]'s lock for its whole run and writes the
-//! setting it starts from before it starts its core. An expected mode is a literal. The saved tabs
-//! hold Markdown written into the core's canonical cwd; [`GONE`] is a path in it never written.
+//! A case that needs the pane bound before the restore in place turns it in place by Edit in
+//! Place, so a leaf that took that pane's mode shows it. An expected mode is a literal. The saved
+//! tabs hold Markdown written into the core's canonical cwd; [`GONE`] is a path in it never
+//! written.
 //!
 //! A case whose assertions hold for any client runs as `<name>` on a `WolfCore` in process and as
 //! `<name>_through_server` on a `SessionClient`; a case that runs in process alone says why.
@@ -28,9 +28,9 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use common::{
-    hermetic_state_dir, hold_setting, leaf_index, mode_for, pane_edit_mode, pane_window,
-    poll_layout, poll_until, settings, split_by_op, start_core_at, start_panes, start_served_panes,
-    wait_edit_mode, window_file, written, FlushWaiter, Panes,
+    hermetic_state_dir, leaf_index, pane_edit_mode, pane_window, poll_layout, poll_until,
+    split_by_op, start_core_at, start_panes, start_served_panes, turn_in_place, wait_edit_mode,
+    window_file, written, FlushWaiter, Panes,
 };
 use wolf_core::app_state::{
     Layout, Node, Pane, PaneOrientation, Tab, TabContent, TabEntry, WindowEntry,
@@ -51,20 +51,18 @@ const FRAME: wolf_core::app_state::Frame = wolf_core::app_state::Frame {
     height: 600.0,
 };
 
-/// Writes the setting `on`, starts a core from `start` and waits for its first pane's mode,
-/// asserting it is the setting's. Returns the core, its waiter, its cwd and the first pane.
+/// Starts a core from `start` and waits for its first pane's mode, asserting it is plain, then
+/// turns the pane in place when `on`. Returns the core, its waiter, its cwd and the first pane.
 fn start_in<C: CoreApi>(on: bool, start: fn() -> Panes<C>) -> (C, FlushWaiter, PathBuf, PaneId) {
-    settings().set_edit_in_place(on);
     let (core, waiter, cwd, layout) = start();
     let first = layout
         .active
         .expect("the starter returned only with an active first pane");
     let (mode, _) = wait_edit_mode(&core, &waiter, first, "the first pane");
-    assert_eq!(
-        mode,
-        mode_for(on),
-        "premise: the setting {on} gives the first pane its mode"
-    );
+    assert_eq!(mode, EditMode::Plain, "premise: the first pane is plain");
+    if on {
+        turn_in_place(&core, &waiter, first, "the first pane");
+    }
     (core, waiter, cwd, first)
 }
 
@@ -191,9 +189,9 @@ fn is_edit(pane: Option<&Pane>, in_place: bool) -> bool {
     matches!(pane, Some(Pane::Edit { in_place: i, .. }) if *i == in_place)
 }
 
-/// Splits `first`'s pane and waits for the split's mode, asserting it is `Plain`, then toggles
-/// it in place. Returns the split.
-fn split_and_toggle<C: CoreApi>(core: &C, waiter: &FlushWaiter, first: PaneId) -> PaneId {
+/// Splits `first`'s pane and waits for the split's mode, asserting it is `Plain`, then turns it
+/// in place by Edit in Place. Returns the split.
+fn split_and_edit_in_place<C: CoreApi>(core: &C, waiter: &FlushWaiter, first: PaneId) -> PaneId {
     let (second, _) = split_by_op(core, waiter, SplitOrientation::Vertical);
     let (mode, _) = wait_edit_mode(core, waiter, second, "the split");
     assert_eq!(
@@ -201,13 +199,7 @@ fn split_and_toggle<C: CoreApi>(core: &C, waiter: &FlushWaiter, first: PaneId) -
         EditMode::Plain,
         "premise: a split of the plain pane {first} is Plain"
     );
-    let answer = core.toggle_edit_in_place();
-    let after = pane_edit_mode(&core.pane_layout(), second);
-    assert!(
-        answer.pane_changed && after == Some(EditMode::InPlace),
-        "premise: the toggle with the split {second} active turns it in place; it answered \
-         {answer:?} and left it {after:?}"
-    );
+    turn_in_place(core, waiter, second, "the split");
     second
 }
 
@@ -226,7 +218,6 @@ fn each_edit_panes_mode_is_captured_through_server() {
 
 /// SM1's body, on a core from `start`.
 fn each_edit_panes_mode_is_captured_case<C: CoreApi>(start: fn() -> Panes<C>) {
-    let _lock = hold_setting();
     let (core, waiter, _cwd, first) = start_in(false, start);
     let state = tempfile::tempdir_in(hermetic_state_dir())
         .expect("failed to create the store's dir in the throwaway state dir");
@@ -244,12 +235,12 @@ fn each_edit_panes_mode_is_captured_case<C: CoreApi>(start: fn() -> Panes<C>) {
         vec![vec![0]],
     );
 
-    let second = split_and_toggle(&core, &waiter, first);
+    let second = split_and_edit_in_place(&core, &waiter, first);
     let layout = core.pane_layout();
     let (at_first, at_second) = (leaf_index(&layout, first), leaf_index(&layout, second));
     let tab = poll_until(
         &waiter,
-        &format!("the written tab's pane {at_second}, the toggled split, to be in place"),
+        &format!("the written tab's pane {at_second}, the split in place, to be in place"),
         || written(&core, &store),
         |tab| {
             tab.as_ref()
@@ -266,21 +257,22 @@ fn each_edit_panes_mode_is_captured_case<C: CoreApi>(start: fn() -> Panes<C>) {
     core.shutdown().expect("shutdown should be Ok");
 }
 
-/// SM2: the toggle saves the tab itself, with no sync after it. In process alone: it reads the
-/// posted tab with no sync between, and a server syncs on its own wakes.
-#[test]
-fn the_toggle_saves_the_tab_at_once() {
-    let _lock = hold_setting();
-    let (core, waiter, _cwd, first) = start_in(false, start_panes);
-    let (second, _) = split_by_op(&core, &waiter, SplitOrientation::Vertical);
-    let (mode, _) = wait_edit_mode(&core, &waiter, second, "the split");
+/// Splits `first`'s plain pane and polls, syncing, until the posted tab holds two plain edit
+/// panes. Returns the split, its leaf index and the posted panes.
+fn split_and_post<C: CoreApi>(
+    core: &C,
+    waiter: &FlushWaiter,
+    first: PaneId,
+) -> (PaneId, usize, Option<Vec<Pane>>) {
+    let (second, _) = split_by_op(core, waiter, SplitOrientation::Vertical);
+    let (mode, _) = wait_edit_mode(core, waiter, second, "the split");
     assert_eq!(
         mode,
         EditMode::Plain,
         "premise: a split of the plain pane {first} is Plain"
     );
     let before = poll_until(
-        &waiter,
+        waiter,
         "the posted tab to hold two plain edit panes",
         || {
             core.sync_panes();
@@ -292,53 +284,94 @@ fn the_toggle_saves_the_tab_at_once() {
             })
         },
     );
-    let at_second = leaf_index(&core.pane_layout(), second);
+    (second, leaf_index(&core.pane_layout(), second), before)
+}
 
-    let answer = core.toggle_edit_in_place();
+/// SM2: Edit in Place saves the tab itself, with no sync after it. In process alone: it reads the
+/// posted tab with no sync between, and a server syncs on its own wakes.
+#[test]
+fn edit_in_place_saves_the_tab_at_once() {
+    let (core, waiter, _cwd, first) = start_in(false, start_panes);
+    let (second, at_second, before) = split_and_post(&core, &waiter, first);
+    poll_until(
+        &waiter,
+        "premise: Neovim's current buffer, the split's, to be Markdown",
+        || core.is_markdown_active(),
+        |markdown| *markdown,
+    );
+
+    let changed = core.edit_in_place();
     assert!(
-        answer.pane_changed,
-        "premise: the toggle with the split {second} active turns it; it answered {answer:?}"
+        changed,
+        "premise: Edit in Place with the split {second} active turns it in place; it answered \
+         false"
     );
     let after = core.saved_tab().map(|tab| saved_panes(&tab));
     assert!(
         after
             .as_ref()
             .is_some_and(|panes| is_edit(panes.get(at_second), true)),
-        "with no sync after the toggle, the posted tab's pane {at_second}, the toggled split, \
-         must be in place; posted before the toggle: {before:?}, after it: {after:?}"
+        "with no sync after Edit in Place, the posted tab's pane {at_second}, the split it turned, \
+         must be in place; posted before it: {before:?}, after it: {after:?}"
     );
     core.shutdown().expect("shutdown should be Ok");
 }
 
-/// SM3: with the setting on, a saved plain pane restores plain.
+/// SM2e: Edit from a pane in place saves the tab itself, with no sync after it. In process alone,
+/// as SM2.
 #[test]
-fn a_saved_plain_pane_restores_plain_with_the_setting_on() {
-    saved_modes_win_over_the_setting_case(true, start_panes);
+fn edit_from_a_pane_in_place_saves_the_tab_at_once() {
+    let (core, waiter, _cwd, first) = start_in(false, start_panes);
+    let (second, at_second, _) = split_and_post(&core, &waiter, first);
+    turn_in_place(&core, &waiter, second, "the split");
+    let before = poll_until(
+        &waiter,
+        &format!("premise: the posted tab's pane {at_second}, the split, to be in place"),
+        || {
+            core.sync_panes();
+            core.saved_tab().map(|tab| saved_panes(&tab))
+        },
+        |panes| {
+            panes
+                .as_ref()
+                .is_some_and(|panes| is_edit(panes.get(at_second), true))
+        },
+    );
+
+    let bufnr = core.edit_source();
+    assert!(
+        bufnr > 0,
+        "premise: Edit with the split {second}, in place, active makes it plain and answers its \
+         buffer; it answered {bufnr}"
+    );
+    let after = core.saved_tab().map(|tab| saved_panes(&tab));
+    assert!(
+        after
+            .as_ref()
+            .is_some_and(|panes| is_edit(panes.get(at_second), false)),
+        "with no sync after Edit, the posted tab's pane {at_second}, the split it made plain, must \
+         be plain; posted before it: {before:?}, after it: {after:?}"
+    );
+    core.shutdown().expect("shutdown should be Ok");
+}
+
+/// SM3: `Vertical[a.md plain, b.md in place]` restores with those modes over a bound pane in
+/// place.
+#[test]
+fn saved_modes_win_over_the_bound_panes_mode() {
+    saved_modes_win_over_the_bound_panes_mode_case(start_panes);
 }
 
 /// SM3 through a session server.
 #[test]
-fn a_saved_plain_pane_restores_plain_with_the_setting_on_through_server() {
-    saved_modes_win_over_the_setting_case(true, start_served_panes);
+fn saved_modes_win_over_the_bound_panes_mode_through_server() {
+    saved_modes_win_over_the_bound_panes_mode_case(start_served_panes);
 }
 
-/// SM4: with the setting off, a saved in-place pane restores in place.
-#[test]
-fn a_saved_in_place_pane_restores_in_place_with_the_setting_off() {
-    saved_modes_win_over_the_setting_case(false, start_panes);
-}
-
-/// SM4 through a session server.
-#[test]
-fn a_saved_in_place_pane_restores_in_place_with_the_setting_off_through_server() {
-    saved_modes_win_over_the_setting_case(false, start_served_panes);
-}
-
-/// SM3 and SM4's body: under the setting `on`, `Vertical[a.md plain, b.md in place]` restores
-/// with those modes, and the setting still reads `on`.
-fn saved_modes_win_over_the_setting_case<C: CoreApi>(on: bool, start: fn() -> Panes<C>) {
-    let _lock = hold_setting();
-    let (core, waiter, cwd, _first) = start_in(on, start);
+/// SM3's body: the first pane is turned in place, then `Vertical[a.md plain, b.md in place]` is
+/// restored. A leaf that took the bound pane's mode, or the mode a new pane takes, shows the other.
+fn saved_modes_win_over_the_bound_panes_mode_case<C: CoreApi>(start: fn() -> Panes<C>) {
+    let (core, waiter, cwd, _first) = start_in(true, start);
     let (a, b) = (write_md(&cwd, "a.md"), write_md(&cwd, "b.md"));
     core.restore_panes(&vertical(edit(&a, false), edit(&b, true)));
 
@@ -353,13 +386,8 @@ fn saved_modes_win_over_the_setting_case<C: CoreApi>(on: bool, start: fn() -> Pa
     assert_eq!(
         modes,
         [Some(EditMode::Plain), Some(EditMode::InPlace)],
-        "under the setting {on}, the leaves saved plain and in place must restore Plain and \
+        "over a bound pane in place, the leaves saved plain and in place must restore Plain and \
          InPlace; read each leaf's mode, depth-first"
-    );
-    let stored = settings().edit_in_place();
-    assert_eq!(
-        stored, on,
-        "the restore must leave the setting as it was, {on}; it reads {stored}"
     );
     core.shutdown().expect("shutdown should be Ok");
 }
@@ -379,7 +407,6 @@ fn a_lone_empty_edit_pane_gives_the_bound_pane_its_saved_mode_through_server() {
 
 /// SM5's body, on a core from `start`.
 fn a_lone_empty_edit_pane_case<C: CoreApi>(start: fn() -> Panes<C>) {
-    let _lock = hold_setting();
     let (core, waiter, _cwd, first) = start_in(false, start);
     core.restore_panes(&lone(edit("", true)));
 
@@ -399,8 +426,6 @@ fn a_lone_empty_edit_pane_case<C: CoreApi>(start: fn() -> Panes<C>) {
 /// that binds first its saved mode. In process alone: a server makes the first sync itself.
 #[test]
 fn a_lone_empty_edit_pane_restored_before_the_first_sync_takes_its_saved_mode() {
-    let _lock = hold_setting();
-    settings().set_edit_in_place(false);
     let cwd = std::fs::canonicalize(common::fresh_cwd()).expect("failed to canonicalize the cwd");
     let (core, waiter) = start_core_at(cwd);
     core.restore_panes(&lone(edit("", true)));
@@ -410,8 +435,8 @@ fn a_lone_empty_edit_pane_restored_before_the_first_sync_takes_its_saved_mode() 
     assert_eq!(
         modes,
         [Some(EditMode::InPlace)],
-        "under the setting off, the one pane must take the saved InPlace; Plain means it took \
-         the setting. Read the leaf's mode"
+        "the one pane must take the saved InPlace; Plain means it took the mode a new pane \
+         takes. Read the leaf's mode"
     );
     core.shutdown().expect("shutdown should be Ok");
 }
@@ -430,7 +455,6 @@ fn an_edit_pane_whose_file_is_missing_keeps_its_saved_mode_through_server() {
 
 /// SM7's body, on a core from `start`.
 fn a_missing_file_case<C: CoreApi>(start: fn() -> Panes<C>) {
-    let _lock = hold_setting();
     let (core, waiter, cwd, _first) = start_in(false, start);
     let (gone, a) = (gone_path(&cwd), write_md(&cwd, "a.md"));
     core.restore_panes(&vertical(edit(&gone, true), edit(&a, false)));
@@ -446,30 +470,28 @@ fn a_missing_file_case<C: CoreApi>(start: fn() -> Panes<C>) {
     assert_eq!(
         modes,
         [Some(EditMode::InPlace), Some(EditMode::Plain)],
-        "under the setting off, the empty pane put where the in-place {GONE} is missing must \
-         keep InPlace, and a.md restore Plain; read each leaf's mode, depth-first"
+        "the empty pane put where the in-place {GONE} is missing must keep InPlace, and a.md \
+         restore Plain; read each leaf's mode, depth-first"
     );
     core.shutdown().expect("shutdown should be Ok");
 }
 
-/// SM8: the empty pane a restore puts where a preview's source is missing takes the setting.
+/// SM8: the empty pane a restore puts where a preview's source is missing is plain.
 #[test]
-fn an_empty_pane_in_place_of_a_missing_preview_takes_the_setting() {
+fn an_empty_pane_in_place_of_a_missing_preview_is_plain() {
     a_missing_preview_case(start_panes);
 }
 
 /// SM8 through a session server.
 #[test]
-fn an_empty_pane_in_place_of_a_missing_preview_takes_the_setting_through_server() {
+fn an_empty_pane_in_place_of_a_missing_preview_is_plain_through_server() {
     a_missing_preview_case(start_served_panes);
 }
 
-/// SM8's body, on a core from `start`. The first pane is made under the setting off and the
-/// setting is turned on before the restore, so only the setting can make leaf 0 InPlace.
+/// SM8's body, on a core from `start`. The first pane is turned in place before the restore, so
+/// leaf 0 InPlace took the bound pane's mode.
 fn a_missing_preview_case<C: CoreApi>(start: fn() -> Panes<C>) {
-    let _lock = hold_setting();
-    let (core, waiter, cwd, _first) = start_in(false, start);
-    settings().set_edit_in_place(true);
+    let (core, waiter, cwd, _first) = start_in(true, start);
     let (gone, a) = (gone_path(&cwd), write_md(&cwd, "a.md"));
     core.restore_panes(&vertical(preview(&gone), edit(&a, false)));
 
@@ -485,9 +507,9 @@ fn a_missing_preview_case<C: CoreApi>(start: fn() -> Panes<C>) {
     let modes = leaf_modes(&layout);
     assert_eq!(
         modes,
-        [Some(EditMode::InPlace), Some(EditMode::Plain)],
-        "under the setting on, the empty pane put where the preview's source is missing must \
-         take the setting, InPlace, and a.md its saved Plain; read each leaf's mode, depth-first"
+        [Some(EditMode::Plain), Some(EditMode::Plain)],
+        "the empty pane put where the preview's source is missing must be Plain, and a.md its \
+         saved Plain; read each leaf's mode, depth-first"
     );
     core.shutdown().expect("shutdown should be Ok");
 }

@@ -5,12 +5,11 @@
 //! an edit, a pattern that does not compile or matches no text, a cursor move, a plain pane, and
 //! the bound on a long buffer. SM1 and SM2 also run through a session server.
 //!
-//! Every case writes the edit-in-place setting before it starts its core, so it holds
-//! [`hold_setting`]'s lock for its whole run. With the setting on, the first pane's window shows
-//! the startup buffer in place before the case's `:e`, so every read here is of the case's own
-//! buffer. A poll calls `sync_panes` before it reads the snapshot, since an in-process core tells
-//! Neovim which windows edit in place only on its caller's thread. A count that must stay at zero
-//! is read after [`sync_settle`] for [`NEGATIVE_SETTLE`].
+//! A case that edits in place turns its first pane in place by Edit in Place before its `:e`, so
+//! the pane's window shows the startup buffer in place before the case's `:e`, so every read here
+//! is of the case's own buffer. A poll calls `sync_panes` before it reads the snapshot, since an
+//! in-process core tells Neovim which windows edit in place only on its caller's thread. A count
+//! that must stay at zero is read after [`sync_settle`] for [`NEGATIVE_SETTLE`].
 //!
 //! A page range is read against the rendered text of its unit in the body its string names:
 //! that unit's tagged element in the body's HTML with its tags removed, which for the one-line
@@ -73,9 +72,9 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use common::{
-    count_notifications, ex_command, feed, hold_setting, insert_text, notification_count,
-    pane_window, poll_layout, poll_synced, poll_until, probe_values, set_setting, start_panes,
-    start_served_panes, sync_settle, type_str, FlushWaiter, Panes,
+    count_notifications, ex_command, feed, insert_text, notification_count, pane_window,
+    poll_synced, poll_until, probe_values, start_panes, start_served_panes, sync_settle,
+    turn_in_place, type_str, wait_edit_mode, FlushWaiter, Panes,
 };
 use wolf_core::markdown::projection::{search_paint, SourceRange, SEARCH_SET};
 use wolf_core::markdown::unit_key;
@@ -109,31 +108,21 @@ struct Case<C> {
     win: i64,
 }
 
-/// Writes the setting `on`, starts a core from `start`, writes `text` into its cwd as [`DOC`]
-/// and waits for the first pane's mode, which must be the setting's. The caller holds
-/// [`hold_setting`]'s lock.
+/// Starts a core from `start`, writes `text` into its cwd as [`DOC`], and turns the first pane in
+/// place when `on`, else waits for it to bind plain.
 fn start_case<C: CoreApi>(on: bool, start: fn() -> Panes<C>, text: &str) -> Case<C> {
-    set_setting(on);
     let (core, waiter, cwd, layout) = start();
     std::fs::write(cwd.join(DOC), text).expect("failed to write doc.md");
     let pane = layout
         .active
         .expect("the starter returned only with an active first pane");
     let win = pane_window(&layout, pane);
-    let layout = poll_layout(&core, &waiter, "the first pane to have a mode", |l| {
-        l.pane(pane).and_then(|p| p.edit_mode).is_some()
-    });
-    let mode = layout.pane(pane).and_then(|p| p.edit_mode);
-    let expected = if on {
-        EditMode::InPlace
+    if on {
+        turn_in_place(&core, &waiter, pane, "the first pane");
     } else {
-        EditMode::Plain
-    };
-    assert_eq!(
-        mode,
-        Some(expected),
-        "premise: the setting {on} gives the first pane {expected:?}"
-    );
+        let (mode, _) = wait_edit_mode(&core, &waiter, pane, "the first pane");
+        assert_eq!(mode, EditMode::Plain, "premise: the first pane is plain");
+    }
     Case {
         core,
         waiter,
@@ -366,7 +355,6 @@ fn search_alpha<C: CoreApi>(case: &Case<C>) -> (i64, String) {
 /// SM1.
 #[test]
 fn a_search_publishes_the_buffers_matches_and_the_pages_string() {
-    let _lock = hold_setting();
     let case = start_case(true, start_panes, DOC_TEXT);
     search_alpha(&case);
     case.core.shutdown().expect("shutdown should be Ok");
@@ -376,7 +364,6 @@ fn a_search_publishes_the_buffers_matches_and_the_pages_string() {
 /// server's.
 #[test]
 fn a_search_publishes_the_buffers_matches_and_the_pages_string_through_server() {
-    let _lock = hold_setting();
     let case = start_case(true, start_served_panes, DOC_TEXT);
     search_alpha(&case);
     assert_no_divergence(&case.core, "the matches and the string");
@@ -396,7 +383,6 @@ fn assert_no_divergence(client: &SessionClient, what: &str) {
 /// SM2.
 #[test]
 fn nohlsearch_publishes_none_and_n_publishes_them_again() {
-    let _lock = hold_setting();
     let case = start_case(true, start_panes, DOC_TEXT);
     nohlsearch_case(&case);
     case.core.shutdown().expect("shutdown should be Ok");
@@ -406,7 +392,6 @@ fn nohlsearch_publishes_none_and_n_publishes_them_again() {
 /// server's.
 #[test]
 fn nohlsearch_publishes_none_and_n_publishes_them_again_through_server() {
-    let _lock = hold_setting();
     let case = start_case(true, start_served_panes, DOC_TEXT);
     nohlsearch_case(&case);
     assert_no_divergence(&case.core, "the matches and the strings");
@@ -482,7 +467,6 @@ fn wait_matches<C: CoreApi>(
 /// Neovim highlights. In process alone, as the module's doc says.
 #[test]
 fn star_let_and_the_case_options_change_the_list_as_neovims_highlight() {
-    let _lock = hold_setting();
     let case = start_case(true, start_panes, DOC_TEXT);
     let (b, _) = search_alpha(&case);
     let Case { core, waiter, .. } = &case;
@@ -527,7 +511,6 @@ fn star_let_and_the_case_options_change_the_list_as_neovims_highlight() {
 /// `alpha` in. In process alone, as the module's doc says.
 #[test]
 fn a_typed_match_is_painted_only_on_the_body_at_its_tick() {
-    let _lock = hold_setting();
     let case = start_case(true, start_panes, DOC_TEXT);
     let (b, _) = search_alpha(&case);
     let Case {
@@ -630,7 +613,6 @@ fn paints_at(
 /// process alone, as the module's doc says.
 #[test]
 fn a_search_across_a_write_paints_on_the_body_at_the_writes_tick() {
-    let _lock = hold_setting();
     let case = start_case(true, start_panes, DOC_TEXT);
     let (b, _) = search_alpha(&case);
     let Case {
@@ -708,7 +690,6 @@ fn toast_text<C: CoreApi>(core: &C) -> String {
 /// publishes an empty list too. In process alone, as the module's doc says.
 #[test]
 fn a_pattern_that_does_not_compile_or_matches_no_text_publishes_none() {
-    let _lock = hold_setting();
     let case = start_case(true, start_panes, DOC_TEXT);
     let (b, _) = search_alpha(&case);
     let Case { core, waiter, .. } = &case;
@@ -747,7 +728,6 @@ fn a_pattern_that_does_not_compile_or_matches_no_text_publishes_none() {
 /// module's doc says.
 #[test]
 fn a_cursor_move_sends_no_matches_and_changes_no_string() {
-    let _lock = hold_setting();
     let case = start_case(true, start_panes, DOC_TEXT);
     let (_, before) = search_alpha(&case);
     let Case {
@@ -773,12 +753,10 @@ fn a_cursor_move_sends_no_matches_and_changes_no_string() {
     case.core.shutdown().expect("shutdown should be Ok");
 }
 
-/// SM8: with the setting off, a Markdown buffer only a plain pane shows sends no
-/// `wolf_search_matches` through `/alpha<CR>`, and core holds no matches for it. In process
-/// alone, as the module's doc says.
+/// SM8: a Markdown buffer only a plain pane shows sends no `wolf_search_matches` through
+/// `/alpha<CR>`, and core holds no matches for it. In process alone, as the module's doc says.
 #[test]
 fn a_buffer_only_a_plain_pane_shows_sends_no_matches() {
-    let _lock = hold_setting();
     let case = start_case(false, start_panes, DOC_TEXT);
     let Case {
         core,
@@ -821,7 +799,6 @@ const LONG_FROM: u32 = 3000;
 /// the module's doc says.
 #[test]
 fn a_long_buffers_list_is_cut_around_the_cursor() {
-    let _lock = hold_setting();
     let lines = MATCH_LIMIT + LONG_EXTRA;
     let text: String = (1..=lines).map(|n| format!("alpha {n}\n")).collect();
     let case = start_case(true, start_panes, &format!("# {HEADING}\n\n{text}"));

@@ -6,19 +6,17 @@
 //! surfaces at once. [`config_in`] is the state-dir funnel: every core built from its config
 //! runs against a throwaway `WOLF_STATE_DIR`, never the user's own Wolf state dir.
 //!
-//! The helpers defined below are wolf-gnome's own, for the edit-in-place tests: [`hold_setting`]
-//! and [`settings`] over the edit-in-place setting, and [`start_tab`], [`poll_core`] and
-//! [`close_tab`] over a tab's core served inside the test.
+//! The helpers defined below are wolf-gnome's own, for the edit-in-place tests: [`start_tab`],
+//! [`poll_core`] and [`close_tab`] over a tab's core served inside the test.
 
 #![allow(dead_code, unused_imports)] // Not every helper is used by every test binary.
 
 use std::cell::RefCell;
 use std::path::PathBuf;
 use std::rc::Rc;
-use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
-use wolf_core::{ClientOptions, SessionClient, SettingsStore};
+use wolf_core::{ClientOptions, SessionClient};
 use wolf_gnome::tab_core::TabCore;
 use wolf_gnome::tab_view::CoreCell;
 
@@ -30,23 +28,8 @@ pub use wolf_test_support::{
     DEFAULT_ROWS, FLUSH_TIMEOUT, PLANT_BODY, PLANT_ENV, PLATFORM_STATE_REL,
 };
 
-/// Held for its whole run by every case that writes the edit-in-place setting, since every core
-/// of the binary reads the setting from one `wolf.sqlite`. Each test binary compiles this module,
-/// so each has a lock of its own.
-static SETTING_LOCK: Mutex<()> = Mutex::new(());
-
 /// How often [`poll_core`] reads the core again.
 const POLL: Duration = Duration::from_millis(50);
-
-/// Takes [`SETTING_LOCK`], whether or not a case that held it panicked.
-pub fn hold_setting() -> MutexGuard<'static, ()> {
-    SETTING_LOCK.lock().unwrap_or_else(PoisonError::into_inner)
-}
-
-/// A store on the binary's hermetic `wolf.sqlite`.
-pub fn settings() -> SettingsStore {
-    SettingsStore::open(&hermetic_state_dir())
-}
 
 /// A tab's core cell over a session server inside the test, started in `cwd`, and its waiter.
 pub fn start_tab(cwd: PathBuf) -> (CoreCell, FlushWaiter) {

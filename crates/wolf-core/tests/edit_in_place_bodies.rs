@@ -7,12 +7,11 @@
 //! and its body going when the pane flips plain and at a restart, and coming back; and no read of
 //! a frame without its body while the user types.
 //!
-//! Every case writes the edit-in-place setting on, so it holds [`hold_setting`]'s lock for its
-//! whole run. It writes [`FRAMES_DOC`] into the cwd as [`DOC`], edits it in the first pane's
-//! window, asserts the units its body carries as a premise, and waits for that window's first
-//! frame. A wait for a frame reads the snapshot and sends no key, since a key makes Neovim flush,
-//! which would publish a frame that no flush of its own carried. A case that needs a table to
-//! arrive late types [`DEFER`].
+//! Every case turns its first pane in place by Edit in Place. It writes [`FRAMES_DOC`] into the cwd
+//! as [`DOC`], edits it in the first pane's window, asserts the units its body carries as a
+//! premise, and waits for that window's first frame. A wait for a frame reads the snapshot and
+//! sends no key, since a key makes Neovim flush, which would publish a frame that no flush of its
+//! own carried. A case that needs a table to arrive late types [`DEFER`].
 //!
 //! A case whose assertions hold for any client takes any `CoreApi` and runs twice: `<name>` on a
 //! `WolfCore` in process, and `<name>_through_server` on a `SessionClient` through a session
@@ -56,16 +55,15 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use common::{
-    config_in, count_notifications, edit_in, ex_command, feed, first_pane, flip, focus_pane_now,
-    fresh_cwd, grid_of_win, hold_setting, notification_count, pane_window, poll_states_match,
-    poll_synced, poll_until, preview_in_another_pane, probe_values, self_sigkill, serve,
-    set_setting, split_by_op, start_panes, start_served_panes, sync_settle, wait_edit_mode,
+    config_in, count_notifications, edit_in, ex_command, feed, first_pane, focus_pane_now,
+    fresh_cwd, grid_of_win, notification_count, pane_window, poll_states_match, poll_synced,
+    poll_until, preview_in_another_pane, probe_values, self_sigkill, serve, split_by_op,
+    start_panes, start_served_panes, sync_settle, turn_in_place, turn_in_place_at, turn_plain,
     wait_first_pane, window_bufnr, window_file, FlushWaiter, Panes, DEFAULT_COLS, DEFAULT_ROWS,
     HOLD,
 };
 use wolf_core::{
-    CoreApi, EditMode, InPlaceFrame, Liveness, PaneId, PreviewBody, ServerOptions, Snapshot,
-    SplitOrientation,
+    CoreApi, InPlaceFrame, Liveness, PaneId, PreviewBody, ServerOptions, Snapshot, SplitOrientation,
 };
 
 /// How long a change that must not happen is given to happen anyway.
@@ -364,22 +362,15 @@ impl<C: CoreApi> Case<C> {
     }
 }
 
-/// Writes the setting on, starts a core from `start`, writes [`FRAMES_DOC`] as [`DOC`] into its
-/// cwd, edits it in the first pane's window, which must be in place, asserts as a premise that
-/// its body carries [`FRAMES_UNITS`], and waits for the window's first frame. The caller holds
-/// [`hold_setting`]'s lock.
+/// Starts a core from `start`, turns its first pane in place, writes [`FRAMES_DOC`] as [`DOC`]
+/// into its cwd, edits it in the pane's window, asserts as a premise that its body carries
+/// [`FRAMES_UNITS`], and waits for the window's first frame.
 fn start_on<C: CoreApi>(start: fn() -> Panes<C>) -> Case<C> {
-    set_setting(true);
     let (core, waiter, cwd, layout) = start();
     std::fs::write(cwd.join(DOC), FRAMES_DOC).expect("failed to write the case's document");
     let pane = first_pane(&layout);
     let win = pane_window(&layout, pane);
-    let (mode, _) = wait_edit_mode(&core, &waiter, pane, "the first pane");
-    assert_eq!(
-        mode,
-        EditMode::InPlace,
-        "premise: the setting on gives the first pane InPlace"
-    );
+    turn_in_place(&core, &waiter, pane, "the first pane");
     edit_in(&core, &waiter, win, DOC);
     let buf = window_bufnr(&core, win).expect("edit_in returned only once the window showed it");
     assert_units(&core, &waiter, buf, &FRAMES_UNITS);
@@ -443,7 +434,6 @@ fn assert_named(read: &Seen, win: i64, when: &str) {
 /// B1's body: the first frame names the body published with the table Neovim took, readable
 /// beside it, and so does the frame after an edit whose table Neovim takes.
 fn named_body_case<C: CoreApi>(start: fn() -> Panes<C>) {
-    let _lock = hold_setting();
     let case = start_on(start);
     let (core, waiter, win) = (&case.core, &case.waiter, case.win);
     let first = wait_seen(
@@ -498,7 +488,6 @@ fn dropped_tables_keep_the_last_taken_body_named_until_the_next_take_through_ser
 /// the body whose table Neovim last took, which a reader still gets beside a newer newest body;
 /// once Neovim takes a newer table, the frame names its body and the earlier one goes.
 fn dropped_tables_case<C: CoreApi>(start: fn() -> Panes<C>) {
-    let _lock = hold_setting();
     let case = start_on(start);
     let (core, waiter, win, b, probe) = (
         &case.core,
@@ -602,7 +591,6 @@ fn a_preview_reads_the_newest_body_while_the_frame_names_an_earlier_through_serv
 /// B3's body: with a preview and the in-place pane on one buffer, a body whose table is dropped
 /// reaches the preview's reader while the frame names the earlier body.
 fn preview_case<C: CoreApi>(start: fn() -> Panes<C>) {
-    let _lock = hold_setting();
     let case = start_on(start);
     let (core, waiter, win, b, probe) = (
         &case.core,
@@ -679,7 +667,6 @@ fn a_colour_change_names_the_newer_body_with_no_refit_through_server() {
 /// B4's body: a colour change renders the body again at the same tick, and the first read holding
 /// that body has the frame naming it, as it was in all else, while Neovim sends no refit.
 fn colour_case<C: CoreApi>(start: fn() -> Panes<C>) {
-    let _lock = hold_setting();
     let case = start_on(start);
     let (core, waiter, win, b, probe) = (
         &case.core,
@@ -770,7 +757,6 @@ struct Pair {
 /// B5's body: two windows editing one buffer in place each have a frame, both naming one body,
 /// which the snapshot holds once.
 fn two_windows_case<C: CoreApi>(start: fn() -> Panes<C>) {
-    let _lock = hold_setting();
     let case = start_on(start);
     let (core, waiter, win, b) = (&case.core, &case.waiter, case.win, case.buf);
     case.settle("before the split");
@@ -837,8 +823,6 @@ fn two_windows_case<C: CoreApi>(start: fn() -> Panes<C>) {
 /// folded from the records the client is sent rather than healed by a resync.
 #[test]
 fn a_session_clients_snapshot_holds_the_servers_frames_and_bodies() {
-    let _lock = hold_setting();
-    set_setting(true);
     let cwd = std::fs::canonicalize(fresh_cwd()).expect("failed to canonicalize the cwd");
     std::fs::write(cwd.join(DOC), FRAMES_DOC).expect("failed to write the case's document");
     let served = serve(
@@ -847,7 +831,9 @@ fn a_session_clients_snapshot_holds_the_servers_frames_and_bodies() {
     );
     let (client, waiter) = (&served.client, &served.waiter);
     let layout = wait_first_pane(client, waiter);
-    let win = pane_window(&layout, first_pane(&layout));
+    let pane = first_pane(&layout);
+    let win = pane_window(&layout, pane);
+    turn_in_place(client, waiter, pane, "the first pane");
     edit_in(client, waiter, win, DOC);
     let b = window_bufnr(client, win).expect("edit_in returned only once the window showed it");
     assert_units(client, waiter, b, &FRAMES_UNITS);
@@ -912,10 +898,9 @@ fn the_frame_and_its_body_go_when_the_pane_flips_plain_and_come_back_through_ser
     flip_case(start_served_panes);
 }
 
-/// B7's body: the pane flipped plain loses the window's frame and the buffer's held bodies, and
-/// flipped back has a frame and its body again.
+/// B7's body: the pane made plain by Edit loses the window's frame and the buffer's held bodies,
+/// and turned in place again by Edit in Place has a frame and its body again.
 fn flip_case<C: CoreApi>(start: fn() -> Panes<C>) {
-    let _lock = hold_setting();
     let case = start_on(start);
     let (core, waiter, win, b) = (&case.core, &case.waiter, case.win, case.buf);
     let before = case.settle("before the flip");
@@ -925,7 +910,12 @@ fn flip_case<C: CoreApi>(start: fn() -> Panes<C>) {
          {before:?}"
     );
 
-    flip(core, "the case's pane from in place to plain");
+    turn_plain(
+        core,
+        waiter,
+        case.pane,
+        "the case's pane from in place to plain",
+    );
     poll_synced(
         core,
         waiter,
@@ -943,7 +933,7 @@ fn flip_case<C: CoreApi>(start: fn() -> Panes<C>) {
         |stands| *stands == (false, false),
     );
 
-    flip(core, "the case's pane back to in place");
+    turn_in_place(core, waiter, case.pane, "the case's pane back to in place");
     wait_seen(
         core,
         waiter,
@@ -956,12 +946,11 @@ fn flip_case<C: CoreApi>(start: fn() -> Panes<C>) {
 
 // --- B8 ----------------------------------------------------------------------------------------
 
-/// B8: after a Neovim restart, the window the restarted Neovim shows the document in has a frame
-/// and its body again with no edit, and no body from before the restart is held. In process
-/// alone, for I11's reason in `edit_in_place_page.rs`.
+/// B8: after a Neovim restart, Edit in Place over the pane the restarted Neovim shows the document
+/// in, which binds plain, gives its window a frame and its body again with no edit, and no body
+/// from before the restart is held. In process alone, for I11's reason in `edit_in_place_page.rs`.
 #[test]
 fn the_frame_and_its_body_come_back_after_a_restart() {
-    let _lock = hold_setting();
     let case = start_on(start_panes);
     let (core, waiter) = (&case.core, &case.waiter);
     let before = case.settle("before the restart").newest().version;
@@ -988,6 +977,7 @@ fn the_frame_and_its_body_come_back_after_a_restart() {
     )
     .expect("poll_until returned only once the active window showed the document");
     let b2 = window_bufnr(core, w).expect("the poll returned only once the window showed a buffer");
+    turn_in_place_at(core, waiter, w, "the pane bound after the restart");
 
     poll_synced(
         core,
@@ -1064,7 +1054,6 @@ fn typed_keys() -> Vec<String> {
 /// read of the snapshot gets each frame's body. A premise at the end: the second phase saw the
 /// marks apart from the body the frame names.
 fn typing_case<C: CoreApi>(start: fn() -> Panes<C>) {
-    let _lock = hold_setting();
     let case = start_on(start);
     let (core, win, b) = (&case.core, case.win, case.buf);
     case.settle("before typing");

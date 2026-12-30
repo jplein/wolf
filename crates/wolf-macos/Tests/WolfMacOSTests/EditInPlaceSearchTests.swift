@@ -332,11 +332,11 @@ final class EditInPlaceSearchTests: XCTestCase {
         + " \(fixture.win)'s page; it holds"
         + " \(String(describing: fixture.container.pageViews[fixture.win]))")
 
-    let source = handle.edit_source()
-    guard source > 0, fixture.waitForPage(),
-      awaitHidden(fixture, ["5-6"], "back in place after edit_source()")
+    let changed = handle.edit_in_place()
+    guard changed, fixture.waitForPage(),
+      awaitHidden(fixture, ["5-6"], "back in place after edit_in_place()")
     else {
-      XCTFail("premise: edit_source() must bring the pane back in place; it answered \(source)")
+      XCTFail("premise: edit_in_place() must bring the pane back in place; it answered \(changed)")
       return
     }
     let back = settledRegistry(fixture, want: paintedOn56)

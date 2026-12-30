@@ -628,12 +628,9 @@ mod ffi {
         // Whether the active buffer (a preview scratch's source) has a truthy `b:wolf_full_width`.
         // Drives the View > Use full width for content checkmark; false when the core is gone.
         fn is_full_width_active(&self) -> bool;
-        // Toggle Edit in Place through `WolfCore::toggle_edit_in_place`, which shows its own toast;
-        // a no-op when the core is gone.
-        fn toggle_edit_in_place(&self);
-        // Whether Toggle Edit in Place's item is checked: the active edit pane's mode, else the
-        // edit-in-place setting; false when the core is gone.
-        fn is_edit_in_place_active(&self) -> bool;
+        // Edit in Place through `WolfCore::edit_in_place`: whether it changed a pane; false when
+        // the core is gone.
+        fn edit_in_place(&self) -> bool;
         // The per-window full-width flag the front-end threads into a pane's geometry (`maxCols: nil`
         // vs `PaneContainerView.maxGridCols`). False when the core is gone or `win` is not in the map.
         fn full_width_for_win(&self, win: i64) -> bool;
@@ -658,8 +655,8 @@ mod ffi {
         // Whether the active buffer is a preview (carries `b:wolf_preview_source`); gates View >
         // Edit. False when the core is gone.
         fn is_preview_active(&self) -> bool;
-        // Replaces the active preview pane's buffer with its source in place and returns the source
-        // bufnr. Blocks briefly; 0 off a preview, on error, or when the core is gone.
+        // Edit: binds a preview pane's source in its place, or makes a pane that edits in place
+        // plain, and returns the bufnr it shows; 0 from another pane, on error, or with no core.
         fn edit_source(&self) -> i64;
         // Replaces the active pane's Markdown buffer with its preview in place and returns the
         // scratch bufnr. Blocks briefly; 0 off Markdown, on error, or when the core is gone.
@@ -1511,6 +1508,8 @@ mod ffi {
         fn pane_terminals(&self) -> Vec<u64>;
         // Per bound pane, as above: its preview theme's name, "" until it first shows a page.
         fn pane_themes(&self) -> Vec<String>;
+        // Per bound pane, as above: whether it is an edit pane that edits in place.
+        fn pane_in_place(&self) -> Vec<bool>;
         // Every theme a pane may take, Traditional first, by name and by display name.
         fn theme_names(&self) -> Vec<String>;
         fn theme_titles(&self) -> Vec<String>;

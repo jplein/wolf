@@ -49,7 +49,7 @@ use crate::markdown::PreviewTheme;
 use crate::mru::FileEntry;
 use crate::nav_history::{MenuRow, MAX_MENU_ROWS};
 use crate::open_channel::OpenWait;
-use crate::pane_model::{EditInPlaceToggle, OtherSide, PaneId, PaneLayout, PaneOp};
+use crate::pane_model::{OtherSide, PaneId, PaneLayout, PaneOp};
 use crate::pane_status::PaneStatus;
 use crate::preview::asset::PreviewAsset;
 use crate::recent_dirs::RecentDirs;
@@ -296,7 +296,7 @@ impl SessionClient {
         // then reads as the connection's end.
         let _ = reader.set_read_timeout(None);
 
-        let (_, recent_dirs, command_mru, _, _) = open_stores();
+        let (_, recent_dirs, command_mru, _) = open_stores();
         let state = attach.state.clone();
         let replica = Replica::new(attach);
         let published = replica.shared();
@@ -1498,16 +1498,8 @@ impl CoreApi for SessionClient {
         self.request("other_pane_window", Call::OtherPaneWindow { side }, None)
     }
 
-    fn toggle_edit_in_place(&self) -> EditInPlaceToggle {
-        self.request(
-            "toggle_edit_in_place",
-            Call::ToggleEditInPlace,
-            EditInPlaceToggle::default(),
-        )
-    }
-
-    fn is_edit_in_place_active(&self) -> bool {
-        self.request("is_edit_in_place_active", Call::IsEditInPlaceActive, false)
+    fn edit_in_place(&self) -> bool {
+        self.request("edit_in_place", Call::EditInPlace, false)
     }
 
     fn save_tab_to(&self, store: AppStateStore, id: TabId) {

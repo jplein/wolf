@@ -1758,10 +1758,10 @@ impl PaneHandle {
         self.inner.run_smoke_page_script(script);
     }
 
-    /// Toggle Edit in Place on this tab's core, as the free `toggle_edit_in_place` runs it, then
-    /// reads the layout core published.
-    pub fn toggle_edit_in_place(&self) {
-        toggle_edit_in_place(&self.inner.core);
+    /// Edit in Place on this tab's core, as the free `edit_in_place` runs it, then reads the
+    /// layout core published.
+    pub fn edit_in_place(&self) {
+        edit_in_place(&self.inner.core);
         self.inner.apply_layout();
     }
 
@@ -1971,13 +1971,14 @@ pub fn build(core: &CoreCell, metrics: &Rc<CellMetrics>) -> PaneHandle {
     PaneHandle { inner }
 }
 
-/// Toggle Edit in Place on the tab whose core `core` holds, through its `toggle_edit_in_place`:
-/// core flips the active edit pane's mode, or the edit-in-place setting with a toast of what it
-/// became (`specs/pane-model.md#toggle-edit-in-place`). Does nothing once the core is gone.
-pub fn toggle_edit_in_place(core: &CoreCell) {
-    if let Some(core) = core.borrow().as_ref() {
-        core.toggle_edit_in_place();
-    }
+/// Edit in Place on the tab whose core `core` holds, through its `edit_in_place`: core makes the
+/// active pane edit in place, a plain edit pane on Markdown where it stands and a preview pane once
+/// it edits its source (`specs/pane-model.md#the-edit-in-place-command`). Answers whether it
+/// changed a pane, false once the core is gone.
+pub fn edit_in_place(core: &CoreCell) -> bool {
+    core.borrow()
+        .as_ref()
+        .is_some_and(|core| core.edit_in_place())
 }
 
 /// Hands saved tab `saved` to the core `core` holds through its `restore_panes`, as saved and

@@ -192,6 +192,22 @@ final class PaneLayoutTests: XCTestCase {
       themes, [:], "columns of unequal length must decode to no theme; got \(themes)")
   }
 
+  // MARK: - MK2: decoding the bound panes that edit in place
+
+  func testInPlaceDecodesTheTruePanes() {
+    let inPlace = PublishedLayout.decodeInPlace(ids: [p1, p2], inPlace: [false, true])
+    XCTAssertEqual(
+      inPlace, [p2],
+      "the pane whose entry is true must decode as in place and the one whose entry is false"
+        + " must not; got \(inPlace)")
+  }
+
+  func testUnequalInPlaceColumnsDecodeToNone() {
+    let inPlace = PublishedLayout.decodeInPlace(ids: [p1], inPlace: [true, true])
+    XCTAssertEqual(
+      inPlace, [], "columns of unequal length must decode to no pane in place; got \(inPlace)")
+  }
+
   // MARK: - S7: decoding the themes a preview pane may take
 
   func testThemeChoicesDecodeInOrder() {

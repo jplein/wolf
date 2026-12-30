@@ -177,10 +177,10 @@ declare_commands! {
         /// Set the active pane's theme to Manuscript and make it the default
         /// (`specs/pane-model.md#preview-themes`); nothing on a pane that shows no page.
         PreviewThemeManuscript,
-        /// Toggle Edit in Place: flip the active edit pane's mode and set the edit-in-place
-        /// setting to it, or, with no edit pane active, flip the setting and say in the toast
-        /// what it became (`specs/pane-model.md#toggle-edit-in-place`).
-        ToggleEditInPlace,
+        /// Edit in Place: make the active pane edit in place, a plain edit pane on Markdown where
+        /// it stands and a preview pane once it edits its source; nothing on any other pane
+        /// (`specs/pane-model.md#the-edit-in-place-command`).
+        EditInPlace,
     }
 }
 
@@ -520,10 +520,10 @@ pub const COMMAND_SPECS: &[CommandSpec] = &[
         menu: MenuGroup::View,
     },
     CommandSpec {
-        command: Command::ToggleEditInPlace,
-        id: "toggle_edit_in_place",
-        ex_command: "WolfToggleEditInPlace",
-        title: "Toggle Edit in Place",
+        command: Command::EditInPlace,
+        id: "edit_in_place",
+        ex_command: "WolfEditInPlace",
+        title: "Edit in Place",
         menu: MenuGroup::View,
     },
 ];

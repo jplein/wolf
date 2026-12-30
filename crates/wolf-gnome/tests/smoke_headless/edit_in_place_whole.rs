@@ -170,7 +170,7 @@ const EW_CODES: &str = "Exit 16: a page script did not run: gdbus is not on PATH
 /// Body of [`a_search_line_frames_its_match_and_lands_under_cage`], appended to
 /// [`POINTER_PREAMBLE`], [`EXTRAS_HELPERS`], [`FR_HELPERS`] and [`SL_HELPERS`].
 ///
-/// Open [`EW_DOC_FILE`] on line 1 and toggle it in place; have Neovim write V; R0, M1. Type `/`
+/// Open [`EW_DOC_FILE`] on line 1 and run `:WolfEditInPlace`; have Neovim write V; R0, M1. Type `/`
 /// and [`EW_TYPED`]; R1, M2. Escape; R2, M3.
 /// Type `/` and [`EW_TYPED`]; R3a, M4. Return; R3, M5. Each step follows a settle.
 ///
@@ -186,7 +186,7 @@ if ! command -v gdbus >/dev/null 2>&1; then
 fi
 
 nvim_ex "e $EW_DOC"
-nvim_ex "WolfToggleEditInPlace"
+nvim_ex "WolfEditInPlace"
 sleep "$FR_PAGE_SETTLE"
 nvim_ex "call writefile([win_getid()], '$EW_V')"
 sleep "$MOVE_SETTLE"
@@ -851,7 +851,7 @@ const EW2_MARKERS: [&str; 4] = [
 /// Body of [`a_colon_line_turns_the_window_whole_or_previews_in_place_under_cage`], appended to
 /// [`POINTER_PREAMBLE`], [`EXTRAS_HELPERS`], [`FR_HELPERS`] and [`SL_HELPERS`].
 ///
-/// Open [`EW_DOC_FILE`] on line 1 and toggle it in place; have Neovim write V; C0, M1. Type
+/// Open [`EW_DOC_FILE`] on line 1 and run `:WolfEditInPlace`; have Neovim write V; C0, M1. Type
 /// [`EW2_OVER`]; C1, M2. Escape; C2, then have Neovim write B; M3. Type [`EW2_ON_LINE`]; C3, M4.
 /// Escape and quit. Each step follows a settle.
 ///
@@ -863,7 +863,7 @@ if ! command -v gdbus >/dev/null 2>&1; then
 fi
 
 nvim_ex "e $EW_DOC"
-nvim_ex "WolfToggleEditInPlace"
+nvim_ex "WolfEditInPlace"
 sleep "$FR_PAGE_SETTLE"
 nvim_ex "call writefile([win_getid()], '$EW_V')"
 sleep "$MOVE_SETTLE"

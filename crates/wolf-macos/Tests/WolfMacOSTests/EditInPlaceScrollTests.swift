@@ -860,7 +860,7 @@ final class EditInPlaceScrollTests: XCTestCase {
     return (frame["version"] as? NSNumber)?.uint64Value
   }
 
-  /// ES10. After `open_preview()` then `edit_source()`, the view the page forwards names a newer
+  /// ES10. After `open_preview()` then `edit_in_place()`, the view the page forwards names a newer
   /// body version than the one it named before.
   func testAKindChangeRoundTripNamesANewerBodyInThePagesView() {
     guard case (let fixture, let frame)? = blockFixture() else { return }
@@ -888,10 +888,10 @@ final class EditInPlaceScrollTests: XCTestCase {
       return
     }
 
-    let source = handle.edit_source()
+    let changed = handle.edit_in_place()
     let unit = "\(frame.first)-\(frame.last)"
-    guard source > 0, fixture.waitForPage() else {
-      XCTFail("premise: edit_source() must bring the pane back in place; it answered \(source)")
+    guard changed, fixture.waitForPage() else {
+      XCTFail("premise: edit_in_place() must bring the pane back in place; it answered \(changed)")
       return
     }
     let back = fixture.read { $0.hidden == [unit] && $0.slots == 1 }
@@ -915,7 +915,7 @@ final class EditInPlaceScrollTests: XCTestCase {
     print("ES10 readings: the view names body version \(v1) before the round trip, \(v2) after")
     XCTAssertGreaterThan(
       v2, v1,
-      "after open_preview() then edit_source(), the page's view must name a newer body than the"
+      "after open_preview() then edit_in_place(), the page's view must name a newer body than the"
         + " one before; left is the version it names after the round trip, right before. Equal"
         + " versions mean the round trip kept the body the page showed")
   }

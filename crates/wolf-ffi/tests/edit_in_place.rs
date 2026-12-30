@@ -1,57 +1,69 @@
-//! Integration test of Toggle Edit in Place and its checkmark across the bridge,
-//! `WolfCoreHandle::toggle_edit_in_place` and `is_edit_in_place_active`, against a real, hermetic
-//! Neovim: with the edit-in-place setting on, the first pane edits in place and the checkmark is
-//! checked, the toggle turns the pane plain and the setting off, and once the core is shut down
-//! the checkmark answers `false` and the toggle does nothing.
+//! Integration test of Edit in Place and the layout's in-place column across the bridge,
+//! `WolfCoreHandle::edit_in_place` and `FfiPaneLayout::pane_in_place`, against a real, hermetic
+//! Neovim: the first pane, plain on the startup buffer, reads `false` in the column, Edit in
+//! Place turns it in place and the column reads `true`, and once the core is shut down Edit in
+//! Place answers `false` and the column is empty.
 //!
-//! The case writes the setting into the binary's hermetic `wolf.sqlite` before its core starts,
-//! so it is the binary's only `#[test]`.
+//! | ID | Test |
+//! | --- | --- |
+//! | FX1 | [`edit_in_place_and_the_in_place_column_cross_the_bridge`] |
 
 mod common;
 
-use common::{poll, start_attached};
-use wolf_core::SettingsStore;
+use common::{active_in_place, poll, poll_until, start_attached};
 
-/// X1: the checkmark crosses the bridge, and is `false` once the core is gone. TE5: the toggle
-/// crosses it too, and does nothing once the core is gone.
+/// FX1.
 #[test]
-fn the_checkmark_crosses_the_bridge() {
+fn edit_in_place_and_the_in_place_column_cross_the_bridge() {
     if common::nvim_bin_or_skip().is_none() {
         return;
     }
-    let state_dir = wolf_core::state_dir().expect("state_dir() resolves once the funnel set it");
-    SettingsStore::open(&state_dir).set_edit_in_place(true);
-
     let cwd = tempfile::tempdir().expect("failed to create temp cwd directory");
     let handle = start_attached(cwd.path());
     poll(
-        "is_edit_in_place_active() to be true with the setting on, once the first pane binds",
+        "premise: the first pane to bind and be active over a Markdown buffer, the startup one",
         || {
             handle.sync_panes();
-            handle.is_edit_in_place_active()
+            active_in_place(&handle).is_some() && handle.is_markdown_active()
         },
     );
-
-    handle.toggle_edit_in_place();
-    assert!(
-        !handle.is_edit_in_place_active(),
-        "toggle_edit_in_place() over the first pane, which edits in place, must turn it plain, so \
-         the checkmark reads false; true means the toggle did not reach core's pane model"
+    let layout = handle.pane_layout();
+    let (ids, column) = (layout.pane_ids(), layout.pane_in_place());
+    let at = ids.iter().position(|&id| id == layout.active());
+    assert_eq!(
+        (column.len(), at.and_then(|at| column.get(at).copied())),
+        (ids.len(), Some(false)),
+        "pane_in_place() must hold one entry per bound pane, false at the active first pane, \
+         which is plain; read (its length, its entry at the active pane) beside the {} pane ids \
+         {ids:?}",
+        ids.len()
     );
+
     assert!(
-        !SettingsStore::open(&state_dir).edit_in_place(),
-        "toggle_edit_in_place() over an edit pane must set the setting to its mode after the \
-         flip, off; on means the toggle left the setting alone"
+        handle.edit_in_place(),
+        "edit_in_place() over the plain first pane on a Markdown buffer must answer true; false \
+         means the call did not reach core's Edit in Place"
+    );
+    let read = poll_until(
+        "pane_in_place() to read true at the active pane after edit_in_place()",
+        || {
+            handle.sync_panes();
+            active_in_place(&handle)
+        },
+        |read| *read == Some(true),
+    );
+    assert_eq!(
+        read,
+        Some(true),
+        "pane_in_place() must read true at the pane Edit in Place turned"
     );
 
     handle.shutdown();
-    assert!(
-        !handle.is_edit_in_place_active(),
-        "after shutdown is_edit_in_place_active() must be the neutral false; it was true"
-    );
-    handle.toggle_edit_in_place();
-    assert!(
-        !SettingsStore::open(&state_dir).edit_in_place(),
-        "after shutdown toggle_edit_in_place() must do nothing; the setting turned on"
+    let (answer, column) = (handle.edit_in_place(), handle.pane_layout().pane_in_place());
+    assert_eq!(
+        (answer, column.len()),
+        (false, 0),
+        "after shutdown edit_in_place() must answer the neutral false and pane_in_place() be \
+         empty; read (answer, the column's length)"
     );
 }

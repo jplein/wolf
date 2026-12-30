@@ -6,9 +6,7 @@
 //! `specs/pane-model.md` is the contract. The model is pure: no IO, no RPC and no lock.
 //! [`WolfCore::sync_panes`](crate::WolfCore::sync_panes) hands it one owned [`View`] of core per
 //! step and carries out the [`PaneEffect`]s it returns, feeding the answers of the rebuild and
-//! the whole-tab split back in; the model's state is published as a [`PaneLayout`]. The
-//! edit-in-place setting reaches it as a closure its caller hands [`PaneModel::settle_modes`],
-//! which calls it only when a pane takes the setting.
+//! the whole-tab split back in; the model's state is published as a [`PaneLayout`].
 
 mod drag;
 mod focus;
@@ -246,59 +244,6 @@ pub enum EditMode {
     Plain,
 }
 
-impl EditMode {
-    /// The mode the edit-in-place setting gives a pane: in place when `on`.
-    #[must_use]
-    pub fn from_setting(on: bool) -> Self {
-        if on {
-            Self::InPlace
-        } else {
-            Self::Plain
-        }
-    }
-
-    /// The other mode.
-    #[must_use]
-    pub fn flipped(self) -> Self {
-        match self {
-            Self::InPlace => Self::Plain,
-            Self::Plain => Self::InPlace,
-        }
-    }
-}
-
-/// What Toggle Edit in Place did, as
-/// [`WolfCore::toggle_edit_in_place`](crate::WolfCore::toggle_edit_in_place) answers it.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub struct EditInPlaceToggle {
-    /// Whether it flipped the active edit pane's mode.
-    pub pane_changed: bool,
-    /// The edit-in-place setting after it.
-    pub setting: bool,
-}
-
-/// The toast of a Toggle Edit in Place that changed no pane and turned the setting on.
-pub const EDIT_IN_PLACE_ON_TOAST: &str = "Edit in place is on for new edit panes";
-
-/// The toast of a Toggle Edit in Place that changed no pane and turned the setting off.
-pub const EDIT_IN_PLACE_OFF_TOAST: &str = "Edit in place is off for new edit panes";
-
-impl EditInPlaceToggle {
-    /// The toast that says what the setting became, [`EDIT_IN_PLACE_ON_TOAST`] or
-    /// [`EDIT_IN_PLACE_OFF_TOAST`], when the toggle changed no pane and so nothing on screen;
-    /// `None` when it flipped the active edit pane.
-    #[must_use]
-    pub fn toast(self) -> Option<&'static str> {
-        if self.pane_changed {
-            None
-        } else if self.setting {
-            Some(EDIT_IN_PLACE_ON_TOAST)
-        } else {
-            Some(EDIT_IN_PLACE_OFF_TOAST)
-        }
-    }
-}
-
 /// Where the restore of a saved tab stands.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum RestorePhase {
@@ -526,6 +471,9 @@ struct Bound {
     /// The mode a split takes from the pane it split, or a restored edit leaf its saved one,
     /// until a report first names its window.
     inherit: Option<EditMode>,
+    /// Whether Edit in Place asked this preview pane to edit in place once a report shows it an
+    /// edit pane. Kept while the pane is found a preview, since the report of the bind comes later.
+    asked_in_place: bool,
 }
 
 impl Bound {
@@ -817,11 +765,10 @@ impl PaneModel {
     }
 
     /// Gives each tree pane the mode what its window shows calls for, by `view`: a pane first
-    /// found an edit pane takes the mode a split or a restore gave it, else the setting, which
-    /// `edit_in_place` reads at most once per call; a pane found a preview or a terminal drops
-    /// its mode.
-    pub(crate) fn settle_modes(&mut self, view: &View, edit_in_place: &mut dyn FnMut() -> bool) {
-        let mut setting = None;
+    /// found an edit pane edits in place when Edit in Place asked it to, else takes the mode a
+    /// split or a restore gave it, else [`EditMode::Plain`]; a pane found a preview or a terminal
+    /// drops its mode.
+    pub(crate) fn settle_modes(&mut self, view: &View) {
         for id in self.leaves() {
             let Some(b) = self.bound.get_mut(&id) else {
                 continue;
@@ -831,23 +778,45 @@ impl PaneModel {
                 Some(Shows::Preview | Shows::Terminal) => b.forget_mode(),
                 Some(Shows::Edit) => {
                     let inherited = b.inherit.take();
+                    let asked = std::mem::take(&mut b.asked_in_place);
                     if b.mode.is_none() {
-                        b.mode = Some(inherited.unwrap_or_else(|| {
-                            EditMode::from_setting(*setting.get_or_insert_with(&mut *edit_in_place))
-                        }));
+                        b.mode = Some(if asked {
+                            EditMode::InPlace
+                        } else {
+                            inherited.unwrap_or(EditMode::Plain)
+                        });
                     }
                 }
             }
         }
     }
 
-    /// Toggle Edit in Place's part in the model: flips the active pane's mode and answers the
-    /// mode after the flip, or `None`, changing nothing, when the active pane is no edit pane.
-    pub(crate) fn flip_active_mode(&mut self) -> Option<EditMode> {
-        let b = self.bound.get_mut(&self.active?)?;
-        let mode = b.mode?.flipped();
-        b.mode = Some(mode);
-        Some(mode)
+    /// The active pane's window and mode, the mode `None` for a pane that is no edit pane; `None`
+    /// with no pane active.
+    pub(crate) fn active_mode(&self) -> Option<(i64, Option<EditMode>)> {
+        let b = self.bound.get(&self.active?)?;
+        Some((b.win, b.mode))
+    }
+
+    /// Gives the active pane `mode` when it is an edit pane in the other mode, and answers whether
+    /// it changed the pane.
+    pub(crate) fn set_active_mode(&mut self, mode: EditMode) -> bool {
+        let Some(b) = self.active.and_then(|id| self.bound.get_mut(&id)) else {
+            return false;
+        };
+        let changed = b.mode.is_some_and(|m| m != mode);
+        if changed {
+            b.mode = Some(mode);
+        }
+        changed
+    }
+
+    /// Asks the active pane, a preview pane, to edit in place once a report shows it an edit pane,
+    /// or drops that ask when `asked` is false.
+    pub(crate) fn ask_active_in_place(&mut self, asked: bool) {
+        if let Some(b) = self.active.and_then(|id| self.bound.get_mut(&id)) {
+            b.asked_in_place = asked;
+        }
     }
 
     /// The ticket of the watched `FocusWin` core just queued for the pending focus request.
@@ -930,6 +899,7 @@ impl PaneModel {
                 stamp,
                 mode: None,
                 inherit: None,
+                asked_in_place: false,
             },
         );
     }

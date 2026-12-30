@@ -15,7 +15,7 @@
 //! constructors, [`ex_command`], [`insert_text`], [`self_sigkill`], [`probe_values`] and
 //! [`shipped_en_spell_file`], the notification counter [`count_notifications`] and
 //! [`notification_count`], the terminal extras built on the shared session helpers, the pane-model
-//! steps from [`Panes`] to [`sync_settle`], the edit-in-place helpers from [`hold_setting`]
+//! steps from [`Panes`] to [`sync_settle`], the edit-in-place helpers from [`pane_edit_mode`]
 //! to [`first_pane`], [`feed`], the unit-table hold [`HOLD`] and [`RELEASE`], the search-line
 //! fixtures from [`HEADING`] to [`recorded_refits`], the saved-state
 //! helpers from [`STORE_FLUSH`] to [`leaf_index`], [`thread_names`] and
@@ -38,7 +38,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
-use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
+use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
 use wolf_core::app_state::Tab;
@@ -50,8 +50,8 @@ use wolf_core::tree::TreeIndex;
 use wolf_core::{
     AppStateStore, ClientOptions, CoreApi, CoreConfig, EditMode, FileEntry, InputEvent, Key,
     KeyEvent, PaneId, PaneLayout, PaneOp, ServerOptions, SessionClient, SessionId, SessionServer,
-    SettingsStore, Snapshot, SplitOrientation, TerminalCommand, TerminalFrame, TerminalId,
-    TerminalTarget, WolfCore,
+    Snapshot, SplitOrientation, TerminalCommand, TerminalFrame, TerminalId, TerminalTarget,
+    WolfCore,
 };
 
 pub use wolf_test_support::{
@@ -993,9 +993,9 @@ pub fn window_bufnr<C: CoreApi + ?Sized>(core: &C, win: i64) -> Option<i64> {
 /// Edits `name` in Neovim's current window, which must be `win`, and polls until `win` shows a
 /// file of that name.
 ///
-/// With the edit-in-place setting on, `win` shows the startup buffer, buffer 1, in place before
-/// the edit, with a unit table of one unit and a frame, so a check over the snapshots published
-/// around the edit filters by buffer.
+/// With the pane in place, `win` shows the startup buffer, buffer 1, in place before the edit,
+/// with a unit table of one unit and a frame, so a check over the snapshots published around the
+/// edit filters by buffer.
 pub fn edit_in<C: CoreApi + ?Sized>(core: &C, waiter: &FlushWaiter, win: i64, name: &str) {
     ex_command(core, &format!("e {name}"));
     poll_until(
@@ -1027,36 +1027,6 @@ pub fn sync_settle<C: CoreApi + ?Sized>(
 }
 
 // --- Edit in place -------------------------------------------------------------
-
-/// Held for its whole run by every case that writes the edit-in-place setting, since every core
-/// of the binary reads the setting from one `wolf.sqlite`. Each test binary compiles this module,
-/// so each has a lock of its own.
-static SETTING_LOCK: Mutex<()> = Mutex::new(());
-
-/// Takes [`SETTING_LOCK`], whether or not a case that held it panicked.
-pub fn hold_setting() -> MutexGuard<'static, ()> {
-    SETTING_LOCK.lock().unwrap_or_else(PoisonError::into_inner)
-}
-
-/// A store on the binary's hermetic `wolf.sqlite`, which every core of the binary reads.
-pub fn settings() -> SettingsStore {
-    SettingsStore::open(&hermetic_state_dir())
-}
-
-/// Writes the edit-in-place setting into the binary's hermetic `wolf.sqlite`, which every core of
-/// the binary reads.
-pub fn set_setting(on: bool) {
-    settings().set_edit_in_place(on);
-}
-
-/// The mode the setting `on` calls for: in place when on, else plain.
-pub fn mode_for(on: bool) -> EditMode {
-    if on {
-        EditMode::InPlace
-    } else {
-        EditMode::Plain
-    }
-}
 
 /// The edit mode of `pane` in `layout`; `None` when it has none or is not bound.
 pub fn pane_edit_mode(layout: &PaneLayout, pane: PaneId) -> Option<EditMode> {
@@ -1106,13 +1076,90 @@ pub fn poll_synced<C: CoreApi + ?Sized, T: std::fmt::Debug>(
     )
 }
 
-/// Toggles Edit in Place, which must flip the active pane's mode.
-pub fn flip<C: CoreApi + ?Sized>(core: &C, what: &str) {
-    let toggle = core.toggle_edit_in_place();
-    assert!(
-        toggle.pane_changed,
-        "premise: Toggle Edit in Place flips the active edit pane {what}; it answered {toggle:?}"
+/// Runs Edit in Place over `pane`, the active pane, once it has bound a mode and Neovim's current
+/// buffer is Markdown, and polls until the pane edits in place. Returns that layout.
+///
+/// Panics, as a premise, when the pane was not plain or Edit in Place answered `false`, so a case
+/// that rests on a pane in place never runs over a plain one. `what` names the pane in the panic.
+pub fn turn_in_place<C: CoreApi + ?Sized>(
+    core: &C,
+    waiter: &FlushWaiter,
+    pane: PaneId,
+    what: &str,
+) -> Arc<PaneLayout> {
+    let (layout, _) = poll_until(
+        waiter,
+        &format!("premise: pane {pane} ({what}) to have a mode over a Markdown buffer"),
+        || {
+            core.sync_panes();
+            (core.pane_layout(), core.is_markdown_active())
+        },
+        |(l, markdown)| *markdown && pane_edit_mode(l, pane).is_some(),
     );
+    assert_eq!(
+        pane_edit_mode(&layout, pane),
+        Some(EditMode::Plain),
+        "premise: pane {pane} ({what}) is plain before Edit in Place; layout {layout:?}"
+    );
+    let changed = core.edit_in_place();
+    assert!(
+        changed,
+        "premise: Edit in Place turns the plain Markdown pane {pane} ({what}) in place, but it \
+         answered false"
+    );
+    poll_layout(
+        core,
+        waiter,
+        &format!("pane {pane} ({what}) to edit in place after Edit in Place"),
+        |l| pane_edit_mode(l, pane) == Some(EditMode::InPlace),
+    )
+}
+
+/// Polls until the active pane is bound to window `win`, then runs [`turn_in_place`] over it, as a
+/// case does over the pane a Neovim restart binds, which is plain. Returns that pane and layout.
+pub fn turn_in_place_at<C: CoreApi + ?Sized>(
+    core: &C,
+    waiter: &FlushWaiter,
+    win: i64,
+    what: &str,
+) -> (PaneId, Arc<PaneLayout>) {
+    let layout = poll_layout(
+        core,
+        waiter,
+        &format!("premise: the active pane ({what}) to be bound to window {win}"),
+        |l| {
+            l.active
+                .and_then(|a| l.pane(a))
+                .is_some_and(|p| p.win == win)
+        },
+    );
+    let pane = layout
+        .active
+        .expect("poll_layout returned only once a pane was active");
+    (pane, turn_in_place(core, waiter, pane, what))
+}
+
+/// Runs Edit over `pane`, the active pane, which edits in place, and polls until it is plain.
+///
+/// Panics, as a premise, when Edit answered `0`, which it answers from no pane in place.
+pub fn turn_plain<C: CoreApi + ?Sized>(
+    core: &C,
+    waiter: &FlushWaiter,
+    pane: PaneId,
+    what: &str,
+) -> Arc<PaneLayout> {
+    let bufnr = core.edit_source();
+    assert!(
+        bufnr > 0,
+        "premise: Edit makes pane {pane} ({what}), which edits in place, plain and answers the \
+         buffer it shows, but it answered {bufnr}"
+    );
+    poll_layout(
+        core,
+        waiter,
+        &format!("pane {pane} ({what}) to be plain after Edit"),
+        |l| pane_edit_mode(l, pane) == Some(EditMode::Plain),
+    )
 }
 
 /// Previews `bufnr`, which window `win` shows in place, in another pane, and waits until a

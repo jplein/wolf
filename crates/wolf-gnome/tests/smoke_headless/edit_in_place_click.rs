@@ -616,7 +616,7 @@ const CK_A_MARKERS: [&str; 7] = [
 /// Body of [`clicks_on_an_edit_in_place_page_reach_neovim_under_cage`], appended to
 /// [`POINTER_PREAMBLE`], [`EXTRAS_HELPERS`], [`FR_HELPERS`], [`SL_HELPERS`] and [`CK_HELPERS`].
 ///
-/// Open [`CK_DOC_FILE`] on line 3, toggle it in place and read V; R0, move the pointer off the
+/// Open [`CK_DOC_FILE`] on line 3, run `:WolfEditInPlace` and read V; R0, move the pointer off the
 /// page and then over it at [`ck_probe`], R0b. CK1: R1, M1, click `three`,
 /// read C1, R1b, M2. CK2: move to line 71, R2, click the cell, read C2, M3. CK13: move to line
 /// 71, R13, click its point, read C13. CK3: move to line 71, R3; press the first cell, settle,
@@ -639,7 +639,7 @@ fi
 
 nvim_ex "e $CK_DOC"
 nvim_ex "call cursor(3, 1)"
-nvim_ex "WolfToggleEditInPlace"
+nvim_ex "WolfEditInPlace"
 sleep "$FR_PAGE_SETTLE"
 read_back "$CK_V" "[win_getid(), synIDattr(synIDtrans(hlID('Visual')), 'bg#')]" 14
 page_script "$CK_R0"
@@ -1179,7 +1179,7 @@ const CK_WINDOWS: &str = "[win_getid()] + map(getwininfo(), {_, w -> printf('%d 
 /// appended to [`POINTER_PREAMBLE`], [`EXTRAS_HELPERS`], [`FR_HELPERS`], [`SL_HELPERS`] and
 /// [`CK_HELPERS`].
 ///
-/// Open [`CK_DOC_FILE`] on line 1 and toggle it in place; `:vsplit`, then `:WolfPreview` in the
+/// Open [`CK_DOC_FILE`] on line 1 and run `:WolfEditInPlace`; `:vsplit`, then `:WolfPreview` in the
 /// new window; `<C-w>h`. B0, move the pointer off the page and then over the left page at
 /// [`ck_probe`], B0b. B1 on the left page, read C0, M1. Click the right pane's page, read C7,
 /// M2. Click B1's point, read C5, B5, M3. Each step follows a settle.
@@ -1197,7 +1197,7 @@ if ! command -v gdbus >/dev/null 2>&1; then
 fi
 
 nvim_ex "e $CK_DOC"
-nvim_ex "WolfToggleEditInPlace"
+nvim_ex "WolfEditInPlace"
 sleep "$FR_PAGE_SETTLE"
 nvim_ex "vsplit"
 sleep "$FR_PAGE_SETTLE"

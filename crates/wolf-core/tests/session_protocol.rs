@@ -421,8 +421,7 @@ fn every_call() -> Vec<Call> {
         Call::OtherPaneWindow {
             side: OtherSide::Right,
         },
-        Call::ToggleEditInPlace,
-        Call::IsEditInPlaceActive,
+        Call::EditInPlace,
         Call::SaveTabTo {
             id: TabId::random(),
         },
@@ -522,8 +521,7 @@ fn call_name(call: &Call) -> &'static str {
         Call::RestorePanes { .. } => "RestorePanes",
         Call::PlaceFile { .. } => "PlaceFile",
         Call::OtherPaneWindow { .. } => "OtherPaneWindow",
-        Call::ToggleEditInPlace => "ToggleEditInPlace",
-        Call::IsEditInPlaceActive => "IsEditInPlaceActive",
+        Call::EditInPlace => "EditInPlace",
         Call::SaveTabTo { .. } => "SaveTabTo",
         Call::SeedTab { .. } => "SeedTab",
         Call::SetHasFolder { .. } => "SetHasFolder",
@@ -602,8 +600,7 @@ const CALL_NAMES: &[&str] = &[
     "RestorePanes",
     "PlaceFile",
     "OtherPaneWindow",
-    "ToggleEditInPlace",
-    "IsEditInPlaceActive",
+    "EditInPlace",
     "SaveTabTo",
     "SeedTab",
     "SetHasFolder",
@@ -1593,7 +1590,7 @@ fn frozen_messages_are_the_contracts_bytes() {
     .concat();
 
     assert_eq!(
-        PROTOCOL_VERSION, 37,
+        PROTOCOL_VERSION, 38,
         "the frozen bytes below are unchanged since protocol 1; another PROTOCOL_VERSION needs no \
          change to them, only to this check"
     );

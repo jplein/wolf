@@ -59,15 +59,15 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use common::{
-    ch, count_notifications, edit_in, ex_command, first_pane, focus_pane_now, hold_setting, key,
-    pane_window, poll_layout, poll_synced, poll_until, preview_in_another_pane, probe_values,
-    set_setting, settle_for, start_core_at, start_panes, start_served_at, sync_settle,
-    wait_edit_mode, window_bufnr, FlushWaiter, FLUSH_TIMEOUT,
+    ch, count_notifications, edit_in, ex_command, first_pane, focus_pane_now, key, pane_window,
+    poll_layout, poll_synced, poll_until, preview_in_another_pane, probe_values, settle_for,
+    start_core_at, start_panes, start_served_at, sync_settle, turn_in_place, window_bufnr,
+    FlushWaiter, FLUSH_TIMEOUT,
 };
 use wolf_core::markdown::long_document::{generate, DEFAULT_LINES};
 use wolf_core::markdown::render_body_with_projection;
 use wolf_core::preview::coalescer::PREVIEW_MAX_STALENESS;
-use wolf_core::{CoreApi, EditMode, InputEvent, Key, UnsavedAnswer};
+use wolf_core::{CoreApi, InputEvent, Key, UnsavedAnswer};
 
 /// The name every case's document is written under.
 const DOC: &str = "doc.md";
@@ -394,24 +394,16 @@ fn two_windows_on_one_scratch_keep_their_own_cursors_across_a_write() {
 /// shows it, though its source's body moves on, and is written once a window shows it again.
 ///
 /// The source's own pane edits in place, so core keeps rendering its body with no preview open.
-/// It writes the edit-in-place setting, so it holds [`hold_setting`]'s lock for its whole run,
-/// and steers the pane model on its caller's thread, so it runs in process alone.
+/// It steers the pane model on its caller's thread, so it runs in process alone.
 #[test]
 fn a_scratch_no_window_shows_is_written_once_shown_again() {
-    let _lock = hold_setting();
-    set_setting(true);
     let (core, waiter, cwd, layout) = start_panes();
     std::fs::write(cwd.join(DOC), FIVE).expect("failed to write doc.md");
     let probe_dir = tempfile::tempdir().expect("failed to create the probe dir");
     let probe = probe_dir.path().join("probe.txt");
     let pane = first_pane(&layout);
     let win = pane_window(&layout, pane);
-    let (mode, _) = wait_edit_mode(&core, &waiter, pane, "the first pane");
-    assert_eq!(
-        mode,
-        EditMode::InPlace,
-        "premise: the setting on gives the first pane InPlace"
-    );
+    turn_in_place(&core, &waiter, pane, "the first pane");
     edit_in(&core, &waiter, win, DOC);
     let src = window_bufnr(&core, win).expect("edit_in returned only once the window showed it");
     let preview_win = preview_in_another_pane(&core, &waiter, win, src);
@@ -530,13 +522,10 @@ fn counts_and_tick<C: CoreApi>(p: &Previewed<C>) -> (Vec<(&'static str, u64)>, u
 /// `wolf_markdown_dirty` and no notification of a window, a search or a refit, the scratch is
 /// written once, and nothing more is sent or written after.
 ///
-/// It writes the edit-in-place setting off, so that no window edits in place and refits, and
-/// holds [`hold_setting`]'s lock for it. It counts what Neovim sends through
-/// `count_notifications`, and types its edit, so it runs in process alone.
+/// Its panes are plain, so that no window edits in place and refits. It counts what Neovim sends
+/// through `count_notifications`, and types its edit, so it runs in process alone.
 #[test]
 fn a_scratch_write_starts_no_notification_loop() {
-    let _lock = hold_setting();
-    set_setting(false);
     let p = previewed(start_core_at, FIVE);
     wait_scratch(&p, &page_lines(FIVE), "the five paragraphs");
     settle_for(&p.waiter, SETTLE);
@@ -798,13 +787,10 @@ fn wait_scratch_of<C: CoreApi>(
 /// previewed again, though the source's text is the one core last wrote there.
 ///
 /// The source's pane is plain, so its body goes with its last preview and Preview renders it
-/// again with equal text. It writes the edit-in-place setting, so it holds [`hold_setting`]'s
-/// lock for its whole run. No preview window of the source after Preview again means Preview
+/// again with equal text. No preview window of the source after Preview again means Preview
 /// bound a buffer that no window scan reports as a preview, as the one `:bdelete` leaves is.
 #[test]
 fn a_scratch_deleted_with_bdelete_is_written_once_previewed_again() {
-    let _lock = hold_setting();
-    set_setting(false);
     let p = previewed(start_core_at, FIVE);
     wait_scratch(&p, &page_lines(FIVE), "the five paragraphs");
 
@@ -851,24 +837,16 @@ fn a_scratch_deleted_with_bdelete_is_written_once_previewed_again() {
 /// another pane, is written once its source is previewed again, though no render follows.
 ///
 /// The in-place pane keeps the source's body, so its text and version stand from the wipe to the
-/// new preview. It writes the edit-in-place setting, so it holds [`hold_setting`]'s lock for its
-/// whole run, and steers the pane model on its caller's thread, so it runs in process alone.
+/// new preview. It steers the pane model on its caller's thread, so it runs in process alone.
 #[test]
 fn a_scratch_wiped_beside_an_in_place_pane_is_written_once_previewed_again() {
-    let _lock = hold_setting();
-    set_setting(true);
     let (core, waiter, cwd, layout) = start_panes();
     std::fs::write(cwd.join(DOC), FIVE).expect("failed to write doc.md");
     let probe_dir = tempfile::tempdir().expect("failed to create the probe dir");
     let probe = probe_dir.path().join("probe.txt");
     let pane = first_pane(&layout);
     let win = pane_window(&layout, pane);
-    let (mode, _) = wait_edit_mode(&core, &waiter, pane, "the first pane");
-    assert_eq!(
-        mode,
-        EditMode::InPlace,
-        "premise: the setting on gives the first pane InPlace"
-    );
+    turn_in_place(&core, &waiter, pane, "the first pane");
     edit_in(&core, &waiter, win, DOC);
     let src = window_bufnr(&core, win).expect("edit_in returned only once the window showed it");
     let preview_win = preview_in_another_pane(&core, &waiter, win, src);

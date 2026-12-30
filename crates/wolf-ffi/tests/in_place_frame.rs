@@ -9,8 +9,7 @@
 //! the JSON text it is: serde writes a struct's fields in declaration order, so the frame comes
 //! first and the focus last, and the case needs no JSON parser.
 //!
-//! The case writes the setting into the binary's hermetic `wolf.sqlite` before its core starts,
-//! so it is the binary's only `#[test]`.
+//! The case turns its first pane in place by Edit in Place before the `:e`.
 //!
 //! | ID | Test |
 //! | --- | --- |
@@ -22,9 +21,8 @@ use std::path::Path;
 
 use common::{
     canonicalize, enter_key, in_place_row, poll_last, poll_until, send_ex_command, start_attached,
-    type_str, wait_for_current_file,
+    turn_in_place, type_str, wait_for_current_file,
 };
-use wolf_core::SettingsStore;
 
 /// The Markdown file the case opens.
 const DOC: &str = "doc.md";
@@ -61,13 +59,11 @@ fn an_in_place_windows_frame_crosses_the_bridge() {
     if common::nvim_bin_or_skip().is_none() {
         return;
     }
-    let state_dir = wolf_core::state_dir().expect("state_dir() resolves once the funnel set it");
-    SettingsStore::open(&state_dir).set_edit_in_place(true);
-
     let cwd = tempfile::tempdir().expect("failed to create temp cwd directory");
     let doc_path = cwd.path().join(DOC);
     std::fs::write(&doc_path, DOC_TEXT).expect("failed to write doc.md");
     let handle = start_attached(cwd.path());
+    turn_in_place(&handle);
     send_ex_command(&handle, &format!(":e {DOC}"));
     wait_for_current_file(&handle, DOC);
 

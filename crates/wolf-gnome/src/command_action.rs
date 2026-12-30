@@ -154,10 +154,10 @@ pub enum UiAction {
     /// End the selected tab's session (`specs/application-state.md#ending-a-session`), or close
     /// the tab when its Neovim ends with it.
     EndSession,
-    /// Toggle Edit in Place on the selected tab: core flips its active edit pane's mode, or the
-    /// edit-in-place setting with a toast of what it became when no edit pane is active
-    /// (`specs/pane-model.md#toggle-edit-in-place`).
-    ToggleEditInPlace,
+    /// Edit in Place on the selected tab: core makes its active pane edit in place
+    /// (`specs/pane-model.md#the-edit-in-place-command`), gated by
+    /// [`crate::preview_ui::edit_in_place_press`].
+    EditInPlace,
     /// Write the focused buffer to its own path; a buffer with no file name at all
     /// falls through to the save dialog instead, per [`crate::save_ui::save_press`].
     SaveBuffer,
@@ -227,7 +227,7 @@ pub fn ui_action_for(command: Command) -> UiAction {
         Command::PreviewThemeTraditional => UiAction::SetPreviewTheme(PreviewTheme::Traditional),
         Command::PreviewThemeModern => UiAction::SetPreviewTheme(PreviewTheme::Modern),
         Command::PreviewThemeManuscript => UiAction::SetPreviewTheme(PreviewTheme::Manuscript),
-        Command::ToggleEditInPlace => UiAction::ToggleEditInPlace,
+        Command::EditInPlace => UiAction::EditInPlace,
     }
 }
 
@@ -279,6 +279,7 @@ mod tests {
         "copy",
         "edit",
         "edit_in_other_pane",
+        "edit_in_place",
         "end_session",
         "full_width",
         "go_to_file",
@@ -306,7 +307,6 @@ mod tests {
         "split_horizontal",
         "split_vertical",
         "terminal",
-        "toggle_edit_in_place",
         "toggle_sidebar",
         "zoom_pane",
     ];
@@ -553,10 +553,9 @@ mod tests {
             want: Want::Exact(UiAction::SetPreviewTheme(PreviewTheme::Manuscript)),
         },
         Case {
-            desc: "41 ToggleEditInPlace: flips the active edit pane's mode, or the setting with a \
-                   toast",
-            command: Command::ToggleEditInPlace,
-            want: Want::Exact(UiAction::ToggleEditInPlace),
+            desc: "41 EditInPlace: makes the active pane edit in place",
+            command: Command::EditInPlace,
+            want: Want::Exact(UiAction::EditInPlace),
         },
     ];
 

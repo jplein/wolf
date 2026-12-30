@@ -859,10 +859,10 @@ final class WolfWindowController: NSObject, NSWindowDelegate, HistoryNavigating,
     paneContainer?.toggleZoom()
   }
 
-  /// Toggle Edit in Place: flips this window's active edit pane's mode, or the edit-in-place
-  /// setting with a toast of what it became, through `PaneContainerView.toggleEditInPlace()`.
-  func toggleEditInPlace() {
-    paneContainer?.toggleEditInPlace()
+  /// Edit in Place: makes this window's active pane edit in place, through
+  /// `PaneContainerView.editInPlace()`.
+  func editInPlace() {
+    paneContainer?.editInPlace()
   }
 
   /// Toggles the active buffer's content width between the `PaneContainerView.maxGridCols`
@@ -1081,9 +1081,13 @@ final class WolfWindowController: NSObject, NSWindowDelegate, HistoryNavigating,
   var isMarkdownActive: Bool { handle?.is_markdown_active() ?? false }
 
   /// Whether this window's active pane is a PREVIEW pane. Read by the
-  /// coordinator's menu validation to enable the View > Edit command only
-  /// from a preview pane.
+  /// coordinator's menu validation for View > Edit and View > Edit in Place.
   var isPreviewActive: Bool { handle?.is_preview_active() ?? false }
+
+  /// Whether this window's active pane is an edit pane that edits in place, by the layout its
+  /// pane container last applied. Read by the coordinator's menu validation for View > Edit and
+  /// View > Edit in Place, with no request to core.
+  var activePaneEditsInPlace: Bool { paneContainer?.activePaneEditsInPlace ?? false }
 
   /// Whether this window's active buffer is in FULL-WIDTH mode. Read by the
   /// coordinator's menu validation to show the View > Use full width for content

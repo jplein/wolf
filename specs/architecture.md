@@ -210,7 +210,7 @@ The document deliberately differs from the saved tree's own serde shape, so core
 
 Core keeps each tab's pane model: the tree of editor panes, each pane's window, grid, terminal session and preview theme, each edit pane's mode, the active pane, the zoom, the drawer and its share, and the restore of a saved tab. `sync_panes`, called from a front-end's wake, advances it from the intents and the snapshot, and the front-end then reads the published `PaneLayout`, a snapshot under a wake.
 
-Operations reach it through `pane_op` (split, close, resize, move, focus, zoom, the drawer and a pane's theme), `place_file`, `other_pane_window`, `restore_panes` and `toggle_edit_in_place`.
+Operations reach it through `pane_op` (split, close, resize, move, focus, zoom, the drawer and a pane's theme), `place_file`, `other_pane_window`, `restore_panes` and `edit_in_place`.
 
 The front-end keeps painting, the pixel geometry of each pane from the weights, divider dragging, sizing each grid and session from its pane, keyboard focus and the pane area's size in cells, which it reports. Both front-ends read the layout. [Pane model](pane-model.md) is the contract.
 

@@ -82,7 +82,7 @@ const SH_MARKERS: [&str; 5] = [
     "SH_M2_AFTER_NN",
     "SH_M3_NOHLSEARCH",
     "SH_M4_PREVIEW",
-    "SH_M5_EDIT",
+    "SH_M5_EDIT_IN_PLACE",
 ];
 
 /// What [`SH_BODY`]'s exit code means, for failure messages.
@@ -94,9 +94,9 @@ const SH_CODES: &str = "Exit 16: a page script did not run: gdbus is not on PATH
 /// Body of [`edit_in_place_pages_paint_the_search_matches_under_cage`], appended to
 /// [`POINTER_PREAMBLE`], [`EXTRAS_HELPERS`], [`FR_HELPERS`] and [`SL_HELPERS`].
 ///
-/// Open [`SH_DOC_FILE`] on line 1 and toggle it in place; have Neovim write V. Type `/alpha` and
-/// Return; R1, M1. `n` twice; R2, M2. `:nohlsearch`; R3, M3. `n`, then `:WolfPreview`; R4, M4.
-/// `:WolfEdit`; R5, M5. Each step follows a settle.
+/// Open [`SH_DOC_FILE`] on line 1 and run `:WolfEditInPlace`; have Neovim write V. Type `/alpha`
+/// and Return; R1, M1. `n` twice; R2, M2. `:nohlsearch`; R3, M3. `n`, then `:WolfPreview`; R4, M4.
+/// `:WolfEditInPlace`; R5, M5. Each step follows a settle.
 ///
 /// ## Exit codes it adds to [`POINTER_PREAMBLE`]'s 11-15
 ///
@@ -110,7 +110,7 @@ if ! command -v gdbus >/dev/null 2>&1; then
 fi
 
 nvim_ex "e $SH_DOC"
-nvim_ex "WolfToggleEditInPlace"
+nvim_ex "WolfEditInPlace"
 sleep "$FR_PAGE_SETTLE"
 nvim_ex "call writefile([win_getid(), synIDattr(synIDtrans(hlID('Search')), 'bg#')], '$SH_V')"
 sleep "$MOVE_SETTLE"
@@ -140,7 +140,7 @@ sleep "$FR_PAGE_SETTLE"
 page_script "$SH_R4"
 echo "$SH_M4" >&2
 
-nvim_ex "WolfEdit"
+nvim_ex "WolfEditInPlace"
 sleep "$FR_PAGE_SETTLE"
 page_script "$SH_R5"
 echo "$SH_M5" >&2
@@ -226,7 +226,7 @@ fn sh_ranges(pairs: &[(&str, &str)]) -> Vec<(String, String)> {
 /// - A preview's page forwards its view, `{first, last}`, which names no body version
 ///   (`specs/preview-navigation.md#the-view`), and the app logs it under a prefix of its own, so
 ///   every view SH7 reads is an edit-in-place page's, and every view of V's window after M4
-///   comes after `:WolfEdit`.
+///   comes after `:WolfEditInPlace`.
 /// - Neovim draws the match under the cursor in `CurSearch` and another in `Search`, whose
 ///   backgrounds differ, so SH2 reads the active unit's second match, measured with the probe
 ///   command in `notes/edit-in-place-measurements-search.md#search-matches`.
@@ -415,7 +415,7 @@ fn edit_in_place_pages_paint_the_search_matches_under_cage() {
     let on_78 = sh_ranges(&[("3-4", "alpha"), ("3-4", "alpha"), ("5-6", "alpha")]);
     pt_check(&mut failures, "SH6", r5.0 == on_78, || {
         format!(
-            "after :WolfEdit, with 7-8 active, R5's registry must be {on_78:?}; it is {:?}",
+            "after :WolfEditInPlace, with 7-8 active, R5's registry must be {on_78:?}; it is {:?}",
             r5.0
         )
     });
@@ -439,11 +439,11 @@ fn edit_in_place_pages_paint_the_search_matches_under_cage() {
             .is_some_and(|(before, after)| before < after),
         || {
             format!(
-                "window {win}'s first view after M4, once :WolfEdit brought the page back, must \
-                 name a body version above the one its last view before M4 names; after M4 it \
-                 names {after:?}, Some(None) for no version and None for no view, and before \
-                 {before:?}. Every view of the window as (markers before it, version): \
-                 {versions:?}"
+                "window {win}'s first view after M4, once :WolfEditInPlace brought the page \
+                 back, must name a body version above the one its last view before M4 names; \
+                 after M4 it names {after:?}, Some(None) for no version and None for no view, \
+                 and before {before:?}. Every view of the window as (markers before it, \
+                 version): {versions:?}"
             )
         },
     );
@@ -528,7 +528,7 @@ const MK_MARKERS: [&str; 3] = ["MK_M1_SEARCHED", "MK_M2_AFTER_N", "MK_M3_NARROWE
 /// Body of [`edit_in_place_pages_mark_a_match_with_no_rendered_text_under_cage`], appended to
 /// [`POINTER_PREAMBLE`], [`EXTRAS_HELPERS`], [`FR_HELPERS`] and [`SL_HELPERS`].
 ///
-/// Open [`MK_DOC_FILE`] on line 1 and toggle it in place; have Neovim write V. Type `/quebec`
+/// Open [`MK_DOC_FILE`] on line 1 and run `:WolfEditInPlace`; have Neovim write V. Type `/quebec`
 /// and Return; R1, M1. `n`; R2, M2. R3, which narrows the root and dispatches `resize` before it
 /// reads, M3. Each step follows a settle.
 ///
@@ -544,7 +544,7 @@ if ! command -v gdbus >/dev/null 2>&1; then
 fi
 
 nvim_ex "e $MK_DOC"
-nvim_ex "WolfToggleEditInPlace"
+nvim_ex "WolfEditInPlace"
 sleep "$FR_PAGE_SETTLE"
 nvim_ex "call writefile([win_getid(), synIDattr(synIDtrans(hlID('Search')), 'bg#')], '$MK_V')"
 sleep "$MOVE_SETTLE"
@@ -921,7 +921,7 @@ const RW_MARKERS: [&str; 1] = ["RW_M1_SEARCHED"];
 /// Body of [`an_edit_in_place_page_paints_a_raw_blocks_match_with_no_marker_under_cage`],
 /// appended to [`POINTER_PREAMBLE`], [`EXTRAS_HELPERS`], [`FR_HELPERS`] and [`SL_HELPERS`].
 ///
-/// Open [`RW_DOC_FILE`] on line 1 and toggle it in place; have Neovim write V. `:let @/ =
+/// Open [`RW_DOC_FILE`] on line 1 and run `:WolfEditInPlace`; have Neovim write V. `:let @/ =
 /// 'foxtrot'`; R1, M1. Each step follows a settle.
 ///
 /// ## Exit codes it adds to [`POINTER_PREAMBLE`]'s 11-15
@@ -936,7 +936,7 @@ if ! command -v gdbus >/dev/null 2>&1; then
 fi
 
 nvim_ex "e $RW_DOC"
-nvim_ex "WolfToggleEditInPlace"
+nvim_ex "WolfEditInPlace"
 sleep "$FR_PAGE_SETTLE"
 nvim_ex "call writefile([win_getid(), line('.')], '$RW_V')"
 

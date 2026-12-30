@@ -11,9 +11,9 @@
 //! ```
 //!
 //! `LINES` is the generated document's line count, [`DEFAULT_LINES`] when neither is given. It
-//! writes the edit-in-place setting on, opens the document and, in insert mode at [`COLUMN`] of
-//! the first line of the first unit from the middle on that has two lines or more and a first
-//! line longer than `COLUMN + 10` characters, times:
+//! turns its first pane in place with Edit in Place, opens the document and, in insert mode at
+//! [`COLUMN`] of the first line of the first unit from the middle on that has two lines or more
+//! and a first line longer than `COLUMN + 10` characters, times:
 //!
 //! - from a typed character's `send_input` to the published snapshot whose presentation draws
 //!   it, and from a backspace that joins a line split there to the one whose frame has the row
@@ -40,7 +40,7 @@ use wolf_core::markdown::presentation::build;
 use wolf_core::markdown::projection::search_paint;
 use wolf_core::markdown::render_body_with_projection;
 use wolf_core::preview::coalescer::PREVIEW_LEADING_IDLE;
-use wolf_core::{CoreConfig, InputEvent, Key, KeyEvent, SettingsStore, Snapshot, WakeFn, WolfCore};
+use wolf_core::{CoreConfig, InputEvent, Key, KeyEvent, Snapshot, WakeFn, WolfCore};
 
 /// The grid width, about the cells a capped page's content column holds.
 const COLS: u16 = 81;
@@ -227,7 +227,6 @@ fn main() {
     let arg = std::env::args().nth(1);
     let state = tempfile::tempdir().expect("failed to create the state dir");
     std::env::set_var("WOLF_STATE_DIR", state.path());
-    SettingsStore::open(state.path()).set_edit_in_place(true);
 
     let dir = tempfile::tempdir().expect("failed to create the temp dir");
     let (file, text) = write_doc(dir.path(), arg.as_deref());
@@ -248,6 +247,15 @@ fn main() {
     wait_for(&core, &rx, "the first flush", |s| {
         (s.seq >= 1).then_some(())
     });
+    wait_for(&core, &rx, "the first pane on Markdown", |s| {
+        let layout = core.pane_layout();
+        let bound = layout
+            .panes
+            .iter()
+            .any(|p| Some(p.id) == layout.active && p.edit_mode.is_some());
+        (bound && s.is_markdown_active()).then_some(())
+    });
+    assert!(core.edit_in_place(), "Edit in Place over the first pane");
     core.send_input(InputEvent::Open { path: file.clone() });
     let (win, bufnr, units) = wait_for(&core, &rx, "the file's in-place frame", |s| {
         let (&win, entry) = s.in_place.iter().find(|(_, e)| e.source_path == file)?;

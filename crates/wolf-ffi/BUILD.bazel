@@ -501,29 +501,17 @@ wolf_nvim_test(name = "edit")
 
 wolf_nvim_test(name = "other_pane")
 
-# Real nvim. wolf-core is a direct dep so the test can write the edit-in-place setting.
-wolf_nvim_test(
-    name = "edit_in_place",
-    deps = ["//crates/wolf-core:wolf_core"],
-)
+wolf_nvim_test(name = "edit_in_place")
 
-# Real nvim. wolf-core is a direct dep so the test can write the edit-in-place setting.
+# Real nvim. wolf-core is a direct dep so the test can compute the page's base URI.
 wolf_nvim_test(
     name = "in_place_page",
     deps = ["//crates/wolf-core:wolf_core"],
 )
 
-# Real nvim. wolf-core is a direct dep so the test can write the edit-in-place setting.
-wolf_nvim_test(
-    name = "in_place_frame",
-    deps = ["//crates/wolf-core:wolf_core"],
-)
+wolf_nvim_test(name = "in_place_frame")
 
-# Real nvim. wolf-core is a direct dep so the test can write the edit-in-place setting.
-wolf_nvim_test(
-    name = "in_place_patch",
-    deps = ["//crates/wolf-core:wolf_core"],
-)
+wolf_nvim_test(name = "in_place_patch")
 
 wolf_nvim_test(name = "multi_window")
 

@@ -1,4 +1,4 @@
-// The View menu's Toggle Edit in Place item, built by AppMenu.install, and its checkmark.
+// The View menu's Edit in Place item, built by AppMenu.install, and the mode its gates read.
 
 import AppKit
 import WolfKeyMap
@@ -7,53 +7,53 @@ import XCTest
 @testable import WolfMacOS
 
 /// `AppMenu.install(target:)` over a bare `AppDelegate`, as `TerminalMenuTests` builds it: the
-/// View menu offers Toggle Edit in Place right after Edit, with no key equivalent, dispatching
-/// through `handleCommandMenuItem(_:)` and always enabled. Its checkmark is set by
-/// `AppMenu.checkEditInPlace(in:handle:)`, which `AppDelegate.menuNeedsUpdate` calls as the menu
-/// opens, and `validateMenuItem(_:)` leaves it as that set it.
+/// View menu offers Edit in Place right after Edit, with no key equivalent and no checkmark,
+/// dispatching through `handleCommandMenuItem(_:)`. Its gate, and Edit's, read whether the active
+/// pane edits in place from the layout the pane container last applied, which a live fixture
+/// reads over each kind of pane; `PaneModeSeamTests`' MK1 holds the rule over those inputs.
 ///
-/// AppKit opens no menu offscreen, so the tests call `checkEditInPlace` themselves. A bare
-/// delegate has no key controller, so a `validateMenuItem` that set the checkmark itself would
-/// find no core and clear it. A failure prefixed `premise:` is a setup step that did not happen.
+/// A failure prefixed `premise:` is a setup step that did not happen.
+///
+/// | ID | Test |
+/// | --- | --- |
+/// | MM1 | `testTheViewMenuOffersEditInPlaceAfterEditWithNoKeyEquivalentOrCheckmark` |
+/// | MM2 | `testTheActivePanesModeIsReadFromTheAppliedLayout` |
 @MainActor
 final class EditInPlaceMenuTests: XCTestCase {
 
-  /// The menus `AppMenu.install(target:)` returns over a bare delegate, and Toggle Edit in
-  /// Place's item in the View menu; `nil`, with the test failed, when the item is missing.
-  private func install() -> (AppDelegate, AppMenu.InstalledMenus, NSMenuItem)? {
+  /// MM1.
+  func testTheViewMenuOffersEditInPlaceAfterEditWithNoKeyEquivalentOrCheckmark() {
     // `NSApp` is nil until `NSApplication.shared` is first touched.
     _ = NSApplication.shared
     let delegate = AppDelegate()
-    let menus = AppMenu.install(target: delegate)
-    guard let item = menus.view.items.first(where: { $0.title == "Toggle Edit in Place" }) else {
-      XCTFail(
-        "the View menu must offer Toggle Edit in Place; it holds \(menus.view.items.map(\.title))")
-      return nil
-    }
-    return (delegate, menus, item)
-  }
-
-  /// TE12.
-  func testTheViewMenuOffersToggleEditInPlaceAfterEditWithNoKeyEquivalent() {
+    _ = AppMenu.install(target: delegate)
     defer { NSApp.mainMenu = nil }
-    guard let (delegate, menus, item) = install() else { return }
-    let titles = menus.view.items.map(\.title)
+    guard
+      let viewMenu = NSApp.mainMenu?.items.first(where: { $0.submenu?.title == "View" })?.submenu
+    else {
+      XCTFail("premise: AppMenu.install must set a main menu with a View submenu")
+      return
+    }
+    let titles = viewMenu.items.map(\.title)
+    guard let item = viewMenu.items.first(where: { $0.title == "Edit in Place" }) else {
+      XCTFail("the View menu must offer Edit in Place; it holds \(titles)")
+      return
+    }
     guard let edit = titles.firstIndex(of: "Edit") else {
       XCTFail("premise: the View menu must offer Edit; it holds \(titles)")
       return
     }
     XCTAssertEqual(
-      menus.view.index(of: item), edit + 1,
-      "Toggle Edit in Place must sit right after Edit, at \(edit + 1); the View menu holds"
-        + " \(titles)")
+      viewMenu.index(of: item), edit + 1,
+      "Edit in Place must sit right after Edit, at \(edit + 1); the View menu holds \(titles)")
     let decoded = CommandKind(ffi: UInt8(truncatingIfNeeded: item.tag))
     XCTAssertEqual(
-      decoded, .toggleEditInPlace,
+      decoded, .editInPlace,
       "the item's tag \(item.tag) decodes to \(String(describing: decoded)): another command means"
         + " the item runs that one, nil that the tag is no command_kind")
     XCTAssertEqual(
       item.keyEquivalent, "",
-      "Toggle Edit in Place has no key equivalent; it has \(item.keyEquivalent.debugDescription)")
+      "Edit in Place has no key equivalent; it has \(item.keyEquivalent.debugDescription)")
     XCTAssertTrue(
       item.target === delegate,
       "the item must target the app delegate; \(String(describing: item.target)) means the"
@@ -61,58 +61,43 @@ final class EditInPlaceMenuTests: XCTestCase {
     XCTAssertEqual(
       item.action, #selector(AppDelegate.handleCommandMenuItem(_:)),
       "the item must send handleCommandMenuItem(_:); another selector runs another command")
-    XCTAssertTrue(
-      delegate.validateMenuItem(item),
-      "validateMenuItem must enable Toggle Edit in Place with no key window; false means it is"
-        + " greyed out where the command could still run")
 
-    item.state = .on
-    AppMenu.checkEditInPlace(in: menus.view, handle: nil)
+    _ = delegate.validateMenuItem(item)
     XCTAssertEqual(
       item.state, .off,
-      "with no core to read, checkEditInPlace must clear the checkmark; .on means it kept the"
-        + " state it found")
+      "validateMenuItem must leave Edit in Place with no checkmark; .on means it sets one")
+    delegate.menuNeedsUpdate(viewMenu)
+    XCTAssertEqual(
+      item.state, .off,
+      "the View menu opening must leave Edit in Place with no checkmark; .on means it sets one")
   }
 
-  /// TE13. The checkmark follows the active edit pane's mode, or the setting with no edit pane
-  /// active, in each case of the rule: a preview active with the setting each way, then an edit
-  /// pane in each mode. Whatever the setting the test starts from, the four cases cover them all.
-  func testTheCheckmarkFollowsTheActiveEditPaneAndTheSetting() {
-    defer { NSApp.mainMenu = nil }
-    guard let (delegate, menus, item) = install() else { return }
+  /// MM2. `activePaneEditsInPlace`, which the View menu's gates read, is `false` over a preview,
+  /// `true` once Edit in Place has turned the pane in place, and `false` once Edit has made it
+  /// plain.
+  func testTheActivePanesModeIsReadFromTheAppliedLayout() {
     guard let fixture = PreviewViewFixture(split: false) else { return }
     defer { fixture.shutdown() }
-    let handle = fixture.handle
     let container = fixture.container
-    // No edit pane is active, so the checkmark answers the setting.
-    let s0 = handle.is_edit_in_place_active()
+    XCTAssertTrue(container.activePaneIsPreview, "premise: the active pane is a preview")
+    XCTAssertFalse(
+      container.activePaneEditsInPlace,
+      "over a preview activePaneEditsInPlace must be false, so Edit in Place is offered there")
 
-    func check(_ want: Bool, _ state: String) {
-      AppMenu.checkEditInPlace(in: menus.view, handle: handle)
-      XCTAssertEqual(
-        item.state, want ? .on : .off,
-        "with \(state), checkEditInPlace must set the checkmark \(want ? "on" : "off")")
-      guard want else { return }
-      _ = delegate.validateMenuItem(item)
-      XCTAssertEqual(
-        item.state, .on,
-        "with \(state), validateMenuItem must leave the checkmark checkEditInPlace set; .off"
-          + " means it set the checkmark from a state of its own")
-    }
-
-    check(s0, "a preview active and the setting \(s0)")
-
-    container.toggleEditInPlace()
-    check(!s0, "a preview active and the setting \(!s0)")
+    container.editInPlace()
+    XCTAssertTrue(
+      fixture.base.wake(until: { container.activePaneEditsInPlace }),
+      "after Edit in Place over the preview, activePaneEditsInPlace must come to read true, so"
+        + " Edit is offered and Edit in Place is not; false means the applied layout reads the"
+        + " pane as no pane in place")
 
     container.editSource()
     XCTAssertTrue(
-      fixture.base.wake { !container.activePaneIsPreview },
-      "premise: editSource() over the preview must make the active pane an edit pane")
-    // Before core settles the pane's mode the checkmark answers the setting, the same value.
-    check(!s0, "an edit pane that took the setting \(!s0)")
-
-    container.toggleEditInPlace()
-    check(s0, "that edit pane flipped to \(s0)")
+      fixture.base.wake(until: { !container.activePaneEditsInPlace }),
+      "after Edit over the pane in place, activePaneEditsInPlace must come to read false, so"
+        + " Edit in Place is offered again")
+    XCTAssertFalse(
+      container.activePaneIsPreview,
+      "Edit over the pane in place must leave it an edit pane, not a preview")
   }
 }

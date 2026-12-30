@@ -15,14 +15,11 @@ All persistent state lives in one SQLite database, `wolf.sqlite`, in `wolf_core:
 | `project_state` | One row per directory: the directory, `last_used`, and the project state as JSON         | state       |
 | `session_state` | One row per saved session: its ID, its directory, `last_used`, and its saved tab as JSON | state       |
 | `preview_theme` | One row: the default preview theme, by name                                              | state       |
-| `settings`      | One row per durable setting: its name and its value                                      | state       |
 | `schema`        | One row per table: its name and schema version                                           | bookkeeping |
 
 The window state, each project state and each saved tab are JSON columns rather than normalized tables, because each tree is always read and written whole. Splitting tabs, layouts and panes into rows would add joins and buy nothing.
 
 The default preview theme is the theme a pane takes when it first shows a page, a preview or an edit-in-place page, which the person's last choice of a theme for a pane of either kind sets ([Pane model](pane-model.md#preview-themes)). It is kept by the name `PreviewTheme::name` gives it, and no row, or a name no theme has, reads as Traditional. Each machine's `wolf.sqlite` keeps its own, which that machine's session servers read and set.
-
-The edit-in-place setting is the `edit_in_place` row of `settings`, off while there is none, and [Edit in place](pane-model.md#edit-in-place) says what it decides. Each machine's `wolf.sqlite` holds one, which the application and every session server on that machine share, and another process may change it at any time, so a reader takes the stored value each time it needs one. A front-end reads and flips it through its tab's core, which every tab has, an empty tab included (§8).
 
 Beside the database, core keeps the captive Neovims' own files in directories it creates before each launch: swap files in one directory per project, the spell dictionary and any spell files Neovim downloads, and the copy a save makes of a file before overwriting it. They are Neovim's files rather than tables of the database, and [the decisions of wolf-core's `src/`](../notes/crates-wolf-core-src-decisions.md#the-bundle-is-wolfs-state_dir-is-the-users) name them.
 
@@ -44,7 +41,7 @@ The connection installs `busy_timeout` before setting `journal_mode=WAL`, for th
 
 ### Files Wolf removes
 
-At launch Wolf deletes `state.json`, `state.json.tmp`, `file-mru.sqlite`, `folder-mru.sqlite` and `command-mru.sqlite` from the state directory, with their `-wal` and `-shm` sidecars, when they exist. None of their contents is imported.
+At launch Wolf deletes `state.json`, `state.json.tmp`, `file-mru.sqlite`, `folder-mru.sqlite` and `command-mru.sqlite` from the state directory, with their `-wal` and `-shm` sidecars, when they exist. None of their contents is imported. A `settings` table an older Wolf wrote into `wolf.sqlite` is left there, and nothing reads it.
 
 ### Size limits and pruning
 
@@ -239,8 +236,8 @@ A tab left out goes on contributing the saved tab launch read (§4), whole, unti
 - A reference of this machine whose session has no row, or a row that does not parse, restores no tab, and a window left with no tab is skipped. A reference to no session restores an empty tab with its sidebar.
 - A frame that intersects no screen is discarded on macOS, and the window is placed as a new one (§7). GNOME applies the size alone.
 - A tab of this machine whose directory is missing restores as an empty tab.
-- Each `edit` pane restores in the mode it was saved in, whatever the edit-in-place setting is at the restore, and the restore never writes the setting ([Restoring a saved tab](pane-model.md#restoring-a-saved-tab)).
-- An `edit` pane whose file is missing, or a `preview` pane whose source is missing, restores as an empty pane in the same position. That pane is an edit pane: it keeps the saved mode of an `edit` pane, and one that was a `preview` takes the setting, as a new pane does. Neither takes its saved `theme`.
+- Each `edit` pane restores in the mode it was saved in ([Restoring a saved tab](pane-model.md#restoring-a-saved-tab)).
+- An `edit` pane whose file is missing, or a `preview` pane whose source is missing, restores as an empty pane in the same position. That pane is an edit pane: it keeps the saved mode of an `edit` pane, and one that was a `preview` is plain, as a new pane is. Neither takes its saved `theme`.
 - A `terminal` pane, and an open drawer, start a fresh shell in the saved directory, falling back to the tab's directory when it is gone. The terminal keeps its saved number and name, and the session counts on from the saved `started`, so no saved number is handed out again.
 - A cursor beyond the end of its file is clamped. A preview's `scroll` applies once the page has rendered. A `preview` pane, and an `edit` pane that edits in place, takes its saved `theme`, and one that carries none takes Traditional.
 - `focused` and `zoomed` restore with their panes. A zoomed pane that restored empty, or whose zoom would hide nothing, restores unzoomed.

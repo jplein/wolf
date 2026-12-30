@@ -521,7 +521,7 @@ final class EditInPlaceThemeTests: XCTestCase {
   // MARK: - ET4
 
   /// ET4. In Modern, P's page renders in Modern as an edit-in-place page, as a preview after
-  /// `open_preview()` and as an edit-in-place page again after `editSource()`, in one window.
+  /// `open_preview()` and as an edit-in-place page again after `editInPlace()`, in one window.
   func testThePaneKeepsItsThemeAsAPreviewAndBack() {
     guard let fixture = Fixture.loaded(source: Self.source) else { return }
     defer { fixture.shutdown() }
@@ -551,7 +551,7 @@ final class EditInPlaceThemeTests: XCTestCase {
         && container.previewLiveDocuments[win]?.theme == container.lastPreviewLoads[win]?.theme
     }
     for (step, kind) in [
-      ("open_preview()", PageHostSeam.Kind.preview), ("editSource()", .editInPlace),
+      ("open_preview()", PageHostSeam.Kind.preview), ("editInPlace()", .editInPlace),
     ] {
       if kind == .preview {
         guard handle.open_preview() > 0 else {
@@ -559,7 +559,7 @@ final class EditInPlaceThemeTests: XCTestCase {
           return
         }
       } else {
-        container.editSource()
+        container.editInPlace()
       }
       // The reload is debounced, so a load in another theme shows at some wake of the wait or of
       // the settle after it, in the load the page was last handed or in its live document.
@@ -693,16 +693,16 @@ final class EditInPlaceThemeTests: XCTestCase {
     }
     let steps: [(name: String, act: () -> Bool, title: String?)] = [
       (
-        "Toggle Edit in Place turns P plain",
+        "Edit turns P plain",
         {
-          container.toggleEditInPlace()
+          container.editSource()
           return true
         }, nil
       ),
       (
-        "Toggle Edit in Place turns P back in place",
+        "Edit in Place turns P back in place",
         {
-          container.toggleEditInPlace()
+          container.editInPlace()
           return true
         }, "Traditional"
       ),

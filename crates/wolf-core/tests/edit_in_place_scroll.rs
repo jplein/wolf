@@ -6,11 +6,11 @@
 //! window's frame; `<C-d>`, `<C-u>`, `<C-f>` and `<C-b>` moving the cursor by the page's rows and
 //! stopping at the document's end; and Neovim's own keys in a window that shows its plain grid.
 //!
-//! Every case writes the edit-in-place setting on, so it holds [`hold_setting`]'s lock for its
-//! whole run. It writes its document into the cwd as [`DOC`], edits it in the first pane's window,
-//! asserts the units its body carries as a premise, and waits for the window's frame of that
-//! document's buffer. Before the edit the window shows another listed buffer, which has a frame
-//! of its own, so every wait filters frames by the case's buffer.
+//! Every case turns its first pane in place by Edit in Place. It writes its document into the cwd
+//! as [`DOC`], edits it in the first pane's window, asserts the units its body carries as a
+//! premise, and waits for the window's frame of that document's buffer. Before the edit the window
+//! shows another listed buffer, which has a frame of its own, so every wait filters frames by the
+//! case's buffer.
 //!
 //! VS1 and VS7 assert only what any client sees, so each also runs through a session server,
 //! `<name>_through_server`, whose client's replica must never diverge. The rest run in process
@@ -101,8 +101,8 @@ use std::path::PathBuf;
 use serde_json::{json, Value};
 
 use common::{
-    ctrl, edit_in, ex_command, feed, first_pane, flip, focus_pane_now, hold_setting, pane_window,
-    poll_synced, probe_values, set_setting, split_by_op, start_panes, start_served_panes,
+    ctrl, edit_in, ex_command, feed, first_pane, focus_pane_now, pane_window, poll_synced,
+    probe_values, split_by_op, start_panes, start_served_panes, turn_in_place, turn_plain,
     wait_edit_mode, window_bufnr, FlushWaiter, Panes, HOLD,
 };
 use wolf_core::markdown::presentation::build;
@@ -204,22 +204,15 @@ struct Case<C> {
     probe: PathBuf,
 }
 
-/// Writes the setting on, starts a core from `start`, writes `text` as [`DOC`] into its cwd, edits
-/// it in the first pane's window, which must be in place, asserts as a premise that its body
-/// carries `units`, and waits for the window's frame of the document. The caller holds
-/// [`hold_setting`]'s lock.
+/// Starts a core from `start`, turns its first pane in place, writes `text` as [`DOC`] into its
+/// cwd, edits it in the pane's window, asserts as a premise that its body carries `units`, and
+/// waits for the window's frame of the document.
 fn start_case<C: CoreApi>(start: fn() -> Panes<C>, text: &str, units: &[(u32, u32)]) -> Case<C> {
-    set_setting(true);
     let (core, waiter, cwd, layout) = start();
     let pane = first_pane(&layout);
     let win = pane_window(&layout, pane);
+    turn_in_place(&core, &waiter, pane, "the first pane");
     std::fs::write(cwd.join(DOC), text).expect("failed to write the case's document");
-    let (mode, _) = wait_edit_mode(&core, &waiter, pane, "the first pane");
-    assert_eq!(
-        mode,
-        EditMode::InPlace,
-        "premise: the setting on gives the first pane InPlace"
-    );
     edit_in(&core, &waiter, win, DOC);
     let buf = window_bufnr(&core, win).expect("edit_in returned only once the window showed it");
     poll_synced(
@@ -424,7 +417,6 @@ fn counts(seq: u64, cells: i64, align: u64, to: Option<&str>) -> Value {
 /// VS1.
 #[test]
 fn h_m_and_l_land_on_the_lines_the_view_names() {
-    let _lock = hold_setting();
     let case = hml_case(start_panes);
     case.core.shutdown().expect("shutdown should be Ok");
 }
@@ -433,7 +425,6 @@ fn h_m_and_l_land_on_the_lines_the_view_names() {
 /// server's.
 #[test]
 fn h_m_and_l_land_on_the_lines_the_view_names_through_server() {
-    let _lock = hold_setting();
     let case = hml_case(start_served_panes);
     let divergences = case.core.divergences();
     assert_eq!(
@@ -494,7 +485,6 @@ fn hml_case<C: CoreApi>(start: fn() -> Panes<C>) -> Case<C> {
 /// the middle one of those that are not.
 #[test]
 fn a_count_counts_rows_from_the_top_and_the_bottom() {
-    let _lock = hold_setting();
     let case = start_case(start_panes, &paras_doc(), &paras_units());
     let units = paras_units();
     feed(&case.core, &format!("{}G", para_line(15)));
@@ -547,7 +537,6 @@ fn a_count_counts_rows_from_the_top_and_the_bottom() {
 /// to row 9's, as a linewise motion does.
 #[test]
 fn dl_deletes_linewise_to_the_line_l_names() {
-    let _lock = hold_setting();
     let case = start_case(start_panes, &paras_doc(), &paras_units());
     let from = para_line(3);
     feed(&case.core, &format!("{from}G0ll"));
@@ -583,7 +572,6 @@ fn dl_deletes_linewise_to_the_line_l_names() {
 /// one up to row 0's, each keeping the selection's start and kind.
 #[test]
 fn in_visual_mode_h_and_l_extend_the_selection() {
-    let _lock = hold_setting();
     let case = start_case(start_panes, &paras_doc(), &paras_units());
     let from = para_line(3);
     feed(&case.core, &format!("{from}G"));
@@ -639,7 +627,6 @@ fn in_visual_mode_h_and_l_extend_the_selection() {
 /// slot whose row 0 is the range row of the next line's first row puts `H` on that next line.
 #[test]
 fn h_into_a_tall_range_lands_on_the_line_neovim_shows_at_that_row() {
-    let _lock = hold_setting();
     let case = start_case(start_panes, &tall_doc(), &TALL_UNITS);
     let block = TALL_UNITS[1];
     feed(&case.core, &format!("{}G", block.0));
@@ -704,7 +691,6 @@ fn h_into_a_tall_range_lands_on_the_line_neovim_shows_at_that_row() {
 /// paragraph 9, `L` lands on paragraph 9's text, one line below the line the view's table names.
 #[test]
 fn after_an_edit_above_l_lands_on_the_same_text() {
-    let _lock = hold_setting();
     let case = start_case(start_panes, &paras_doc(), &paras_units());
     let from = para_line(3);
     feed(&case.core, &format!("{from}G"));
@@ -737,7 +723,6 @@ fn after_an_edit_above_l_lands_on_the_same_text() {
 /// VS7.
 #[test]
 fn the_scroll_keys_raise_the_frames_scroll_once_each() {
-    let _lock = hold_setting();
     let case = scroll_keys_case(start_panes);
     case.core.shutdown().expect("shutdown should be Ok");
 }
@@ -746,7 +731,6 @@ fn the_scroll_keys_raise_the_frames_scroll_once_each() {
 /// client's replica never diverged from the server's.
 #[test]
 fn the_scroll_keys_raise_the_frames_scroll_once_each_through_server() {
-    let _lock = hold_setting();
     let case = scroll_keys_case(start_served_panes);
     let divergences = case.core.divergences();
     assert_eq!(
@@ -806,7 +790,6 @@ fn scroll_keys_case<C: CoreApi>(start: fn() -> Panes<C>) -> Case<C> {
 /// 3, keeping its column.
 #[test]
 fn z_enter_z_dot_and_z_minus_move_to_the_first_non_blank() {
-    let _lock = hold_setting();
     let case = start_case(start_panes, &paras_doc(), &paras_units());
     let line = para_line(INDENTED);
     feed(&case.core, &format!("{line}G0"));
@@ -860,7 +843,6 @@ fn to_para<C: CoreApi>(case: &Case<C>, k: u32) -> InPlaceFrame {
 /// brings it back to paragraph 10, column [`STEP_COL`], and `cells` to 0.
 #[test]
 fn ctrl_d_then_ctrl_u_returns_the_cursor_to_its_line() {
-    let _lock = hold_setting();
     let case = start_case(start_panes, &paras_doc(), &paras_units());
     let units = paras_units();
     let frame = to_para(&case, 10);
@@ -904,7 +886,6 @@ fn ctrl_d_then_ctrl_u_returns_the_cursor_to_its_line() {
 /// no count.
 #[test]
 fn ctrl_f_and_ctrl_b_step_a_viewport_less_two_rows() {
-    let _lock = hold_setting();
     let case = start_case(start_panes, &list_doc(), &list_units());
     let units = list_units();
     let frame = to_item(&case, 10);
@@ -952,7 +933,6 @@ fn ctrl_f_and_ctrl_b_step_a_viewport_less_two_rows() {
 /// starts on, and the one after stays there.
 #[test]
 fn ctrl_d_at_the_documents_end_moves_on_to_the_last_line_and_stops() {
-    let _lock = hold_setting();
     let case = start_case(start_panes, &list_doc(), &list_units());
     let units = list_units();
     let last = ITEMS + 2;
@@ -1005,12 +985,11 @@ fn ctrl_d_at_the_documents_end_moves_on_to_the_last_line_and_stops() {
 /// `<C-e>` scrolls Neovim's window by one line.
 #[test]
 fn in_a_plain_window_each_key_is_neovims_own() {
-    let _lock = hold_setting();
     let case = start_case(start_panes, &paras_doc(), &paras_units());
     let (core, waiter) = (&case.core, &case.waiter);
     let (pane, layout) = split_by_op(core, waiter, SplitOrientation::Vertical);
     let plain = pane_window(&layout, pane);
-    flip(core, "the split pane from in place to plain");
+    turn_plain(core, waiter, pane, "the split pane from in place to plain");
     poll_synced(
         core,
         waiter,
@@ -1086,7 +1065,6 @@ const OTHER: &str = "other.md";
 /// another buffer, so `H` there is Neovim's own and lands on the window's first line.
 #[test]
 fn a_view_of_another_buffer_than_the_window_shows_is_none() {
-    let _lock = hold_setting();
     let case = start_case(start_panes, &paras_doc(), &paras_units());
     let (core, waiter, win) = (&case.core, &case.waiter, case.win);
     let start_line = para_line(3) + 1;
@@ -1166,7 +1144,6 @@ fn a_view_of_another_buffer_than_the_window_shows_is_none() {
 /// once the window is listed again `H` in it is Neovim's own and lands on its first line.
 #[test]
 fn a_view_held_for_an_unlisted_window_is_none() {
-    let _lock = hold_setting();
     let case = start_case(start_panes, &paras_doc(), &paras_units());
     let (core, waiter) = (&case.core, &case.waiter);
     let start_line = para_line(3) + 1;
@@ -1193,7 +1170,7 @@ fn a_view_held_for_an_unlisted_window_is_none() {
             |(is, framed)| *is == want && (!want || *framed == Some(case.buf)),
         );
     };
-    flip(core, "the split pane from in place to plain");
+    turn_plain(core, waiter, pane, "the split pane from in place to plain");
     listed(false, "out of");
 
     let units = paras_units();
@@ -1206,7 +1183,12 @@ fn a_view_held_for_an_unlisted_window_is_none() {
             frame.tick
         ),
     );
-    flip(core, "the split pane from plain back in place");
+    turn_in_place(
+        core,
+        waiter,
+        pane,
+        "the split pane from plain back in place",
+    );
     listed(true, "back in");
     let line = para_line(9);
     feed(core, &format!("{line}G"));

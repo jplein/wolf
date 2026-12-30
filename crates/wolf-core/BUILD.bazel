@@ -383,15 +383,6 @@ rust_test(
 )
 
 rust_test(
-    name = "settings_store",
-    srcs = ["tests/settings_store.rs"],
-    crate_root = "tests/settings_store.rs",
-    size = "small",
-    edition = "2021",
-    deps = [":wolf_core"] + all_crate_deps(normal = True, normal_dev = True),
-)
-
-rust_test(
     name = "db",
     srcs = ["tests/db.rs"],
     crate_root = "tests/db.rs",
@@ -805,7 +796,7 @@ wolf_nvim_test(
 
 wolf_nvim_test(
     name = "in_place_theme",
-    # Medium: every case holds `hold_setting`'s lock on the setting, so the cases run one at a time.
+    # Medium: every case holds `STORE_LOCK` on the default theme, so the cases run one at a time.
     size = "medium",
 )
 
@@ -908,92 +899,77 @@ wolf_nvim_test(name = "pane_model_targets")
 # Unsandboxed also for the real shells in ptys.
 wolf_nvim_test(
     name = "edit_in_place_modes",
-    # Medium: every case holds `hold_setting`'s lock on the setting, so the cases run one at a time.
     size = "medium",
 )
 
 wolf_nvim_test(
     name = "file_open_placement",
-    # Medium: every case holds `hold_setting`'s lock on the setting, so the cases run one at a time.
     size = "medium",
 )
 
 # Unsandboxed also for the real shells in ptys.
 wolf_nvim_test(
-    name = "edit_in_place_toggle",
-    # Medium: every case holds `hold_setting`'s lock on the setting, so the cases run one at a time.
+    name = "edit_in_place_command",
     size = "medium",
 )
 
 wolf_nvim_test(
     name = "edit_in_place_saved",
-    # Medium: every case holds `hold_setting`'s lock on the setting, so the cases run one at a time.
     size = "medium",
 )
 
 wolf_nvim_test(
     name = "edit_in_place_page",
-    # Medium: every case holds `hold_setting`'s lock on the setting, so the cases run one at a time.
     size = "medium",
 )
 
 wolf_nvim_test(
     name = "edit_in_place_search",
-    # Medium: every case holds `hold_setting`'s lock on the setting, so the cases run one at a time.
     size = "medium",
 )
 
 wolf_nvim_test(
     name = "edit_in_place_typed_search",
-    # Medium: every case holds `hold_setting`'s lock on the setting, so the cases run one at a time.
     size = "medium",
 )
 
 wolf_nvim_test(
     name = "edit_in_place_incsearch",
-    # Medium: every case holds `hold_setting`'s lock on the setting, so the cases run one at a time.
     size = "medium",
 )
 
 wolf_nvim_test(
     name = "edit_in_place_landing",
-    # Medium: every case holds `hold_setting`'s lock on the setting, so the cases run one at a time.
     size = "medium",
 )
 
 wolf_nvim_test(
     name = "edit_in_place_marks",
-    # Medium: every case holds `hold_setting`'s lock on the setting, so the cases run one at a time.
     size = "medium",
 )
 
 wolf_nvim_test(
     name = "edit_in_place_frames",
-    # Medium: every case holds `hold_setting`'s lock on the setting, so the cases run one at a time.
     size = "medium",
 )
 
 wolf_nvim_test(
     name = "edit_in_place_bodies",
-    # Medium: every case holds `hold_setting`'s lock on the setting, so the cases run one at a time.
     size = "medium",
 )
 
 wolf_nvim_test(
     name = "edit_in_place_presentation",
-    # Medium: every case holds `hold_setting`'s lock on the setting, so the cases run one at a time.
     size = "medium",
 )
 
 wolf_nvim_test(
     name = "edit_in_place_scroll",
-    # Medium: every case holds `hold_setting`'s lock on the setting, so the cases run one at a time.
     size = "medium",
 )
 
 wolf_nvim_test(
     name = "edit_in_place_click",
-    # Medium: every case holds `hold_setting`'s lock on the setting, so the cases run one at a time.
     size = "medium",
 )
 

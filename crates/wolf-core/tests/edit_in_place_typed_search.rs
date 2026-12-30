@@ -6,11 +6,10 @@
 //! string core answers for a second window on the buffer, the bound on a long buffer, and a key
 //! that leaves the pattern. TY1 also runs through a session server.
 //!
-//! Every case writes the edit-in-place setting before it starts its core, so it holds
-//! [`hold_setting`]'s lock for its whole run. With the setting on, the first pane's window shows
-//! the startup buffer in place before the case's `:e`, so every read here is of the case's own
-//! buffers. A poll calls `sync_panes` before it reads the snapshot, and a count that must stay at
-//! zero is read after [`sync_settle`] for [`NEGATIVE_SETTLE`]. TY2 to TY12 run in process alone:
+//! Every case turns its first pane in place by Edit in Place before its `:e`, so the pane's window
+//! shows the startup buffer in place before the case's `:e`, so every read here is of the case's
+//! own buffers. A poll calls `sync_panes` before it reads the snapshot, and a count that must stay
+//! at zero is read after [`sync_settle`] for [`NEGATIVE_SETTLE`]. TY2 to TY12 run in process alone:
 //! what they assert is what Neovim sends and core folds, which a client relays as TY1 shows.
 //!
 //! A poll of core's list waits for an exact list that the state before its keys does not hold.
@@ -122,14 +121,13 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use common::{
-    count_notifications, ctrl, edit_in, ex_command, feed, focus_pane_now, hold_setting, key,
-    notification_count, pane_window, poll_layout, poll_synced, poll_until, probe_values,
-    set_setting, split_by_op, start_panes, start_served_panes, sync_settle, window_bufnr,
-    FlushWaiter, Panes,
+    count_notifications, ctrl, edit_in, ex_command, feed, focus_pane_now, key, notification_count,
+    pane_window, poll_synced, poll_until, probe_values, split_by_op, start_panes,
+    start_served_panes, sync_settle, turn_in_place, window_bufnr, FlushWaiter, Panes,
 };
 use wolf_core::markdown::projection::{search_paint, SourceRange, SEARCH_SET};
 use wolf_core::markdown::unit_key;
-use wolf_core::{CoreApi, EditMode, Key, PaneId, SessionClient, Snapshot, SplitOrientation};
+use wolf_core::{CoreApi, Key, PaneId, SessionClient, Snapshot, SplitOrientation};
 
 /// How long a notification that must not come is given to come anyway.
 const NEGATIVE_SETTLE: Duration = Duration::from_millis(1500);
@@ -185,26 +183,16 @@ struct Case<C> {
     win: i64,
 }
 
-/// Writes the setting on, starts a core from `start`, writes `text` into its cwd as [`DOC`] and
-/// waits for the first pane's mode, which must be in place. The caller holds [`hold_setting`]'s
-/// lock.
+/// Starts a core from `start`, writes `text` into its cwd as [`DOC`] and turns the first pane in
+/// place.
 fn start_case<C: CoreApi>(start: fn() -> Panes<C>, text: &str) -> Case<C> {
-    set_setting(true);
     let (core, waiter, cwd, layout) = start();
     std::fs::write(cwd.join(DOC), text).expect("failed to write doc.md");
     let pane = layout
         .active
         .expect("the starter returned only with an active first pane");
     let win = pane_window(&layout, pane);
-    let layout = poll_layout(&core, &waiter, "the first pane to have a mode", |l| {
-        l.pane(pane).and_then(|p| p.edit_mode).is_some()
-    });
-    let mode = layout.pane(pane).and_then(|p| p.edit_mode);
-    assert_eq!(
-        mode,
-        Some(EditMode::InPlace),
-        "premise: the setting on gives the first pane InPlace"
-    );
+    turn_in_place(&core, &waiter, pane, "the first pane");
     Case {
         core,
         waiter,
@@ -447,7 +435,6 @@ fn recorded_sends<C: CoreApi>(case: &Case<C>, bufnr: i64) -> u64 {
 /// `alph` again and `<Esc>` the buffer's own list, empty with no search.
 #[test]
 fn typing_a_pattern_sends_its_matches_at_each_key() {
-    let _lock = hold_setting();
     let case = start_case(start_panes, TY_TEXT);
     typing_case(&case);
     case.core.shutdown().expect("shutdown should be Ok");
@@ -457,7 +444,6 @@ fn typing_a_pattern_sends_its_matches_at_each_key() {
 /// server's.
 #[test]
 fn typing_a_pattern_sends_its_matches_at_each_key_through_server() {
-    let _lock = hold_setting();
     let case = start_case(start_served_panes, TY_TEXT);
     typing_case(&case);
     assert_no_divergence(&case.core, "the typed lists");
@@ -510,7 +496,6 @@ fn typing_case<C: CoreApi>(case: &Case<C>) {
 /// `/alpha\|` none (premise P3).
 #[test]
 fn a_typed_line_is_read_as_neovims_incremental_search_reads_it() {
-    let _lock = hold_setting();
     let case = start_case(start_panes, TY_TEXT);
     let Case {
         core,
@@ -603,7 +588,6 @@ fn type_row<C: CoreApi>(case: &Case<C>, row: &str, want: &[(u32, u32, u32)], wha
 /// and two `<BS>` publish the matches of `be` and then the own list, empty.
 #[test]
 fn with_nothing_typed_the_buffers_own_list_stands() {
-    let _lock = hold_setting();
     let case = start_case(start_panes, TY_TEXT);
     let Case {
         core, waiter, win, ..
@@ -679,7 +663,6 @@ fn toast_text<C: CoreApi>(core: &C) -> String {
 /// shows the user no error, and its `<Esc>` publishes the own list again.
 #[test]
 fn a_typed_pattern_that_does_not_compile_sends_an_empty_list_and_no_error() {
-    let _lock = hold_setting();
     let case = start_case(start_panes, TY_TEXT);
     let Case {
         core, waiter, win, ..
@@ -707,7 +690,6 @@ fn a_typed_pattern_that_does_not_compile_sends_an_empty_list_and_no_error() {
 /// `<Esc>` send no `wolf_search_matches` and leave the list as it was.
 #[test]
 fn with_either_option_off_a_typed_key_sends_nothing() {
-    let _lock = hold_setting();
     let case = start_case(start_panes, TY_TEXT);
     let Case {
         core, waiter, win, ..
@@ -748,7 +730,6 @@ fn with_either_option_off_a_typed_key_sends_nothing() {
 /// own list of `beta\|`, whose matches of no text are left out (premise P6).
 #[test]
 fn each_way_out_of_a_typed_line_sends_the_buffers_own_list() {
-    let _lock = hold_setting();
     let case = start_case(start_panes, TY_TEXT);
     let Case {
         core, waiter, win, ..
@@ -799,7 +780,6 @@ fn each_way_out_of_a_typed_line_sends_the_buffers_own_list() {
 /// own list, though Neovim's incremental search highlights `bet` there.
 #[test]
 fn a_colon_line_sends_nothing_for_a_typed_key() {
-    let _lock = hold_setting();
     let case = start_case(start_panes, TY_TEXT);
     let Case {
         core, waiter, win, ..
@@ -830,7 +810,6 @@ fn a_colon_line_sends_nothing_for_a_typed_key() {
 /// of `alph`, and the outer line's `<Esc>` the own list.
 #[test]
 fn a_line_opened_inside_a_typed_line_neither_reads_nor_ends_it() {
-    let _lock = hold_setting();
     let case = start_case(start_panes, TY_TEXT);
     let Case {
         core, waiter, win, ..
@@ -882,7 +861,6 @@ const HIDDEN_TEXT: &str = "# Hidden\n\nalp hidden\n";
 /// both shown buffers, and Neovim sends the hidden buffer no `wolf_search_matches`.
 #[test]
 fn every_buffer_a_window_in_place_shows_takes_the_typed_list_and_no_other() {
-    let _lock = hold_setting();
     let case = start_case(start_panes, TY_TEXT);
     let Case {
         core,
@@ -1044,7 +1022,6 @@ fn paint_read<C: CoreApi>(core: &C, bufnr: i64, win: i64) -> PaintRead {
 /// in its unit's rendered text.
 #[test]
 fn a_second_window_on_the_buffer_paints_the_typed_matches() {
-    let _lock = hold_setting();
     let case = start_case(start_panes, TY_TEXT);
     let Case {
         core,
@@ -1099,7 +1076,6 @@ const LONG_EXTRA: u32 = 1000;
 /// `MATCH_LIMIT` matches on one run of lines that ends at the last line.
 #[test]
 fn a_typed_list_is_cut_around_the_match_the_line_lands_on() {
-    let _lock = hold_setting();
     let lines = MATCH_LIMIT + LONG_EXTRA;
     let text: String = (1..=lines).map(|n| format!("alpha {n}\n")).collect();
     let case = start_case(start_panes, &format!("# {HEADING}\n\n{text}"));
@@ -1149,7 +1125,6 @@ fn a_typed_list_is_cut_around_the_match_the_line_lands_on() {
 /// `/alp/`, and an `e`, making `/alp/e`, leave the pattern, and each records the count `c`.
 #[test]
 fn a_key_that_leaves_the_pattern_sends_nothing() {
-    let _lock = hold_setting();
     let case = start_case(start_panes, TY_TEXT);
     let Case {
         core, waiter, win, ..

@@ -492,8 +492,8 @@ final class EditInPlaceFrameTests: XCTestCase {
 
   // MARK: - EF7
 
-  /// EF7. Flipping the pane to plain gives its grid the native size, and flipping it back
-  /// presents the cursor's unit and gives the grid the page's again.
+  /// EF7. Edit, which makes the pane plain, gives its grid the native size, and Edit in Place,
+  /// which turns it back in place, presents the cursor's unit and gives the grid the page's again.
   func testFlippingToPlainShowsTheNativeGridAndBackPresentsTheCursorsUnit() {
     guard let fixture = loadedFixture() else { return }
     defer { fixture.shutdown() }
@@ -508,13 +508,13 @@ final class EditInPlaceFrameTests: XCTestCase {
     guard let native = fixture.nativeGrid(), native != page else {
       XCTFail(
         "premise: the page's grid \(page) must differ from the native grid"
-          + " \(String(describing: fixture.nativeGrid())), or the flip changes no size")
+          + " \(String(describing: fixture.nativeGrid())), or Edit changes no size")
       return
     }
 
-    container.toggleEditInPlace()
+    container.editSource()
     guard fixture.base.wake(until: { container.previewWebViews[win] == nil }) else {
-      XCTFail("premise: the pane turned plain must leave its page")
+      XCTFail("premise: the pane Edit made plain must leave its page")
       return
     }
     var seen: Fixture.GridCells?
@@ -534,12 +534,12 @@ final class EditInPlaceFrameTests: XCTestCase {
     }
 
     fixture.base.typeEx("call cursor(6, 1)")
-    container.toggleEditInPlace()
+    container.editInPlace()
     guard fixture.waitForCursorLine(6), fixture.waitForPage() else { return }
     let back = fixture.read { fixture.presents($0, unit: "6-7", rows: self.charlie) }
     XCTAssertNil(
       fixture.notPresented(back, unit: "6-7", rows: charlie),
-      "after a flip to plain, a move to line 6 and a flip back, the page must present the unit"
+      "after Edit to plain, a move to line 6 and Edit in Place, the page must present the unit"
         + " 6-7")
     guard let answer = fixture.pageGrid() else {
       XCTFail("premise: the returning page answered no grid")

@@ -26,7 +26,7 @@ use crate::markdown::PreviewTheme;
 use crate::mru::FileEntry;
 use crate::nav_history::MenuRow;
 use crate::open_channel::OpenWait;
-use crate::pane_model::{EditInPlaceToggle, OtherSide, PaneId, PaneLayout, PaneOp};
+use crate::pane_model::{OtherSide, PaneId, PaneLayout, PaneOp};
 use crate::pane_status::PaneStatus;
 use crate::preview::asset::PreviewAsset;
 use crate::render::{PreviewBody, TabFiles};
@@ -125,8 +125,8 @@ pub trait CoreApi {
     /// [`WolfCore::show_unsaved`].
     fn show_unsaved(&self) -> bool;
 
-    /// Edits the active preview's source in place. Through a client: a request. See
-    /// [`WolfCore::edit_source`].
+    /// Edits the active preview's source in place, or makes a pane that edits in place plain.
+    /// Through a client: a request. See [`WolfCore::edit_source`].
     #[must_use]
     fn edit_source(&self) -> i64;
 
@@ -492,14 +492,8 @@ pub trait CoreApi {
     #[must_use]
     fn other_pane_window(&self, side: OtherSide) -> Option<i64>;
 
-    /// Toggle Edit in Place. Through a client: a request, which the server's core answers by the
-    /// setting of the machine it runs on. See [`WolfCore::toggle_edit_in_place`].
-    fn toggle_edit_in_place(&self) -> EditInPlaceToggle;
-
-    /// Whether Toggle Edit in Place's menu item is checked. Through a client: a request. See
-    /// [`WolfCore::is_edit_in_place_active`].
-    #[must_use]
-    fn is_edit_in_place_active(&self) -> bool;
+    /// Edit in Place. Through a client: a request. See [`WolfCore::edit_in_place`].
+    fn edit_in_place(&self) -> bool;
 
     /// Posts the tab to `store` under `id`. Through a client: a request, the client posting the
     /// session state's tab to `store` itself. See [`WolfCore::save_tab_to`].

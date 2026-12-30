@@ -8,10 +8,10 @@ import XCTest
 @testable import WolfMacOS
 
 /// The page of an edit pane that edits in place (`specs/pane-model.md#edit-in-place`): each test
-/// makes the lone pane such a pane on a Markdown file through `EditInPlaceViewFixture`, which
-/// puts back the edit-in-place setting it found, and drives the container over a real core and
-/// Neovim. The page is hosted as a preview's is, so a test reads it through the same
-/// `previewWebViews`, `previewLoadedWins` and `previewWorld` a preview's tests read. Its tests
+/// makes the lone pane such a pane on a Markdown file through `EditInPlaceViewFixture`, and
+/// drives the container over a real core and Neovim. The page is hosted as a preview's is, so a
+/// test reads it through the same `previewWebViews`, `previewLoadedWins` and `previewWorld` a
+/// preview's tests read. Its tests
 /// also assert the rules of `specs/markdown-stylesheet.md#colours`,
 /// `specs/architecture.md#5-scrolling-belongs-to-neovim-the-scrollbar-asks-it-to-scroll`,
 /// `specs/preview-trust.md#4-following-a-clicked-link` and
@@ -263,16 +263,16 @@ final class EditInPlacePageTests: XCTestCase {
 
     let steps: [(what: String, act: () -> Bool, page: Bool)] = [
       (
-        "Toggle Edit in Place to plain",
+        "Edit to plain",
         {
-          container.toggleEditInPlace()
+          container.editSource()
           return true
         }, false
       ),
       (
-        "Toggle Edit in Place back in place",
+        "Edit in Place back in place",
         {
-          container.toggleEditInPlace()
+          container.editInPlace()
           return true
         }, true
       ),
@@ -391,9 +391,9 @@ final class EditInPlacePageTests: XCTestCase {
       "a wheel over the page must reach no Neovim input, so the top line \(top0) and the cursor"
         + " line \(line0) stay through a \(settle) s settle; the wakes read \(moves)")
 
-    container.toggleEditInPlace()
+    container.editSource()
     guard fixture.base.wake(until: { container.previewWebViews[win] == nil }) else {
-      XCTFail("premise: the pane turned plain must leave its page")
+      XCTFail("premise: the pane Edit made plain must leave its page")
       return
     }
     container.scrollWheel(with: event)
@@ -410,8 +410,10 @@ final class EditInPlacePageTests: XCTestCase {
 
   // MARK: - IP6
 
-  /// IP6. The gates that read a pane's kind read the page's pane as an edit pane: Preview is
-  /// offered and Edit is not, it previews nothing, and its statusbar names its file.
+  /// IP6. The gates that read a pane's kind read the page's pane as an edit pane that edits in
+  /// place: Preview and Edit are offered, Edit in Place and Edit in Another Pane are not, it
+  /// previews nothing, and its statusbar names its file. `PaneModeSeamTests`' MK1 holds the rule
+  /// that turns these inputs into the offers.
   ///
   /// A bare `AppDelegate` has no key controller and `WolfWindowController` cannot be built
   /// offscreen, so the test reads the inputs `validateMenuItem` and the statusbar read.
@@ -428,10 +430,14 @@ final class EditInPlacePageTests: XCTestCase {
       handle.is_markdown_active(),
       "is_markdown_active() must be true over the page's pane, so Preview and Preview in Another"
         + " Pane are offered; false means core reads the pane as no Markdown edit pane")
+    XCTAssertTrue(
+      container.activePaneEditsInPlace,
+      "activePaneEditsInPlace must be true over the page's pane, so Edit is offered and Edit in"
+        + " Place is not; false means the layout the container applied reads the pane plain")
     XCTAssertFalse(
       handle.is_preview_active(),
-      "is_preview_active() must be false over the page's pane, so Edit and Edit in Another Pane"
-        + " are not offered; true means core reads the pane as a preview")
+      "is_preview_active() must be false over the page's pane, so Edit in Another Pane is not"
+        + " offered; true means core reads the pane as a preview")
     XCTAssertFalse(
       container.activePaneIsPreview,
       "activePaneIsPreview must be false over the page's pane, so a file opened from the sidebar"
@@ -642,9 +648,9 @@ final class EditInPlacePageTests: XCTestCase {
       "the paint key of the pane hosting window \(win)'s page must read hostsPage true; nil means"
         + " no wake sampled the pane")
 
-    container.toggleEditInPlace()
+    container.editSource()
     guard fixture.base.wake(until: { container.previewWebViews[win] == nil }) else {
-      XCTFail("premise: the pane turned plain must leave its page")
+      XCTFail("premise: the pane Edit made plain must leave its page")
       return
     }
     container.onRenderWake()

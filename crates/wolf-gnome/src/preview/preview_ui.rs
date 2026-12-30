@@ -1,6 +1,6 @@
-//! The pure, GTK-free rulebook for the MARKDOWN PREVIEW pane: whether a Preview or
-//! Edit press may be issued at all, when a bound web view must be reloaded, and what a
-//! preview pane's statusbar reads.
+//! The pure, GTK-free rulebook for the MARKDOWN PREVIEW pane: whether a Preview, Edit or
+//! Edit in Place press may be issued at all, when a bound web view must be reloaded, and what
+//! a preview pane's statusbar reads.
 //!
 //! Preview and Edit share one module because they are inverses decided against the same
 //! pane mode, and a reader who has only one of them in front of them is exactly the reader
@@ -9,7 +9,8 @@
 //! headlessly, the way [`crate::nav_ui`] and [`crate::clipboard_ui`] are. The widget work
 //! of carrying the answers out lives in [`crate::pane_view`].
 //!
-//! Its pure seams are `preview_press`, `edit_press`, `preview_file_press`,
+//! Its pure seams are `preview_press`, `edit_press`, `offers_edit`, `offers_edit_in_place`,
+//! `edit_in_place_press`, `preview_file_press`,
 //! `document_update`, `needs_reload`, `arrives`, `changes_theme`, `pushed_body_update`,
 //! `preview_status`, `reported_scroll`, `scroll_to_fraction_js`, `PreviewLoad`, `AppLoads`,
 //! `LoadInFlight` and `FullLoad`.
@@ -34,20 +35,22 @@
 //! both Edit ones: which pane receives the bind is not part of the question either
 //! answers, and splitting the seam in two would leave four rulebooks stating one
 //! rule. That is why their refusal strings name "the preview helpers" rather than a
-//! single Lua function.
+//! single Lua function. Edit opens [`edit_press`]'s gate by [`offers_edit`], for a preview pane
+//! or one that edits in place, and Edit in Another Pane for a preview pane alone.
 //!
 //! ## The blocking calls
 //!
 //! `open_preview`, `edit_source` and `preview_file` are all synchronous RPCs on the GTK
-//! main thread, so [`preview_press`], [`edit_press`] and [`preview_file_press`] are
+//! main thread, and Edit in Place runs `edit_source` over a preview pane, so
+//! [`preview_press`], [`edit_press`], [`edit_in_place_press`] and [`preview_file_press`] are
 //! liveness-gated exactly the way
 //! [`crate::clipboard_ui::copy_decision`] is. The
 //! inventory of this crate's blocking calls and the reasoning behind the gate live
 //! in `notes/wolf-gnome/crash-and-stall-recovery.md`, and are
 //! deliberately not restated here.
 //!
-//! Beyond liveness, [`preview_press`] and [`edit_press`] carry a second gate, and
-//! [`preview_file_press`] deliberately does not.
+//! Beyond liveness, [`preview_press`], [`edit_press`] and [`edit_in_place_press`] carry a
+//! second gate, and [`preview_file_press`] deliberately does not.
 //! [`preview_file_press`] has NONE, and that is a decision rather than an
 //! omission: whether the file a clicked link names is Markdown is core's own
 //! `preview_file` gate, and this front end cannot answer it without touching the
@@ -232,6 +235,16 @@ pub enum EditPress {
     Refuse(&'static str),
 }
 
+/// What pressing Edit in Place does.
+#[derive(Debug, PartialEq, Eq)]
+pub enum EditInPlacePress {
+    /// Issue `edit_in_place`, which makes the active pane edit in place; over a preview pane it
+    /// runs Edit's BLOCKING `edit_source`.
+    Enter,
+    /// Do nothing and issue no call; the string names why, as a mid-sentence clause.
+    Refuse(&'static str),
+}
+
 /// What following a link that names a FILE does.
 #[derive(Debug, PartialEq, Eq)]
 pub enum PreviewFilePress {
@@ -277,8 +290,9 @@ pub fn preview_press(liveness: Option<Liveness>, markdown_active: bool) -> Previ
 /// Whether an Edit press may issue its BLOCKING `edit_source` at all.
 ///
 /// TOTAL by construction, the same shape as [`preview_press`]: liveness first, then
-/// the `preview_active` gate. Only [`Liveness::Alive`] with a preview pane active
-/// edits.
+/// the `preview_active` gate. Only [`Liveness::Alive`] with the gate open edits: Edit opens it
+/// by [`offers_edit`], for a preview pane or a pane that edits in place, and Edit in Another
+/// Pane for a preview pane alone.
 ///
 /// The `preview_active` gate is [`preview_press`]'s `markdown_active` INVERTED in
 /// spirit — Preview needs a source, Edit needs a preview — and copying either
@@ -306,6 +320,54 @@ pub fn edit_press(liveness: Option<Liveness>, preview_active: bool) -> EditPress
         None => EditPress::Refuse(
             "the window is shutting down and the core has already been taken out, so there is \
              nowhere to open the source",
+        ),
+    }
+}
+
+/// Whether the active pane offers Edit: a preview pane, or an edit pane that edits in place
+/// (`specs/pane-model.md#the-edit-in-place-command`).
+#[must_use]
+pub fn offers_edit(preview_active: bool, in_place_active: bool) -> bool {
+    preview_active || in_place_active
+}
+
+/// Whether the active pane offers Edit in Place: a preview pane, or a plain edit pane whose
+/// buffer is Markdown (`specs/pane-model.md#the-edit-in-place-command`).
+#[must_use]
+pub fn offers_edit_in_place(
+    markdown_active: bool,
+    preview_active: bool,
+    in_place_active: bool,
+) -> bool {
+    preview_active || (markdown_active && !in_place_active)
+}
+
+/// Whether an Edit in Place press may issue `edit_in_place` at all.
+///
+/// TOTAL by construction, [`edit_press`]'s shape: liveness first, then `offered`,
+/// [`offers_edit_in_place`]'s answer. Only [`Liveness::Alive`] with the command offered enters.
+#[must_use]
+pub fn edit_in_place_press(liveness: Option<Liveness>, offered: bool) -> EditInPlacePress {
+    match liveness {
+        Some(Liveness::Alive) => {
+            if offered {
+                EditInPlacePress::Enter
+            } else {
+                EditInPlacePress::Refuse(
+                    "the active pane is neither a preview nor a plain edit pane on a Markdown \
+                     buffer, so there is no page to edit in place",
+                )
+            }
+        }
+        Some(Liveness::NotResponding) => EditInPlacePress::Refuse(
+            "the captive Neovim is not responding, so it would draw no page to edit in place",
+        ),
+        Some(Liveness::Dead) => EditInPlacePress::Refuse(
+            "the captive Neovim has crashed, so there is no buffer left to edit in place",
+        ),
+        None => EditInPlacePress::Refuse(
+            "the window is shutting down and the core has already been taken out, so there is \
+             nothing left to edit in place",
         ),
     }
 }
@@ -647,10 +709,10 @@ mod tests {
     /// below.
     ///
     /// The `match` here is deliberately `_`-FREE, and that is its whole purpose
-    /// beyond the prose: [`preview_press_table`], [`edit_press_table`] and
-    /// [`preview_file_press`]'s table all name their inputs through it, so appending
-    /// a variant to [`wolf_core::Liveness`] is an `E0004` in this test module
-    /// rather than a row that silently went missing from three tables at once.
+    /// beyond the prose: [`preview_press_table`], [`edit_press_table`],
+    /// [`edit_in_place_press_table`] and [`preview_file_press`]'s table all name their inputs
+    /// through it, so appending a variant to [`wolf_core::Liveness`] is an `E0004` in this test
+    /// module rather than a row that silently went missing from every table at once.
     fn liveness_name(liveness: Option<Liveness>) -> &'static str {
         match liveness {
             Some(Liveness::Alive) => "a live core",
@@ -660,7 +722,7 @@ mod tests {
         }
     }
 
-    /// Every input the three gated seams are total over: the three readings a core
+    /// Every input the gated seams are total over: the three readings a core
     /// can produce, plus the ABSENT core the window's close handler leaves behind.
     const ALL_LIVENESS_INPUTS: [Option<Liveness>; 4] = [
         Some(Liveness::Alive),
@@ -708,15 +770,15 @@ mod tests {
         Refuse,
     }
 
-    /// One press-table row. Shared by both directions, since the shape is identical.
+    /// One press-table row. Shared by every gated press seam, since the shape is identical.
     struct PressCase {
         liveness: Option<Liveness>,
-        /// `markdown_active` on the preview side, `preview_active` on the edit side.
+        /// `markdown_active` for Preview, `preview_active` for Edit, `offered` for Edit in Place.
         gate: bool,
         want: WantPress,
     }
 
-    /// The `(liveness, gate)` product both press seams are total over, stated once.
+    /// The `(liveness, gate)` product every gated press seam is total over, stated once.
     ///
     /// The only accepting row is a live core with its gate open; the seven others
     /// refuse. Written out rather than generated, so a row cannot be lost to the
@@ -875,7 +937,7 @@ mod tests {
                     EditPress::Edit,
                     "edit_press({}, preview_active = {}) returned {got:?}, but this input MUST \
                      edit. A refusal here makes Edit do nothing at all from a healthy preview \
-                     pane, which is the ONE surface that pane offers.",
+                     pane, the way back from it to the source's grid.",
                     liveness_name(case.liveness),
                     case.gate
                 ),
@@ -915,6 +977,159 @@ mod tests {
             "a LIVE core with an ordinary (non-preview) buffer active returned {alive_gate_shut:?} \
              rather than a refusal, so the clause above compares two refusals that mean nothing. \
              This is the one arm where the preview gate must decide."
+        );
+    }
+
+    // === offers_edit, offers_edit_in_place ===
+
+    /// One kind of active pane, as the shell reads it, and the page commands it offers.
+    struct OfferCase {
+        pane: &'static str,
+        markdown_active: bool,
+        preview_active: bool,
+        in_place_active: bool,
+        edit: bool,
+        edit_in_place: bool,
+    }
+
+    /// Every kind of active pane `specs/pane-model.md#the-edit-in-place-command` names.
+    const OFFER_CASES: &[OfferCase] = &[
+        OfferCase {
+            pane: "a plain edit pane on Markdown",
+            markdown_active: true,
+            preview_active: false,
+            in_place_active: false,
+            edit: false,
+            edit_in_place: true,
+        },
+        OfferCase {
+            pane: "a plain edit pane on another buffer",
+            markdown_active: false,
+            preview_active: false,
+            in_place_active: false,
+            edit: false,
+            edit_in_place: false,
+        },
+        OfferCase {
+            pane: "an edit pane in place on Markdown",
+            markdown_active: true,
+            preview_active: false,
+            in_place_active: true,
+            edit: true,
+            edit_in_place: false,
+        },
+        OfferCase {
+            pane: "an edit pane in place on another buffer",
+            markdown_active: false,
+            preview_active: false,
+            in_place_active: true,
+            edit: true,
+            edit_in_place: false,
+        },
+        OfferCase {
+            pane: "a preview pane",
+            markdown_active: false,
+            preview_active: true,
+            in_place_active: false,
+            edit: true,
+            edit_in_place: true,
+        },
+        OfferCase {
+            pane: "a terminal pane, the drawer or no pane",
+            markdown_active: false,
+            preview_active: false,
+            in_place_active: false,
+            edit: false,
+            edit_in_place: false,
+        },
+    ];
+
+    /// Pins which of Edit and Edit in Place each kind of active pane offers: Edit from a preview
+    /// and from a pane in place, Edit in Place from a preview and from a plain pane on Markdown.
+    #[test]
+    fn the_page_commands_each_kind_of_pane_offers() {
+        for case in OFFER_CASES {
+            let edit = offers_edit(case.preview_active, case.in_place_active);
+            let edit_in_place = offers_edit_in_place(
+                case.markdown_active,
+                case.preview_active,
+                case.in_place_active,
+            );
+            assert_eq!(
+                (edit, edit_in_place),
+                (case.edit, case.edit_in_place),
+                "over {} (markdown_active = {}, preview_active = {}, in_place_active = {}), \
+                 (offers_edit, offers_edit_in_place) answered ({edit}, {edit_in_place}), not \
+                 ({}, {}). Edit in Place is offered only where it changes the pane, and Edit \
+                 wherever the pane shows a page.",
+                case.pane,
+                case.markdown_active,
+                case.preview_active,
+                case.in_place_active,
+                case.edit,
+                case.edit_in_place
+            );
+        }
+    }
+
+    // === edit_in_place_press ===
+
+    /// Pins the Edit in Place press for every `(Option<Liveness>, offered)` input.
+    ///
+    /// [`preview_press_table`]'s two properties, mirrored. The gate is `offered`, what
+    /// [`offers_edit_in_place`] answers, and liveness is read first because over a preview pane
+    /// `edit_in_place` runs Edit's BLOCKING `edit_source`.
+    #[test]
+    fn edit_in_place_press_table() {
+        // --- 1: the decision itself ------------------------------------------
+        for case in PRESS_CASES {
+            let got = edit_in_place_press(case.liveness, case.gate);
+            match case.want {
+                WantPress::Act => assert_eq!(
+                    got,
+                    EditInPlacePress::Enter,
+                    "edit_in_place_press({}, offered = {}) returned {got:?}, but this input MUST \
+                     enter. A refusal here makes Edit in Place do nothing at all from a healthy \
+                     pane that offers it.",
+                    liveness_name(case.liveness),
+                    case.gate
+                ),
+                WantPress::Refuse => assert!(
+                    matches!(got, EditInPlacePress::Refuse(_)),
+                    "edit_in_place_press({}, offered = {}) returned {got:?}, but this input MUST \
+                     refuse. Over a preview pane `WolfCore::edit_in_place` runs the BLOCKING \
+                     `edit_source` on the GTK main thread, so a press against a core known not to \
+                     answer freezes the window for another full `rpc_timeout` budget; with the \
+                     command not offered there is no page for it to bring.",
+                    liveness_name(case.liveness),
+                    case.gate
+                ),
+            }
+        }
+
+        // --- 2: liveness is read BEFORE the gate ------------------------------
+        for liveness in ALL_LIVENESS_INPUTS {
+            if liveness == Some(Liveness::Alive) {
+                continue;
+            }
+            let with_gate = edit_in_place_press(liveness, true);
+            let without_gate = edit_in_place_press(liveness, false);
+            assert_eq!(
+                with_gate,
+                without_gate,
+                "edit_in_place_press for {} answered {with_gate:?} with the command OFFERED and \
+                 {without_gate:?} with it NOT offered. The two must be identical: liveness is \
+                 read first, so the gate is never consulted on this arm. A difference means a \
+                 user whose Neovim has crashed is told their pane has no page to edit in place.",
+                liveness_name(liveness)
+            );
+        }
+        let alive_gate_shut = edit_in_place_press(Some(Liveness::Alive), false);
+        assert!(
+            matches!(alive_gate_shut, EditInPlacePress::Refuse(_)),
+            "a LIVE core over a pane that does not offer Edit in Place returned \
+             {alive_gate_shut:?} rather than a refusal, so the clause above compares two \
+             refusals that mean nothing. This is the one arm where the gate must decide."
         );
     }
 
@@ -993,38 +1208,38 @@ mod tests {
 
     // === The refusal strings ===
 
-    /// How many refusal reasons this module carries, as a LITERAL: four from each of
-    /// the two seams that have a buffer-kind gate ([`preview_press`], [`edit_press`])
-    /// plus three from the one that has none ([`preview_file_press`], whose `Alive` arm
+    /// How many refusal reasons this module carries, as a LITERAL: one per arm of each seam that
+    /// has a gate ([`preview_press`], [`edit_press`], [`edit_in_place_press`]), and one per
+    /// non-`Alive` arm of the seam that has none ([`preview_file_press`], whose `Alive` arm
     /// always follows).
     ///
     /// A literal rather than anything derived from the sweep below, for the reason
     /// [`NAMED_LIVENESS_INPUTS`] is one: a count computed from the probes shrinks with
     /// them, so a seam dropped from the sweep would leave the total agreeing with
     /// itself.
-    const NAMED_REFUSAL_REASONS: usize = 11;
+    const NAMED_REFUSAL_REASONS: usize = 15;
 
-    /// All eleven refusal reasons this module can print are non-empty, read as a
-    /// mid-sentence clause, and are pairwise DISTINCT.
+    /// Every refusal reason this module can print is non-empty, reads as a
+    /// mid-sentence clause, and is DISTINCT from every other.
     ///
-    /// Distinctness is the load-bearing half, and it is asserted ACROSS the three seams
+    /// Distinctness is the load-bearing half, and it is asserted ACROSS the seams
     /// as well as within each. The reason is the whole of what a reader sees when a
     /// command appears to do nothing, and it is printed as `preview not opened:
-    /// {reason}` / `source not edited: {reason}` / `Preview link not followed:
-    /// {reason}`. Two arms sharing a string
+    /// {reason}` / `source not edited: {reason}` / `source not edited in place: {reason}` /
+    /// `Preview link not followed: {reason}`. Two arms sharing a string
     /// make "the editor is wedged" indistinguishable from "the editor has crashed" —
     /// two states with completely different routes back, one of which resolves by
     /// itself — and one shared ACROSS seams makes a link that did nothing read exactly
     /// like a Preview that did nothing, which are different investigations.
     ///
-    /// All three seams are swept in ONE test rather than one test each, because
+    /// Every seam is swept in ONE test rather than one test each, because
     /// distinctness is a property of the whole module: a per-seam test checks a seam's
     /// strings against each other and leaves them free to collide with another seam's,
     /// which is the collision a reader is least able to spot — two files apart, two
     /// prefixes apart, and identical on the line the user actually reads.
     ///
     /// [`preview_file_press`]'s `Alive` arm is asserted to FOLLOW rather than skipped
-    /// silently, so "this seam contributes three reasons and not four" is measured
+    /// silently, so "this seam has no reason for its `Alive` arm" is measured
     /// rather than assumed — it is the one seam here with no second gate.
     #[test]
     fn refusal_reasons_are_distinct_and_mid_sentence() {
@@ -1043,7 +1258,7 @@ mod tests {
             ("an absent core, after shutdown took it out", None, true),
         ];
 
-        // The one seam with no second gate: its Alive arm acts, so it contributes three reasons, not four.
+        // The one seam with no second gate: its Alive arm acts, so it contributes no reason there.
         // Checked here so the count below rests on a check rather than a belief.
         assert_eq!(
             preview_file_press(Some(Liveness::Alive)),
@@ -1051,8 +1266,8 @@ mod tests {
             "preview_file_press(Alive) refused. It has NO buffer-kind gate — the linked file's \
              Markdown-ness is core's own `preview_file` gate and this seam cannot answer it \
              without touching the filesystem — so its live arm must always follow. If it now \
-             refuses it contributes a TWELFTH reason and the count below is wrong for a reason \
-             that has nothing to do with distinctness."
+             refuses it contributes a reason no probe reads, and the count below is wrong for \
+             a reason that has nothing to do with distinctness."
         );
 
         let mut seen: HashSet<&'static str> = HashSet::new();
@@ -1082,7 +1297,22 @@ mod tests {
                 )
             };
 
-            let mut reasons = vec![("preview", preview_reason), ("edit", edit_reason)];
+            let edit_in_place = edit_in_place_press(liveness, gate);
+            let edit_in_place_shown = format!("{edit_in_place:?}");
+            let EditInPlacePress::Refuse(edit_in_place_reason) = edit_in_place else {
+                panic!(
+                    "edit_in_place_press for {source} produced {edit_in_place_shown} rather than a \
+                     refusal, so this test cannot check the reason it exists to check. Either that \
+                     arm now enters (in which case `edit_in_place_press_table` is also red) or the \
+                     probe no longer selects the arm it names."
+                )
+            };
+
+            let mut reasons = vec![
+                ("preview", preview_reason),
+                ("edit", edit_reason),
+                ("edit in place", edit_in_place_reason),
+            ];
 
             // The link seam's `Alive` probe acts and gives no reason. Skipped by liveness, not probe index,
             // so a reordered probe list cannot silently drop a different arm.
@@ -1124,8 +1354,8 @@ mod tests {
                      names the real blocker: a wedged Neovim is recoverable and a dead one is \
                      not, an absent core means the window is already tearing down, and a closed \
                      buffer-kind gate is not a core problem at all. Across seams the collapse is \
-                     worse still, because the three prefixes name three different surfaces — a \
-                     command, its inverse and a CLICK inside a rendered document — \
+                     worse still, because each prefix names a different surface — a command, \
+                     its inverses and a CLICK inside a rendered document — \
                      and the reason is the only part of the line that says which one refused."
                 );
             }
@@ -1134,8 +1364,9 @@ mod tests {
         assert_eq!(
             collected, NAMED_REFUSAL_REASONS,
             "the sweep collected {collected} refusal reason(s), not the \
-             {NAMED_REFUSAL_REASONS} this module carries (four each from preview_press and \
-             edit_press, three from preview_file_press). FEWER means a seam \
+             {NAMED_REFUSAL_REASONS} this module carries (every arm of preview_press, edit_press \
+             and edit_in_place_press, and the non-Alive arms of preview_file_press). FEWER means \
+             a seam \
              stopped being probed and its strings are unguarded; MORE means one gained an arm \
              nothing here classified."
         );

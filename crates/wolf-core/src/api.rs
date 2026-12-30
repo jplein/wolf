@@ -40,7 +40,7 @@ use crate::mru::{FileEntry, MruStore};
 use crate::nav_history::{HistoryStep, MenuRow, MAX_MENU_ROWS};
 use crate::nvim::{self, DurableDirs, NvimConfig, NvimError, NvimProcess};
 use crate::open_channel::{OpenWait, WaitRegistry};
-use crate::pane_model::{EditInPlaceToggle, OtherSide, PaneId, PaneLayout, PaneModel, PaneOp};
+use crate::pane_model::{OtherSide, PaneId, PaneLayout, PaneModel, PaneOp};
 use crate::pane_status::PaneStatus;
 use crate::preview::asset::{
     asset_mime, asset_path_for, asset_root, resolve_asset, PreviewAsset, PREVIEW_ASSET_MAX_BYTES,
@@ -55,7 +55,6 @@ use crate::render::{OwnedSnapshotReadGuard, PreviewBody, SharedSnapshot, Snapsho
 use crate::restart_budget::RestartBudget;
 use crate::search::{self, SearchOptions, SearchSession, SearchState};
 use crate::session::SessionError;
-use crate::settings::SettingsStore;
 use crate::shared::{
     CommandQueue, EndRequest, IntentLog, IntentQueue, NavHistoryCell, SharedFocusLedger,
     TrackedCwd, WakeFn,
@@ -282,10 +281,6 @@ pub struct WolfCore {
     /// first shows a page and written when Set Theme sets a pane's theme. Read anew each time,
     /// since a session server of another process may have set it.
     preview_theme: PreviewThemeStore,
-    /// The durable settings (`settings` in `<state_dir>/wolf.sqlite`), on the recency stores'
-    /// connection, or [`SettingsStore::disabled`] when [`state_dir`] cannot be resolved. Read
-    /// each time the pane model needs the edit-in-place setting, never cached.
-    settings: SettingsStore,
     /// The configured working directory: the file picker's FALLBACK search root
     /// and the FALLBACK `directory` scope for MRU records/reads. The live search
     /// root (and MRU directory scope) is the tracked
@@ -453,23 +448,16 @@ fn raise_descriptor_limit() {
     });
 }
 
-/// `MruStore`, `RecentDirs`, `CommandMru`, `PreviewThemeStore` and `SettingsStore` on one
-/// `wolf.sqlite` connection, or disabled stores when [`state_dir`] cannot be resolved.
+/// `MruStore`, `RecentDirs`, `CommandMru` and `PreviewThemeStore` on one `wolf.sqlite`
+/// connection, or disabled stores when [`state_dir`] cannot be resolved.
 /// See notes/wolf-core/layout-and-state.md#one-connection-for-a-cores-stores
-pub(crate) fn open_stores() -> (
-    MruStore,
-    RecentDirs,
-    CommandMru,
-    PreviewThemeStore,
-    SettingsStore,
-) {
+pub(crate) fn open_stores() -> (MruStore, RecentDirs, CommandMru, PreviewThemeStore) {
     let Some(dir) = state_dir() else {
         return (
             MruStore::disabled(),
             RecentDirs::disabled(),
             CommandMru::disabled(),
             PreviewThemeStore::disabled(),
-            SettingsStore::disabled(),
         );
     };
     let table = Table::open_all(
@@ -479,15 +467,13 @@ pub(crate) fn open_stores() -> (
             &crate::recent_dirs::TABLE,
             &crate::command_mru::TABLE,
             &crate::preview_theme::TABLE,
-            &crate::settings::TABLE,
         ],
     );
     (
         MruStore::with_table(table.clone()),
         RecentDirs::with_table(table.clone()),
         CommandMru::with_table(table.clone()),
-        PreviewThemeStore::with_table(table.clone()),
-        SettingsStore::with_table(table),
+        PreviewThemeStore::with_table(table),
     )
 }
 
@@ -541,7 +527,7 @@ impl WolfCore {
         crate::state::keep_state_private();
         // The pump hands opens to `recency` and the redraw handler cwd changes; only palette
         // activation records into `command_mru`, on its caller's thread.
-        let (mru, recent_dirs, command_mru, preview_theme, settings) = open_stores();
+        let (mru, recent_dirs, command_mru, preview_theme) = open_stores();
         let recency = RecencyWriter::spawn(runtime.handle(), mru.clone(), recent_dirs.clone());
 
         // Routed `wolf_fs_changed` by the redraw handler; owns `wolf-fs-watch` and `wolf-repo-poll`.
@@ -671,7 +657,6 @@ impl WolfCore {
             nav_history,
             command_mru,
             preview_theme,
-            settings,
             cwd,
             rpc_timeout,
             liveness,
@@ -1046,7 +1031,12 @@ impl WolfCore {
 
     /// Navigates from the active PREVIEW pane back to its source file in place —
     /// the active pane becomes an edit pane — and returns the source buffer's
-    /// number (`0` on error or when the active buffer is not a preview pane).
+    /// number (`0` on error or when the active pane is neither a preview pane nor one that edits
+    /// in place).
+    ///
+    /// From a pane that edits in place it makes the pane a plain edit pane where it stands,
+    /// through the pane model alone, and returns the number of the buffer its window shows
+    /// (`specs/pane-model.md#the-edit-in-place-command`).
     ///
     /// Runs the `wolf_edit_source` helper (see [`crate::nvim::NvimProcess::edit_source`]) as a
     /// [`query`](Self::query) whose fallback is `0`. The bind never creates a pane; the
@@ -1054,6 +1044,14 @@ impl WolfCore {
     /// `wolf_current_file` notifications), so no synchronous window handle is needed.
     #[must_use]
     pub fn edit_source(&self) -> i64 {
+        if let Some(bufnr) = self.edit_plain() {
+            return bufnr;
+        }
+        self.edit_preview_source()
+    }
+
+    /// Runs the `wolf_edit_source` helper as a [`query`](Self::query) whose fallback is `0`.
+    fn edit_preview_source(&self) -> i64 {
         let nvim = self.nvim.borrow();
         self.query("edit_source", 0, nvim.edit_source())
     }
@@ -2753,8 +2751,7 @@ impl CoreApi for WolfCore {
         fn restore_panes(&self, content: &TabContent);
         fn place_file(&self, path: PathBuf, at: Option<(u64, u64)>, wait: Option<OpenWait>);
         fn other_pane_window(&self, side: OtherSide) -> Option<i64>;
-        fn toggle_edit_in_place(&self) -> EditInPlaceToggle;
-        fn is_edit_in_place_active(&self) -> bool;
+        fn edit_in_place(&self) -> bool;
         fn save_tab_to(&self, store: AppStateStore, id: TabId);
         fn seed_tab(&self, tab: Tab);
         fn set_has_folder(&self, has_folder: bool);

@@ -7,8 +7,7 @@
 //! The patch is read as the JSON text it is: serde writes a struct's fields in declaration
 //! order, so the case builds the string it expects and needs no JSON parser.
 //!
-//! The case writes the setting into the binary's hermetic `wolf.sqlite` before its core starts,
-//! so it is the binary's only `#[test]`.
+//! The case turns its first pane in place by Edit in Place before the `:e`.
 //!
 //! | ID | Test |
 //! | --- | --- |
@@ -19,9 +18,9 @@ mod common;
 use std::path::Path;
 
 use common::{
-    canonicalize, in_place_row, poll_last, send_ex_command, start_attached, wait_for_current_file,
+    canonicalize, in_place_row, poll_last, send_ex_command, start_attached, turn_in_place,
+    wait_for_current_file,
 };
-use wolf_core::SettingsStore;
 use wolf_ffi::{FfiInPlaceFrame, FfiPushedBody};
 
 /// The Markdown file the case opens.
@@ -85,13 +84,11 @@ fn a_frames_patch_crosses_the_bridge() {
     if common::nvim_bin_or_skip().is_none() {
         return;
     }
-    let state_dir = wolf_core::state_dir().expect("state_dir() resolves once the funnel set it");
-    SettingsStore::open(&state_dir).set_edit_in_place(true);
-
     let cwd = tempfile::tempdir().expect("failed to create temp cwd directory");
     let doc_path = cwd.path().join(DOC);
     std::fs::write(&doc_path, DOC_TEXT).expect("failed to write doc.md");
     let handle = start_attached(cwd.path());
+    turn_in_place(&handle);
     send_ex_command(&handle, &format!(":e {DOC}"));
     wait_for_current_file(&handle, DOC);
 
