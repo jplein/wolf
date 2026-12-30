@@ -74,9 +74,13 @@ The page follows no cursor, and `followDirtyPreviewCursors` follows previews alo
 
 ## The page's grid
 
-While the pane shows its edit-in-place page, its grid is sized in the page's cells, so a raw line wraps at the page's content column and the rows Neovim counts are the rows the page draws ([The pane's grid](../specs/edit-in-place.md#the-panes-grid)). `syncGridSizes` skips such a pane: it would size the grid back to its native cells at every wake, and the page's answer, sent only when it differs from the size last sent, would not come again.
+While the pane shows its edit-in-place page, its grid is sized in the page's cells, so a raw line wraps at the right edge of the active range's slot and the rows Neovim counts are the rows the page draws ([The pane's grid](../specs/edit-in-place.md#the-panes-grid)). `syncGridSizes` skips such a pane: it would size the grid back to its native cells at every wake, and the page's answer, sent only when it differs from the size last sent, would not come again.
 
 `askPageGrid(win:)` asks the loaded page through `PagePresentationSeam.metricsJS` when a load finishes, and again when the page's shape changes: its web view's size, or the root style it carries, which holds the column cap and the full-width flag. Measured in an offscreen `WKWebView`, a script evaluated straight after a change of its frame reads the new `innerWidth` and `innerHeight`, so the ask waits for nothing. It awaits only `document.fonts.ready`, when `metrics()` answers `null` while the code face loads, since `requestAnimationFrame` never ran there within 2 s.
+
+A move to a block of another size or indent changes the columns and none of the page's shape, so the page posts its grid itself: `PagePresentationSeam.gridScriptJS` posts to `PageGridHandler` at each `wolfgrid` the page logic sends when the columns that fit its slot change, and `pageGridPosted(win:answer:)` takes the answer as an asked one, while the page has loaded and no full load is in flight.
+
+The page sends the event only for a change, so nothing is asked of it at each frame, where an ask after each present would add a call into the page for each frame while typing. The handler's name differs from every other on the content controller, where a duplicate replaces the other handler.
 
 A window's record of its page's grid, `pageGridSizes`, goes when its page stops being an edit-in-place page, by its removal or by turning a preview's, so a page that comes back sends its answer again although it equals the one sent before. The pass that drops it ends with `syncGridSizes()`, which gives the pane its native size in the same wake.
 
@@ -94,7 +98,7 @@ The pager's records, `pagerPresentations`, `pagerPaints`, `pagerRawQuestions` an
 
 A present changes the view when it follows the cursor, places a slot or names another range, so each present asks the page its view. No `scroll` event stands in for the follow in a regina worker: in a window never shown there, `window.scrollTo` moves `scrollY` but fires none, and one dispatched on `document` reaches a listener on `window`. The web-view probe command in the class doc of `EditInPlaceScrollTests.swift` printed `[500,0,1]` there, and `[500,1,2]` outside a worker, where the engine fires its own.
 
-A change of the page's shape asks only when the grid keeps its size, in `askPageGrid(win:)`'s answer. Neovim answers `nvim_ui_try_resize_grid` before it reports the resized grid, and core's input pump goes on to the next event once Neovim answers, so core could read a view sent with a resize against the grid from before it and drop the repeat sent after as equal. The resized grid's refit brings a frame, whose present asks.
+A grid answer, asked at a change of the page's shape or posted at a `wolfgrid`, asks the view only when the grid keeps its size, in `pageGridAnswered(win:web:answer:)`. Neovim answers `nvim_ui_try_resize_grid` before it reports the resized grid, and core's input pump goes on to the next event once Neovim answers, so core could read a view sent with a resize against the grid from before it and drop the repeat sent after as equal. The resized grid's refit brings a frame, whose present asks.
 
 That order was measured with a copy of `tools/nvim-probe.lua` whose `--resize` step prints `resize answered` from its request's answer and skips that step's drain, run as `"$nvim" --clean -l probe2.lua "$d" --ui 40x12 --only win_pos,grid_resize,flush --eval 1 --resize 2 40x20 --eval 2 --resize 2 40x8 --eval 3`, with `$nvim` the binary of `//bazel/nvim:nvim_tree` and `$d` a scratch directory. It printed `resize answered` before `grid_resize [2,40,20]` and its `flush`, and the same for `40x8`.
 
