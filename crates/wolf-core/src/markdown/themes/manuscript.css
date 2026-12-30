@@ -62,8 +62,6 @@ body.wolf-markdown code {
   padding: 0;
 }
 
-/* A code block's size, never inherited: the cell's probe stands in a holder of no font size.
- * See specs/edit-in-place-page.md#the-cell */
 body.wolf-markdown pre {
   font-size: var(--wolf-editor-font-size, 14px);
   line-height: var(--wolf-baseline);

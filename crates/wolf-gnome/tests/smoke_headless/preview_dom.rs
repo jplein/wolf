@@ -1123,16 +1123,43 @@ fn a_swap_after_the_calls_costs_what_one_before_does_under_cage() {
     assert_call_check(TEST, &call_metrics::swap_script(), call_metrics::swap_check);
 }
 
-/// What DG12 runs after `ACTIVE_RANGE_SCRIPT`: `metrics()` once the faces have loaded, after a
-/// `present()` of the first paragraph with no cursor, under a root `letter-spacing` of 2px, the
-/// cell of a presentation of the same range drawn whole under it, and `metrics()` once the
-/// property is gone.
+/// What DG12 runs after `ACTIVE_RANGE_SCRIPT`: `metrics()` once the faces have loaded; the
+/// computed font size and line height of the body and of the first paragraph, and the code face's
+/// advance at each size, read by a span of that size in a code block in a holder of no class
+/// among the body's children; `metrics()` after a `present()` of that paragraph with no cursor,
+/// under a root `letter-spacing` of 2px, the cell of a presentation of the same range drawn whole
+/// under it, and once the property is gone.
 const CELL_SCRIPT: &str = r#"const W = window.__wolfInPlace;
 W.metrics();
 await document.fonts.ready;
 const m1 = W.metrics();
-const [first, last] = document.querySelector('p[data-wolf-unit]').getAttribute('data-wolf-unit')
-  .split(' ')[0].split('-').map(Number);
+const p = document.querySelector('p[data-wolf-unit]');
+const advanceAt = (size) => {
+  const holder = document.createElement('div');
+  holder.setAttribute('style', 'position: absolute; top: 0; left: 0; width: 0; height: 0; ' +
+    'overflow: hidden');
+  const pre = document.createElement('pre');
+  const code = document.createElement('code');
+  const span = document.createElement('span');
+  span.style.setProperty('font-size', size);
+  span.textContent = '0'.repeat(100);
+  code.appendChild(span);
+  pre.appendChild(code);
+  holder.appendChild(pre);
+  document.body.appendChild(holder);
+  const advance = span.getBoundingClientRect().width / 100;
+  holder.remove();
+  return advance;
+};
+const body = getComputedStyle(document.body);
+const block = getComputedStyle(p);
+const bodySize = body.fontSize;
+const blockSize = block.fontSize;
+const bodyLine = parseFloat(body.lineHeight);
+const blockLine = parseFloat(block.lineHeight);
+const bodyAdvance = advanceAt(bodySize);
+const blockAdvance = advanceAt(blockSize);
+const [first, last] = p.getAttribute('data-wolf-unit').split(' ')[0].split('-').map(Number);
 const run = (text) => ({ col: 0, cells: text.length, text, fg: null, bg: null, sp: null,
   bold: false, italic: false, underline: false, undercurl: false, strikethrough: false });
 const presentation = (rows, whole) => ({
@@ -1151,13 +1178,17 @@ W.present(presentation(12, true), window.scrollY);
 const whole = W.cell(0, 0);
 document.documentElement.style.removeProperty('letter-spacing');
 const m4 = W.metrics();
-return JSON.stringify({ m1, m2, m3, whole, m4 });
+return JSON.stringify({ m1, m2, m3, whole, m4, bodySize, blockSize, bodyLine, blockLine,
+  bodyAdvance, blockAdvance });
 "#;
 
-/// DG12. In WebKitGTK `metrics()` answers the same cell before and after a `present()`, a cell
-/// 2 px wider under a root `letter-spacing` of 2px, and the first cell again once it is gone, and
-/// a presentation drawn whole under it draws with the wider cell: the page measures the cell at
-/// each call and keeps none (specs/edit-in-place-page.md#the-cell).
+/// DG12. In WebKitGTK `metrics()` answers the body's cell with nothing active, the code face's
+/// advance at the body's font size wide and its line tall, and after a `present()` the presented
+/// paragraph's, at its own size and line; a cell 2 px wider under a root `letter-spacing` of 2px,
+/// and the first cell again once it is gone; and a presentation drawn whole under it draws with
+/// the wider cell: the page measures the cell at each call and keeps none
+/// (specs/edit-in-place-page.md#the-cell). Each advance is read by a span of the script's own at
+/// that size, in a code block in a holder of no class.
 #[test]
 fn the_cell_holds_across_a_present_and_follows_the_root_style_under_cage() {
     const TEST: &str = "the_cell_holds_across_a_present_and_follows_the_root_style_under_cage";
@@ -1177,11 +1208,49 @@ fn the_cell_holds_across_a_present_and_follows_the_root_style_under_cage() {
             cells["m1"]
         );
     };
-    assert_eq!(
-        cells["m2"], cells["m1"],
-        "{TEST}: metrics() after a present() must answer the cell it answered before, left m2 \
-         after it, right m1 before it: a cell that differs is a measurement the present() changed"
+    let number = |key: &str| cells[key].as_f64().unwrap_or(f64::NAN);
+    let field = |key: &str, name: &str| cells[key][name].as_f64().unwrap_or(f64::NAN);
+    let (body_size, block_size) = (&cells["bodySize"], &cells["blockSize"]);
+    assert!(
+        body_size.is_string()
+            && body_size == block_size
+            && number("bodyLine") == number("blockLine"),
+        "{TEST}: premise: the presented paragraph must be set at the body's font size on its \
+         lines, so the cells before and after the present() are alike; the body reads \
+         {body_size} on {} px lines and the paragraph {block_size} on {} px lines",
+        number("bodyLine"),
+        number("blockLine")
     );
+    for (what, read, want) in [
+        (
+            "m1's width, with nothing active, against the code face's advance at the body's size",
+            w1,
+            number("bodyAdvance"),
+        ),
+        (
+            "m1's height, with nothing active, against the body's line",
+            field("m1", "height"),
+            number("bodyLine"),
+        ),
+        (
+            "m2's width, after the present(), against the code face's advance at the paragraph's \
+             size",
+            field("m2", "width"),
+            number("blockAdvance"),
+        ),
+        (
+            "m2's height, after the present(), against the paragraph's line",
+            field("m2", "height"),
+            number("blockLine"),
+        ),
+    ] {
+        assert!(
+            (read - want).abs() < 0.01,
+            "{TEST}: {what}: reads {read}, wants {want}, NaN being none read. m1 is {}, m2 {}",
+            cells["m1"],
+            cells["m2"]
+        );
+    }
     let w3 = width("m3").unwrap_or(f64::NAN);
     assert!(
         (w3 - (w1 + 2.0)).abs() < 0.01,
@@ -1204,8 +1273,9 @@ fn the_cell_holds_across_a_present_and_follows_the_root_style_under_cage() {
 }
 
 /// What DG17 runs after `ACTIVE_RANGE_SCRIPT`, with `CELLS` the root-style declarations of the
-/// editor's cells: `metrics()` once the faces have loaded, `metrics()` and a code block's advance
-/// read in a holder of no class among the body's children once the root carries `CELLS`, and
+/// editor's cells: `metrics()` once the faces have loaded; once the root carries `CELLS`,
+/// `metrics()`, the body's computed font size and the code face's advance at it, read by a span
+/// of that size in a code block in a holder of no class among the body's children; and
 /// `metrics()` once they are gone.
 const MANUSCRIPT_CELL_SCRIPT: &str = r#"const W = window.__wolfInPlace;
 W.metrics();
@@ -1223,6 +1293,8 @@ holder.setAttribute('style', 'position: absolute; top: 0; left: 0; width: 0; hei
 const pre = document.createElement('pre');
 const code = document.createElement('code');
 const span = document.createElement('span');
+const size = getComputedStyle(document.body).fontSize;
+span.style.setProperty('font-size', size);
 span.textContent = '0'.repeat(100);
 code.appendChild(span);
 pre.appendChild(code);
@@ -1234,13 +1306,14 @@ for (const [name] of cells) {
   root.removeProperty(name);
 }
 const m3 = W.metrics();
-return JSON.stringify({ m1, m2, advance, m3 });
+return JSON.stringify({ m1, m2, size, advance, m3 });
 "#;
 
 /// DG17. In WebKitGTK a Manuscript page's `metrics()` answers a cell of Manuscript's own height
-/// on a root carrying no editor cell, the editor's cell height and a code block's advance under
-/// the editor's cells on the root, and the first cell again once they are gone: the cell's
-/// height and width follow the theme's rows (specs/edit-in-place-page.md#the-cell).
+/// on a root carrying no editor cell, the editor's cell height and the code face's advance at the
+/// body's font size under the editor's cells on the root, and the first cell again once they are
+/// gone: the cell's height and width follow the theme's rows
+/// (specs/edit-in-place-page.md#the-cell).
 #[test]
 fn the_manuscript_cell_follows_the_editors_cells_under_cage() {
     const TEST: &str = "the_manuscript_cell_follows_the_editors_cells_under_cage";
@@ -1290,9 +1363,10 @@ fn the_manuscript_cell_follows_the_editors_cells_under_cage() {
     let advance = read["advance"].as_f64().unwrap_or(f64::NAN);
     assert!(
         advance > 0.0 && (w2 - advance).abs() < 0.01,
-        "{TEST}: metrics() under the editor's cells {cells} must answer a cell as wide as a code \
-         block's advance there, {advance}, read in a holder of no class: m2 reads {} wide. A 0 is \
-         a cell measured at no font size; NaN on the right is no advance read",
+        "{TEST}: metrics() under the editor's cells {cells} must answer a cell as wide as the \
+         code face's advance at the body's font size there, {}, {advance}, read by a span of that \
+         size in a holder of no class: m2 reads {} wide. NaN on the right is no advance read",
+        read["size"],
         read["m2"]
     );
     assert_eq!(

@@ -307,8 +307,11 @@ final class EditInPlaceViewFixture {
     let cursor = null;
     if (box) {
       const style = getComputedStyle(box);
+      const r = box.getBoundingClientRect();
       cursor = {
-        width: box.getBoundingClientRect().width,
+        width: r.width,
+        top: r.top,
+        height: r.height,
         border: style.borderTopStyle,
         background: style.backgroundColor,
       };
@@ -347,9 +350,12 @@ final class EditInPlaceViewFixture {
       let columns: Int
       let rows: Int
     }
-    /// The drawn cursor: its width, its computed `borderTopStyle` and `backgroundColor`.
+    /// The drawn cursor: its width, its top in the viewport and its height, and its computed
+    /// `borderTopStyle` and `backgroundColor`.
     struct Cursor: Decodable {
       let width: Double
+      let top: Double
+      let height: Double
       let border: String
       let background: String
     }

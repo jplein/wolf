@@ -5,7 +5,7 @@
 //! colours and attributes those of its highlight, on every cell it covers, a row with no run only
 //! where Neovim put a marker but for a window shown whole, the cursor's row drawn wherever it
 //! stands, the rows where a slice Neovim moved landed, and the count of acts that tells the page
-//! to follow the cursor.
+//! to follow the cursor, and the grid's columns it carries.
 //!
 //! Every case writes the edit-in-place setting on, so it holds [`hold_setting`]'s lock for its
 //! whole run. It writes its document into the cwd as [`DOC`], edits it in the first pane's
@@ -123,6 +123,7 @@
 //! | PR10 | [`the_cursors_row_under_neovims_first_row_marker_is_presented_past_it`] |
 //! | PR11 | [`a_line_taller_than_the_window_presents_its_last_row`] |
 //! | PR12 | [`a_window_shown_whole_presents_its_marked_rows_as_the_grid_holds_them`] |
+//! | PR13 | [`a_presentation_holds_its_grids_columns`] |
 
 mod common;
 
@@ -1450,5 +1451,69 @@ fn a_window_shown_whole_presents_its_marked_rows_as_the_grid_holds_them() {
          is the marker row left out as for a pinned window"
     );
     feed(&case.core, "<Esc>");
+    case.core.shutdown().expect("shutdown should be Ok");
+}
+
+/// PR13: the presentation's frame holds the window grid's columns, at which Neovim wraps the
+/// range's rows, and holds the fewer columns once the grid is resized narrower.
+#[test]
+fn a_presentation_holds_its_grids_columns() {
+    let _lock = hold_setting();
+    let case = start_case(ROWS_DOC, &ROWS_UNITS);
+    feed(&case.core, "4G");
+    let snap = pinned_on(&case, case.win, (3, 6));
+    let (wide, height) = {
+        let grid = grid_in(&snap, case.win);
+        (grid.cols, grid.rows)
+    };
+    let p = presentation(&snap, case.win, true);
+    assert_eq!(
+        p["frame"]["columns"].as_u64(),
+        u64::try_from(wide).ok(),
+        "the presentation's frame must carry the {wide} columns of window {}'s grid, at which \
+         Neovim wrapped the rows; left is its `columns`, None for none. The presentation is {p}",
+        case.win
+    );
+
+    let narrow = wide.checked_sub(10).filter(|&n| n > 0).unwrap_or_else(|| {
+        panic!(
+            "premise: window {}'s grid of {wide} columns has more than 10",
+            case.win
+        )
+    });
+    let id = snap
+        .grid_for_win(case.win)
+        .unwrap_or_else(|| panic!("premise: window {} has a grid", case.win));
+    case.core.resize_grid(
+        id,
+        u16::try_from(narrow).expect("a grid's columns fit u16"),
+        u16::try_from(height).expect("a grid's rows fit u16"),
+    );
+    let resized = snapshot_where(
+        &case.core,
+        &case.waiter,
+        &format!(
+            "window {}'s grid to be {narrow} columns wide with a frame of buffer {}; the last \
+             observation is its columns and frame",
+            case.win, case.buf
+        ),
+        |snap| {
+            let cols = snap
+                .grid_for_win(case.win)
+                .and_then(|id| snap.grid(id))
+                .map(|grid| grid.cols);
+            (cols, frame_of_buf(snap, case.win, case.buf))
+        },
+        |(cols, frame)| *cols == Some(narrow) && frame.is_some(),
+    );
+    let p = presentation(&resized, case.win, true);
+    assert_eq!(
+        p["frame"]["columns"].as_u64(),
+        u64::try_from(narrow).ok(),
+        "once window {}'s grid is resized from {wide} to {narrow} columns, the presentation's \
+         frame must carry {narrow}; left is its `columns`, None for none. {wide} is the grid \
+         before the resize. The presentation is {p}",
+        case.win
+    );
     case.core.shutdown().expect("shutdown should be Ok");
 }

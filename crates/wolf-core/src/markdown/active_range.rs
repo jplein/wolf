@@ -36,8 +36,10 @@ pub const OVERSCAN_ROWS: u32 = overscan_rows!();
 /// - `present(presentation, y)` makes a presentation's range active and draws its rows, for a
 ///   presentation [`super::presentation::build`] answers, or draws the window whole over the
 ///   viewport while its frame says so, and runs its frame's scroll commands. It places a search
-///   line's frame by Neovim's view of its window.
-/// - `metrics()` answers the page's cell and the grid that fits the page.
+///   line's frame by Neovim's view of its window, and sends the event `wolfgrid` on `window` when
+///   the columns that fit its slot differ from those `metrics()` last answered.
+/// - `metrics()` answers the active range's cell and the grid that fits its slot, or the body's
+///   cell and the grid that fits the content column with no range active.
 /// - `slot()` answers the slot's box in the document's coordinates.
 /// - `cell(row, col)` answers the box of a cell of the presented grid in the viewport's
 ///   coordinates.
@@ -289,6 +291,39 @@ pub const ACTIVE_RANGE_SCRIPT: &str = concat!(
       right: r.right + window.scrollX,
     };
   };
+  const px = (value) => {
+    const n = parseFloat(value);
+    return Number.isFinite(n) ? n : 0;
+  };
+  // The content column, the body's content box, as `{left, right}` in the document's coordinates.
+  const column = () => {
+    const s = getComputedStyle(document.body);
+    const box = docBox(document.body);
+    return {
+      left: box.left + px(s.paddingLeft) + px(s.borderLeftWidth),
+      right: box.right - px(s.paddingRight) - px(s.borderRightWidth),
+    };
+  };
+  // The element whose formatting a tag's block takes as previewed: its own, or the one that holds
+  // a run's or a raw-markup block's nodes. See specs/edit-in-place-page.md#the-rows
+  const blockOf = (tag) =>
+    tag.kind === 'element' || tag.kind === 'item' ? tag.node : tag.node.parentElement;
+  // A block's size and line height as previewed, and how far right of a slot placed before it its
+  // text starts: its insets and first-line indent. See specs/edit-in-place-page.md#the-slot
+  const geometryOf = (tag) => {
+    const s = getComputedStyle(blockOf(tag));
+    const size = px(s.fontSize) || px(getComputedStyle(document.body).fontSize);
+    const line = px(s.lineHeight) || baseline();
+    const first = s.textIndent.endsWith('px') ? Math.max(0, px(s.textIndent)) : 0;
+    const inset =
+      tag.kind === 'element' ? px(s.marginLeft) + px(s.borderLeftWidth) + px(s.paddingLeft) : 0;
+    return { size, line, indent: inset + first };
+  };
+  // The body's font size and line height, the cell's with no range active.
+  const bodyGeometry = () => {
+    const s = getComputedStyle(document.body);
+    return { size: px(s.fontSize), line: px(s.lineHeight) || baseline(), indent: 0 };
+  };
 
   let range = null;
   let applied = { slot: null, styled: [], holders: [] };
@@ -494,6 +529,12 @@ pub const ACTIVE_RANGE_SCRIPT: &str = concat!(
     if (active.length === 0) {
       return;
     }
+    // The range takes its first block's size as previewed, and a presented slot its rows' height.
+    range.geo = geometryOf(active[0]);
+    range.cell = measure(range.geo);
+    if (range.rows !== undefined) {
+      range.height = range.rows * range.cell.height;
+    }
     const bodyBottom = docBox(document.body).bottom;
     const markers = [];
     for (const li of within(scope, 'li')) {
@@ -550,14 +591,9 @@ pub const ACTIVE_RANGE_SCRIPT: &str = concat!(
     for (const label of labels) {
       restyle(label, 'display', 'none');
     }
-    const body = document.body;
-    const style = getComputedStyle(body);
-    const outer = docBox(body);
-    const left = outer.left + parseFloat(style.paddingLeft) + parseFloat(style.borderLeftWidth);
-    const right = outer.right - parseFloat(style.paddingRight) - parseFloat(style.borderRightWidth);
-    const box = docBox(slot);
-    slot.style.setProperty('margin-left', left - box.left + 'px');
-    slot.style.setProperty('margin-right', box.right - right + 'px');
+    // Its left edge is where its first block's text starts, and its right the content column's.
+    slot.style.setProperty('margin-left', range.geo.indent + 'px');
+    slot.style.setProperty('margin-right', docBox(slot).right - column().right + 'px');
     // A hidden form lays out no box, so its height is read as the change the slot made to the body.
     range.rendered = range.height - (docBox(document.body).bottom - bodyBottom);
     if (presented !== null && drawn.container !== null) {
@@ -660,8 +696,8 @@ pub const ACTIVE_RANGE_SCRIPT: &str = concat!(
   const baseline = () =>
     parseFloat(getComputedStyle(document.body).getPropertyValue('--wolf-baseline'));
   const unquote = (family) => family.trim().replace(/^["']|["']$/g, '');
-  // A code block's face and advance, from a probe the page keeps in the key's span, out of flow
-  // and clipped, so a measurement changes no node. See specs/edit-in-place-page.md#the-cell
+  // The code face and its advance, from a probe the page keeps in the key's span, out of flow
+  // and clipped, so a measurement adds no node. See specs/edit-in-place-page.md#the-cell
   let probe = null;
   const newProbe = () => {
     const holder = document.createElement('div');
@@ -682,27 +718,37 @@ pub const ACTIVE_RANGE_SCRIPT: &str = concat!(
     holder.appendChild(pre);
     return holder;
   };
-  // The probe of a body with a key's span, placed there when the page first measures or swaps it in.
+  // The page's one probe, in the key's span of the body it holds: a swap moves it into the new
+  // body, so a swap leaves it as a patch does. See specs/edit-in-place-page.md#the-patch
   const heldProbe = () => {
     const head = document.body.firstChild;
     if (keyOf() === null) {
       return null;
     }
-    if (probe === null || probe.parentNode !== head) {
+    if (probe === null) {
       probe = newProbe();
+    }
+    if (probe.parentNode !== head) {
       head.appendChild(probe);
     }
     return probe;
   };
-  const measure = () => {
+  // The cell at a geometry's font size on lines of its height, the body's for none, read from the
+  // probe's first span at that size, which is written only when the span holds another.
+  const measure = (geometry) => {
     const holder = heldProbe() ?? document.body.appendChild(newProbe());
     const code = holder.firstChild.firstChild;
     const style = getComputedStyle(code);
+    const geo = geometry ?? bodyGeometry();
+    const sized = code.firstChild;
+    if (sized.style.getPropertyValue('font-size') !== geo.size + 'px') {
+      sized.style.setProperty('font-size', geo.size + 'px');
+    }
     const cell = {
-      width: code.firstChild.getBoundingClientRect().width / 100,
-      height: baseline(),
+      width: sized.getBoundingClientRect().width / 100,
+      height: geo.line,
       family: style.fontFamily,
-      size: style.fontSize,
+      size: geo.size + 'px',
       loaded: true,
     };
     if (holder !== probe) {
@@ -841,11 +887,8 @@ pub const ACTIVE_RANGE_SCRIPT: &str = concat!(
     // The window shown whole draws its rows at the content column, in the viewport's coordinates.
     let place = '';
     if (host !== applied.slot) {
-      const box = docBox(document.body);
-      const s = getComputedStyle(document.body);
-      const left = box.left + parseFloat(s.paddingLeft) + parseFloat(s.borderLeftWidth);
-      const right = box.right - parseFloat(s.paddingRight) - parseFloat(s.borderRightWidth);
-      place = [left - window.scrollX, right - left].join('|');
+      const content = column();
+      place = [content.left - window.scrollX, content.right - content.left].join('|');
     }
     if (drawn.place !== place) {
       const [left, width] = place.split('|');
@@ -1372,6 +1415,23 @@ pub const ACTIVE_RANGE_SCRIPT: &str = concat!(
     return child ? at.get(child) ?? 0 : at.size;
   };
 
+  // Whether a frame drawn at other columns than its slot fits said the user acted, which the
+  // resized grid's frame takes over. See specs/edit-in-place-page.md#page-rules
+  let carried = false;
+  // The columns `metrics()` last answered, the grid a front-end last learned of.
+  let answered = null;
+  const columnsAt = (cell, left) =>
+    Math.max(1, Math.floor((column().right - left) / cell.width + 1e-6));
+  // Sends `wolfgrid` when the columns that fit the slot are not those last answered.
+  // See specs/edit-in-place.md#the-panes-grid
+  const announce = () => {
+    const was = answered;
+    const m = window.__wolfInPlace.metrics();
+    if (m !== null && m.columns !== was) {
+      window.dispatchEvent(new Event('wolfgrid'));
+    }
+  };
+
   window.__wolfInPlace = {
     activate(first, last, height) {
       const y = Math.round(window.scrollY);
@@ -1384,6 +1444,7 @@ pub const ACTIVE_RANGE_SCRIPT: &str = concat!(
       dropRows();
       if (same) {
         range.height = height;
+        range.rows = undefined;
         applied.slot.style.setProperty('height', height + 'px');
       } else {
         release();
@@ -1391,8 +1452,8 @@ pub const ACTIVE_RANGE_SCRIPT: &str = concat!(
         apply();
       }
       repaint();
-      // With no cursor, the row a slot taller than the viewport shows is its first.
-      settle(y, { top: 0, bottom: baseline() });
+      // With no cursor, the row a slot taller than the viewport shows is its first, a cell tall.
+      settle(y, { top: 0, bottom: (range.cell ?? measure(null)).height });
       mark();
     },
     deactivate() {
@@ -1511,7 +1572,6 @@ pub const ACTIVE_RANGE_SCRIPT: &str = concat!(
     },
     present(p, at) {
       const y = Math.round(Number.isFinite(at) ? at : window.scrollY);
-      const cell = measure();
       const before = presented;
       presented = p;
       shown = p.frame.version;
@@ -1528,7 +1588,7 @@ pub const ACTIVE_RANGE_SCRIPT: &str = concat!(
         }
         if (applied.slot) {
           placeWhole();
-          draw(p, cell, whole.slot);
+          draw(p, measure(range !== null && range.geo ? range.geo : null), whole.slot);
         }
         if (painted.key !== paintKey()) {
           repaint();
@@ -1543,27 +1603,37 @@ pub const ACTIVE_RANGE_SCRIPT: &str = concat!(
       const record = turned ?? searched;
       searched = p.frame.search ? (searched ?? { y }) : null;
       const { first, last } = p.frame;
-      const height = p.frame.rows * cell.height;
       const same =
         range !== null &&
         range.first === first &&
         range.last === last &&
         applied.slot !== null &&
         applied.slot.isConnected;
-      const acted = before === null || before.frame.act !== p.frame.act;
       if (same) {
+        range.rows = p.frame.rows;
+        range.cell = measure(range.geo);
+        const height = range.rows * range.cell.height;
         if (range.height !== height) {
           range.height = height;
           applied.slot.style.setProperty('height', height + 'px');
         }
       } else {
         release();
-        range = { first, last, height };
+        range = { first, last, rows: p.frame.rows, height: 0 };
         apply();
         if (applied.slot === null) {
           dropRows();
         }
       }
+      const cell = range.cell ?? measure(null);
+      // A frame wrapped at other columns than its slot fits passes its act on, so the resized
+      // grid's frame follows the cursor. See specs/edit-in-place-page.md#page-rules
+      const fits =
+        applied.slot === null ||
+        !(p.frame.columns > 0) ||
+        columnsAt(cell, docBox(applied.slot).left) === p.frame.columns;
+      const acted = before === null || before.frame.act !== p.frame.act || carried;
+      carried = acted && !fits;
       draw(p, cell, applied.slot);
       if (painted.key !== paintKey()) {
         repaint();
@@ -1621,6 +1691,7 @@ pub const ACTIVE_RANGE_SCRIPT: &str = concat!(
         }
         settle(searchAt(p, cell, clamp(target)), null);
         mark();
+        announce();
         return;
       }
       // Only a presentation that says the user acted, or lands, follows the cursor, a landing by
@@ -1631,27 +1702,23 @@ pub const ACTIVE_RANGE_SCRIPT: &str = concat!(
         : null;
       settle(target, row === null ? null : { top: row, bottom: row + cell.height, alone: landed });
       mark();
+      announce();
     },
     metrics() {
-      const cell = measure();
+      // The cell and columns of the slot that stands, else of the content column at the body's
+      // size, and rows of the body's lines. See specs/edit-in-place-page.md#the-cell
+      const stands = applied.slot !== null && applied.slot.isConnected;
+      const geo = stands && range !== null && range.geo ? range.geo : null;
+      const cell = measure(geo);
       if (!cell.loaded) {
         return null;
       }
-      const body = document.body;
-      const style = getComputedStyle(body);
-      const outer = docBox(body);
-      const column =
-        outer.right -
-        outer.left -
-        parseFloat(style.paddingLeft) -
-        parseFloat(style.borderLeftWidth) -
-        parseFloat(style.paddingRight) -
-        parseFloat(style.borderRightWidth);
+      answered = columnsAt(cell, geo === null ? column().left : docBox(applied.slot).left);
       return {
         width: cell.width,
         height: cell.height,
-        columns: Math.floor(column / cell.width),
-        rows: Math.ceil(window.innerHeight / cell.height) + OVERSCAN_ROWS,
+        columns: answered,
+        rows: Math.ceil(window.innerHeight / bodyGeometry().line) + OVERSCAN_ROWS,
       };
     },
     slot() {
@@ -1734,17 +1801,16 @@ pub const ACTIVE_RANGE_SCRIPT: &str = concat!(
       }
       const shownFrame = presented.frame;
       const frame = { version: shownFrame.version, first: shownFrame.first, last: shownFrame.last };
-      const body = document.body;
-      const style = getComputedStyle(body);
-      const outer = body.getBoundingClientRect();
-      const left = outer.left + parseFloat(style.paddingLeft) + parseFloat(style.borderLeftWidth);
-      const right = outer.right - parseFloat(style.paddingRight) - parseFloat(style.borderRightWidth);
+      const content = column();
+      const left = content.left - window.scrollX;
+      const right = content.right - window.scrollX;
       // A caret function shifts a point in the root's margin, so one beside the column is taken at
       // its nearer edge. See notes/edit-in-place-measurements.md#clicks
       const px = Math.min(Math.max(x, left), right - 0.5);
       const standing = applied.slot !== null && applied.slot.isConnected && drawn.cell !== null;
       const slot = standing ? applied.slot.getBoundingClientRect() : null;
-      if (slot !== null && y >= slot.top && y < slot.bottom && px >= slot.left && px < slot.right) {
+      // A point left of the slot, in its block's indent, is on its row's first cell.
+      if (slot !== null && y >= slot.top && y < slot.bottom) {
         const k = Math.floor((y - slot.top) / drawn.cell.height) - presented.frame.anchor;
         if (k < 0 || !drawn.rows[k]) {
           return null;

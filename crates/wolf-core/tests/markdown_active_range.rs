@@ -5,7 +5,10 @@
 //! present step parses only with its rows inside its range, that `check` judges each marker
 //! of a match with no rendered text against the latest paint step's points, and that it judges a
 //! `read` step's answer against the fixture's `raw` lines, and a `restyle` step's faces against
-//! its premise.
+//! its premise. It tests that `check` judges the cell by the slot's first block's size and line
+//! height, the columns from the slot's left edge and the rows by the body's lines, the slot's left
+//! edge against where that block's text stood, a point in a row's indent against its first cell,
+//! and the act a frame wrapped at other columns than its slot fits passes on.
 //!
 //! Pure: no Neovim and no web view. What a real page does under `ACTIVE_RANGE_SCRIPT` is the
 //! front-ends' tests', which run these fixtures' scenarios and judge the readings with `check`
@@ -33,11 +36,18 @@
 //! | AR-M | [`check_judges_each_marker_against_the_paint_steps_points`] |
 //! | RA1 | [`check_fails_a_read_answer_that_is_not_the_fixtures`] |
 //! | AR11 | [`a_restyle_that_unloads_no_face_breaks_its_premise`] |
+//! | AR12 | [`check_judges_the_cell_by_its_first_blocks_line_height`] |
+//! | AR13 | [`check_judges_the_cells_width_by_the_advance_at_its_blocks_size`] |
+//! | AR14 | [`check_judges_the_columns_from_the_slots_left_edge`] |
+//! | AR15 | [`check_judges_the_rows_by_the_bodys_line_height`] |
+//! | AR16 | [`check_judges_the_slots_left_edge_against_its_blocks_text`] |
+//! | AR17 | [`a_point_in_a_rows_indent_wants_its_first_cell`] |
+//! | AR18 | [`a_frame_wrapped_at_other_columns_passes_its_act_on`] |
 
 use std::path::{Path, PathBuf};
 
 use serde_json::Value;
-use wolf_core::markdown::active_range::ACTIVE_RANGE_SCRIPT;
+use wolf_core::markdown::active_range::{ACTIVE_RANGE_SCRIPT, OVERSCAN_ROWS};
 use wolf_core::markdown::active_range_metrics::{check, CheckError, Fixture, Rule};
 use wolf_core::markdown::unit_table;
 
@@ -762,18 +772,22 @@ fn presenting_fixture(words: &str) -> String {
 
 /// AR-R: a present step parses only when its cursor's row, its change and its search row lie in
 /// its lines and at or below the anchor's first drawn row, its anchor lies below its rows and in
-/// i32's bounds, its rows below the anchor fit a u32, and a search premise gives a search row, so
-/// no fixture composes a presentation whose rows the page cannot hold.
+/// i32's bounds, its rows below the anchor fit a u32, a search premise gives a search row, and
+/// `columns` gives a whole number after `version`, so no fixture composes a presentation whose
+/// rows the page cannot hold, or whose grid's columns it cannot read.
 #[test]
 fn a_present_step_parses_only_with_its_rows_inside_its_range() {
-    let control = presenting_fixture("3 anchor -1 cursor 1 0 block change 1 search row 1");
+    let control = presenting_fixture(
+        "3 anchor -1 cursor 1 0 block change 1 search row 1 version 2 columns 40",
+    );
     if let Err(e) = Fixture::parse(&control) {
         panic!(
             "premise: a present step whose cursor, change and search row lie on the first row \
-             below its anchor must parse, so each refusal below is its own; parse said: {e}"
+             below its anchor, with `columns` after `version`, must parse, so each refusal below \
+             is its own; parse said: {e}"
         );
     }
-    let cases: [(&str, &str, &[&str]); 11] = [
+    let cases: [(&str, &str, &[&str]); 13] = [
         (
             "R1",
             "3 anchor -1 cursor 0 0 block",
@@ -797,6 +811,12 @@ fn a_present_step_parses_only_with_its_rows_inside_its_range() {
         ("R9", "4294967295 anchor -1", &["more than u32::MAX"]),
         ("R10", "2 search stays", &["gives no `search row`"]),
         ("R10", "2 search lacks", &["gives no `search row`"]),
+        ("R11", "2 columns x", &["`columns`", "not a whole number"]),
+        (
+            "R12",
+            "2 columns 3 version 2",
+            &["`version`", "out of order"],
+        ),
     ];
     let mut failures = Vec::new();
     for (case, words, needles) in cases {
@@ -1028,6 +1048,501 @@ fn a_restyle_that_unloads_no_face_breaks_its_premise() {
             found, flagged,
             "{case}: whether a premise violation at the restyle step names the restyle, left, \
              among the violations {violations:?}"
+        );
+    }
+}
+
+/// [`EMPTY_READING`] with each of `fields`' keys set to its value.
+fn reading_over(fields: Value) -> Value {
+    let mut reading: Value = serde_json::from_str(EMPTY_READING)
+        .unwrap_or_else(|e| panic!("premise: EMPTY_READING must be JSON: {e}"));
+    let (Some(into), Some(from)) = (reading.as_object_mut(), fields.as_object()) else {
+        panic!("premise: EMPTY_READING and the fields set over it must be JSON objects");
+    };
+    for (key, value) in from {
+        into.insert(key.clone(), value.clone());
+    }
+    reading
+}
+
+/// The right edge of the content column of the hand-built readings of AR12 to AR18, whose left
+/// edge is 0.
+const COLUMN_RIGHT: f64 = 960.0;
+
+/// The viewport's height in the hand-built readings of AR12 to AR18.
+const INNER_HEIGHT: f64 = 600.0;
+
+/// The body's line height in the hand-built readings, and a paragraph's.
+const BODY_LINE: f64 = 24.0;
+
+/// A heading's line height in the hand-built readings.
+const HEADING_LINE: f64 = 48.0;
+
+/// The code face's advance at the body's 16 px in the hand-built readings.
+const BODY_ADVANCE: f64 = 9.6;
+
+/// The code face's advance at a heading's 32 px in the hand-built readings.
+const HEADING_ADVANCE: f64 = 19.2;
+
+/// The rows of `line` px that cover [`INNER_HEIGHT`], plus the overscan.
+fn rows_of(line: f64) -> f64 {
+    (INNER_HEIGHT / line).ceil() + f64::from(OVERSCAN_ROWS)
+}
+
+/// `metrics()`'s answer of a cell `width` by `height` and a grid of `columns` by `rows`.
+fn cell_json(width: f64, height: f64, columns: u32, rows: f64) -> Value {
+    serde_json::json!({ "width": width, "height": height, "columns": columns, "rows": rows })
+}
+
+/// A tag the scenario reads: the element `tag` of `unit`, laid out from `top` to `bottom` across
+/// the column or hidden with `None`, its block's computed `size` and `line`, and a `text` of
+/// `null`, which a caller sets to where the block's text starts in the document.
+fn tag_json(unit: &str, tag: &str, laid: Option<[f64; 2]>, size: &str, line: f64) -> Value {
+    let rect = laid.map(|[top, bottom]| {
+        serde_json::json!({ "top": top, "bottom": bottom, "left": 0.0, "right": COLUMN_RIGHT })
+    });
+    serde_json::json!({
+        "unit": unit, "kind": "element", "tag": tag, "displayed": laid.is_some(), "rect": rect,
+        "size": size, "line": line, "text": Value::Null,
+    })
+}
+
+/// A slot from `top` to `bottom` whose left edge is `left` and right edge the column's, standing
+/// after the tag of `before` and before that of `after`, as `"slots"` and `"reported"` read it.
+fn slot_fields(top: f64, bottom: f64, left: f64, place: [Option<&str>; 2], empty: bool) -> Value {
+    serde_json::json!({
+        "slots": [{
+            "top": top, "bottom": bottom, "left": left, "right": COLUMN_RIGHT,
+            "background": "rgb(27, 27, 27)", "empty": empty,
+            "place": { "before": place[0], "after": place[1], "holder": Value::Null },
+        }],
+        "reported": { "top": top, "left": left, "width": COLUMN_RIGHT - left, "height": bottom - top },
+    })
+}
+
+/// The details of the violations of `rule` at step `step` whose detail starts with `prefix`.
+fn flagged(
+    fixture: &Fixture,
+    readings: &str,
+    rule: Rule,
+    step: usize,
+    prefix: &str,
+) -> Vec<String> {
+    check(fixture, readings)
+        .unwrap_or_else(|e| panic!("check must judge the hand-built readings, but said: {e}"))
+        .into_iter()
+        .filter(|v| v.rule == rule && v.step == Some(step) && v.detail.starts_with(prefix))
+        .map(|v| v.detail)
+        .collect()
+}
+
+/// The fixture AR12 to AR16 check: a heading, a paragraph and a paragraph after it, and one
+/// step activating the unit of `label`'s line behind a slot `height` px tall.
+fn geometry_fixture(label: &str, height: u32) -> (Fixture, String) {
+    let text = format!(
+        "# Alpha heading\n\nBravo paragraph.\n\nCharlie paragraph.\n\n<!-- expect\nactivate \
+         {label} {height}\n-->\n"
+    );
+    let fixture = Fixture::parse(&text)
+        .unwrap_or_else(|e| panic!("premise: the geometry fixture must parse: {e}"));
+    (fixture, text)
+}
+
+/// Readings of a [`geometry_fixture`] whose step activates the unit holding line `line`: before
+/// the step the heading, 32 px on lines of [`HEADING_LINE`], and the two paragraphs, 16 px on
+/// lines of [`BODY_LINE`], laid out with nothing active, the heading's and the first paragraph's
+/// text at the column's left edge and the second paragraph's first line indented 24 px; at the
+/// step that unit hidden behind a slot `height` px tall from `left`, and `metrics()` answering
+/// `cell`. Every reading measured the code face's advance at 16 and 32 px.
+fn geometry_readings(fixture: &Fixture, text: &str, line: u32, left: f64, cell: Value) -> String {
+    let units = [
+        (
+            unit_holding(text, 1),
+            "h1",
+            [0.0, 48.0],
+            "32px",
+            HEADING_LINE,
+            0.0,
+        ),
+        (
+            unit_holding(text, 3),
+            "p",
+            [72.0, 96.0],
+            "16px",
+            BODY_LINE,
+            0.0,
+        ),
+        (
+            unit_holding(text, 5),
+            "p",
+            [120.0, 144.0],
+            "16px",
+            BODY_LINE,
+            24.0,
+        ),
+    ];
+    let active = unit_holding(text, line);
+    let at = units
+        .iter()
+        .position(|unit| unit.0 == active)
+        .unwrap_or_else(|| panic!("premise: the unit {active} is one of the fixture's blocks"));
+    let height = match fixture.steps() {
+        [step] => step
+            .split_whitespace()
+            .last()
+            .and_then(|word| word.parse::<f64>().ok())
+            .unwrap_or_else(|| panic!("premise: the step {step:?} ends with its height")),
+        steps => panic!("premise: the geometry fixture declares one step, and holds {steps:?}"),
+    };
+    let measured = serde_json::json!({
+        "column": { "left": 0.0, "right": COLUMN_RIGHT },
+        "innerHeight": INNER_HEIGHT,
+        "advance": BODY_ADVANCE,
+        "baseline": BODY_LINE,
+        "bodySize": "16px",
+        "bodyLine": BODY_LINE,
+        "advances": { "16px": BODY_ADVANCE, "32px": HEADING_ADVANCE },
+    });
+    let tags = |hidden: Option<usize>| -> Vec<Value> {
+        units
+            .iter()
+            .enumerate()
+            .map(|(k, (unit, tag, laid, size, line, text))| {
+                let shown = (hidden != Some(k)).then_some(*laid);
+                let mut tag = tag_json(unit, tag, shown, size, *line);
+                if shown.is_some() {
+                    tag["text"] = serde_json::json!(text);
+                }
+                tag
+            })
+            .collect()
+    };
+    let mut before = reading_over(measured.clone());
+    before["units"] = Value::Array(tags(None));
+    before["cell"] = cell_json(BODY_ADVANCE, BODY_LINE, 100, rows_of(BODY_LINE));
+    let mut step = reading_over(measured);
+    step["units"] = Value::Array(tags(Some(at)));
+    step["cell"] = cell;
+    let top = units[at].2[0];
+    let place = [
+        at.checked_sub(1).map(|k| units[k].0.as_str()),
+        Some(active.as_str()),
+    ];
+    for (key, value) in slot_fields(top, top + height, left, place, true)
+        .as_object()
+        .into_iter()
+        .flatten()
+    {
+        step[key] = value.clone();
+    }
+    readings_of(fixture, &before.to_string(), &[step.to_string()])
+}
+
+/// AR12: with a slot standing, `check` judges the cell's height against the line height of the
+/// slot's first block as previewed, so a heading's slot whose cell is one body line tall breaks
+/// `Cell`, and one whose cell is as tall as the heading's line does not.
+#[test]
+fn check_judges_the_cell_by_its_first_blocks_line_height() {
+    let (fixture, text) = geometry_fixture("Alpha", 48);
+    for (case, height, want) in [
+        ("one body line tall", BODY_LINE, true),
+        ("the heading's line tall", HEADING_LINE, false),
+    ] {
+        let cell = cell_json(HEADING_ADVANCE, height, 50, rows_of(BODY_LINE));
+        let readings = geometry_readings(&fixture, &text, 1, 0.0, cell);
+        let found = flagged(&fixture, &readings, Rule::Cell, 0, "the cell's height");
+        assert_eq!(
+            !found.is_empty(),
+            want,
+            "a cell {height} px tall, {case}, with the heading's slot standing, its tag reading \
+             lines of {HEADING_LINE} px and the body's {BODY_LINE} px: left is whether `Cell` \
+             flags the cell's height at the step, right whether it must; the details flagged \
+             are {found:?}"
+        );
+    }
+}
+
+/// AR13: with a slot standing, `check` judges the cell's width against the code face's advance
+/// at the font size of the slot's first block, as the reading's probe measured it, so a heading's
+/// slot whose cell is the body size's advance wide breaks `Cell`, and one whose cell is the
+/// heading size's advance wide does not.
+#[test]
+fn check_judges_the_cells_width_by_the_advance_at_its_blocks_size() {
+    let (fixture, text) = geometry_fixture("Alpha", 48);
+    for (case, width, columns, want) in [
+        ("the advance at the body's 16px", BODY_ADVANCE, 100, true),
+        (
+            "the advance at the heading's 32px",
+            HEADING_ADVANCE,
+            50,
+            false,
+        ),
+    ] {
+        let cell = cell_json(width, HEADING_LINE, columns, rows_of(BODY_LINE));
+        let readings = geometry_readings(&fixture, &text, 1, 0.0, cell);
+        let found = flagged(&fixture, &readings, Rule::Cell, 0, "the cell's width");
+        assert_eq!(
+            !found.is_empty(),
+            want,
+            "a cell {width} px wide, {case}, with the heading's slot standing, its tag reading \
+             32px, and the reading's advances {BODY_ADVANCE} at 16px and {HEADING_ADVANCE} at \
+             32px: left is whether `Cell` flags the cell's width at the step, right whether it \
+             must; the details flagged are {found:?}"
+        );
+    }
+}
+
+/// AR14: with a slot standing, `check` judges the columns `metrics()` answers against the whole
+/// cells between the slot's left edge and the content column's right edge, so a slot from 24 px
+/// whose grid holds the whole column's cells breaks `Cell`, and one holding the cells right of its
+/// left edge does not.
+#[test]
+fn check_judges_the_columns_from_the_slots_left_edge() {
+    let (fixture, text) = geometry_fixture("Charlie", 24);
+    let left = 24.0;
+    for (case, columns, want) in [
+        ("the whole column's cells", 100, true),
+        ("the cells right of the slot's left edge", 97, false),
+    ] {
+        let cell = cell_json(BODY_ADVANCE, BODY_LINE, columns, rows_of(BODY_LINE));
+        let readings = geometry_readings(&fixture, &text, 5, left, cell);
+        let found = flagged(&fixture, &readings, Rule::Cell, 0, "the columns");
+        assert_eq!(
+            !found.is_empty(),
+            want,
+            "{columns} columns, {case}, of {BODY_ADVANCE} px, for a slot from {left} px in a \
+             column from 0 to {COLUMN_RIGHT} px: left is whether `Cell` flags the columns at the \
+             step, right whether it must; the details flagged are {found:?}"
+        );
+    }
+}
+
+/// AR15: `check` judges the rows `metrics()` answers in the body's line height whatever the cell,
+/// so a heading's slot whose grid counts the viewport in the heading's lines breaks `Cell`, and
+/// one counting it in the body's does not.
+#[test]
+fn check_judges_the_rows_by_the_bodys_line_height() {
+    let (fixture, text) = geometry_fixture("Alpha", 48);
+    for (case, rows, want) in [
+        ("the heading's lines", rows_of(HEADING_LINE), true),
+        ("the body's lines", rows_of(BODY_LINE), false),
+    ] {
+        let cell = cell_json(HEADING_ADVANCE, HEADING_LINE, 50, rows);
+        let readings = geometry_readings(&fixture, &text, 1, 0.0, cell);
+        let found = flagged(&fixture, &readings, Rule::Cell, 0, "the rows");
+        assert_eq!(
+            !found.is_empty(),
+            want,
+            "{rows} rows, {INNER_HEIGHT} px counted in {case} plus {OVERSCAN_ROWS}, for a cell \
+             {HEADING_LINE} px tall and a body of {BODY_LINE} px lines: left is whether `Cell` \
+             flags the rows at the step, right whether it must; the details flagged are {found:?}"
+        );
+    }
+}
+
+/// AR16: `check` judges the slot's left edge against where its first block's text stood in the
+/// reading before with nothing active, so a slot at the column's left edge in place of a
+/// paragraph whose first line was indented 24 px breaks `Slot`, and one 24 px in does not.
+#[test]
+fn check_judges_the_slots_left_edge_against_its_blocks_text() {
+    let (fixture, text) = geometry_fixture("Charlie", 24);
+    for (case, left, columns, want) in [
+        ("the column's left edge", 0.0, 100, true),
+        ("where the paragraph's text stood", 24.0, 97, false),
+    ] {
+        let cell = cell_json(BODY_ADVANCE, BODY_LINE, columns, rows_of(BODY_LINE));
+        let readings = geometry_readings(&fixture, &text, 5, left, cell);
+        let found = flagged(&fixture, &readings, Rule::Slot, 0, "the slot's left edge");
+        assert_eq!(
+            !found.is_empty(),
+            want,
+            "a slot from {left} px, {case}, in place of a paragraph whose text stood 24 px into \
+             the column before the step: left is whether `Slot` flags the slot's left edge at \
+             the step, right whether it must; the details flagged are {found:?}"
+        );
+    }
+}
+
+/// The fixture AR17 checks: two paragraphs, the first presented with a cursor and then hit in
+/// its first row's indent.
+const INDENTED: &str =
+    "Alpha bravo.\n\nCharlie delta.\n\n<!-- expect\npresent Alpha 1 cursor 0 0 block\nhit indent 0\n-->\n";
+
+/// AR17: a `hit indent` step wants `hit()` to answer the first cell of its row for a point left
+/// of the slot, so an answer of the row's second cell breaks `Hit` and one of its first does
+/// not, and a slot that stands less than a pixel right of the column breaks its premise.
+///
+/// A `hit indent` step's reading records under `hit` the slot's left edge less the column's, as
+/// `indent`.
+#[test]
+fn a_point_in_a_rows_indent_wants_its_first_cell() {
+    let fixture = Fixture::parse(INDENTED)
+        .unwrap_or_else(|e| panic!("premise: the indented fixture must parse: {e}"));
+    let (alpha, charlie) = (unit_holding(INDENTED, 1), unit_holding(INDENTED, 3));
+    let (first, last) = alpha
+        .split_once('-')
+        .unwrap_or_else(|| panic!("premise: the unit {alpha} is `F-L`"));
+    let left = 24.0;
+    let tags = |shown: bool| {
+        Value::Array(vec![
+            tag_json(&alpha, "p", shown.then_some([0.0, 24.0]), "16px", BODY_LINE),
+            tag_json(&charlie, "p", Some([48.0, 72.0]), "16px", BODY_LINE),
+        ])
+    };
+    let measured = serde_json::json!({
+        "column": { "left": 0.0, "right": COLUMN_RIGHT },
+        "cell": cell_json(BODY_ADVANCE, BODY_LINE, 97, rows_of(BODY_LINE)),
+        "advance": BODY_ADVANCE,
+        "bodySize": "16px",
+        "bodyLine": BODY_LINE,
+        "advances": { "16px": BODY_ADVANCE },
+    });
+    let mut before = reading_over(measured.clone());
+    before["units"] = tags(true);
+    let mut presented = reading_over(measured);
+    presented["units"] = tags(false);
+    for (key, value) in slot_fields(0.0, 24.0, left, [None, Some(&alpha)], false)
+        .as_object()
+        .into_iter()
+        .flatten()
+    {
+        presented[key] = value.clone();
+    }
+    let judged = |col: u32, indent: f64| {
+        let answer = format!(
+            r#"{{"frame":{{"version":1,"first":{first},"last":{last}}},"cell":{{"row":0,"col":{col}}}}}"#
+        );
+        let mut hit = presented.clone();
+        hit["hit"] = serde_json::json!({
+            "x": left / 2.0, "y": BODY_LINE / 2.0, "between": Value::Null, "answer": answer,
+            "rootLeft": 0.0, "rootRight": COLUMN_RIGHT, "innerWidth": COLUMN_RIGHT,
+            "indent": indent,
+        });
+        let readings = readings_of(
+            &fixture,
+            &before.to_string(),
+            &[presented.to_string(), hit.to_string()],
+        );
+        (
+            flagged(&fixture, &readings, Rule::Hit, 1, ""),
+            flagged(&fixture, &readings, Rule::Premise, 1, ""),
+        )
+    };
+    for (case, col, indent, hit_wanted, premise_wanted) in [
+        ("the row's first cell", 0, left, Some(false), false),
+        ("the row's second cell", 1, left, Some(true), false),
+        (
+            "the first cell, the slot standing at the column's edge",
+            0,
+            0.0,
+            None,
+            true,
+        ),
+    ] {
+        let (hits, premises) = judged(col, indent);
+        if let Some(want) = hit_wanted {
+            assert_eq!(
+                !hits.is_empty(),
+                want,
+                "a point in row 0's indent answered column {col}, {case}, with the slot {indent} px \
+                 right of the column: left is whether `Hit` flags the hit step, right whether it \
+                 must; the details flagged are {hits:?}"
+            );
+        }
+        assert_eq!(
+            !premises.is_empty(),
+            premise_wanted,
+            "a point in row 0's indent answered column {col}, {case}, with the slot {indent} px \
+             right of the column: left is whether `Premise` flags the hit step, right whether it \
+             must; the details flagged are {premises:?}"
+        );
+    }
+}
+
+/// The fixture AR18 checks: two paragraphs, the first presented with a cursor in a grid of one
+/// column, then in two rows with the cursor on the second, answering a scroll.
+const CARRIED: &str = "Alpha bravo.\n\nCharlie delta.\n\n<!-- expect\npresent Alpha 1 cursor 0 0 \
+                       block columns 1\npresent Alpha 2 cursor 1 0 block scrolled\n-->\n";
+
+/// AR18: a presentation that acted and was wrapped at other columns than `metrics()` answers
+/// passes its act on, so the next presentation, answering a scroll with the act of the one
+/// before, follows the cursor: with its second row below the viewport, a page that held its
+/// scroll breaks `PageRules`, and one that scrolled the row into view does not.
+#[test]
+fn a_frame_wrapped_at_other_columns_passes_its_act_on() {
+    let fixture = Fixture::parse(CARRIED)
+        .unwrap_or_else(|e| panic!("premise: the carried fixture must parse: {e}"));
+    let (alpha, charlie) = (unit_holding(CARRIED, 1), unit_holding(CARRIED, 3));
+    let top = 1000.0;
+    let tags = |shown: bool| {
+        Value::Array(vec![
+            tag_json(
+                &alpha,
+                "p",
+                shown.then_some([top, top + BODY_LINE]),
+                "16px",
+                BODY_LINE,
+            ),
+            tag_json(
+                &charlie,
+                "p",
+                Some([top + 2.0 * BODY_LINE, top + 3.0 * BODY_LINE]),
+                "16px",
+                BODY_LINE,
+            ),
+        ])
+    };
+    let measured = serde_json::json!({
+        "column": { "left": 0.0, "right": COLUMN_RIGHT },
+        "innerHeight": INNER_HEIGHT,
+        "scrollMax": 2000.0,
+        "cell": cell_json(BODY_ADVANCE, BODY_LINE, 100, rows_of(BODY_LINE)),
+        "advance": BODY_ADVANCE,
+        "bodySize": "16px",
+        "bodyLine": BODY_LINE,
+        "advances": { "16px": BODY_ADVANCE },
+    });
+    let mut before = reading_over(measured.clone());
+    before["units"] = tags(true);
+    let presented = |rows: f64, scroll: f64| {
+        let mut reading = reading_over(measured.clone());
+        reading["units"] = tags(false);
+        reading["scrollY"] = serde_json::json!(scroll);
+        let slot = slot_fields(
+            top,
+            top + rows * BODY_LINE,
+            0.0,
+            [None, Some(&alpha)],
+            false,
+        );
+        for (key, value) in slot.as_object().into_iter().flatten() {
+            reading[key] = value.clone();
+        }
+        reading.to_string()
+    };
+    // The first presentation follows its cursor's row to the viewport's bottom.
+    let first = top + BODY_LINE - INNER_HEIGHT;
+    let follows = top + 2.0 * BODY_LINE - INNER_HEIGHT;
+    for (case, scroll, want) in [
+        ("held where the first left it", first, true),
+        ("scrolled to the cursor's row", follows, false),
+    ] {
+        let readings = readings_of(
+            &fixture,
+            &before.to_string(),
+            &[presented(1.0, first), presented(2.0, scroll)],
+        );
+        let found = flagged(&fixture, &readings, Rule::PageRules, 1, "scrollY reads");
+        assert_eq!(
+            !found.is_empty(),
+            want,
+            "the second presentation's scrollY {scroll}, {case}, after a first wrapped at 1 \
+             column where metrics() answered 100, its cursor's row {}..{} below the viewport \
+             {first}..{}: left is whether `PageRules` flags its scroll, right whether it must; \
+             the details flagged are {found:?}",
+            top + BODY_LINE,
+            top + 2.0 * BODY_LINE,
+            first + INNER_HEIGHT
         );
     }
 }

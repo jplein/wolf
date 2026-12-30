@@ -71,6 +71,9 @@ pub struct PresentedFrame {
     /// The frame's [`InPlaceFrame::search_row`](crate::InPlaceFrame::search_row), the window row
     /// the cursor stands on while a search line holds the window, by which `present()` places it.
     pub search_row: Option<u32>,
+    /// The columns of the window's grid, at which Neovim wraps the range's rows, which `present()`
+    /// compares with the columns that fit the range's slot.
+    pub columns: usize,
 }
 
 /// Cells of one row that the page draws as one element, pinned to the column it starts at.
@@ -178,6 +181,7 @@ fn presentation(snapshot: &Snapshot, win: i64, focused: bool) -> Option<Presenta
             land: frame.land,
             search: frame.search,
             search_row: frame.search_row,
+            columns: grid.cols,
         },
         lines,
         cursor: on_grid.then(|| cursor(snapshot, grid)),

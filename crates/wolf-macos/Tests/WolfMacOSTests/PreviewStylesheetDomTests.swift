@@ -432,10 +432,13 @@ final class PreviewStylesheetDomTests: XCTestCase {
     assertCallCheck("patch-preview")
   }
 
-  /// D20. `metrics()` answers the same cell before and after a `present()`, a cell 2 px wider
-  /// under a root `letter-spacing` of 2px, and the first cell again once it is gone, and a
-  /// presentation drawn whole under it draws with the wider cell: the page measures the cell at
-  /// each call and keeps none (specs/edit-in-place-page.md#the-cell).
+  /// D20. `metrics()` answers the body's cell with nothing active, the code face's advance at the
+  /// body's font size wide and its line tall, and after a `present()` the presented paragraph's,
+  /// at its own size and line; a cell 2 px wider under a root `letter-spacing` of 2px, and the
+  /// first cell again once it is gone; and a presentation drawn whole under it draws with the
+  /// wider cell: the page measures the cell at each call and keeps none
+  /// (specs/edit-in-place-page.md#the-cell). Each advance is read by a span of the script's own at
+  /// that size, in a code block in a holder of no class.
   func testTheCellHoldsAcrossAPresentAndFollowsTheRootStyle() {
     guard let fixture = loadedFixture("paragraphs") else { return }
     defer { fixture.shutdown() }
@@ -457,11 +460,35 @@ final class PreviewStylesheetDomTests: XCTestCase {
           + " reads \(String(describing: cells["m1"]))")
       return
     }
+    let number = { (key: String) in (cells[key] as? Double) ?? .nan }
+    let field = { (key: String, name: String) in (cell(key)?[name] as? Double) ?? .nan }
+    let (bodySize, blockSize) = (cells["bodySize"] as? String, cells["blockSize"] as? String)
+    guard bodySize != nil, bodySize == blockSize, number("bodyLine") == number("blockLine") else {
+      XCTFail(
+        "premise: the presented paragraph must be set at the body's font size on its lines, so"
+          + " the cells before and after the present() are alike; the body reads"
+          + " \(String(describing: bodySize)) on \(number("bodyLine")) px lines and the paragraph"
+          + " \(String(describing: blockSize)) on \(number("blockLine")) px lines")
+      return
+    }
     XCTAssertEqual(
-      cell("m2").map { NSDictionary(dictionary: $0) },
-      cell("m1").map { NSDictionary(dictionary: $0) },
-      "metrics() after a present() must answer the cell it answered before, first m2 after it,"
-        + " second m1 before it: a cell that differs is a measurement the present() changed")
+      w1, number("bodyAdvance"), accuracy: 0.01,
+      "metrics() with nothing active must answer a cell as wide as the code face's advance at the"
+        + " body's \(String(describing: bodySize)), \(number("bodyAdvance")): m1 reads"
+        + " \(String(describing: cells["m1"])). NaN on the right is no advance read")
+    XCTAssertEqual(
+      field("m1", "height"), number("bodyLine"), accuracy: 0.01,
+      "metrics() with nothing active must answer a cell as tall as the body's line,"
+        + " \(number("bodyLine")): m1 reads \(String(describing: cells["m1"]))")
+    XCTAssertEqual(
+      field("m2", "width"), number("blockAdvance"), accuracy: 0.01,
+      "metrics() after a present() of the paragraph must answer a cell as wide as the code face's"
+        + " advance at its \(String(describing: blockSize)), \(number("blockAdvance")): m2 reads"
+        + " \(String(describing: cells["m2"]))")
+    XCTAssertEqual(
+      field("m2", "height"), number("blockLine"), accuracy: 0.01,
+      "metrics() after a present() of the paragraph must answer a cell as tall as its line,"
+        + " \(number("blockLine")): m2 reads \(String(describing: cells["m2"]))")
     let w3 = width("m3")
     XCTAssertEqual(
       w3, w1 + 2, accuracy: 0.01,
@@ -482,10 +509,10 @@ final class PreviewStylesheetDomTests: XCTestCase {
   }
 
   /// D32. On a page in Manuscript's style, `metrics()` answers a cell as tall as the page's own
-  /// `--wolf-baseline` on a root carrying no editor cell, the editor's cell height and a code
-  /// block's advance under the editor's cells on the root, and the first cell again once they are
-  /// gone: the cell's height and width follow the theme's rows, as wolf-gnome's DG17 reads them
-  /// (specs/edit-in-place-page.md#the-cell).
+  /// `--wolf-baseline` on a root carrying no editor cell, the editor's cell height and the code
+  /// face's advance at the body's font size under the editor's cells on the root, and the first
+  /// cell again once they are gone: the cell's height and width follow the theme's rows, as
+  /// wolf-gnome's DG17 reads them (specs/edit-in-place-page.md#the-cell).
   func testTheManuscriptCellFollowsTheEditorsCells() {
     let cellHeight = 30.0
     let cells = wolf_ffi_editor_cell_properties("manuscript", 17, cellHeight).toString()
@@ -521,13 +548,16 @@ final class PreviewStylesheetDomTests: XCTestCase {
         + " m2 reads \(String(describing: read["m2"])). \(baseline) is Manuscript's own height,"
         + " kept over the root's")
     let advance = read["advance"] as? Double ?? .nan
+    let size = read["size"] as? String ?? "(none)"
     XCTAssertGreaterThan(
-      advance, 0, "premise: a code block's advance under the editor's cells reads \(advance)")
+      advance, 0,
+      "premise: the code face's advance at the body's \(size) under the editor's cells reads"
+        + " \(advance)")
     XCTAssertEqual(
       field("m2", "width"), advance, accuracy: 0.01,
-      "metrics() under the editor's cells \(cells) must answer a cell as wide as a code block's"
-        + " advance there, \(advance), read in a holder of no class: m2 reads"
-        + " \(String(describing: read["m2"])). A 0 is a cell measured at no font size")
+      "metrics() under the editor's cells \(cells) must answer a cell as wide as the code face's"
+        + " advance at the body's font size there, \(size), \(advance), read by a span of that size"
+        + " in a holder of no class: m2 reads \(String(describing: read["m2"]))")
     XCTAssertEqual(
       cell("m3").map { NSDictionary(dictionary: $0) },
       cell("m1").map { NSDictionary(dictionary: $0) },
@@ -699,17 +729,44 @@ final class PreviewStylesheetDomTests: XCTestCase {
         + lines.joined(separator: "\n"), file: file, line: line)
   }
 
-  /// What D20 runs after `ACTIVE_RANGE_SCRIPT`, as wolf-gnome's DG9 runs it: `metrics()` once the
-  /// faces have loaded, after a `present()` of the first paragraph with no cursor, under a root
-  /// `letter-spacing` of 2px, the cell of a presentation of the same range drawn whole under it,
-  /// and `metrics()` once the property is gone.
+  /// What D20 runs after `ACTIVE_RANGE_SCRIPT`, as wolf-gnome's DG12 runs it: `metrics()` once the
+  /// faces have loaded; the computed font size and line height of the body and of the first
+  /// paragraph, and the code face's advance at each size, read by a span of that size in a code
+  /// block in a holder of no class among the body's children; `metrics()` after a `present()` of
+  /// that paragraph with no cursor, under a root `letter-spacing` of 2px, the cell of a
+  /// presentation of the same range drawn whole under it, and once the property is gone.
   private static let cellScript = """
     const W = window.__wolfInPlace;
     W.metrics();
     await document.fonts.ready;
     const m1 = W.metrics();
-    const [first, last] = document.querySelector('p[data-wolf-unit]').getAttribute('data-wolf-unit')
-      .split(' ')[0].split('-').map(Number);
+    const p = document.querySelector('p[data-wolf-unit]');
+    const advanceAt = (size) => {
+      const holder = document.createElement('div');
+      holder.setAttribute('style', 'position: absolute; top: 0; left: 0; width: 0; height: 0; ' +
+        'overflow: hidden');
+      const pre = document.createElement('pre');
+      const code = document.createElement('code');
+      const span = document.createElement('span');
+      span.style.setProperty('font-size', size);
+      span.textContent = '0'.repeat(100);
+      code.appendChild(span);
+      pre.appendChild(code);
+      holder.appendChild(pre);
+      document.body.appendChild(holder);
+      const advance = span.getBoundingClientRect().width / 100;
+      holder.remove();
+      return advance;
+    };
+    const body = getComputedStyle(document.body);
+    const block = getComputedStyle(p);
+    const bodySize = body.fontSize;
+    const blockSize = block.fontSize;
+    const bodyLine = parseFloat(body.lineHeight);
+    const blockLine = parseFloat(block.lineHeight);
+    const bodyAdvance = advanceAt(bodySize);
+    const blockAdvance = advanceAt(blockSize);
+    const [first, last] = p.getAttribute('data-wolf-unit').split(' ')[0].split('-').map(Number);
     const run = (text) => ({ col: 0, cells: text.length, text, fg: null, bg: null, sp: null,
       bold: false, italic: false, underline: false, undercurl: false, strikethrough: false });
     const presentation = (rows, whole) => ({
@@ -728,14 +785,15 @@ final class PreviewStylesheetDomTests: XCTestCase {
     const whole = W.cell(0, 0);
     document.documentElement.style.removeProperty('letter-spacing');
     const m4 = W.metrics();
-    return JSON.stringify({ m1, m2, m3, whole, m4 });
+    return JSON.stringify({ m1, m2, m3, whole, m4, bodySize, blockSize, bodyLine, blockLine,
+      bodyAdvance, blockAdvance });
     """
 
   /// What D32 runs after `ACTIVE_RANGE_SCRIPT`, as wolf-gnome's DG17 runs it, with `cells` the
   /// root-style declarations of the editor's cells: the page's `--wolf-baseline` and `metrics()`
-  /// once the faces have loaded, `metrics()` and a code block's advance read in a holder of no
-  /// class among the body's children once the root carries `cells`, and `metrics()` once they
-  /// are gone.
+  /// once the faces have loaded; once the root carries `cells`, `metrics()`, the body's computed
+  /// font size and the code face's advance at it, read by a span of that size in a code block in
+  /// a holder of no class among the body's children; and `metrics()` once they are gone.
   private static let manuscriptCellScript = """
     const W = window.__wolfInPlace;
     W.metrics();
@@ -755,6 +813,8 @@ final class PreviewStylesheetDomTests: XCTestCase {
     const pre = document.createElement('pre');
     const code = document.createElement('code');
     const span = document.createElement('span');
+    const size = getComputedStyle(document.body).fontSize;
+    span.style.setProperty('font-size', size);
     span.textContent = '0'.repeat(100);
     code.appendChild(span);
     pre.appendChild(code);
@@ -766,7 +826,7 @@ final class PreviewStylesheetDomTests: XCTestCase {
       root.removeProperty(name);
     }
     const m3 = W.metrics();
-    return JSON.stringify({ baseline, m1, m2, advance, m3 });
+    return JSON.stringify({ baseline, m1, m2, size, advance, m3 });
     """
 
   /// What D21 runs between `ACTIVE_RANGE_SCRIPT` and `MEASURE_SCRIPT`, as wolf-gnome's DG10 runs

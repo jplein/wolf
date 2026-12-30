@@ -192,10 +192,11 @@ extension PaneContainerView {
   /// (hence the frame's top) and the editor's cells a Manuscript page sets its text on.
   ///
   /// Each edit-in-place page is then presented its window's frame (`presentPageFrames(_:)`), and
-  /// asked its grid when its shape changed (`askPageGrid(win:)`). A window whose page stops being
-  /// an edit-in-place page drops its grid record, and the pass then ends with `syncGridSizes()`,
-  /// so its pane takes the native cells' size in the same wake, and forgets what it recorded as
-  /// handed to the page (`forgetPageRecords(win:)`).
+  /// asked its grid when its shape changed (`askPageGrid(win:)`); a present that changes the
+  /// columns that fit its slot has the page post it (`pageGridPosted(win:answer:)`). A window
+  /// whose page stops being an edit-in-place page drops its grid record, and the pass then ends
+  /// with `syncGridSizes()`, so its pane takes the native cells' size in the same wake, and
+  /// forgets what it recorded as handed to the page (`forgetPageRecords(win:)`).
   func syncPreviewWebViews() {
     let wasInPlace = Set(pageKinds.filter { $0.value == .editInPlace }.keys)
     pageKinds.removeAll(keepingCapacity: true)
@@ -542,6 +543,16 @@ extension PaneContainerView {
     config.userContentController.addUserScript(
       WKUserScript(
         source: PagePresentationSeam.scrollScriptJS,
+        injectionTime: .atDocumentStart,
+        forMainFrameOnly: true, in: Self.previewWorld))
+
+    // The page's grid, posted when the columns that fit its slot change (`pageGridPosted`).
+    config.userContentController.add(
+      PageGridHandler(win: win, container: self), contentWorld: Self.previewWorld,
+      name: PagePresentationSeam.gridHandlerName)
+    config.userContentController.addUserScript(
+      WKUserScript(
+        source: PagePresentationSeam.gridScriptJS,
         injectionTime: .atDocumentStart,
         forMainFrameOnly: true, in: Self.previewWorld))
 
@@ -920,10 +931,9 @@ extension PaneContainerView {
 
   /// Asks window `win`'s loaded edit-in-place page, with no full load in flight, the grid that
   /// fits it, when its shape differs from the one it was last asked at (`pageShapesAsked`), and
-  /// resizes its pane's grid to the answer when that differs from the size last sent
-  /// (`pageGridSizes`). Until the page answers, the grid keeps the size it had. A grid that keeps
-  /// its size has the page asked its view (`askPageView(win:)`) once the answer is in; a resized
-  /// one has it asked by the present of the frame the resize brings.
+  /// takes the answer (`pageGridAnswered(win:web:answer:)`). Until the page answers, the grid
+  /// keeps the size it had. A page whose shape stands posts its grid itself when the columns that
+  /// fit its slot change (`pageGridPosted(win:answer:)`).
   func askPageGrid(win: Int64) {
     guard let web = previewWebViews[win], previewLoadedWins.contains(win),
       previewNavigations[win] == nil
@@ -936,25 +946,41 @@ extension PaneContainerView {
     web.callAsyncJavaScript(
       PagePresentationSeam.metricsJS, arguments: [:], in: nil, in: Self.previewWorld
     ) { [weak self, weak web] result in
-      // The answer is stale once the web view went or its page stopped being an edit-in-place one.
-      guard let self, let web, self.previewWebViews[win] === web,
-        self.pageKinds[win] == .editInPlace
-      else { return }
+      guard let self, let web else { return }
       var answer: Any?
       if case .success(let value) = result { answer = value }
-      // Core may read a view sent with a resize before Neovim reports the resized grid.
-      // See notes/crates-wolf-macos-Sources-WolfMacOS-decisions-edit-in-place.md#the-pages-view
-      guard
-        let size = PagePresentationSeam.resize(
-          answer: PagePresentationSeam.gridSize(answer: answer), lastSent: self.pageGridSizes[win]),
-        let pane = self.paneForWin(win), let grid = self.panes[pane]?.boundGrid
-      else {
-        self.askPageView(win: win)
-        return
-      }
-      self.pageGridSizes[win] = size
-      self.handle.resize_grid(grid, size.cols, size.rows)
+      self.pageGridAnswered(win: win, web: web, answer: answer)
     }
+  }
+
+  /// Takes the grid that window `win`'s page `web` posted, `answer`, as an asked one, while that
+  /// page is the window's, has loaded and has no full load in flight.
+  func pageGridPosted(win: Int64, answer: Any?) {
+    guard let web = previewWebViews[win], previewLoadedWins.contains(win),
+      previewNavigations[win] == nil
+    else { return }
+    pageGridAnswered(win: win, web: web, answer: answer)
+  }
+
+  /// Resizes window `win`'s pane's grid to `answer`, the grid its page `web` answered or posted,
+  /// when that differs from the size last sent (`pageGridSizes`). A grid that keeps its size has
+  /// the page asked its view (`askPageView(win:)`); a resized one has it asked by the present of
+  /// the frame the resize brings.
+  private func pageGridAnswered(win: Int64, web: WKWebView, answer: Any?) {
+    // The answer is stale once the web view went or its page stopped being an edit-in-place one.
+    guard previewWebViews[win] === web, pageKinds[win] == .editInPlace else { return }
+    // Core may read a view sent with a resize before Neovim reports the resized grid.
+    // See notes/crates-wolf-macos-Sources-WolfMacOS-decisions-edit-in-place.md#the-pages-view
+    guard
+      let size = PagePresentationSeam.resize(
+        answer: PagePresentationSeam.gridSize(answer: answer), lastSent: pageGridSizes[win]),
+      let pane = paneForWin(win), let grid = panes[pane]?.boundGrid
+    else {
+      askPageView(win: win)
+      return
+    }
+    pageGridSizes[win] = size
+    handle.resize_grid(grid, size.cols, size.rows)
   }
 
   /// The completion of a body swapped into window `win`'s page in place, which recovers through

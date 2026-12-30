@@ -1,8 +1,9 @@
 //! The edit-in-place frame smokes: the page of an edit pane that edits in place shows its cursor's
 //! unit as raw source in its slot, the rows of its window's frame, which typing changes; the
 //! pane's grid is sized in the page's cells while it shows the page, again once a full-width flip
-//! widens the page, and in the native cells otherwise; another pane's page and a preview beside it
-//! keep their own; and a window that loses the keyboard draws a hollow cursor.
+//! widens the page or the cursor moves to a block whose slot fits other columns, and in the native
+//! cells otherwise; another pane's page and a preview beside it keep their own; and a window that
+//! loses the keyboard draws a hollow cursor.
 //!
 //! The main observable is the active-range log, `page_presentation::ACTIVE_RANGE_LOG_ENV`, which
 //! the app writes to its stderr in the cage log: each script a pane sends that changes its page's
@@ -507,7 +508,7 @@ exit 0
 /// | FR8 | the last reading to M7 presents `6-8` with `["Charlie paragraphX", "Y", ""]`; every reading from M6 to M7 has a slot and hides exactly `6-7` or `6-8` | discriminator |
 /// | — | the last reading to M8 has the rows `[x × (c − 1), "Y", ""]`, `c` its `cell.columns` | premise |
 /// | FR3 | the last reading to M9 has the rows `[x × (c − 1) + "y", "y", "Y", ""]`, a slot one `cell.height` taller and `9-10`'s top one `cell.height` lower than the last reading to M8 | discriminator |
-/// | FR5b | that reading's first row is as many characters as G1's width | discriminator |
+/// | FR5b | that reading's first row is as many characters as its own `cell.columns`, which are fewer than G1's width | discriminator |
 /// | FR7 | P equals N; the last reading to M10 presents `3-5` with [`FR_BRAVO_ROWS`], and G2 is its `[cell.columns, cell.rows]` | discriminator |
 /// | FR12 | the last reading to M11 is `deactivate`, with no slot, nothing hidden and no rows | discriminator |
 ///
@@ -807,14 +808,20 @@ fn edit_in_place_page_presents_the_cursors_unit_under_cage() {
         },
     );
     let first_row = wrapped.and_then(|line| line.rows()?.first().map(|row| row.chars().count()));
+    let wrapped_cols = wrapped.and_then(|line| line.page["cell"]["columns"].as_i64());
     pt_check(
         &mut failures,
         "FR5b",
-        first_row.is_some_and(|len| i64::try_from(len).is_ok_and(|len| len == g1[0])),
+        first_row
+            .zip(wrapped_cols)
+            .is_some_and(|(len, cols)| i64::try_from(len).is_ok_and(|len| len == cols))
+            && wrapped_cols.is_some_and(|cols| cols < g1[0]),
         || {
             format!(
-                "the wrapped line's first row is {first_row:?} characters, not G1's width \
-                 {}: a line as long as the width plus one does not wrap at the page's grid",
+                "the wrapped line's first row is {first_row:?} characters, and must be the \
+                 reading's own cell.columns {wrapped_cols:?}, the indented paragraph's, which \
+                 must be fewer than G1's width {}, line 3's: a first row of G1's width is a line \
+                 wrapped at the grid of the block the cursor left",
                 g1[0]
             )
         },
@@ -1362,7 +1369,7 @@ const FD_CODES: &str = "Exit 169: Neovim did not answer readback G, after the fu
 /// [`POINTER_PREAMBLE`], [`EXTRAS_HELPERS`] and [`FR_HELPERS`].
 ///
 /// Open [`FR_DOC_FILE`] on line 3 and toggle it in place, M1. `:WolfFullWidth`, then move to
-/// line 1, M2, and read G. Each marker follows a settle.
+/// line 10, M2, and read G. Each marker follows a settle.
 ///
 /// ## Exit codes it adds to [`POINTER_PREAMBLE`]'s 11-15
 ///
@@ -1379,7 +1386,7 @@ echo "$FD_M1" >&2
 # --- The flip, then a move that presents the wider page ------------------------
 nvim_ex "WolfFullWidth"
 sleep "$EDIT_SETTLE"
-nvim_ex "call cursor(1, 1)"
+nvim_ex "call cursor(10, 1)"
 sleep "$MOVE_SETTLE"
 echo "$FD_M2" >&2
 read_back "$FD_G" "[winwidth(0), winheight(0), win_getid()]" 169
@@ -1396,8 +1403,9 @@ exit 0
 ///
 /// One launch in a lone pane at [`FULLWIDTH_SMOKE_FONT_PT`], where the column cap binds, with
 /// [`ACTIVE_RANGE_LOG_ENV`] set. [`FD_BODY`] toggles [`FR_DOC_FILE`] in place, flips it to full
-/// width and moves the cursor to the heading, so that the page is presented again under the
-/// wider root. G is `[winwidth(0), winheight(0), win_getid()]`, read after the move; only the
+/// width and moves the cursor to line 10, `Filler paragraph 01.`, a paragraph after a heading
+/// as `3-5` is, so that the page is presented again under the wider root with a slot that starts
+/// where `3-5`'s did. G is `[winwidth(0), winheight(0), win_getid()]`, read after the move; only the
 /// lines of the window it names are read.
 ///
 /// ## Assertions
@@ -1408,7 +1416,7 @@ exit 0
 /// | ID | assertion | kind |
 /// | --- | --- | --- |
 /// | — | [`fr_body`]'s unit table is [`fr_units`]; the scenario ran; G exists; each marker is one whole line of the cage log, in order; every active-range line parses | precondition |
-/// | — | the last reading to M1 presents `3-5` with [`FR_BRAVO_ROWS`]; the last to M2 presents `1-2` with `["# Alpha heading", ""]` and answers more columns than the last to M1 | premise |
+/// | — | the last reading to M1 presents `3-5` with [`FR_BRAVO_ROWS`]; the last to M2 presents `10-11` with `["Filler paragraph 01.", ""]` and answers more columns than the last to M1 | premise |
 /// | FR13 | G's `[w, h]` is `[cell.columns, cell.rows]` of the last reading to M2 | discriminator |
 ///
 /// ## Premises
@@ -1467,20 +1475,20 @@ fn edit_in_place_grid_takes_the_wider_pages_answer_under_cage() {
     let widened = log.last_before(win, 2);
     let capped_grid = capped.and_then(FrLine::grid);
     let widened_grid = widened.and_then(FrLine::grid);
-    let heading = ["# Alpha heading", ""];
+    let filler = ["Filler paragraph 01.", ""];
     pt_check(
         &mut failures,
         "FR13",
         capped.is_some_and(|line| line.presents("3-5", &FR_BRAVO_ROWS))
-            && widened.is_some_and(|line| line.presents("1-2", &heading))
+            && widened.is_some_and(|line| line.presents("10-11", &filler))
             && capped_grid
                 .zip(widened_grid)
                 .is_some_and(|(capped, widened)| widened[0] > capped[0]),
         || {
             format!(
                 "premise: window {win}'s last reading to M1 must present 3-5 with \
-                 {FR_BRAVO_ROWS:?}, and its last to M2, after the flip and the move, 1-2 with \
-                 {heading:?} and more columns than the first: they answer {capped_grid:?} and \
+                 {FR_BRAVO_ROWS:?}, and its last to M2, after the flip and the move, 10-11 with \
+                 {filler:?} and more columns than the first: they answer {capped_grid:?} and \
                  {widened_grid:?}. The readings are {} and {}",
                 capped.map_or_else(|| "none".to_owned(), FrLine::text),
                 widened.map_or_else(|| "none".to_owned(), FrLine::text)
@@ -1498,6 +1506,283 @@ fn edit_in_place_grid_takes_the_wider_pages_answer_under_cage() {
                  after it sends a changed root style. The capped page's answer {capped_grid:?} \
                  means the grid kept the size it had before the flip",
                 &g[..2]
+            )
+        },
+    );
+
+    assert!(
+        failures.is_empty(),
+        "{SMOKE}: {} of the assertions failed. The cage log is at {}.\n{}",
+        failures.len(),
+        log.path.display(),
+        failures.join("\n")
+    );
+}
+
+// --- FE: the grid follows the cursor's block ---------------------------------------------------
+
+/// The markers [`FE_BODY`] writes to stderr, in order; each splits the cage log.
+const FE_MARKERS: [&str; 7] = [
+    "FE_M1_ARRIVED",
+    "FE_M2_ON_HEADING",
+    "FE_M3_LONG_HEADING",
+    "FE_M4_ON_PARAGRAPH",
+    "FE_M5_BACK_ON_HEADING",
+    "FE_M6_ON_LINE_3",
+    "FE_M7_ON_LONG_H2",
+];
+
+/// What each of [`FE_BODY`]'s exit codes means, for failure messages.
+const FE_CODES: &str = "Exit 177: Neovim did not answer readback W1, on the heading. 178: W2, on \
+     the paragraph. 179: W3, back on the heading.";
+
+/// Body of [`edit_in_place_grid_follows_the_cursors_block_under_cage`], appended to
+/// [`POINTER_PREAMBLE`], [`EXTRAS_HELPERS`] and [`FR_HELPERS`].
+///
+/// Open [`FR_DOC_FILE`] on line 3 and toggle it in place, M1. Move to line 1, M2, read W1; set
+/// line 1 to `# ` and as many `x` as the window is wide, M3. Move to line 6, M4, read W2; move to
+/// line 1, M5, read W3. Move to line 3, M6; set line 120 to `## ` and three fewer `x` than the
+/// window is wide and move to its end, M7. Each marker follows a settle.
+///
+/// ## Exit codes it adds to [`POINTER_PREAMBLE`]'s 11-15
+///
+/// | code | meaning |
+/// | --- | --- |
+/// | `177` to `179` | Neovim did not answer readback W1, W2 or W3 |
+const FE_BODY: &str = r#"
+nvim_ex "e $FR_DOC"
+nvim_ex "call cursor(3, 1)"
+nvim_ex "WolfToggleEditInPlace"
+sleep "$FR_PAGE_SETTLE"
+echo "$FE_M1" >&2
+
+# --- The heading, and a heading line as long as its columns ---------------------
+nvim_ex "call cursor(1, 1)"
+sleep "$MOVE_SETTLE"
+echo "$FE_M2" >&2
+read_back "$FE_W1" "[winwidth(0), winheight(0), win_getid()]" 177
+nvim_ex "call setline(1, '# ' . repeat('x', winwidth(0)))"
+sleep "$EDIT_SETTLE"
+echo "$FE_M3" >&2
+
+# --- The indented paragraph, and back ------------------------------------------
+nvim_ex "call cursor(6, 1)"
+sleep "$MOVE_SETTLE"
+echo "$FE_M4" >&2
+read_back "$FE_W2" "[winwidth(0), winheight(0)]" 178
+nvim_ex "call cursor(1, 1)"
+sleep "$MOVE_SETTLE"
+echo "$FE_M5" >&2
+read_back "$FE_W3" "[winwidth(0), winheight(0)]" 179
+
+# --- One move to a long heading below the viewport -----------------------------
+nvim_ex "call cursor(3, 1)"
+sleep "$MOVE_SETTLE"
+echo "$FE_M6" >&2
+nvim_ex "call setline(120, '## ' . repeat('x', winwidth(0) - 3))"
+nvim_ex "call cursor(120, 9999)"
+sleep "$EDIT_SETTLE"
+echo "$FE_M7" >&2
+
+hsend quit
+exit 0
+"#;
+
+/// The rows a heading line of `marks`, a space and `count` `x`s, then the unit's blank line, take
+/// on a grid `cols` wide: `linebreak` breaks the line after its space when the run does not fit
+/// beside the marks, and the run wraps at the width.
+fn heading_rows(marks: &str, count: usize, cols: usize) -> Vec<String> {
+    if marks.len() + 1 + count <= cols {
+        return vec![format!("{marks} {}", "x".repeat(count)), String::new()];
+    }
+    let mut rows = vec![marks.to_owned()];
+    rows.extend(x_rows(count, cols.max(1)));
+    rows
+}
+
+/// **The grid of an edit pane that shows its page follows the cursor's block: a heading's slot
+/// fits fewer columns than an indented paragraph's, the grid takes each block's as the cursor
+/// moves between them, and the rows wrap there; and once the grid follows one move to a long
+/// heading below the viewport, the cursor shows.**
+///
+/// ## The scenario
+///
+/// One launch in a lone pane at the default font, with [`ACTIVE_RANGE_LOG_ENV`] set.
+/// [`FE_BODY`] moves the cursor from line 3 to the heading on line 1, makes that line a heading
+/// as long as the window is wide, moves to the indented paragraph on line 6 and back to the
+/// heading, then from line 3 moves once to the end of line 120, made an `h2` exactly as long as
+/// line 3's window is wide. A readback `W` is `[winwidth(0), winheight(0)]`, W1 also naming the
+/// window whose lines are read.
+///
+/// ## Assertions
+///
+/// Preconditions panic first. The assertions are each evaluated and collected, and the test fails
+/// at the end listing every failed one by its ID.
+///
+/// | ID | assertion | kind |
+/// | --- | --- | --- |
+/// | — | [`fr_body`]'s unit table is [`fr_units`]; the scenario ran; every readback exists; each marker is one whole line of the cage log, in order; every active-range line parses | precondition |
+/// | — | the last reading to M2 presents `1-2` with `["# Alpha heading", ""]`; the last to M4 presents `6-7` with `["Charlie paragraph", ""]` | premise |
+/// | FR14 | W1 is `[cell.columns, cell.rows]` of the last reading to M2, W2 that of the last to M4, W3 equals W1, and W1's columns are fewer than W2's; the last readings to M3 and to M5 present `1-2` with line 1's `#` and its `x`s wrapped at W1's columns | discriminator |
+/// | FR15 | the last reading to M7 presents `120-121` with line 120's `##` and its `x`s wrapped at its own `cell.columns`, on more than one row of text, those columns fewer than the last reading to M6's; its cursor's box lies within the viewport | discriminator |
+///
+/// ## Premises
+///
+/// - `runtime/nvim/init.lua` sets `linebreak`, so a heading line of marks, a space and a run of
+///   `x` too long to stand beside them breaks after the space, and the run wraps at the width.
+///   `nix develop --command tools/nvim-probe.sh --ui 20x8 --wolf --only grid_line --ex 'edit
+///   p.md' --ex 'call setline(1, ["# " . repeat("x", 20), "", "## " . repeat("x", 30), "",
+///   "end"])'` drew the rows `#`, twenty `x`, an empty one, `##`, twenty `x` and ten `x`.
+/// - In each theme a heading is set larger than a paragraph and the paragraph on line 6 follows
+///   one, so its slot fits more columns than the heading's: the premise row and FR14 read both.
+/// - Line 120 lies below the viewport while the cursor is on line 3, so the move to it scrolls.
+#[test]
+fn edit_in_place_grid_follows_the_cursors_block_under_cage() {
+    const SMOKE: &str = "edit_in_place_grid_follows_the_cursors_block_under_cage";
+
+    assert_fr_units(SMOKE);
+    let runtime_dir = require_smoke_env();
+    let cwd = make_temp_cwd();
+    write_fr_doc(SMOKE, &cwd);
+    let out_png = runtime_dir.join("wolf_gnome_fr_e_unused.png");
+    let read = |name: &str| runtime_dir.join(format!("wolf_gnome_fr_e_{name}.txt"));
+    let (w1_path, w2_path, w3_path) = (read("w1"), read("w2"), read("w3"));
+    for path in [&w1_path, &w2_path, &w3_path] {
+        clear_evidence(path, SMOKE);
+    }
+
+    let script = format!("{EXTRAS_HELPERS}\n{FR_HELPERS}\n{FE_BODY}");
+    let mut cmd = pointer_command(&script, &cwd, &runtime_dir, &out_png);
+    cmd.env(ACTIVE_RANGE_LOG_ENV, "1")
+        .env("FR_DOC", FR_DOC_FILE)
+        .env("FR_PAGE_SETTLE", FR_PAGE_SETTLE)
+        .env("FE_W1", &w1_path)
+        .env("FE_W2", &w2_path)
+        .env("FE_W3", &w3_path);
+    for (n, marker) in FE_MARKERS.iter().enumerate() {
+        cmd.env(format!("FE_M{}", n + 1), marker);
+    }
+    let status = cmd
+        .status()
+        .expect("failed to spawn `cage` for the headless edit-in-place block-grid scenario");
+    if !status.code().is_some_and(|code| FE_EXITS.contains(&code)) {
+        assert_pointer_scenario_succeeded(SMOKE, status, &cwd, &out_png);
+    }
+
+    // --- Preconditions ----------------------------------------------------------------
+    let evidence = Evidence {
+        smoke: SMOKE,
+        status,
+        files: &[&w1_path, &w2_path, &w3_path],
+        codes: FE_CODES,
+    };
+    evidence.require(&[&w1_path, &w2_path, &w3_path], "W1 to W3");
+    let w1 = read_ints(&w1_path, 3, SMOKE);
+    let w2 = read_ints(&w2_path, 2, SMOKE);
+    let w3 = read_ints(&w3_path, 2, SMOKE);
+    let win = w1[2];
+    let log = FrLog::read(SMOKE, &runtime_dir, &FE_MARKERS);
+    log.print(SMOKE);
+    eprintln!("{SMOKE} readings: W1 {w1:?}, W2 {w2:?}, W3 {w3:?}; window {win}");
+
+    // --- The assertions, collected ------------------------------------------------------
+    let mut failures = Vec::new();
+    let text = |line: Option<&FrLine>| line.map_or_else(|| "none".to_owned(), FrLine::text);
+
+    let on_heading = log.last_before(win, 2);
+    let on_paragraph = log.last_before(win, 4);
+    let charlie = ["Charlie paragraph", ""];
+    pt_check(
+        &mut failures,
+        "FR14",
+        on_heading.is_some_and(|line| line.presents("1-2", &["# Alpha heading", ""]))
+            && on_paragraph.is_some_and(|line| line.presents("6-7", &charlie)),
+        || {
+            format!(
+                "premise: window {win}'s last reading to M2 must present 1-2 with its heading, \
+                 and its last to M4 6-7 with {charlie:?}. They are {} and {}",
+                text(on_heading),
+                text(on_paragraph)
+            )
+        },
+    );
+    let (heading_grid, paragraph_grid) = (
+        on_heading.and_then(FrLine::grid),
+        on_paragraph.and_then(FrLine::grid),
+    );
+    pt_check(
+        &mut failures,
+        "FR14",
+        heading_grid.is_some_and(|grid| w1[..2] == grid)
+            && paragraph_grid.is_some_and(|grid| w2[..] == grid)
+            && w3 == w1[..2]
+            && w1[0] < w2[0],
+        || {
+            format!(
+                "on the heading W1 {:?} must be the page's [cell.columns, cell.rows] \
+                 {heading_grid:?}, on the paragraph W2 {w2:?} its {paragraph_grid:?}, back on the \
+                 heading W3 {w3:?} W1 again, and W1's columns fewer than W2's. A W equal to the \
+                 W before it is a grid that was not resized for the move",
+                &w1[..2]
+            )
+        },
+    );
+    let cols = usize::try_from(w1[0]).unwrap_or(0);
+    let alpha = heading_rows("#", cols, cols);
+    let alpha: Vec<&str> = alpha.iter().map(String::as_str).collect();
+    for k in [3, 5] {
+        let line = log.last_before(win, k);
+        pt_check(
+            &mut failures,
+            "FR14",
+            line.is_some_and(|line| line.presents("1-2", &alpha)),
+            || {
+                format!(
+                    "with line 1 `# ` and {cols} `x`s, window {win}'s last reading to M{k} must \
+                     present 1-2 with the rows {alpha:?}, wrapped at the heading's W1 columns; it \
+                     is {}",
+                    text(line)
+                )
+            },
+        );
+    }
+
+    let on_line_3 = log.last_before(win, 6);
+    let long = log.last_before(win, 7);
+    let start_cols = on_line_3.and_then(|line| line.cell("columns"));
+    let long_cols = long.and_then(|line| line.cell("columns"));
+    let count = start_cols.map_or(0, |c| (c as usize).saturating_sub(3));
+    let want = long_cols.map(|c| heading_rows("##", count, c as usize));
+    let presented = long.zip(want.as_ref()).is_some_and(|(line, want)| {
+        let want: Vec<&str> = want.iter().map(String::as_str).collect();
+        line.presents("120-121", &want) && want.len() > 2
+    });
+    let cursor_shows = long.is_some_and(|line| {
+        let (Some(top), Some(height), Some(viewport)) = (
+            line.page["cursor"]["top"].as_f64(),
+            line.page["cursor"]["height"].as_f64(),
+            line.number("viewport"),
+        ) else {
+            return false;
+        };
+        top >= -FR_TOLERANCE_PX && top + height <= viewport + FR_TOLERANCE_PX
+    });
+    pt_check(
+        &mut failures,
+        "FR15",
+        presented
+            && long_cols
+                .zip(start_cols)
+                .is_some_and(|(long, start)| long < start)
+            && cursor_shows,
+        || {
+            format!(
+                "after one move from line 3, at {start_cols:?} columns, to the end of line 120, \
+                 `##` and {count} `x`s, window {win}'s last reading must present 120-121 with the \
+                 rows {want:?}, wrapped at its own cell.columns {long_cols:?}, fewer than line \
+                 3's, on more than one row of text, and its cursor's box must lie within the \
+                 viewport. It is {}",
+                text(long)
             )
         },
     );

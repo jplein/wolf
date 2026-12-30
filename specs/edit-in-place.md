@@ -98,7 +98,7 @@ Neither front-end presents a page whose full load is in flight, whether that loa
 
 When the active range is taller than the window, the window shows the slice of it that covers the page's viewport. The page's `view()` ([The view](edit-in-place-page.md#the-view)) answers where the page is scrolled, and a front-end forwards that string unread as `InputEvent::PageView { win, view }` on the input channel, so it is ordered with the input around it and reaches a session server as an operation. The input pump fuses a run of queued views of one window into the last.
 
-A front-end asks the page of an `in_place` window for its view when the page has scrolled, after each `present()`, and each time it takes the page's answer for [the pane's grid](#the-panes-grid) and sends Neovim no resize, since core can read a view sent with a resize against the grid from before it.
+A front-end asks the page of an `in_place` window for its view when the page has scrolled, after each `present()`, and each time it takes the page's answer for [the pane's grid](#the-panes-grid), asked or posted at a `wolfgrid`, and sends Neovim no resize, since core can read a view sent with a resize against the grid from before it.
 
 A front-end asks a preview's page as [The view](preview-navigation.md#the-view) says, and nothing of a page whose full load is in flight, keeps at most one ask of a page out, and once that one is answered asks again when it would have asked meanwhile. It forwards no `null` answer, and none equal to the last it forwarded.
 
@@ -166,7 +166,9 @@ Neovim holds the page's last answer, which comes back only once a present or a s
 
 ## The pane's grid
 
-While an edit pane that edits in place shows its page, its grid is sized in the page's cells, the columns and rows `metrics()` answers ([The cell](edit-in-place-page.md#the-cell)), so a raw line wraps at the page's content column, and it is sized in the native cells again once the pane shows its plain grid. The cell is the page's theme's, so a front-end asks the page for them again after each full load, and resizes the grid only when they differ from those it last sent.
+While an edit pane that edits in place shows its page, its grid is sized in the page's cells, the columns and rows `metrics()` answers ([The cell](edit-in-place-page.md#the-cell)), so a raw line wraps at the right edge of the active range's slot, and it is sized in the native cells again once the pane shows its plain grid. The cell and the columns are the active range's in the page's theme, so they change as the cursor moves to a block of another size or indent, a `/` or `?` line's landing range included.
+
+A front-end takes the page's answer after each full load and each change of the page's size or root style. It learns that the columns changed from the page's `wolfgrid` event, which `present()` sends on `window` when the columns that fit its slot differ from those `metrics()` last answered, so nothing is asked of the page while they stand. It resizes the grid only when the answer differs from the size it last sent.
 
 ## Clicks
 

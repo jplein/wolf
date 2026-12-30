@@ -787,6 +787,9 @@ exit_bands! {
     /// The exit codes `edit_in_place_frames::FC_BODY` adds to [`POINTER_PREAMBLE`]'s 11-15 and
     /// 40, between [`TPK_KILL_EXITS`] and [`CT_EXITS`].
     FC_EXITS = 177..=179;
+    /// The exit codes `edit_in_place_frames::FE_BODY` adds to [`POINTER_PREAMBLE`]'s 11-15 and
+    /// 40, [`FC_EXITS`]'s, which its file's scenarios share.
+    FE_EXITS = 177..=179;
     /// The exit code `edit_in_place_frames::FD_BODY` adds to [`POINTER_PREAMBLE`]'s 11-15 and 40,
     /// between [`CTB_EXITS`] and [`HT_EXITS`].
     FD_EXITS = 169..=169;
@@ -832,6 +835,8 @@ const SHARED_EXIT_BANDS: &[(&str, &str)] = &[
     ("PDB_EXITS", "FA_EXITS"),
     ("PDB_EXITS", "FB_EXITS"),
     ("TH_EXITS", "FC_EXITS"),
+    ("TH_EXITS", "FE_EXITS"),
+    ("FC_EXITS", "FE_EXITS"),
     ("TH_LATE_EXITS", "FD_EXITS"),
     ("IF_EXITS", "SLA_EXITS"),
     ("IF_SCROLL_EXITS", "SLA_EXITS"),

@@ -233,6 +233,8 @@ const play = (c, mode) => {
   W.paint('');
   window.scrollTo(0, 0);
   W.swap(c.older, c.from);
+  // A front-end asks a page's grid once its body is in, so the probe holds a size before the call.
+  W.metrics();
   layout();
   const { pick, later } = fates(c.patch, keyOf());
   const older = partsNow();
@@ -281,6 +283,8 @@ const play = (c, mode) => {
   }
   W.paint(paintOf(c.paint.map((fate) => firstTag(there(pick[fate]))), c.to));
   layout();
+  // The body as the call left it, before the readings below measure the cell again.
+  const body = document.body.cloneNode(true);
   const out = { answered, slot: W.slot(), view: W.view(), metrics: W.metrics(),
     scrollY: window.scrollY, highlights: highlights(), margins: margins() };
   out.painted = (out.highlights['wolf-search'] || []).length;
@@ -299,7 +303,7 @@ const play = (c, mode) => {
   out.kept = marked.map(([fate, j]) => [fate, (blocksOf(newer[j])[0] || {}).__wolfKept === fate]);
   out.key = document.body.firstChild === first;
   out.held = children.filter((node) => node.parentNode === document.body).length;
-  out.body = document.body.cloneNode(true);
+  out.body = body;
   return out;
 };
 // The first child of the body where `a` and `b` differ, as each one's start, for a message.
@@ -860,24 +864,25 @@ fn cases(group: &str) -> Option<Vec<Value>> {
 /// another name.
 ///
 /// It installs [`ACTIVE_RANGE_SCRIPT`] and plays each case of the group: it swaps the case's
-/// older body in as version [`FROM`], makes active a unit of the older part the case's `range`
-/// names, the middle part the patch replaces, keeps or moves, scrolls it into view, paints a
-/// range in a unit of each part its `paint` names, and, with `whole`, draws the window whole and
-/// scrolls the page. It then brings the newer body in by `patch()` of [`diff`]'s patch, and again
-/// from the same start by `swap()` of the newer body as version [`TO`], each followed by a
-/// `present()` of the unit in the part that took the range's part's place, or a `reapply()`, and
-/// the paint of the same units in the newer body, and a landing after a window shown whole. A
-/// string that paints a unit also carries a point at the start of its text. A refused case holds
-/// its body and hands the page its patch, twice when it says so.
+/// older body in as version [`FROM`], asks its `metrics()` as a front-end asks a page's grid once
+/// its body is in, makes active a unit of the older part the case's `range` names, the middle
+/// part the patch replaces, keeps or moves, scrolls it into view, paints a range in a unit of each
+/// part its `paint` names, and, with `whole`, draws the window whole and scrolls the page. It
+/// then brings the newer body in by `patch()` of [`diff`]'s patch, and again from the same start
+/// by `swap()` of the newer body as version [`TO`], each followed by a `present()` of the unit in
+/// the part that took the range's part's place, or a `reapply()`, and the paint of the same units
+/// in the newer body, and a landing after a window shown whole. A string that paints a unit also
+/// carries a point at the start of its text. A refused case holds its body and hands the page its
+/// patch, twice when it says so.
 ///
 /// It returns a JSON string for [`check`] of, for each case in order, whether each way answered
-/// true, whether the two bodies are equal by `isEqualNode`, the `slot()`, `view()`, `metrics()`,
-/// scroll position, painted ranges and edge margins that differ between them, the second slot's
-/// box and the landing's scroll for a window shown whole, whether each marked node is the same
-/// node after each way, and each way's markers standing right after the patch or swap, standing
-/// after the final paint, and among those standing more than half a pixel from the start of
-/// their unit's first counted text node; or for a refused case, what each patch answered and
-/// whether the body stood unchanged.
+/// true, whether the two bodies as that call and paint left them are equal by `isEqualNode`, the
+/// `slot()`, `view()`, `metrics()`, scroll position, painted ranges and edge margins that differ
+/// between them, the second slot's box and the landing's scroll for a window shown whole, whether
+/// each marked node is the same node after each way, and each way's markers standing right after
+/// the patch or swap, standing after the final paint, and among those standing more than half a
+/// pixel from the start of their unit's first counted text node; or for a refused case, what each
+/// patch answered and whether the body stood unchanged.
 #[must_use]
 pub fn script(group: &str) -> Option<String> {
     let cases = cases(group)?;

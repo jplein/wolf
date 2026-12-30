@@ -15,7 +15,8 @@ import XCTest
 /// text is the page's own, a click focuses its pane, a link is followed but with Option, a
 /// preview's page asks nothing, and a press on the pane's strip sends Neovim nothing. On the
 /// rows, a double click selects a word in Neovim, a Shift press extends the selection and a
-/// right press asks nothing; and a move at a press's own point on rendered text makes no drag.
+/// right press asks nothing; a move at a press's own point on rendered text makes no drag; and a
+/// click left of the slot, in its block's indent, places the cursor at its row's first cell.
 ///
 /// Each test builds an `EditInPlaceViewFixture` over `source` and waits for its page. AppKit
 /// routes no event to a page offscreen, so a test drives the page's own listeners with
@@ -120,6 +121,7 @@ import XCTest
 /// | CK10 | `testAShiftPressOnACellExtendsTheSelectionInNeovim` |
 /// | CK11 | `testARightPressOnACellAsksNothingAndMovesNoCursor` |
 /// | CK12 | `testAPressAndAMoveAtItsOwnPointOnRenderedTextMakeAClick` |
+/// | CK13 | `testAClickInARowsIndentPlacesTheCursorAtItsFirstCell` |
 @MainActor
 final class EditInPlaceClickTests: XCTestCase {
 
@@ -127,7 +129,7 @@ final class EditInPlaceClickTests: XCTestCase {
 
   /// The source every test edits, its units `1-2`, `3-5`, `6-7` (a paragraph holding a link),
   /// `8-13` (a paragraph of five lines), `(12+2k)-(13+2k)` for the filler paragraph `k` from 1
-  /// to 40, and `94-94`.
+  /// to 40, `94-95` and `96-97` (a quoted paragraph of two lines).
   static let source: String = {
     var lines = [
       "# Alpha heading", "", "Bravo paragraph one", "bravo paragraph two", "",
@@ -137,9 +139,12 @@ final class EditInPlaceClickTests: XCTestCase {
     for k in 1...40 {
       lines += [String(format: "Filler paragraph %02d.", k), ""]
     }
-    lines.append("Zulu paragraph")
+    lines += ["Zulu paragraph", "", "> Quebec quoted one", "> quebec quoted two"]
     return lines.joined(separator: "\n") + "\n"
   }()
+
+  /// The rows of the unit `96-97`.
+  private let quebec = ["> Quebec quoted one", "> quebec quoted two"]
 
   /// The rows of the unit `1-2`.
   private let alpha = ["# Alpha heading", ""]
@@ -966,5 +971,70 @@ final class EditInPlaceClickTests: XCTestCase {
         + " of the rendered `Filler paragraph 02.`, must move the cursor to its line 16, as a click"
         + " does; it reads \(String(describing: seen)), as (line, column). Line 1 means the move"
         + " reached core as a drag, or that nothing reached core, which CK1 tells apart")
+  }
+
+  // MARK: - CK13
+
+  /// CK13. A click left of a quoted paragraph's slot, in its indent, at the height of the slot's
+  /// second row, moves the cursor to that row's line, column 0
+  /// (specs/edit-in-place-page.md#what-is-under-a-point).
+  func testAClickInARowsIndentPlacesTheCursorAtItsFirstCell() {
+    guard let fixture = loadedFixture() else { return }
+    defer { fixture.shutdown() }
+    guard fixture.moveCursor(to: 96),
+      awaitPresented(fixture, unit: "96-97", rows: quebec, "on line 96")
+    else { return }
+    guard let frame = fixture.coreFrame(), frame.first == 96, frame.anchor == 0,
+      let at = cursor(fixture), at.line == 96, at.col == 0
+    else {
+      XCTFail(
+        "premise: core's frame must start the range at line 96 with no row above the window, so"
+          + " the grid's row 1 is line 97, and the cursor read line 96, column 0; the frame is"
+          + " \(String(describing: fixture.coreFrame())), the cursor"
+          + " \(String(describing: cursor(fixture)))")
+      return
+    }
+    guard
+      let raw = fixture.evaluateInPage(
+        """
+        const s = getComputedStyle(document.body);
+        const column = document.body.getBoundingClientRect().left + parseFloat(s.paddingLeft)
+          + parseFloat(s.borderLeftWidth);
+        const slot = document.querySelector('.wolf-slot').getBoundingClientRect();
+        const cell = window.__wolfInPlace.cell(1, 0);
+        return JSON.stringify([column, slot.left, cell.top, cell.height, cell.width]);
+        """),
+      let values = try? JSONSerialization.jsonObject(with: Data(raw.utf8)) as? [NSNumber],
+      values.count == 5
+    else {
+      XCTFail("premise: the page must answer the column's and the slot's left edges and cell(1, 0)")
+      return
+    }
+    let v = values.map(\.doubleValue)
+    let (column, slot, top, height, width) = (v[0], v[1], v[2], v[3], v[4])
+    guard slot - column >= width else {
+      XCTFail(
+        "premise: the quoted paragraph's slot must stand at least a cell, \(width) px, right of"
+          + " the content column's left edge \(column), so a point between them lies in its"
+          + " indent; the slot's left edge reads \(slot)")
+      return
+    }
+
+    let x = (column + slot) / 2
+    let y = top + height / 2
+    for type in ["mousedown", "mouseup"] {
+      fixture.dispatchMouse(type, x: x, y: y)
+    }
+    var seen = cursor(fixture)
+    let placed = fixture.base.wake(until: {
+      seen = cursor(fixture)
+      return seen?.line == 97 && seen?.col == 0
+    })
+    XCTAssertTrue(
+      placed,
+      "a click at (\(x), \(y)), midway between the column's left edge \(column) and the slot's"
+        + " \(slot), at row 1's height, must move the cursor to line 97, column 0; it reads"
+        + " \(String(describing: seen)), as (line, column). Line 96, column 0 is a cursor the"
+        + " click did not move")
   }
 }

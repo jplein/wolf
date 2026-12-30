@@ -222,7 +222,8 @@ public enum PagePresentationSeam {
     "window.__wolfInPlace&&window.__wolfInPlace.deactivate();"
     + "window.__wolfInPlace&&window.__wolfInPlace.paint('');"
 
-  /// The `callAsyncJavaScript` function body that answers the grid that fits the page, as
+  /// The `callAsyncJavaScript` function body that answers the grid that fits the page's active
+  /// range, or the content column with none (`specs/edit-in-place-page.md#the-cell`), as
   /// `[columns, rows]`, or `null` while the page logic answers none. `metrics()` answers `null`
   /// while the code face loads, and asking starts the load, so it asks again once
   /// `document.fonts.ready` settles.
@@ -260,6 +261,23 @@ public enum PagePresentationSeam {
     + " && window.webkit.messageHandlers.\(scrollHandlerName);\n"
     + "  if (h) { h.postMessage(0); }\n"
     + "}, { passive: true });"
+
+  /// The `WKScriptMessageHandler` name ``gridScriptJS`` posts to. It differs from every other
+  /// handler name on a page's content controller, where a duplicate replaces the other handler.
+  public static let gridHandlerName = "wolfPageGrid"
+
+  /// The document-start script that posts to ``gridHandlerName`` the grid that fits the page's
+  /// active range, `[columns, rows]` as ``metricsJS`` answers it, at each `wolfgrid` the page
+  /// logic sends when the columns that fit its slot change
+  /// (`specs/edit-in-place.md#the-panes-grid`).
+  public static let gridScriptJS =
+    "window.addEventListener('wolfgrid', function () {\n"
+    + "  var logic = window.__wolfInPlace;\n"
+    + "  var m = logic ? logic.metrics() : null;\n"
+    + "  var h = window.webkit && window.webkit.messageHandlers"
+    + " && window.webkit.messageHandlers.\(gridHandlerName);\n"
+    + "  if (m && h) { h.postMessage([m.columns, m.rows]); }\n"
+    + "});"
 
   /// The `callAsyncJavaScript` function body that answers the page's view, the string `view()`
   /// answers, or `null` without the page logic and while it answers none.

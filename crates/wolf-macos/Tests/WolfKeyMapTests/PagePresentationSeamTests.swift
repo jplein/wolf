@@ -11,9 +11,9 @@ import XCTest
 /// that tell the page, the box a page's answer for a cell decodes to, and where a menu anchored
 /// to a cell of the presented grid opens and which of the page's answers it holds, and when a
 /// page is asked its view and which answer goes to core, and which press, drag or release the
-/// page posts asks its `hit()` next. Whether the page draws what it is given
-/// is the question of `EditInPlaceFrameTests` in `WolfMacOSTests`, and what core does with a view
-/// that of `EditInPlaceScrollTests`.
+/// page posts asks its `hit()` next, and under which name the page posts its grid. Whether the
+/// page draws what it is given is the question of `EditInPlaceFrameTests` in `WolfMacOSTests`,
+/// and what core does with a view that of `EditInPlaceScrollTests`.
 ///
 /// | ID | Test |
 /// | --- | --- |
@@ -35,6 +35,7 @@ import XCTest
 /// | PP16 | `testThePagePressChannelPostsUnderAnUnsharedName` |
 /// | PP17 | `testAPostedPressDecodesAndAnyOtherBodyDecodesToNil` |
 /// | PP18 | `testOneHitAskIsOutAndADragWaitingLastGivesWayToTheNext` |
+/// | PP19 | `testThePageGridChannelPostsTheGridUnderAnUnsharedName` |
 /// | PK1 | `testAFramesBodyComesByAPatchOnlyFromAKeptBodyWithOne` |
 /// | PK2 | `testThePatchScriptPatchesThenPresentsAndPaintsInOneBody` |
 final class PagePresentationSeamTests: XCTestCase {
@@ -638,6 +639,36 @@ final class PagePresentationSeamTests: XCTestCase {
       asks.asks, 4,
       "four asks went, for the press, the second drag, the release and the next press; left is"
         + " the asks counted")
+  }
+
+  // MARK: - PP19
+
+  /// PP19. The page's grid posts under a name of its own on the content controller every page
+  /// handler shares, and the script posts the page logic's columns and rows at each `wolfgrid`
+  /// the page sends (specs/edit-in-place.md#the-panes-grid).
+  func testThePageGridChannelPostsTheGridUnderAnUnsharedName() {
+    let name = PagePresentationSeam.gridHandlerName
+    for other in [
+      PreviewSeam.clickFocusHandlerName, PreviewScrollSeam.stateHandlerName,
+      PreviewCopySeam.selectionHandlerName, PagePresentationSeam.scrollHandlerName,
+      PagePresentationSeam.mouseHandlerName,
+    ] {
+      XCTAssertNotEqual(
+        name, other,
+        "the page's grid channel shares one WKUserContentController with \(other), where a"
+          + " duplicate name replaces the other handler and kills a channel with no error")
+    }
+    let script = PagePresentationSeam.gridScriptJS
+    for (want, what) in [
+      ("addEventListener('wolfgrid'", "listen for the page logic's `wolfgrid`"),
+      ("window.webkit.messageHandlers.\(name)", "post to window.webkit.messageHandlers.\(name)"),
+      ("m.columns, m.rows", "post the columns and rows of the page logic's metrics()"),
+    ] {
+      XCTAssertTrue(
+        script.contains(want),
+        "the grid script must \(what), holding \(want.debugDescription); it reads"
+          + " \(script.debugDescription)")
+    }
   }
 
   // MARK: - PK1

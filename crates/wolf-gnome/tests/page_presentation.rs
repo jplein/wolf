@@ -1,9 +1,9 @@
 //! Tests for `wolf_gnome::page_presentation`: when the page of an edit pane that edits in place is
 //! presented its window's frame, whether its pane counts as focused, the grid its pane takes from
-//! the page's answer, the scripts that tell the page, where a menu anchored to a cell of the
-//! presented grid opens and which of the page's answers it holds, which of the page's answers
-//! for its view go to core, and how each press, drag and release the page posts is asked about and
-//! handed to core.
+//! the page's answer and when the page posts it, the scripts that tell the page, where a menu
+//! anchored to a cell of the presented grid opens and which of the page's answers it holds, which
+//! of the page's answers for its view go to core, and how each press, drag and release the page
+//! posts is asked about and handed to core.
 //!
 //! Pure: no display, no Neovim and no compositor. Whether WebKitGTK shows what the scripts ask,
 //! and whether the pane's grid takes the answer, are the questions of
@@ -36,6 +36,7 @@
 //! | GP11 | [`the_patch_script_patches_then_presents_and_paints_in_one_task`] | script |
 //! | GP12 | [`a_patch_answer_says_whether_the_page_took_the_patch`] | patch |
 //! | GP13 | [`the_patch_log_reading_follows_the_answer`] | script |
+//! | GP14 | [`the_grid_report_answers_each_wolfgrid`] | script |
 
 use wolf_core::{InputEvent, MouseAction, MouseButton};
 use wolf_gnome::layout::PaneId;
@@ -44,7 +45,7 @@ use wolf_gnome::page_presentation::{
     page_mouse, paint_due, paint_js, patch_and_present_js, patch_answer, present_js, resize, step,
     swap_and_present_js, swap_js, with_answer_reading, CellAnchor, CellBox, Delivery, GridSize,
     HitAsks, PageMouse, Step, ViewAsks, ASK_GRID_JS, DEACTIVATE_JS, PAGE_GRID_HANDLER,
-    PAGE_MOUSE_HANDLER, PAGE_MOUSE_JS, PAGE_READING_JS,
+    PAGE_GRID_JS, PAGE_MOUSE_HANDLER, PAGE_MOUSE_JS, PAGE_READING_JS,
 };
 use wolf_gnome::preview_ui::SCROLL_REPORT_HANDLER;
 
@@ -834,5 +835,16 @@ fn the_patch_log_reading_follows_the_answer() {
         "the logged patch script must evaluate the script first, then read the page in the same \
          task, and answer the script's word, a space and the reading, which the pane splits at \
          its first space"
+    );
+}
+
+#[test]
+fn the_grid_report_answers_each_wolfgrid() {
+    let listener = "window.addEventListener('wolfgrid', function () { report(true); });";
+    assert!(
+        PAGE_GRID_JS.contains(listener),
+        "the grid report must post the page's grid at each `wolfgrid` the page logic sends when \
+         the columns that fit its slot change, holding {listener:?}; otherwise the pane hears of \
+         no such change. It reads {PAGE_GRID_JS:?}"
     );
 }

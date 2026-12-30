@@ -61,8 +61,8 @@ public enum PreviewCopySeam {
   /// The `WKScriptMessageHandler` name the injected selection script posts to.
   ///
   /// MUST differ from `PreviewSeam.clickFocusHandlerName`,
-  /// `PreviewScrollSeam.stateHandlerName`, `PagePresentationSeam.scrollHandlerName` AND
-  /// `PagePresentationSeam.mouseHandlerName`,
+  /// `PreviewScrollSeam.stateHandlerName`, `PagePresentationSeam.scrollHandlerName`,
+  /// `PagePresentationSeam.mouseHandlerName` AND `PagePresentationSeam.gridHandlerName`,
   /// which ride the SAME `WKUserContentController`, where a duplicate name silently
   /// REPLACES the other handler and kills that channel with no error.
   public static let selectionHandlerName = "wolfPreviewSelection"

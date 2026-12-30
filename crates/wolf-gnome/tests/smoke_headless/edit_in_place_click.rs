@@ -1,11 +1,11 @@
 //! The edit-in-place click smokes: each press, drag and release of the primary button over the
 //! page of an edit pane that edits in place reaches core with the page's answer for its point
 //! (`specs/edit-in-place.md#clicks`). So a click on rendered text places the cursor and keeps its
-//! unit's top where it stood, a click on the slot's rows places it at the cell, a drag across the
-//! rows selects in Neovim and starts no page selection, a drag across rendered text is the page's
-//! own, a click in a pane that is not active makes it active and places its cursor, a link is
-//! followed but with Alt held, and a preview's page asks nothing. The IDs are those of macOS's
-//! `EditInPlaceClickTests`.
+//! unit's top where it stood, a click on the slot's rows places it at the cell and one in a row's
+//! indent at the row's first cell, a drag across the rows selects in Neovim and starts no page
+//! selection, a drag across rendered text is the page's own, a click in a pane that is not active
+//! makes it active and places its cursor, a link is followed but with Alt held, and a preview's
+//! page asks nothing. The IDs are those of macOS's `EditInPlaceClickTests`.
 //!
 //! The pointer is real: `wolf-pointer-inject` moves, presses and releases under `cage`, as the
 //! pointer smokes inject it. Each point comes from the page: a page script, run through the
@@ -262,6 +262,19 @@ const CK_R2_BODY: &str = r#"
   var c = logic ? logic.cell(3, 5) : null;
   points.ckA = middle(c);
   extra.cell = c;"#;
+
+/// CK13's reading: the point midway between the content column's left edge and the slot's, at
+/// the middle height of `cell(2, 0)`, and under `extra.indent` the column's left edge, the slot's
+/// and that cell's width, each in the viewport.
+const CK_R13_BODY: &str = r#"
+  var body = getComputedStyle(document.body);
+  var column = document.body.getBoundingClientRect().left + parseFloat(body.paddingLeft)
+    + parseFloat(body.borderLeftWidth);
+  var slot = document.querySelector('.wolf-slot');
+  var left = slot ? slot.getBoundingClientRect().left : null;
+  var c = logic ? logic.cell(2, 0) : null;
+  extra.indent = [column, left, c ? c.width : null];
+  points.ckA = c && left !== null ? at((column + left) / 2, c.top + c.height / 2) : null;"#;
 
 /// CK3's first reading: the centres of `cell(0, 2)` and `cell(2, 8)`, and of `here.` in the link's
 /// rendered paragraph.
@@ -574,12 +587,13 @@ fn assert_ck_origin(smoke: &str, answer: &CkAnswer, label: &str) {
 // --- A: clicks on one pane's page --------------------------------------------------------------
 
 /// The readings [`CK_A_BODY`] has the page answer, in order, with what each script does.
-const CK_A_READINGS: [(&str, &str); 11] = [
+const CK_A_READINGS: [(&str, &str); 12] = [
     ("R0", CK_HOVER_BODY),
     ("R0b", CK_SEEN_BODY),
     ("R1", CK_R1_BODY),
     ("R1b", ""),
     ("R2", CK_R2_BODY),
+    ("R13", CK_R13_BODY),
     ("R3", CK_R3_BODY),
     ("R3a", CK_RUNS_BODY),
     ("R3b", CK_SELECTION_BODY),
@@ -604,8 +618,8 @@ const CK_A_MARKERS: [&str; 7] = [
 ///
 /// Open [`CK_DOC_FILE`] on line 3, toggle it in place and read V; R0, move the pointer off the
 /// page and then over it at [`ck_probe`], R0b. CK1: R1, M1, click `three`,
-/// read C1, R1b, M2. CK2: move to line 71, R2, click the cell, read C2, M3. CK3: move to line
-/// 71, R3; press the first cell, settle, move to the second, R3a; move to `here.`, release, R3b,
+/// read C1, R1b, M2. CK2: move to line 71, R2, click the cell, read C2, M3. CK13: move to line
+/// 71, R13, click its point, read C13. CK3: move to line 71, R3; press the first cell, settle, move to the second, R3a; move to `here.`, release, R3b,
 /// read C3, M4, then Escape. CK4: move to line 71, read C4a, R4; press at the first point, move
 /// to the second and release; read C4b, R4b, M5. CK6: move to line 71, read C6a, R6; click the
 /// link, read C6b, M6; hold Alt, click it again, M7, read C6c. Each step follows a settle.
@@ -651,6 +665,14 @@ ck_at=$(ck_point ckA) || exit 16
 ck_click "$ck_at"
 read_back "$CK_C2" "[line('.'), col('.')]" 14
 echo "$CK_M3" >&2
+
+# --- CK13: a point in a row's indent -------------------------------------------
+nvim_ex "call cursor(71, 1)"
+sleep "$MOVE_SETTLE"
+page_script "$CK_R13"
+ck_at=$(ck_point ckA) || exit 16
+ck_click "$ck_at"
+read_back "$CK_C13" "[line('.'), col('.')]" 14
 
 # --- CK3: a drag across the rows -----------------------------------------------
 nvim_ex "call cursor(71, 1)"
@@ -715,8 +737,9 @@ exit 0
 
 /// **A press, drag and release over an edit-in-place page reach Neovim: a click on a word of
 /// rendered text places the cursor in it and keeps its unit's top where it stood, a click on a
-/// cell of the rows places the cursor at the cell, a drag across the rows selects in Neovim and
-/// no page text, a drag across rendered text selects page text and moves no cursor, and a link
+/// cell of the rows places the cursor at the cell, as a click left of the slot in its block's
+/// indent places it at its row's first cell, a drag across the rows selects in Neovim and no page
+/// text, a drag across rendered text selects page text and moves no cursor, and a link
 /// is followed but with Alt held, which puts the cursor inside its source.**
 ///
 /// ## The scenario
@@ -725,8 +748,8 @@ exit 0
 /// [`SMOKE_PAGE_SCRIPT_ENV`] set, `Visual` seeded with [`CK_VISUAL_BG`]. [`CK_A_BODY`] walks
 /// [`CK_DOC_FILE`] through its legs, the page answering [`CK_A_READINGS`] in turn and
 /// [`CK_A_MARKERS`] splitting the cage log. Each leg sets its own start by keys. V reads
-/// `[win_getid(), synIDattr(synIDtrans(hlID('Visual')), 'bg#')]`; C1, C2, C4a, C4b and C6a read
-/// `[line('.'), col('.')]`, C6b and C6c that and `:messages` a line each, and C3 `[visualmode(),
+/// `[win_getid(), synIDattr(synIDtrans(hlID('Visual')), 'bg#')]`; C1, C2, C13, C4a, C4b and C6a
+/// read `[line('.'), col('.')]`, C6b and C6c that and `:messages` a line each, and C3 `[visualmode(),
 /// line("'<"), col("'<"), line("'>"), col("'>")]`. A unit's or the slot's top is in the
 /// viewport; "the refusal" is [`CK_LINK_REFUSAL`].
 ///
@@ -750,6 +773,8 @@ exit 0
 /// | — | R1b's scroll lies strictly inside its page's scroll range | premise |
 /// | CK2 | C2 is `[74, 6]` | discriminator |
 /// | — | R2's cell centre with its two coordinates swapped lies outside R2's cell | premise |
+/// | CK13 | C13 is `[73, 1]` | discriminator |
+/// | — | R13's slot stands at least its cell's width right of the content column | premise |
 /// | CK3 | R3a paints `Visual` on rows 0 to 2 alone, as the scenario says | discriminator |
 /// | CK3 | R3b's page selection is empty | discriminator |
 /// | CK3 | C3 is `v`, 71, 3, 73, 9 | discriminator |
@@ -765,7 +790,10 @@ exit 0
 ///   unit's top: `3-8` rendered is shorter than its slot, so the keyboard's rule, which holds the
 ///   scroll, would move the clicked unit, and no clamp decides the scroll.
 /// - Neovim pins the top line of a window whose cursor's unit fits it to the unit's first line,
-///   so cell row 3 of `71-76` is line 74 and row 2 line 73; CK2's and CK3's readbacks check it.
+///   so cell row 3 of `71-76` is line 74 and row 2 line 73; CK2's, CK13's and CK3's readbacks
+///   check it.
+/// - `71-76` is a paragraph after a paragraph, which Traditional indents on its first line, so
+///   its slot starts right of the content column; CK13's premise row reads both edges.
 #[test]
 fn clicks_on_an_edit_in_place_page_reach_neovim_under_cage() {
     const SMOKE: &str = "clicks_on_an_edit_in_place_page_reach_neovim_under_cage";
@@ -780,11 +808,14 @@ fn clicks_on_an_edit_in_place_page_reach_neovim_under_cage() {
     write_ck_doc(SMOKE, &cwd);
     let out_png = runtime_dir.join("wolf_gnome_ck_a_unused.png");
     let read = |name: &str| runtime_dir.join(format!("wolf_gnome_ck_a_{name}.txt"));
-    let [v_path, c1_path, c2_path, c3_path, c4a_path, c4b_path, c6a_path, c6b_path, c6c_path] =
-        ["v", "c1", "c2", "c3", "c4a", "c4b", "c6a", "c6b", "c6c"].map(read);
+    let [v_path, c1_path, c2_path, c13_path, c3_path, c4a_path, c4b_path, c6a_path, c6b_path, c6c_path] =
+        [
+            "v", "c1", "c2", "c13", "c3", "c4a", "c4b", "c6a", "c6b", "c6c",
+        ]
+        .map(read);
     let readbacks = [
-        &v_path, &c1_path, &c2_path, &c3_path, &c4a_path, &c4b_path, &c6a_path, &c6b_path,
-        &c6c_path,
+        &v_path, &c1_path, &c2_path, &c13_path, &c3_path, &c4a_path, &c4b_path, &c6a_path,
+        &c6b_path, &c6c_path,
     ];
     for path in readbacks {
         clear_evidence(path, SMOKE);
@@ -807,6 +838,7 @@ fn clicks_on_an_edit_in_place_page_reach_neovim_under_cage() {
         .env("CK_V", &v_path)
         .env("CK_C1", &c1_path)
         .env("CK_C2", &c2_path)
+        .env("CK_C13", &c13_path)
         .env("CK_C3", &c3_path)
         .env("CK_C4A", &c4a_path)
         .env("CK_C4B", &c4b_path)
@@ -835,7 +867,7 @@ fn clicks_on_an_edit_in_place_page_reach_neovim_under_cage() {
     };
     evidence.require(&readbacks, "V to C6c");
     let texts = readbacks.map(|path| read_readback(path, SMOKE));
-    let [v, c1, c2, c3, c4a, c4b, c6a, c6b, c6c]: [Vec<&str>; 9] =
+    let [v, c1, c2, c13, c3, c4a, c4b, c6a, c6b, c6c]: [Vec<&str>; 10] =
         texts.each_ref().map(|t| t.lines().collect());
     let win: Option<i64> = v.first().and_then(|w| w.parse().ok());
     let visual = v.get(1).and_then(|hex| fv_rgb(hex));
@@ -855,8 +887,8 @@ fn clicks_on_an_edit_in_place_page_reach_neovim_under_cage() {
     log.print(SMOKE);
     let mouse = ck_mouse_lines(SMOKE, &runtime_dir, &CK_A_MARKERS);
     eprintln!(
-        "{SMOKE} readings: V {v:?}; C1 {c1:?}; C2 {c2:?}; C3 {c3:?}; C4a {c4a:?}; C4b {c4b:?}; \
-         C6a {c6a:?}; C6b {c6b:?}; C6c {c6c:?}"
+        "{SMOKE} readings: V {v:?}; C1 {c1:?}; C2 {c2:?}; C13 {c13:?}; C3 {c3:?}; C4a {c4a:?}; \
+         C4b {c4b:?}; C6a {c6a:?}; C6b {c6b:?}; C6c {c6c:?}"
     );
     for (label, _) in CK_A_READINGS {
         let ran = CkAnswer::read(&log, SMOKE, label).win;
@@ -865,8 +897,9 @@ fn clicks_on_an_edit_in_place_page_reach_neovim_under_cage() {
             "{SMOKE}: precondition: {label} must run in window {win}'s page, V's, in a lone pane"
         );
     }
-    let [r0b, r1, r1b, r2, r3a, r3b, r4b] = ["R0b", "R1", "R1b", "R2", "R3a", "R3b", "R4b"]
-        .map(|label| CkAnswer::read(&log, SMOKE, label));
+    let [r0b, r1, r1b, r2, r13, r3a, r3b, r4b] =
+        ["R0b", "R1", "R1b", "R2", "R13", "R3a", "R3b", "R4b"]
+            .map(|label| CkAnswer::read(&log, SMOKE, label));
     assert_ck_origin(SMOKE, &r0b, "R0b");
 
     // --- The assertions, collected ------------------------------------------------------
@@ -975,6 +1008,34 @@ fn clicks_on_an_edit_in_place_page_reach_neovim_under_cage() {
             r2.text()
         )
     });
+
+    let c13_at = ck_cursor(&c13);
+    pt_check(&mut failures, "CK13", c13_at == Some([73, 1]), || {
+        format!(
+            "a click midway between the content column's left edge and 71-76's slot, at the \
+             height of cell(2, 0), must put the cursor on row 2's line 73 at its first column, \
+             [73, 1]; C13 is {c13_at:?}, [line, column], line 71, column 1 being the cursor \
+             before the click"
+        )
+    });
+    let indent = |k: &str| r13.number(&["extra", "indent", k]);
+    let (column, slot, width) = (indent("0"), indent("1"), indent("2"));
+    pt_check(
+        &mut failures,
+        "CK13",
+        column
+            .zip(slot)
+            .zip(width)
+            .is_some_and(|((column, slot), width)| width > 0.0 && slot - column >= width),
+        || {
+            format!(
+                "premise: 71-76's slot must stand at least a cell right of the content column, \
+                 so the point between them lies in its indent: the column's left edge reads \
+                 {column:?}, the slot's {slot:?} and the cell's width {width:?}. R13 is {}",
+                r13.text()
+            )
+        },
+    );
 
     let painted = r3a.painted(&visual);
     let rows_ok = painted.as_ref().is_some_and(|rows| {

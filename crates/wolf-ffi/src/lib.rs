@@ -4088,6 +4088,10 @@ const ACTIVE_RANGE_FIXTURES: &[(&str, &str)] = &[
         include_str!("../../wolf-core/tests/testdata/active-range/footnotes.markdown"),
     ),
     (
+        "geometry",
+        include_str!("../../wolf-core/tests/testdata/active-range/geometry.markdown"),
+    ),
+    (
         "kinds",
         include_str!("../../wolf-core/tests/testdata/active-range/kinds.markdown"),
     ),

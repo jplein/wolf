@@ -244,7 +244,7 @@ Modern is Traditional with its body text set as its headings are, in Source Sans
 
 Modern's head inlines Source Sans 3 and iA Writer Mono S, and not Source Serif 4, which no element of Modern is set in.
 
-Its code blocks are Traditional's, so an edit-in-place page's rows and [cell](edit-in-place-page.md#the-cell) are too, and it sets no rule of its own for the slot, the rows or the cursor.
+Its blocks take Traditional's font sizes and line heights, so an edit-in-place page's rows and [cell](edit-in-place-page.md#the-cell) are Traditional's for each block, and it sets no rule of its own for the slot, the rows or the cursor.
 
 ## Manuscript
 
@@ -263,7 +263,7 @@ The defaults are the macOS editor's own, iA Writer Mono S at 14pt with a line he
 
 Headings are body size at weight 700, told apart by weight and by their colours, and keep a line above and below each. Every vertical margin, padding and border-box height but a table's is a whole number of lines: a paragraph, a list, a quote and a code block have B below them, a code block has B of padding above and below its text, and the rule is a box of B with B above it. Paragraphs and scene breaks follow [Paragraphs](#paragraphs) and [Scene breaks](#scene-breaks) with Manuscript's B, and a centred line, such as a scene marker, may fall off the grid's columns but stays on its lines.
 
-A code block takes that size from a declaration on `pre` itself, never by inheritance, since the probe of an edit-in-place page's [cell](edit-in-place-page.md#the-cell) stands in a holder of no font size. That page's rows and cell are therefore at the editor's font size and B tall, and Manuscript sets no rule of its own for the slot, the rows or the cursor.
+Every block, a code block and a heading included, is at the editor's font size on lines B tall, so an edit-in-place page's rows and [cell](edit-in-place-page.md#the-cell) are iA Writer Mono S at that size and B tall whichever block is active, and Manuscript sets no rule of its own for the slot, the rows or the cursor.
 
 A footnote definition's label stands as [Footnote labels](#footnote-labels) places it, at the editor's cells: its gap is one cell, `calc(4ch / 3)` at the label's `0.75em`, and its `::before` strut is the editor's line, its font size and B, lowered by `0.2625` times that font size, a reference's `0.35em` shift at its `0.75em` size.
 

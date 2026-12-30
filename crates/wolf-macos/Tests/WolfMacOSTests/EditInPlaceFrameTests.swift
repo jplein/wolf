@@ -15,7 +15,8 @@ import XCTest
 /// slot, another window's page follows its own frame, the cursor hollows out of focus, on a wake
 /// and on a key change, a preview is presented nothing, and a reload pass reads no body for a
 /// framed page and keeps its selection. A selection across a unit's end shows both units raw
-/// with the selection drawn, and its end renders the unit left.
+/// with the selection drawn, and its end renders the unit left. The grid follows the cursor's
+/// block, a heading's columns and a paragraph's, and the cursor shows once it follows a move.
 ///
 /// Each test builds an `EditInPlaceViewFixture` over `EditInPlaceActiveRangeTests.source`, waits
 /// for its page, and polls `EditInPlaceViewFixture.PageRead`s with render wakes, which run the
@@ -33,7 +34,11 @@ import XCTest
 ///   which EF5 and EF7 need to tell the two sizes apart. Each checks it as a `premise:`, printing
 ///   both sizes.
 /// - `runtime/nvim/init.lua` sets `linebreak`, so a wrapped line breaks at a space where it has
-///   one; the long lines here are runs of `x`, which wrap at the window's width.
+///   one; the long lines here are runs of `x`, which wrap at the window's width, and a heading of
+///   marks, a space and a run too long to stand beside them breaks after the space (EF15, EF16).
+///   `nix develop --command tools/nvim-probe.sh --ui 20x8 --wolf --only grid_line --ex 'edit
+///   p.md' --ex 'call setline(1, ["# " . repeat("x", 20), "", "## " . repeat("x", 30), "",
+///   "end"])'` drew the rows `#`, twenty `x`, an empty one, `##`, twenty `x` and ten `x`.
 ///
 /// | ID | Test |
 /// | --- | --- |
@@ -51,6 +56,8 @@ import XCTest
 /// | EF12 | `testAReloadPassOverAFramedPageReadsNoBodyAndKeepsTheSelection` |
 /// | EF13 | `testAKeyChangePresentsTheCursorHollowAndBackWithNoWake` |
 /// | EF14 | `testVThenJAcrossAUnitsEndShowsBothUnitsRawAndEscRendersTheLeftOne` |
+/// | EF15 | `testTheGridFollowsTheCursorFromAHeadingToAParagraphAndBack` |
+/// | EF16 | `testAMoveToALongHeadingBelowShowsTheCursorOnceTheGridFollows` |
 @MainActor
 final class EditInPlaceFrameTests: XCTestCase {
 
@@ -118,6 +125,56 @@ final class EditInPlaceFrameTests: XCTestCase {
       rows.append(String(repeating: "x", count: count % cols))
     }
     return rows + [""]
+  }
+
+  /// The rows a heading line of `marks`, a space and `count` `x`s, then the unit's blank line,
+  /// take at `cols` columns: `linebreak` breaks the line after its space when the run does not
+  /// fit beside the marks, and the run, which holds no space, wraps at the width.
+  private func headingRows(_ marks: String, _ count: Int, at cols: Int) -> [String] {
+    guard marks.count + 1 + count > cols else {
+      return [marks + " " + String(repeating: "x", count: count), ""]
+    }
+    return [marks] + wrapped(count, at: cols)
+  }
+
+  /// Runs render wakes until the pane's grid is the grid its page answers, and answers that grid;
+  /// `nil`, with the test failed naming `what`, when the page answers none or the pane's grid
+  /// never takes it.
+  private func awaitGridFollows(
+    _ fixture: Fixture, _ what: String, file: StaticString = #filePath, line: UInt = #line
+  ) -> Fixture.GridCells? {
+    var page: Fixture.GridCells?
+    var seen: Fixture.GridCells?
+    let followed = fixture.base.wake(until: {
+      page = fixture.pageGrid()
+      seen = fixture.gridCells()
+      return page != nil && seen == page
+    })
+    guard followed, let page else {
+      XCTFail(
+        "\(what), the pane's grid must become the grid the page answers,"
+          + " \(String(describing: page)); it reads \(String(describing: seen)), the grid it"
+          + " had before the step reading as a grid that was never resized",
+        file: file, line: line)
+      return nil
+    }
+    return page
+  }
+
+  /// Waits for the cursor on line 1 and the heading's unit `1-2` presented, then for the pane's
+  /// grid to take the page's answer there, and answers that grid; `nil`, with the test failed,
+  /// when any of them never holds. A test that reads another block's grid awaits this first, so
+  /// that the move there resizes the grid, and not the ask after the page loads, which answers
+  /// for whichever range stands when it runs.
+  private func awaitHeadingGrid(
+    _ fixture: Fixture, file: StaticString = #filePath, line: UInt = #line
+  ) -> Fixture.GridCells? {
+    guard fixture.waitForCursorLine(1, file: file, line: line),
+      awaitPresented(
+        fixture, unit: "1-2", rows: ["# Alpha heading", ""], "on arrival", file: file, line: line)
+        != nil
+    else { return nil }
+    return awaitGridFollows(fixture, "with the cursor on the heading", file: file, line: line)
   }
 
   /// Samples the grid of the fixture's pane at every wake of a settle, and answers each size
@@ -212,14 +269,17 @@ final class EditInPlaceFrameTests: XCTestCase {
   // MARK: - EF3
 
   /// EF3. Typing until a line wraps grows the slot by one cell and moves the block below it down
-  /// by one cell.
+  /// by one cell. The grid is the heading's before the cursor moves, and is read with the
+  /// paragraph's slot standing, so its columns are those the paragraph fits.
   func testALineThatWrapsGrowsTheSlotByACellAndMovesTheBlockBelow() {
     guard let fixture = loadedFixture() else { return }
     defer { fixture.shutdown() }
-    guard let grid = awaitPageGrid(fixture) else { return }
+    guard awaitHeadingGrid(fixture) != nil, fixture.moveCursor(to: 6),
+      awaitPresented(fixture, unit: "6-7", rows: charlie, "on line 6") != nil,
+      let grid = awaitPageGrid(fixture)
+    else { return }
     let cols = grid.cols
     fixture.base.typeEx("call setline(6, repeat('x', \(cols - 1)))")
-    guard fixture.moveCursor(to: 6) else { return }
     let line = String(repeating: "x", count: cols - 1)
     guard
       let presented = awaitPresented(
@@ -325,10 +385,14 @@ final class EditInPlaceFrameTests: XCTestCase {
   // MARK: - EF5
 
   /// EF5. The pane's grid is the page's answer, and a line one cell longer than its columns wraps
-  /// to two rows in the page.
+  /// to two rows in the page. The grid is the heading's before the cursor moves, and is read with
+  /// the paragraph's slot standing, so its columns are those the paragraph fits.
   func testTheGridIsSizedInThePagesCells() {
     guard let fixture = loadedFixture() else { return }
     defer { fixture.shutdown() }
+    guard awaitHeadingGrid(fixture) != nil, fixture.moveCursor(to: 6),
+      awaitPresented(fixture, unit: "6-7", rows: charlie, "on line 6") != nil
+    else { return }
     guard let page = fixture.pageGrid(), let native = fixture.nativeGrid() else {
       XCTFail(
         "premise: the page must answer a grid and the pane have a native one; the page answers"
@@ -359,7 +423,6 @@ final class EditInPlaceFrameTests: XCTestCase {
 
     let cols = page.cols
     fixture.base.typeEx("call setline(6, repeat('x', \(cols + 1)))")
-    guard fixture.moveCursor(to: 6) else { return }
     let rows = wrapped(cols + 1, at: cols)
     let read = fixture.read { fixture.presents($0, unit: "6-7", rows: rows) }
     XCTAssertNil(
@@ -370,15 +433,20 @@ final class EditInPlaceFrameTests: XCTestCase {
 
   // MARK: - EF6
 
-  /// EF6. A narrower pane changes the grid's columns and the slot's rows together.
+  /// EF6. A narrower pane changes the grid's columns and the slot's rows together. The grid is
+  /// the heading's before the cursor moves, and each grid is then read with the paragraph's slot
+  /// standing, so its columns are those the paragraph fits.
   func testANarrowerPaneChangesTheColumnsAndTheSlotsRowsTogether() {
     guard let fixture = loadedFixture() else { return }
     defer { fixture.shutdown() }
-    guard let wide = awaitPageGrid(fixture) else { return }
+    guard awaitHeadingGrid(fixture) != nil, fixture.moveCursor(to: 6),
+      awaitPresented(fixture, unit: "6-7", rows: charlie, "on line 6") != nil,
+      let wide = awaitPageGrid(fixture)
+    else { return }
     let c0 = wide.cols
     let count = 2 * c0 + 1
     fixture.base.typeEx("call setline(6, repeat('x', \(count)))")
-    guard fixture.moveCursor(to: 6),
+    guard
       awaitPresented(
         fixture, unit: "6-7", rows: wrapped(count, at: c0), "at \(c0) columns") != nil
     else { return }
@@ -980,5 +1048,107 @@ final class EditInPlaceFrameTests: XCTestCase {
       "no block above 48-49, the selection's upper unit, may move in the viewport at any wake"
         + " from `v` through Escape and a \(Fixture.settle) s settle; these did, each from its"
         + " viewport top before `v`. A move of them all by one amount is a scroll")
+  }
+
+  // MARK: - EF15
+
+  /// EF15. The pane's grid follows the cursor's block: on the heading it is the columns the
+  /// heading's slot fits, and a heading line as long as them wraps there; on the indented
+  /// paragraph it is the paragraph's, more of them, and a line one longer wraps there; back on
+  /// the heading it is the heading's again (specs/edit-in-place.md#the-panes-grid).
+  func testTheGridFollowsTheCursorFromAHeadingToAParagraphAndBack() {
+    guard let fixture = loadedFixture() else { return }
+    defer { fixture.shutdown() }
+    guard let heading = awaitHeadingGrid(fixture) else { return }
+    let hc = heading.cols
+    fixture.base.typeEx("call setline(1, '# ' . repeat('x', \(hc)))")
+    let alpha = headingRows("#", hc, at: hc)
+    let long = fixture.read { fixture.presents($0, unit: "1-2", rows: alpha) }
+    XCTAssertNil(
+      fixture.notPresented(long, unit: "1-2", rows: alpha),
+      "a heading line of `# ` and \(hc) `x`s must wrap at the heading's \(hc) columns, the run"
+        + " on a row of its own")
+
+    guard fixture.moveCursor(to: 6),
+      awaitPresented(fixture, unit: "6-7", rows: charlie, "on line 6") != nil,
+      let paragraph = awaitGridFollows(fixture, "after a move to the paragraph on line 6")
+    else { return }
+    let pc = paragraph.cols
+    guard pc > hc + 2 else {
+      XCTFail(
+        "premise: the paragraph's slot must fit more columns than the heading's \(hc) and its"
+          + " `# `, or a line of either wraps alike; it fits \(pc)")
+      return
+    }
+    fixture.base.typeEx("call setline(6, repeat('x', \(pc + 1)))")
+    let rows = wrapped(pc + 1, at: pc)
+    let wide = fixture.read { fixture.presents($0, unit: "6-7", rows: rows) }
+    XCTAssertNil(
+      fixture.notPresented(wide, unit: "6-7", rows: rows),
+      "a line of \(pc + 1) `x`s on line 6 must wrap at the paragraph's \(pc) columns; rows of"
+        + " \(hc) mean Neovim's window kept the heading's columns")
+
+    guard fixture.moveCursor(to: 1) else { return }
+    var seen: Fixture.GridCells?
+    let back = fixture.base.wake(until: {
+      seen = fixture.gridCells()
+      return seen == heading
+    })
+    XCTAssertTrue(
+      back,
+      "back on the heading the pane's grid must be the heading's \(heading) again; it reads"
+        + " \(String(describing: seen)), \(paragraph) being the paragraph's")
+    let again = fixture.read { fixture.presents($0, unit: "1-2", rows: alpha) }
+    XCTAssertNil(
+      fixture.notPresented(again, unit: "1-2", rows: alpha),
+      "back on the heading its line must wrap at its \(hc) columns again")
+  }
+
+  // MARK: - EF16
+
+  /// EF16. One move to a long heading below the viewport, whose slot fits fewer columns than the
+  /// paragraph the cursor left, ends with the cursor's box wholly in the viewport once the grid
+  /// follows: the frame the resized grid brings follows the cursor as the move's would have
+  /// (specs/edit-in-place-page.md#page-rules).
+  func testAMoveToALongHeadingBelowShowsTheCursorOnceTheGridFollows() {
+    guard let fixture = loadedFixture() else { return }
+    defer { fixture.shutdown() }
+    guard fixture.moveCursor(to: 3),
+      awaitPresented(
+        fixture, unit: "3-5", rows: ["Bravo paragraph one", "bravo paragraph two", ""],
+        "on line 3") != nil,
+      let start = awaitGridFollows(fixture, "with the cursor on line 3")
+    else { return }
+    let count = start.cols - 3
+    fixture.base.typeEx("call setline(120, '## ' . repeat('x', \(count)))")
+    fixture.base.typeEx("call cursor(120, 9999)")
+
+    var page: Fixture.GridCells?
+    let read = fixture.read { reading in
+      page = fixture.pageGrid()
+      guard let cols = page?.cols, fixture.gridCells() == page else { return false }
+      return fixture.presents(
+        reading, unit: "120-121", rows: self.headingRows("##", count, at: cols))
+    }
+    guard let cols = page?.cols, cols < start.cols,
+      fixture.notPresented(read, unit: "120-121", rows: headingRows("##", count, at: cols)) == nil,
+      read.reading.map({ $0.rows.count > 2 }) == true
+    else {
+      XCTFail(
+        "premise: after a move to the end of line 120, `## ` and \(count) `x`s, the page must"
+          + " present 120-121 wrapped at the heading's columns, fewer than line 3's \(start.cols),"
+          + " on more than one row, with the pane's grid the page's; the page answers"
+          + " \(String(describing: page)), the pane's grid reads"
+          + " \(String(describing: fixture.gridCells())), and the reading is \(read.summary)")
+      return
+    }
+    let tolerance = Fixture.tolerance
+    let cursor = read.reading?.cursor
+    let viewport = read.reading?.viewport ?? 0
+    XCTAssertTrue(
+      cursor.map { $0.top >= -tolerance && $0.top + $0.height <= viewport + tolerance } ?? false,
+      "once the grid follows the move to line 120, the cursor's box must lie wholly in the"
+        + " \(viewport) px viewport; it reads top \(String(describing: cursor?.top)) and height"
+        + " \(String(describing: cursor?.height)), nil for no cursor")
   }
 }
