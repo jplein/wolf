@@ -13,7 +13,7 @@ The rationale for the conventions below is in [the decisions of wolf-core's test
 
 Each file's `//!` doc says what it covers.
 
-Together they cover attaching to Neovim and the render state folded from its `redraw` stream; input and the blocking queries; a window's rows for its scrollbar, the scrolls a scrollbar asks for and the last screen a scroll stops at; commands, Ex interception, the layout intents and core's pane model, with each edit pane's mode, which its saved tab keeps, and Toggle Edit in Place; the name lists of the `init.lua` contract; and liveness, restart and saving.
+Together they cover attaching to Neovim and the render state folded from its `redraw` stream; input and the blocking queries; a window's rows for its scrollbar, the scrolls a scrollbar asks for and the last screen a scroll stops at; commands, Ex interception, the layout intents and core's pane model, with each edit pane's mode, which its saved tab keeps, and the Edit in Place command; the name lists of the `init.lua` contract; and liveness, restart and saving.
 
 For an edit pane that edits in place, they cover the page core publishes, the unit marks Neovim keeps for its buffer, its window's frames and the body each names, the presentation core builds of a frame, the projection of a body's source onto its page and back, the patch from one body to a later one, the search matches Neovim sends, what a search or `:` command line entered from its window shows and the rows a `:` line's preview takes, and the string core answers for a page, the slice a page's view asks for, Vim's scroll commands against that view, and the clicks on its page.
 
@@ -53,7 +53,7 @@ Every target is `//crates/wolf-core:<file stem>`. Under Cargo, a real-nvim test 
 
 Not a test: `wolf_nvim_test` compiles it into every real-nvim target, and no headless one.
 
-It re-exports the helpers wolf-core's, wolf-ffi's and wolf-gnome's tests share from [`wolf-test-support`](../../wolf-test-support/README.md), whose [`src/README.md`](../../wolf-test-support/src/README.md) points to their rules. Its module doc names each of its own helpers. Among them, `hold_setting` takes the binary's own lock on the edit-in-place setting, which a case that writes the setting holds for its whole run.
+It re-exports the helpers wolf-core's, wolf-ffi's and wolf-gnome's tests share from [`wolf-test-support`](../../wolf-test-support/README.md), whose [`src/README.md`](../../wolf-test-support/src/README.md) points to their rules. Its module doc names each of its own helpers.
 
 A file with `mod common;` never defines a name the module defines or re-exports, and a helper with another contract takes another name; [`shared-helpers`](../../../tools/lint/README.md#shared_helpers) fails it.
 
@@ -71,7 +71,7 @@ A file with `mod common;` never defines a name the module defines or re-exports,
 - Temp paths are canonicalized, or compared through `pwd -P` ([why](../../../notes/crates-wolf-core-tests-decisions.md#canonical-temp-paths)).
 - A case that binds an `OpenListener` names its state dir relative to a canonical temp dir that its binary enters once, as `wolf_wait.rs`'s `env` does ([why](../../../notes/crates-wolf-core-tests-decisions.md#relative-socket-paths)).
 - The startup buffer is a named `<cwd>/Untitled.md`. Reaching `[No Name]` needs a raw typed `:enew`, since `InputEvent::NewBuffer` names its buffer, and history depths and buffer counts are asserted relative to the startup buffer.
-- A case that sets process-global state, such as `WOLF_STATE_DIR`, `WOLF_FS_WATCH`, `WOLF_FS_WATCH_WAIT_MS`, `WOLF_FS_WATCH_DELAY_MS`, `WOLF_FS_WATCH_FED`, `WOLF_SEARCH_*`, `WOLF_RG_BATCH_BYTES`, `WOLF_RPC_TIMEOUT_MS`, `WOLF_START_TIMEOUT_MS`, `WOLF_RG_BIN`, `SIGPIPE`, the descriptor limit, a global `tracing` subscriber, a write lock on the binary's hermetic `wolf.sqlite` or the edit-in-place setting it holds, holds its file's lock, or `hold_setting`'s for the edit-in-place setting, or owns its binary.
+- A case that sets process-global state, such as `WOLF_STATE_DIR`, `WOLF_FS_WATCH`, `WOLF_FS_WATCH_WAIT_MS`, `WOLF_FS_WATCH_DELAY_MS`, `WOLF_FS_WATCH_FED`, `WOLF_SEARCH_*`, `WOLF_RG_BATCH_BYTES`, `WOLF_RPC_TIMEOUT_MS`, `WOLF_START_TIMEOUT_MS`, `WOLF_RG_BIN`, `SIGPIPE`, the descriptor limit, a global `tracing` subscriber, or a write lock on the binary's hermetic `wolf.sqlite`, holds its file's lock or owns its binary.
 - A case that counts the whole process's threads, descriptors or child processes owns its binary ([why](../../../notes/crates-wolf-core-tests-decisions.md#process-global-state)).
 - A case whose assertions hold for any client takes a body generic over `C: CoreApi` and runs in its binary as `<name>` on a `WolfCore` in process, and `<name>_through_server` on a client from a `start_served_*` starter ([why](../../../notes/crates-wolf-core-tests-decisions.md#in-process-and-through-a-server-in-one-binary)).
 

@@ -34,7 +34,7 @@ A cost is its calls and the layout after them, which a read of `document.documen
 - `typed`: `present()` of a typed character, the range unchanged and `act` raised, then `view()`.
 - `swapAgain`: with nothing active, the `swap` group's `swap()` after the `typed` group, which a range its calls left would make dearer ([Live ranges from `view()`](edit-in-place-measurements-typing-causes.md#live-ranges-from-view)).
 
-`typing_cost` starts a core on the pinned Neovim at `COLS` by `ROWS` cells with the edit-in-place setting on, opens a temp copy of the document, and puts the cursor in insert mode at `COLUMN` of the first line of the first unit from the middle on that has two lines or more and a first line longer than `COLUMN + 10` characters. Its doc comment lists what it times, and each line gives the samples' count, their least, their median and their 90th percentile.
+`typing_cost` starts a core on the pinned Neovim at `COLS` by `ROWS` cells, turns its first pane in place with Edit in Place, opens a temp copy of the document, and puts the cursor in insert mode at `COLUMN` of the first line of the first unit from the middle on that has two lines or more and a first line longer than `COLUMN + 10` characters. Its doc comment lists what it times, and each line gives the samples' count, their least, their median and their 90th percentile.
 
 ## The readings
 

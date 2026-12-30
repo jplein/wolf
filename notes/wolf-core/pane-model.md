@@ -64,23 +64,23 @@ A Neovim restart resets the model to no pane, and the panes bound after it take 
 
 ## An edit pane's mode is settled from the reports
 
-After each sync, and before Toggle Edit in Place flips anything, `PaneModel::settle_modes` gives each tree pane the mode its window's contents call for, by the view: a preview, a terminal, any other buffer, or nothing yet, which changes nothing. That is the moment a pane becomes an edit pane, because a split intent can bind a pane before any report names its window, and a preview turns into an edit pane only through the reports.
+After each sync, and before Edit in Place or Edit reads the active pane's mode, `PaneModel::settle_modes` gives each tree pane the mode its window's contents call for, by the view: a preview, a terminal, any other buffer, or nothing yet, which changes nothing. That is the moment a pane becomes an edit pane, because a split intent can bind a pane before any report names its window, and a preview turns into an edit pane only through the reports.
 
 A split hands the new pane the mode of the pane it split as a pending mode, which it takes only if the first report shows it an edit pane, and drops if that report shows a preview or a terminal. The split commands, `<C-w>s`, `<C-w>v`, `:split`, `:vsplit` and `:new`, all reach the model's split through `do_split` in `runtime/nvim/init.lua`, so each inherits.
 
-Edit in Another Pane needs no marker on its split, although the split must not inherit. `_G.wolf_edit_in_other` runs only with a preview current, and on its split the new window keeps the preview and the window it ran from becomes the editor, which `crates/wolf-ffi/tests/other_pane.rs` measures in its `edit_in_other(0)` case. So it splits a preview pane, the new pane inherits nothing, and the pane that becomes an edit pane takes the setting as any preview pane that becomes one does.
+Edit in Another Pane needs no marker on its split, although the split must not inherit. `_G.wolf_edit_in_other` runs only with a preview current, and on its split the new window keeps the preview and the window it ran from becomes the editor, which `crates/wolf-ffi/tests/other_pane.rs` measures in its `edit_in_other(0)` case. So it splits a preview pane, the new pane inherits nothing, and the pane that becomes an edit pane is plain, as any preview pane that becomes one is.
 
-The model stays pure: the setting reaches `settle_modes` as a closure `WolfCore` builds over its `SettingsStore`, called at most once per settle and only when a pane takes the setting, so `wolf.sqlite` is read only then and `PaneModel::sync` takes no setting.
+Edit in Place over a preview pane asks the pane to edit in place before Edit's `wolf_edit_source` binds the source there, and drops the ask when Edit answers `0`. The pane keeps the ask while the model finds it a preview, since the report of the bind comes after the query, and takes the mode at the first settle that finds it an edit pane, so no published layout holds it plain.
 
-Toggle Edit in Place is a `WolfCore` method rather than a `PaneOp`, because it answers what it did and writes the setting, and `pane_op` does neither. It queues its own toast, so both front-ends show one text, and a session's toggle shows it in the server's Neovim, whose toast every client mirrors. It settles the modes over a fresh view first, so a pane Neovim has just made an edit pane counts as one. It does not cancel what a restore waits for on its reopened drawer.
+Edit in Place is a `WolfCore` method rather than a `PaneOp`, because it answers whether it changed a pane and from a preview pane runs Edit's blocking query, and `pane_op` does neither. Edit over a pane that edits in place changes the mode through the same model calls. Each settles the modes over a fresh view first, so a pane Neovim has just made an edit pane counts as one, and neither cancels what a restore waits for on its reopened drawer.
 
-It saves the tab, which holds each edit pane's mode, because the flip itself wakes no sync that would save it: Neovim's report of the new in-place list changes the snapshot only for a pane on a named Markdown buffer.
+Each saves the tab, which holds each edit pane's mode, because the change itself wakes no sync that would save it: Neovim's report of the new in-place list changes the snapshot only for a pane on a named Markdown buffer.
 
 ## A restore gives each edit leaf its saved mode
 
-A restore reads each pane's saved mode from the tab as saved, before `app_state::restored_tab` rewrites it. The rewrite turns a preview whose source is missing into an empty edit pane, which takes the setting as a new pane does, and leaves nothing to tell it from a plain one. So every caller of `restore_panes` hands it the tab as saved: a session server its row, GNOME's `pane_view::restore_saved_tab`, and macOS the `tab` of `WindowStateCodec.Rebuild`.
+A restore reads each pane's saved mode from the tab as saved, before `app_state::restored_tab` rewrites it. The rewrite turns a preview whose source is missing into an empty edit pane, which is plain as a new pane is, and leaves nothing to tell it from a plain one. So every caller of `restore_panes` hands it the tab as saved: a session server its row, GNOME's `pane_view::restore_saved_tab`, and macOS the `tab` of `WindowStateCodec.Rebuild`.
 
-A rebuilt leaf holds its saved mode as a split holds the mode it inherits, and takes it when a report first shows it an edit pane, so a capture made before then writes no `in_place` for it. A lone edit pane with no file rebuilds nothing, and the pane its extras apply to may already have taken the setting, so the restore replaces that pane's mode at once.
+A rebuilt leaf holds its saved mode as a split holds the mode it inherits, and takes it when a report first shows it an edit pane, so a capture made before then writes no `in_place` for it. A lone edit pane with no file rebuilds nothing, and the pane its extras apply to may already have taken a mode, so the restore replaces that pane's mode at once.
 
 ## Neovim learns the in-place windows
 

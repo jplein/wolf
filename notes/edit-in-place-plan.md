@@ -39,7 +39,7 @@ Each is settled. The sections after this one hold the design and the reasons.
 11. Search matches outside the active range are projected onto the rendered text.
 12. A `/` or `?` line entered from a window that shows its page frames the blocks of the match its search would land on, raw, in Neovim's own rows where its view shows them. A `:` line shows the window whole, raw, as Neovim draws it with its own incremental search and preview, from the change at which it previews or moves the view beyond the active range. Either stays so until the frame of where the line landed, which keeps the cursor's line where Neovim's view drew it, or returns where the page stood after `<Esc>`. Wolf holds neither `incsearch` nor `inccommand` off.
 13. Underneath, editing in place is a third kind of content pane. To the user it is an edit pane in a mode.
-14. One durable setting per machine, flipped by Toggle Edit in Place, decides the mode of an edit pane as it is made.
+14. No setting decides the mode of an edit pane: a new one is plain, and the Edit in Place command makes the active pane edit in place.
 15. A click on rendered text moves the cursor to the best guess at the source position under it.
 16. A click on a rendered link follows it, and Alt-click puts the cursor inside the link.
 
@@ -63,7 +63,7 @@ To the user there are edit panes and preview panes. An edit pane either edits in
 | Edit in place   | an edit pane   | the rendered page with the active range raw |
 | Preview         | a preview pane | the rendered page                           |
 
-[Edit in place](../specs/pane-model.md#edit-in-place) holds the rules of the mode: which mode a pane takes and when, the setting that decides it, and the Toggle Edit in Place command. [Choosing the pane](../specs/cli-and-file-open.md#52-choosing-the-pane) places an opened file by the active pane's kind, and [the application state spec](../specs/application-state.md#pane) saves an edit pane's mode.
+[Edit in place](../specs/pane-model.md#edit-in-place) holds the rules of the mode: which mode a pane takes and when, and the Edit in Place command. [Choosing the pane](../specs/cli-and-file-open.md#52-choosing-the-pane) places an opened file by the active pane's kind, and [the application state spec](../specs/application-state.md#pane) saves an edit pane's mode.
 
 ## Units
 

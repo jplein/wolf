@@ -4,7 +4,7 @@ Last verified at commit `48aa995fd99e7d7ae49279d051ed8bf4da5d3d87`.
 
 The edit-in-place page's part of [what only a person checks](../../../../../crates/wolf-macos/Tests/WolfMacOSTests/README.md#what-only-a-person-checks) beside `WolfMacOSTests`, in the order a person walks it on a display:
 
-- toggling: the page shown on a Markdown file and the grid on toggling back or on another file, the pane keeping the focus; Toggle Edit in Place's checkmark in the real View menu as it opens, following the key tab's active edit pane and the setting; and its toast, an empty tab's above its empty state;
+- the commands: the page shown on a Markdown file by Edit in Place, from an edit pane and from a preview, and the grid on Edit or on another file, the pane keeping the focus; and the real View menu as it opens, offering Edit, Edit in Place and Preview by the active pane's kind, with no checkmark;
 - typing: in insert and normal mode and in Modern and Manuscript, changing the page at core's cadence and feeling immediate, with nothing flashing at the slot; the command line and a toast above the page; the completion popup following a trackpad scroll of the page; and a real window's key change reaching `windowKeyChanged()`;
 - a long document of their own: typing in a paragraph, splitting one, joining two and deleting one each showing at once, the page not jumping when a body arrives, and a selection made in rendered text outside the edited block surviving a pause in typing;
 - moving through blocks: holding `j` and `k` through them feeling immediate;

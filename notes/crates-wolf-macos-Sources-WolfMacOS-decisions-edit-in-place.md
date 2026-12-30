@@ -10,9 +10,13 @@ An edit pane that edits in place shows its buffer's page in the web view a previ
 
 `WolfKeyMap`'s `PageHostSeam.pages` joins core's `previews()` and `in_place()` rows into one map by window, and every hosting pass reads it through `hostedPages()`. What differs by kind is a `PageHostSeam.Kind` answer, read from `PaneContainerView.pageKinds`. The per-window maps keep their `preview` names, and the hosting block's comment and [its mirror](crates/wolf-macos/Sources/WolfMacOS/PaneContainerView.swift.md#preview-scratch-grid) say they hold every window that hosts a page.
 
-A window whose kind changes with the same source buffer and body version, as Edit from a preview into an edit pane that edits in place, keeps its web view and page, since its `PreviewLoad` does not move. A window in both rows hosts the preview, as `PaneModeSeam` calls its pane a preview pane; core never reports one in both.
+A window whose kind changes with the same source buffer and body version, as a preview pane's does under Edit in Place, keeps its web view and page, since its `PreviewLoad` does not move. A window in both rows hosts the preview, as `PaneModeSeam` calls its pane a preview pane; core never reports one in both.
 
-`PaneModeSeam`, `activePaneIsPreview` and `activePreviewSourcePath` read `previews()` alone, so file-open routing, the buffer picker and the sidebar treat an edit-in-place pane as the edit pane it is. `validateMenuItem`'s Preview and Edit gates read core's `is_markdown_active()` and `is_preview_active()`, which answer for it as for an edit pane. Its statusbar, saved view and history are an edit pane's too, so its page carries no statusbar name, path or history scroll, and its grid has no entry in `previewNamesByGrid`.
+`PaneModeSeam.mode`, `activePaneIsPreview` and `activePreviewSourcePath` read `previews()` alone, so file-open routing, the buffer picker and the sidebar treat an edit-in-place pane as the edit pane it is. Its statusbar, saved view and history are an edit pane's too, so its page carries no statusbar name, path or history scroll, and its grid has no entry in `previewNamesByGrid`.
+
+AppKit validates every item of a menu at each ⌃ or ⌘ chord, whether or not one of them matches it, and calls no `NSMenuDelegate` method then. A scratch program measured it on macOS 27.0.1, its window not key under the sandbox: in a View menu holding a `` ⌃` `` item and an item with no key equivalent, each of ⌃W, ⌘X and `` ⌃` `` sent through `NSApp.sendEvent` validated both items once, called neither `menuNeedsUpdate(_:)` nor `menuWillOpen(_:)`, and a plain `a` validated neither.
+
+So `validateMenuItem`'s gates read core's `is_markdown_active()` and `is_preview_active()`, which a session client answers from its replica of the snapshot ([The client](../specs/sessions.md#the-client)), and its Edit and Edit in Place gates read whether the pane edits in place from the layout the container last applied, through `PaneModeSeam`. A gate that asked core would wait on the tab's session server at every ⌃ chord Neovim takes, over `ssh` for a tab of another machine.
 
 ## The keyboard
 

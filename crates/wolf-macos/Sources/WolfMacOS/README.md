@@ -9,7 +9,7 @@ The AppKit application: windows, views, menus, and `AppDelegate`, the coordinato
 Its subdirectories are folders of this module, not modules.
 
 - `AppMenu` and `CommandDispatcher` follow [the command lifecycle](../../../../specs/command-lifecycle.md).
-- `AppDelegate.menuNeedsUpdate` sets Toggle Edit in Place's checkmark as the View menu opens, and `validateMenuItem` never reads it ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions.md#the-toggle-edit-in-place-checkmark)).
+- `validateMenuItem` reads the active pane's mode from the layout the pane container last applied, never a request ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions-edit-in-place.md#one-hosting-for-both-kinds-of-page)).
 - [`Pickers/`](Pickers/README.md) holds the overlays a tab opens over its editor.
 
 ## Tabs and threads

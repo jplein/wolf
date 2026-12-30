@@ -92,15 +92,9 @@ A preview's scroll is reported by its page, never read: a read of a web view is 
 
 ## One connection for a core's stores
 
-`WolfCore::start` opens `MruStore`, `RecentDirs`, `CommandMru`, `PreviewThemeStore` and `SettingsStore` on one `db::Table` handle, so a core holds one connection to `wolf.sqlite`, not one per store. A heal through any of them reopens the connection for all of them, by [the heal guard](#the-heal-guard)'s rules.
+`WolfCore::start` opens `MruStore`, `RecentDirs`, `CommandMru` and `PreviewThemeStore` on one `db::Table` handle, so a core holds one connection to `wolf.sqlite`, not one per store. A heal through any of them reopens the connection for all of them, by [the heal guard](#the-heal-guard)'s rules.
 
 The cost is that their statements take turns on the handle's mutex, where separate `WAL` connections would let a read run beside a write; a statement touches a few rows, so a read waits about one record. Each store's `open` still opens a connection of its own, for a caller that needs one store alone.
-
-## The settings table
-
-The edit-in-place setting is state that a command flips, not configuration the user writes, so it lives in `wolf.sqlite` rather than the configuration file. Each machine holds one value, which the application and every session server there share, and another process may flip it at any moment, so `SettingsStore` keeps no copy and each read takes the stored value. `toggle_edit_in_place` reads and writes in one immediate transaction, for the reason [the recency records](#one-transaction-per-recency-record) take one.
-
-The table holds a row per setting, keyed by name, so a later setting is a new row rather than a new table and a schema version.
 
 ## One transaction per recency record
 

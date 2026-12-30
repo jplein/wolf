@@ -34,7 +34,7 @@ Attached, it is a socket connect, or a server's start for a session no server ru
 
 Starting a tab's core stays outside the inventory, at restore, on New Tab, on New Window and on Open Folder alike: no liveness exists to gate it on until the start returns, and a failed start opens no tab.
 
-A running window reaches these: the buffer picker's candidate snapshot on Ctrl+Shift+E; the Copy yank on Ctrl+Shift+C; opening a Markdown preview and returning from one to its source, both reached from the command palette or from `:WolfPreview` / `:WolfEdit`; repointing a bound preview at a file, from a link clicked in it or a search result activated over it. The preview's render is core's, on core's runtime, so no window issues it ([The pushed body](../wolf-core/preview.md#the-pushed-body)).
+A running window reaches these: the buffer picker's candidate snapshot on Ctrl+Shift+E; the Copy yank on Ctrl+Shift+C; opening a Markdown preview and returning from one to its source, by Edit or by Edit in Place, each reached from the command palette or from `:WolfPreview`, `:WolfEdit` or `:WolfEditInPlace`; repointing a bound preview at a file, from a link clicked in it or a search result activated over it. The preview's render is core's, on core's runtime, so no window issues it ([The pushed body](../wolf-core/preview.md#the-pushed-body)).
 
 A file from the `wolf` command, or one the picker, the sidebar or the Open dialog opens while the drawer is the active pane, adds the whole-tab split core's placement takes on a sync when no pane suits it.
 
@@ -42,7 +42,7 @@ Paste adds none: `gdk::Clipboard::read_text_async` resolves on a later main-loop
 
 `WolfCore::open_terminal` does block, and stays outside the inventory because only the test-only `WOLF_SMOKE_TERMINAL` hook issues it, once per window at launch ([Terminal panes](terminal-panes.md)). The sidebar's re-root adds none either: `WolfCore::live_cwd` is a `parking_lot` read of a tracked cell, taken once per wake and shared with the window title. Each tab's own title refresh reads it again, still with no RPC.
 
-The calls a running window issues are gated in the same shape, each on the liveness of the core it calls into. `buffer_picker::open_decision` refuses to open unless the selected tab's core reads `Alive`; `clipboard_ui::copy_decision` refuses the yank on it too; `preview_ui`'s `preview_press`, `edit_press` and `preview_file_press` refuse the preview calls on it, with `search_panel::activation_route`'s `Alive` arm gating a search result's repoint; and core's pane model holds a placed file, whichever placement it takes, until Neovim is `Alive`.
+The calls a running window issues are gated in the same shape, each on the liveness of the core it calls into. `buffer_picker::open_decision` refuses to open unless the selected tab's core reads `Alive`; `clipboard_ui::copy_decision` refuses the yank on it too; `preview_ui`'s `preview_press`, `edit_press`, `edit_in_place_press` and `preview_file_press` refuse the preview calls on it, with `search_panel::activation_route`'s `Alive` arm gating a search result's repoint; and core's pane model holds a placed file, whichever placement it takes, until Neovim is `Alive`.
 
 None can prevent a first stall, and none may be strengthened until it can — what they prevent is re-probing a Neovim already known to be wedged.
 

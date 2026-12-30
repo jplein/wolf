@@ -13,7 +13,7 @@ The rationale for the conventions below is in [the decisions of wolf-ffi's tests
 
 Each file's `//!` doc says what it covers.
 
-Together the files cover the handle's lifecycle, frames, wake routing and a panicking call; key, mouse, scroll and composed-character input; the command line, completion popup and toasts; panes, windows, the statusbar, and the published pane layout and its operations; commands, the command palette, the close answers and the edit-in-place toggle and checkmark; the file picker, file tree, content search, buffer picker, navigation history and recent folders; the preview, its links, images and other-pane commands; and terminal sessions.
+Together the files cover the handle's lifecycle, frames, wake routing and a panicking call; key, mouse, scroll and composed-character input; the command line, completion popup and toasts; panes, windows, the statusbar, and the published pane layout and its operations; commands, the command palette, the close answers and the Edit in Place command, with the layout's column of the panes that edit in place; the file picker, file tree, content search, buffer picker, navigation history and recent folders; the preview, its links, images and other-pane commands; and terminal sessions.
 
 For an edit pane that edits in place, they cover its page, its window's frame and the patch from one of its bodies to a later one.
 
@@ -52,7 +52,7 @@ The helper publishes `WOLF_NVIM_BIN`, so a test body sets none: a `set_var` of i
 
 ## Conventions
 
-- A case that writes a process-global variable, such as `WOLF_STATE_DIR`, `WOLF_CONFIG_DIR` or `WOLF_TERMINFO_DIR`, or registers a process-wide wake, the open listener or the app-state scratch, writes the edit-in-place setting, or opens the shared app-state store, which opens once per process in the state directory it first finds, is its binary's only `#[test]` or holds its file's lock. `pin_default_shell` sets `SHELL` once, before any core starts ([why](../../../notes/crates-wolf-core-tests-decisions.md#process-global-state)).
+- A case that writes a process-global variable, such as `WOLF_STATE_DIR`, `WOLF_CONFIG_DIR` or `WOLF_TERMINFO_DIR`, or registers a process-wide wake, the open listener or the app-state scratch, or opens the shared app-state store, which opens once per process in the state directory it first finds, is its binary's only `#[test]` or holds its file's lock. `pin_default_shell` sets `SHELL` once, before any core starts ([why](../../../notes/crates-wolf-core-tests-decisions.md#process-global-state)).
 - The startup buffer is a named, Markdown-typed `<cwd>/Untitled.md`. So after an `:e` a case waits on `current_file()`, through `wait_for_current_file`, never on [`is_markdown_active()`](../src/README.md#preview), before a synchronous call such as `open_preview`, and history depths are asserted relative to its row.
 - A case drives the handle method, never its `:Wolf…` Ex command, which only enqueues an `FfiCommand` no front-end is present to dispatch; `commands.rs` covers that channel.
 - A plain `:hi` fires no `ColorScheme`, so a case follows it with `:doautocmd ColorScheme`.
