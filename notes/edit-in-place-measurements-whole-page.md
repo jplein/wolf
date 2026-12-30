@@ -49,7 +49,7 @@ With `measure()` called at each turn instead of the drawn cell, its probe added 
 
 ## The scripts
 
-`install.js` is `delete window.__wolfInPlace;`, then a tree's `ACTIVE_RANGE_SCRIPT` with `OVERSCAN_ROWS` written in as `4`, then `return 1;`. The script comes from the tree by `perl -0ne 'if (/ACTIVE_RANGE_SCRIPT: &str = concat!\(\s*r##"(.*?)"##,\s*overscan_rows!\(\),\s*r##"(.*?)"##\s*\);/s) { print $1, "4", $2 }' crates/wolf-core/src/markdown/active_range.rs`.
+`install.js` is `delete window.__wolfInPlace;`, then a tree's `ACTIVE_RANGE_SCRIPT` with `OVERSCAN_ROWS` written in as `4`, and `HOLD_MS` as `150` in a tree that has it, then `return 1;`. The script comes from the tree by `perl -0ne 'if (/ACTIVE_RANGE_SCRIPT: &str = concat!\(\s*r##"(.*?)"##,\s*overscan_rows!\(\),\s*r##"(.*?)"##(?:,\s*hold_ms!\(\),\s*r##"(.*?)"##)?\s*\);/s) { print $1, "4", $2, defined $3 ? ("150", $3) : () }' crates/wolf-core/src/markdown/active_range.rs`.
 
 ```sh
 awk 'BEGIN { for (k = 1; k <= 3000; k++) { if (k % 100 == 1) printf "## Chapter %d\n\n", (k + 99) / 100; for (l = 1; l <= 6; l++) printf "Paragraph %d line %d holds words enough to wrap the measure of the page%s\n", k, l, (l == 6 && k % 25 == 0) ? "[^" k "]." : "."; printf "\n"; if (k % 25 == 0) printf "[^%d]: The note of paragraph %d.\n\n", k, k } }' > "$p/book.md"

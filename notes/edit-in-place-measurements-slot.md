@@ -2,9 +2,9 @@
 
 Last verified at commit `8d9bbf04873124048c9bca094da6b84b5524a034`.
 
-The readings behind [The slot](../specs/edit-in-place-page.md#the-slot), [The rows](../specs/edit-in-place-page.md#the-rows) and [The cell](../specs/edit-in-place-page.md#the-cell) as the active range's first block sets them, and behind [The page's cell](crates-wolf-core-src-markdown-decisions-active-range.md#the-pages-cell) and [Measuring the cell](crates-wolf-core-src-markdown-decisions-active-range.md#measuring-the-cell).
+The readings behind [The slot](../specs/edit-in-place-page.md#the-slot), [The rows](../specs/edit-in-place-page.md#the-rows) and [The cell](../specs/edit-in-place-page.md#the-cell) as the active range's first block sets them, and behind [The page's cell](crates-wolf-core-src-markdown-decisions-active-range.md#the-pages-cell), [Measuring the cell](crates-wolf-core-src-markdown-decisions-active-range.md#measuring-the-cell) and [Holding a presentation back](crates-wolf-core-src-markdown-decisions-active-range-held.md#holding-a-presentation-back).
 
-Each ran on the macOS worker from the repository root, at the commit above, over a scratch directory holding the files quoted below. P1, P2 and P5 ran through `tools/webview-probe.sh`, whose page logic is `ACTIVE_RANGE_SCRIPT` as that commit holds it, and P3 through `tools/nvim-probe.sh`.
+Each ran on the macOS worker from the repository root, at the commit above, but P6 at the one its section names, over a scratch directory holding the files quoted below. P1, P2, P5 and P6 ran through `tools/webview-probe.sh`, whose page logic is `ACTIVE_RANGE_SCRIPT` as the commit it ran at holds it, and P3 through `tools/nvim-probe.sh`.
 
 ## The slot and the cell of each block
 
@@ -109,7 +109,134 @@ So the probe keeps its two children, the size measured last stands on its first 
 
 `eq3.js` compares the key's spans and not the whole bodies, because its `bare` sequence releases the heading before the call, which leaves `style=""` on the kept `h1` and not on a swap's new one. No case of the patch check plays that sequence.
 
+## A presentation held back
+
+P6 ran at commit `6da5e43abe2b4700faf00f0d5fb5181d22ee5f07` and exited 0, after the two runs that read the other bodies:
+
+```sh
+for d in edited shifted; do nix develop --command tools/webview-probe.sh --size 960x700 --markdown "$d.md" --js 'return document.body.innerHTML' >"$d.json"; done
+{ printf 'window.__held = { edit: '; cat edited.json; printf ', shift: '; cat shifted.json; printf ' };\nreturn 1;\n'; } >bodies.js
+nix develop --command tools/webview-probe.sh --size 960x700 --markdown held.md --js-file bodies.js --js-file held.js
+```
+
+`held.md` holds `# Alpha heading`, `Bravo paragraph opens the page.`, the tight item `Charlie item` holding the nested item `Delta nested`, `Echo paragraph follows.`, forty filler paragraphs and `Zulu paragraph closes.`, separated by blank lines. `edited.md` is it with the heading one character shorter, and `shifted.md` with the heading's line removed. `held.js` presents one-row frames whose `columns` is what `metrics()` answers just before each, as a front-end's grid follows the page, and reads the page after each.
+
+- The heading presented at the paragraph's 100 columns left the paragraph's slot, its row and the scroll position as they stood, while `metrics()` answered the heading's 19.2 × 48 cell and 50 columns, `view()` named the paragraph and one `wolfgrid` went out. Presented at 50, the heading was drawn.
+- The nested item presented at the heading's 50 columns was held back, and `metrics()` answered its 93. With nothing presented after it, the page drew it at 50 columns, its row 416 px short of the slot's right edge, 154 ms after the hold by a `MutationObserver`, with `document.visibilityState` reading `hidden`. Presented at 1 column, the range that stands, it was drawn at once.
+- After a `swap()` of the edited body, the heading presented at the paragraph's columns left the paragraph behind its slot, with its row and the scroll as before, over the new body, whose heading read `Alpha headin`. After a `patch()` that replaced nothing, the nested item at the paragraph's columns did the same.
+- After a `swap()` of the shifted body, the nested item presented at the paragraph's columns put the slot of the range `3-4` at the body's top, hiding the paragraph, whose unit is `1-3` there, and `Charlie item` on line 4.
+- The paragraph, the range that stands, presented while the nested item was held back, was drawn, and nothing changed in the 1,500 ms after. A search line's frame of the nested item at the paragraph's columns was held back, and drawn once presented at its own.
+
+The `lapse` steps of the active-range fixture `held.markdown`, run at commit `6da5e43abe2b4700faf00f0d5fb5181d22ee5f07` with the checker made to report each one's `lapsed`, read the milliseconds from the present step before it to the poll that saw the page draw what it held back. They read 1152, 860 and 813 ms in Traditional, Modern and Manuscript in a never-shown `WKWebView` on the macOS worker, and 153, 153 and 154 ms in WebKitGTK under `cage` on the Linux worker, against core's `HOLD_MS`.
+
 ## The scratch files
+
+`held.js`:
+
+```js
+const W = window.__wolfInPlace;
+W.metrics();
+await document.fonts.ready;
+let events = 0;
+window.addEventListener("wolfgrid", () => {
+  events += 1;
+});
+const run = (text, cells) => ({ col: 0, cells, text, fg: null, bg: null, sp: null, bold: false, italic: false, underline: false, undercurl: false, strikethrough: false });
+let act = 0;
+// A one-row presentation of lines `u` wrapped at `columns`, its row as long as they are.
+const pres = (u, columns, o = {}) => {
+  if (o.acted !== false) act += 1;
+  return {
+    frame: { version: o.version || 1, first: u[0], last: u[1], rows: 1, anchor: 0, act, scroll: { seq: 0, cells: 0, align: 0, to: null }, click: { seq: 0, top: 0 }, whole: false, land: { seq: 0, row: null }, search: !!o.search, search_row: o.search ? 0 : null, columns },
+    lines: [[run("x".repeat(columns), columns)]],
+    cursor: { row: 0, col: 0, shape: "Block", percentage: 0, text: "x", bold: false, italic: false, fill: null, glyph: null },
+    focused: true,
+  };
+};
+// The columns a front-end's grid has once it follows the page.
+const cols = () => W.metrics().columns;
+const shows = (word) => {
+  const w = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+  for (let n = w.nextNode(); n; n = w.nextNode()) {
+    if (n.data.includes(word) && !n.parentElement.closest(".wolf-slot")) {
+      const r = document.createRange();
+      r.selectNodeContents(n);
+      return r.getClientRects().length > 0;
+    }
+  }
+  return null;
+};
+const read = (label) => {
+  const slot = document.querySelector(".wolf-slot");
+  const sr = slot ? slot.getBoundingClientRect() : null;
+  const spans = Array.from(document.querySelectorAll(".wolf-slot .wolf-row > span"));
+  const m = W.metrics();
+  const v = W.view();
+  return {
+    label,
+    events,
+    y: window.scrollY,
+    slot: sr && [sr.left, sr.top, sr.width, sr.height].map((x) => +x.toFixed(2)),
+    reach: sr && spans.length ? +(Math.max(...spans.map((s) => s.getBoundingClientRect().right)) - sr.right).toFixed(2) : null,
+    cell: m && [+m.width.toFixed(3), m.height, m.columns],
+    view: v && JSON.parse(v).frame,
+    shown: ["Alpha", "Bravo", "Charlie", "Delta"].filter((w) => shows(w) === false),
+  };
+};
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const out = [];
+W.present(pres([3, 4], cols()), window.scrollY);
+out.push(read("1 paragraph 3-4"));
+W.present(pres([1, 2], cols()), window.scrollY);
+out.push(read("2 heading 1-2 at the paragraph's columns"));
+W.present(pres([1, 2], cols(), { acted: false }), window.scrollY);
+out.push(read("3 heading 1-2 at its own"));
+W.present(pres([6, 7], cols()), window.scrollY);
+out.push(read("4 nested item 6-7 at the heading's columns"));
+const t0 = performance.now();
+let drawn = null;
+const watch = new MutationObserver(() => {
+  if (drawn === null) drawn = Math.round(performance.now() - t0);
+});
+watch.observe(document.body, { subtree: true, childList: true, attributes: true });
+while (drawn === null && performance.now() - t0 < 5000) await sleep(5);
+watch.disconnect();
+out.push({ ...read("5 nothing presented after 4"), drawnAfterMs: drawn, visibility: document.visibilityState });
+W.present(pres([6, 7], 1, { acted: false }), window.scrollY);
+out.push(read("6 nested item 6-7 at 1 column"));
+W.present(pres([3, 4], cols()), window.scrollY);
+W.present(pres([3, 4], cols(), { acted: false }), window.scrollY);
+out.push(read("7 paragraph 3-4 drawn"));
+let y = window.scrollY;
+W.swap(window.__held.edit, 2);
+W.present(pres([1, 2], cols(), { version: 2 }), y);
+out.push({ ...read("8 swap of the edited body, heading 1-2 at the paragraph's columns"), heading: document.querySelector("h1").textContent });
+W.present(pres([1, 2], cols(), { version: 2, acted: false }), window.scrollY);
+W.present(pres([3, 4], cols(), { version: 2 }), window.scrollY);
+W.present(pres([3, 4], cols(), { version: 2, acted: false }), window.scrollY);
+out.push(read("9 paragraph 3-4 of version 2 drawn"));
+y = window.scrollY;
+W.swap(window.__held.shift, 3);
+W.present(pres([5, 6], cols(), { version: 3 }), y);
+out.push(read("10 swap of the shifted body, nested item 5-6 at the paragraph's columns"));
+W.present(pres([5, 6], cols(), { version: 3, acted: false }), window.scrollY);
+W.present(pres([2, 3], cols(), { version: 3 }), window.scrollY);
+W.present(pres([2, 3], cols(), { version: 3, acted: false }), window.scrollY);
+out.push(read("11 paragraph 2-3 of version 3 drawn"));
+y = window.scrollY;
+const patched = W.patch({ from: 3, to: 4, parts: document.body.children.length - 1, replace: [], moves: [] });
+W.present(pres([5, 6], cols(), { version: 4 }), y);
+out.push({ ...read("12 patch, nested item 5-6 at the paragraph's columns"), patched });
+W.present(pres([2, 3], cols(), { version: 4, acted: false }), window.scrollY);
+out.push(read("13 paragraph 2-3, the range that stands"));
+await sleep(1500);
+out.push(read("14 1500 ms later"));
+W.present(pres([5, 6], cols(), { version: 4, search: true }), window.scrollY);
+out.push(read("15 a search line's frame of 5-6 at the paragraph's columns"));
+W.present(pres([5, 6], cols(), { version: 4, search: true, acted: false }), window.scrollY);
+out.push(read("16 that frame at its own columns"));
+return out;
+```
 
 `kinds.md`:
 

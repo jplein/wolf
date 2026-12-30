@@ -116,7 +116,7 @@ A presentation that answers a scroll must not scroll the page. The window is tal
 
 A count compared with the presentation drawn before, and not a flag, keeps a presentation drawn again from scrolling a second time. A front-end presents again after a re-render, a change of focus or a late highlight, and a flag set by the act would still be set then. The page drew nothing before the first presentation after `activate()` or `deactivate()`, so that one follows.
 
-A presentation that acted and was wrapped at columns its slot does not fit passes its act on to the next, because the frame the resized grid brings counts no act of its own, and without it the page would not follow the cursor at the new wrap, which can move the cursor's row out of view, as a long heading's last row moves when it wraps at fewer columns. A frame with no `columns`, or `0`, fits, so a presentation a fixture writes acts by its `act` alone.
+A presentation that acted and was wrapped at columns its slot does not fit passes its act on to the next, because the frame the resized grid brings counts no act of its own, and without it the page would not follow the cursor at the new wrap, which can put the cursor's row out of view. A retarget wrapped so is [held back](crates-wolf-core-src-markdown-decisions-active-range-held.md#holding-a-presentation-back) instead. A frame with no `columns`, or `0`, fits, so a fixture's presentation acts by its `act` alone.
 
 A frame whose `search` is set follows no cursor, since its cursor stands where it stood as the line opened. The page puts the range where Neovim's own view shows it, for the reason [The landing range](runtime-nvim-decisions-edit-in-place.md#the-landing-range) gives ([measurement](edit-in-place-measurements-landing.md#neovims-placement-in-a-page)). It moves only when it must, so further keys on one match leave the page still, and past that placement only for a cursor's row it leaves out of view.
 
@@ -130,7 +130,7 @@ The range, its slot's height and every unit stay as they stand under the second 
 
 `view()` and `hit()` answer `null` while the window is shown whole, so neither front-end forwards a view or a click. A view would ask for a slice of a window no slice may move, and a point on the second slot lies on rows no frame places among the units.
 
-The state ends at every presentation whose frame is not whole, as [Page rules](../specs/edit-in-place-page.md#page-rules) says, and not at a landing alone. It is the simpler rule, says what a presentation that is neither whole nor a landing does to the second slot, and cannot send a later landing back to a position recorded before a restarted Neovim's first frame. `init.lua` sends no such presentation between a whole one and its landing, since it suppresses every refit between them ([The window shown whole](runtime-nvim-decisions-edit-in-place.md#the-window-shown-whole)).
+The state ends at every presentation the page draws whose frame is not whole, as [Page rules](../specs/edit-in-place-page.md#page-rules) says, and not at a landing alone. It is the simpler rule, says what a presentation that is neither whole nor a landing does to the second slot, and cannot send a later landing back to a position recorded before a restarted Neovim's first frame. `init.lua` sends no such presentation between a whole one and its landing, since it suppresses every refit between them ([The window shown whole](runtime-nvim-decisions-edit-in-place.md#the-window-shown-whole)).
 
 ## Scroll commands
 
