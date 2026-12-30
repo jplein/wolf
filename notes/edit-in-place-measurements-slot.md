@@ -4,7 +4,7 @@ Last verified at commit `8d9bbf04873124048c9bca094da6b84b5524a034`.
 
 The readings behind [The slot](../specs/edit-in-place-page.md#the-slot), [The rows](../specs/edit-in-place-page.md#the-rows) and [The cell](../specs/edit-in-place-page.md#the-cell) as the active range's first block sets them, and behind [The page's cell](crates-wolf-core-src-markdown-decisions-active-range.md#the-pages-cell), [Measuring the cell](crates-wolf-core-src-markdown-decisions-active-range.md#measuring-the-cell) and [Holding a presentation back](crates-wolf-core-src-markdown-decisions-active-range-held.md#holding-a-presentation-back).
 
-Each ran on the macOS worker from the repository root, at the commit above, but P6 at the one its section names, over a scratch directory holding the files quoted below. P1, P2, P5 and P6 ran through `tools/webview-probe.sh`, whose page logic is `ACTIVE_RANGE_SCRIPT` as the commit it ran at holds it, and P3 through `tools/nvim-probe.sh`.
+Each ran on the macOS worker from the repository root, at the commit above, but P6 to P9 at the ones their sections name and P9 on the Linux worker, over a scratch directory holding the files quoted below. P1, P2 and P5 to P8 ran through `tools/webview-probe.sh`, whose page logic is `ACTIVE_RANGE_SCRIPT` as the commit it ran at holds it, and P3 and P9 through `tools/nvim-probe.sh`.
 
 ## The slot and the cell of each block
 
@@ -128,6 +128,33 @@ nix develop --command tools/webview-probe.sh --size 960x700 --markdown held.md -
 - The paragraph, the range that stands, presented while the nested item was held back, was drawn, and nothing changed in the 1,500 ms after. A search line's frame of the nested item at the paragraph's columns was held back, and drawn once presented at its own.
 
 The `lapse` steps of the active-range fixture `held.markdown`, run at commit `6da5e43abe2b4700faf00f0d5fb5181d22ee5f07` with the checker made to report each one's `lapsed`, read the milliseconds from the present step before it to the poll that saw the page draw what it held back. They read 1152, 860 and 813 ms in Traditional, Modern and Manuscript in a never-shown `WKWebView` on the macOS worker, and 153, 153 and 154 ms in WebKitGTK under `cage` on the Linux worker, against core's `HOLD_MS`.
+
+## A code block's strip and its line background
+
+The readings behind [The strip](crates-wolf-core-src-markdown-decisions-active-range-strip.md#the-strip). P7 to P9 ran at commit `99b21c10fd4ac6ec436c6c9f433f091b244b0b7a`, each exiting 0.
+
+P7 read which unit elements have a left border or padding or paint a background, and printed `[["PRE",24,"0px"]]` in Traditional and Modern and `[["PRE",16.799999,"0px"]]` in Manuscript: the code block alone, with no first-line indent. A scratch page of headings 2 to 6, a task list, a definition, `details`, a tilde fence, an indented block, a footnote and display math read the same: its `pre` elements alone, the tilde fence's and the indented block's among them.
+
+```sh
+for t in traditional modern manuscript; do nix develop --command tools/webview-probe.sh --theme "$t" --markdown crates/wolf-core/tests/testdata/active-range/kinds.markdown --js "return Array.from(document.querySelectorAll('[data-wolf-unit]'), (e) => [e.tagName, getComputedStyle(e)]).filter(([, s]) => s.backgroundColor !== 'rgba(0, 0, 0, 0)' || parseFloat(s.borderLeftWidth) + parseFloat(s.paddingLeft) > 0).map(([t, s]) => [t, parseFloat(s.borderLeftWidth) + parseFloat(s.paddingLeft), s.textIndent])"; done
+```
+
+P8 read the computed `background-color` of a `div` given each colour, and whether the page's pattern and `/^transparent$|,\s*0\)$/` take it for one that paints nothing. It printed `[["rgba(0, 0, 0, 0)",true,true],["rgb(255, 255, 0)",false,true],["rgb(0, 0, 0)",false,true],["rgba(255, 0, 0, 0)",true,true],["rgba(255, 0, 0, 0.5)",false,false],["color(srgb 1 0 0 / 0)",true,false],["oklch(0.5 0.1 200 / 0)",true,false],["rgba(44, 46, 51, 0)",true,true]]`. A scratch program that loaded the same colours in a `WebKitWebView` under the smokes' `cage` on the Linux worker read each the same.
+
+```sh
+nix develop --command tools/webview-probe.sh --markdown crates/wolf-core/tests/testdata/active-range/cell.markdown --js "return ['transparent', 'rgb(255, 255, 0)', '#000', 'rgba(255, 0, 0, 0)', 'rgba(255, 0, 0, 0.5)', 'color(srgb 1 0 0 / 0)', 'oklch(0.5 0.1 200 / 0)', '#2c2e3300'].map((v) => { const d = document.body.appendChild(document.createElement('div')); d.style.backgroundColor = v; const bg = getComputedStyle(d).backgroundColor; d.remove(); return [bg, /^transparent\$|^rgba\(.*,\s*0\)\$|\/\s*0\)\$/.test(bg), /^transparent\$|,\s*0\)\$/.test(bg)]; })"
+```
+
+P9 ran in the Linux dev shell, whose `WOLF_TEST_ORLANDO_DIR` is the vendored orlando at the commit `bazel/orlando/extensions.bzl` pins, attached through `init.lua` as the bundle attaches it. In the window's rows 2 to 7, the fences and the lines between them, an empty one included, every cell to the last column drew in hl 20, `{"background":2895411}`, and in rows 1 and 8, the blank lines around the block, and row 11, the indented block, in hl 0. The `--eval` printed `["#2c2e33","#4f5258"]`, `OrlandoCodeBlock`'s and `Visual`'s backgrounds.
+
+After `V` on row 3, its text from column 1 drew in `Visual`, the cursor's cell keeping its colour, and after `v` `j` from its first column, its text from column 0; under both its cells past the text stayed in hl 20.
+
+````sh
+d="$WOLF_TEST_ORLANDO_DIR"; [ -d "$d/orlando/plugin" ] && d="$d/orlando"; p=$(mktemp -d /tmp/p.XXXXXX)
+printf '%s\n' "vim.opt.runtimepath:prepend(\"$d\")" "vim.cmd.runtime(\"plugin/orlando.lua\")" > "$p/orl.lua"
+printf '%s\n' 'Para.' '' '```rust' 'fn main() {' '' '    x();' '}' '```' '' 'After.' '' '    indented' '' 'End.' > "$p/doc.md"
+tools/nvim-probe.sh --wolf --ui 30x16 --hl --only grid_line,hl_attr_define --lua "$p/orl.lua" --ex "edit $p/doc.md" --keys 4G0V --keys "<Esc>4G0vj" --eval "[synIDattr(synIDtrans(hlID(\"OrlandoCodeBlock\")), \"bg#\"), synIDattr(synIDtrans(hlID(\"Visual\")), \"bg#\")]"
+````
 
 ## The scratch files
 
