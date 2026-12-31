@@ -23,7 +23,7 @@ Each file's `//!` doc says what its smokes cover, and each smoke's doc its scena
 
 ## The stylesheet's DOM tests
 
-`preview_dom.rs` loads every fixture of wolf-core's `tests/testdata/stylesheet/` into the app's own preview view, each in a cage of its own and in the theme it names, and asserts that [`check`](../../../wolf-core/src/markdown/README.md) finds no violation ([why](../../../../notes/crates-wolf-gnome-tests-smoke_headless-decisions.md#the-stylesheets-dom-tests)). `stylesheet_manuscript_takes_the_editors_cells_under_cage` runs the Manuscript fixture again with editor cells of its own on the page's root.
+`preview_dom.rs` loads every fixture of wolf-core's `tests/testdata/stylesheet/` into the app's own preview view, each in a cage of its own and in the theme it names, and asserts that [`check`](../../../wolf-core/src/markdown/README.md) finds no violation ([why](../../../../notes/crates-wolf-gnome-tests-smoke_headless-decisions.md#the-stylesheets-dom-tests)).
 
 `-- preview_dom::` runs them. Each page is measured with the active range's page logic installed and nothing active.
 
@@ -95,7 +95,7 @@ Its roots are those [Tests](../../../../specs/edit-in-place-page.md#tests) gives
 
 ### Pixels and the pointer
 
-- **No pointer smoke hardcodes a pixel inside a pane.** It measures the cell through the metrics path at the font size its tab is at, takes the origin from one probe click, and expresses every later target as a delta from it. The header bar's controls and the search panel's toggles are clicked at targets from libadwaita's metrics instead.
+- **No pointer smoke hardcodes a pixel inside a pane.** It measures the cell through the metrics path at its tab's font size, and every later target is a delta from one probe click's origin. A smoke stepping the font size after the probe, as `font_size.rs`'s press smoke does, takes the grid's corner at each size from `editor_inset::grid_rect` and asserts the click against it. The header bar's controls and the search panel's toggles take targets from libadwaita's metrics.
 - A change that could move a pane's chrome owes `PANE_ORIGIN_X_EXPECTED` and `PANE_ORIGIN_Y_EXPECTED` a fresh derivation, which their docs give.
 - A probe click gives the text grid's corner, and the crash overlay is anchored to the pane area's corner: neither origin is derived from the other.
 - A page's view starts at the pane area's corner moved down by the statusbar strip, and ends at the tab's command-line strip, which `preview_theme_pane_area()` counts in the area, so a smoke takes the page's height from its `innerHeight`, not from the area ([measurement](../../../../notes/edit-in-place-measurements-clicks.md#the-click-smokes-view)).

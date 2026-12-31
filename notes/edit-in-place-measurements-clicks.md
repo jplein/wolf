@@ -590,7 +590,7 @@ wolf-item8: now   child GtkPaned css=paned top=Some(47.0) height=673 margin=0/0 
 wolf-item8: now ancestor AdwApplicationWindow css=window top=Some(0.0) height=720 margin=0/0 visible=true
 ```
 
-The second dump read the same. The 673 px `GtkBox` is `pane_view::build`'s container, which appends the pane area, the 629 px `GtkBox`, and then `cmdline_area`, whose height is `strip_height(metrics.cell_h)`. The view's top margin is `self.statusbar.height`, and 629 − 92 = 537, so the view fills its overlay host less the statusbar strip. `preview_theme_pane_area()`'s height, `output_h - OVERLAY_ORIGIN_Y_EXPECTED`, is the container's 673 px, so it counts the command-line strip.
+The second dump read the same. The 673 px `GtkBox` is `pane_view::build`'s container, which appends the pane area, the 629 px `GtkBox`, and then `cmdline_area`, whose height is `strip_height(metrics.cell_h)`. The view's top margin is the tab's strip height, `self.font().statusbar.height` in `apply_preview_frame`, and 629 − 92 = 537, so the view fills its overlay host less the statusbar strip. `preview_theme_pane_area()`'s height, `output_h - OVERLAY_ORIGIN_Y_EXPECTED`, is the container's 673 px, so it counts the command-line strip.
 
 ## What `hit()` costs
 
