@@ -1238,7 +1238,8 @@ const RELAUNCH_FIXTURE_NAMES: &[(&str, &str, &str)] = fixture_rows! {
         FR_DOC_FILE,
         FB_W0_NAME,
         FB_W1_NAME,
-    ],    // The readbacks live under XDG_RUNTIME_DIR, but their paths are typed into the cmdline.
+    ],
+    // The readbacks live under XDG_RUNTIME_DIR, but their paths are typed into the cmdline.
     "pane_mode_toggles_switch_and_follow_the_pane_under_cage" => [
         PM_DOC_FILE,
         PM_TEXT_FILE,

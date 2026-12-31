@@ -12,7 +12,7 @@ The group follows the active pane by whatever route the pane changed: a command,
 
 ## A click
 
-A click on a button that is not selected runs the command the registry gives the button's title, Edit, Edit in Place or Preview, on the active pane, as that command's menu item does. A click on the selected button runs nothing, and no click moves the keyboard from where it was.
+A click on a button that is not selected runs the command the registry gives the button's title, Edit, Edit in Place or Preview, on the active pane, as that command's menu item does on macOS and its Ex command does on GNOME. A click on the selected button runs nothing, and no click moves the keyboard from where it was.
 
 A click whose command changes nothing, because the command refused or the pane changed under it, leaves the pane's kind selected at once. While a command's change is on its way, the group shows the kind the pane had before it, and the button clicked once the pane is of that kind.
 
