@@ -26,4 +26,11 @@ public enum FontSizeSeam {
   public static func decreased(_ current: Double) -> Double {
     clamped(current - step)
   }
+
+  /// A tab's font scale (`specs/preview.md#font-size`): its `current` size over the `initial`
+  /// size it opened at, or 1 while either is not finite and positive.
+  public static func scale(current: Double, initial: Double) -> Double {
+    guard current.isFinite, initial.isFinite, current > 0, initial > 0 else { return 1 }
+    return current / initial
+  }
 }

@@ -961,13 +961,16 @@ final class WolfWindowController: NSObject, NSWindowDelegate, HistoryNavigating,
   }
 
   /// Re-measures this window's `CellMetrics` at `size` and reflows the grid,
-  /// keeping the OS window frame unchanged (the grid's cols/rows reflow to fit).
+  /// keeping the OS window frame unchanged (the grid's cols/rows reflow to fit), and
+  /// hands the container the tab's font scale, `size` over `defaultPointSize`.
   /// A no-op when `size` equals the current size (e.g. already at a clamp bound).
   private func setPointSize(_ size: CGFloat) {
     guard size != currentPointSize else { return }
     currentPointSize = size
     metrics = CellMetrics.measured(config: config, pointSize: size)
-    paneContainer?.applyMetrics(metrics)
+    paneContainer?.applyMetrics(
+      metrics,
+      fontScale: FontSizeSeam.scale(current: Double(size), initial: Double(defaultPointSize)))
   }
 
   /// Returns first responder to the editor pane container so keystrokes reach

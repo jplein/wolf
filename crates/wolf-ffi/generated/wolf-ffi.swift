@@ -164,6 +164,9 @@ public func wolf_ffi_classify_preview_link<GenericIntoRustString: IntoRustString
 public func wolf_ffi_editor_cell_properties<GenericIntoRustString: IntoRustString>(_ theme: GenericIntoRustString, _ font_size: Double, _ cell_height: Double) -> RustString {
     RustString(ptr: __swift_bridge__$wolf_ffi_editor_cell_properties({ let rustString = theme.intoRustString(); rustString.isOwned = false; return rustString.ptr }(), font_size, cell_height))
 }
+public func wolf_ffi_page_zoom<GenericIntoRustString: IntoRustString>(_ theme: GenericIntoRustString, _ scale: Double) -> Double {
+    __swift_bridge__$wolf_ffi_page_zoom({ let rustString = theme.intoRustString(); rustString.isOwned = false; return rustString.ptr }(), scale)
+}
 public func wolf_ffi_dom_measure_script() -> RustString {
     RustString(ptr: __swift_bridge__$wolf_ffi_dom_measure_script())
 }

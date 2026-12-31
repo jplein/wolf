@@ -76,4 +76,29 @@ final class FontSizeSeamTests: XCTestCase {
       FontSizeSeam.clamped(72.0), 72.0, accuracy: eps,
       "clamped(72) == 72 (the max is in range)")
   }
+
+  // MARK: - scale is the current size over the size the tab opened at
+
+  /// FZ1.
+  func testScaleIsTheCurrentSizeOverTheInitialSize() {
+    XCTAssertEqual(
+      FontSizeSeam.scale(current: 16, initial: 14), 16.0 / 14.0, accuracy: eps,
+      "scale(current: 16, initial: 14) == 16 / 14; 14 / 16 means the sizes are swapped")
+    XCTAssertEqual(
+      FontSizeSeam.scale(current: 14, initial: 14), 1, accuracy: eps,
+      "scale(current: 14, initial: 14) == 1, the scale of a tab at the size it opened at")
+  }
+
+  /// FZ2.
+  func testScaleIsOneWhileASizeIsNotFiniteAndPositive() {
+    let sizes: [(current: Double, initial: Double)] = [
+      (14, 0), (14, -1), (0, 14), (14, .nan), (.infinity, 14), (14, .infinity),
+    ]
+    for (current, initial) in sizes {
+      XCTAssertEqual(
+        FontSizeSeam.scale(current: current, initial: initial), 1, accuracy: eps,
+        "scale(current: \(current), initial: \(initial)) == 1, since one size is not finite and"
+          + " positive; any other answer zooms a page by no size a tab has")
+    }
+  }
 }

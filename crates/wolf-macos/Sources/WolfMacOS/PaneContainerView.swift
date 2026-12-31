@@ -42,6 +42,11 @@ final class PaneContainerView: NSView {
   /// per-window font-size change can re-measure and reflow via `applyMetrics`.
   private(set) var metrics: CellMetrics
 
+  /// The tab's font scale (`specs/preview.md#font-size`), which `applyMetrics` takes with the
+  /// metrics: 1 until a font size command changes the tab's size. Each page's web view takes the
+  /// zoom `wolf_ffi_page_zoom` answers for its theme at it.
+  private(set) var fontScale: Double = 1
+
   /// Whether the Option key acts as Alt (`<M-…>` mappings) rather than composing
   /// accented characters. When `false` (the default, option-as-option),
   /// printable-candidate key presses route through `keyComposer` so dead-key
@@ -690,12 +695,13 @@ final class PaneContainerView: NSView {
   /// pane this view shows as active, which core makes active before Neovim moves there.
   var activeWin: Int64 { activePane.flatMap { panes[$0]?.win } ?? 0 }
 
-  /// Re-measures against `newMetrics` (a per-window font-size change): swaps the
-  /// cell geometry, re-syncs every grid's cell size to the new metrics, sends each
-  /// preview's page the root style the new cells give, and repaints. The OS window
-  /// frame is deliberately UNCHANGED — the grid reflows its cols/rows to fit.
-  func applyMetrics(_ newMetrics: CellMetrics) {
+  /// Re-measures against `newMetrics` (a per-window font-size change) at the tab's font scale
+  /// `fontScale`: swaps the cell geometry, re-syncs every grid's cell size to the new metrics,
+  /// gives each page the zoom and the root style the new cells and scale give, and repaints. The
+  /// OS window frame is deliberately UNCHANGED — the grid reflows its cols/rows to fit.
+  func applyMetrics(_ newMetrics: CellMetrics, fontScale: Double = 1) {
     metrics = newMetrics
+    self.fontScale = fontScale
     cmdlineView.applyMetrics(newMetrics)
     completionPopupView.applyMetrics(newMetrics)
     toastView.applyMetrics(newMetrics)
@@ -703,7 +709,9 @@ final class PaneContainerView: NSView {
       view.applyMetrics(newMetrics)
     }
     syncGridSizes()
-    syncPreviewWebViews()  // a page's root style carries the cells, so it follows them at once
+    syncPreviewWebViews()  // a page's zoom and root style follow the cells and the scale at once
+    // A zoom moves the completion popup's cell on screen, and no frame need come to ask it again.
+    if let win = cellAnchor.cell?.win { askMenuCellAgain(win: win) }
     refreshOverlays()
     needsDisplay = true
   }

@@ -20,13 +20,14 @@
 //! | H12 | [`the_editor_cells_cross_to_manuscript_alone`] |
 //! | H13 | [`each_head_carries_the_licence_notices_in_a_comment_before_its_style`] |
 //! | H14 | [`each_underline_style_writes_its_keyword`] |
+//! | H15 | [`a_page_is_zoomed_by_the_font_scale_but_in_manuscript`] |
 
 use std::io::Write as _;
 
 use wolf_core::markdown::parts::without_parts;
 use wolf_core::markdown::{
-    editor_cell_properties, preview_colour_properties, preview_head, preview_page, render_html,
-    theme_css, BlockHighlight, PreviewTheme,
+    editor_cell_properties, page_zoom, preview_colour_properties, preview_head, preview_page,
+    render_html, theme_css, BlockHighlight, PreviewTheme,
 };
 use wolf_core::{LinkFace, PaneLayout, PreviewColours, Rgb, UnderlineStyle, FONT_LICENSE_NOTICES};
 
@@ -557,6 +558,42 @@ fn the_editor_cells_cross_to_manuscript_alone() {
              finite and positive, must be given no cell; left is what editor_cell_properties \
              wrote"
         );
+    }
+}
+
+/// H15. A page in Traditional or Modern is drawn at its tab's font scale and one in Manuscript,
+/// which follows the editor's cells, never is, as specs/preview.md#font-size says; a scale that
+/// is not finite and positive zooms no page. Each zoom is compared bit for bit.
+#[test]
+fn a_page_is_zoomed_by_the_font_scale_but_in_manuscript() {
+    for scale in [1.0, 1.25, 0.5] {
+        for theme in [PreviewTheme::Traditional, PreviewTheme::Modern] {
+            let zoom = page_zoom(theme, scale);
+            assert_eq!(
+                zoom.to_bits(),
+                scale.to_bits(),
+                "{theme:?} at a font scale of {scale} must be zoomed by that scale, but \
+                 page_zoom answered {zoom}"
+            );
+        }
+        let zoom = page_zoom(PreviewTheme::Manuscript, scale);
+        assert_eq!(
+            zoom.to_bits(),
+            1.0_f64.to_bits(),
+            "Manuscript at a font scale of {scale} must be zoomed by 1, since the editor's cells \
+             it reads follow the font size, but page_zoom answered {zoom}"
+        );
+    }
+    for theme in PreviewTheme::ALL {
+        for scale in [f64::NAN, f64::INFINITY, 0.0, -1.0] {
+            let zoom = page_zoom(theme, scale);
+            assert_eq!(
+                zoom.to_bits(),
+                1.0_f64.to_bits(),
+                "{theme:?} at a font scale of {scale}, which is not finite and positive, must be \
+                 zoomed by 1, but page_zoom answered {zoom}"
+            );
+        }
     }
 }
 

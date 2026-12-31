@@ -138,17 +138,17 @@ A `div.wolf-cursor` among the rows draws the cursor at its cell: a block one cel
 
 ### The cell
 
-The cell is the page's own and the active range's: its width is the advance of one character of the code face at the font size of the range's first block, measured in the page and possibly fractional, and its height is that block's line height, as [The rows](#the-rows) sets them. With no range active it is the body's font size and line height. No front-end's native cell size enters it, but for the editor's font size and cell height, which Manuscript takes from the page's root.
+The cell is the page's own and the active range's: its width is the advance of one character of the code face at the font size of the range's first block, measured in the page and possibly fractional, and its height is that block's line height, as [The rows](#the-rows) sets them. With no range active it is the body's font size and line height. No front-end's native cell size enters it, but the editor's font size and cell height, which Manuscript takes from the page's root; at any [font scale](preview.md#font-size) `metrics()` and `cell()` answer CSS pixels, which the view zooms.
 
 `metrics()`, `cell()`, `view()`, `hit()`, the cursor's box and a presented slot's height each take the cell of the range that stands, so each changes as the range does, but for `metrics()` while `present()` holds a presentation back ([Page rules](#page-rules)).
 
-`metrics()` answers `{width, height, columns, rows}`: the cell's size in CSS pixels; the whole cells between the left edge of the slot that stands and the content column's right edge, at least one, or the whole cells of the content column with no slot; and the rows of the body's line height that cover `window.innerHeight`, plus core's `OVERSCAN_ROWS`. So the rows are the same whichever range is active, and since no theme gives a block lines shorter than the body's, they cover the viewport at every range's cell.
+`metrics()` answers `{width, height, columns, rows}`: the cell's size; the whole cells between the left edge of the slot that stands and the content column's right edge, at least one, or the whole cells of the content column with no slot; and the rows of the body's line height that cover `window.innerHeight`, plus core's `OVERSCAN_ROWS`. So the rows are the same whichever range is active, and since no theme gives a block lines shorter than the body's, they cover the viewport at every range's cell.
 
 While `present()` holds a presentation back, `metrics()` answers the cell and the columns of the slot that presentation's range would take, its left edge where [The slot](#the-slot) places it, read with no slot placed for it, so a front-end sizes the grid for the frame the presentation waits for.
 
 It answers `null` while the code face's load has not settled, since the cell would then measure a fallback face, and asking starts the load. Once that load settles, which the page reads as each of its faces ends its own load and as `document.fonts.ready` settles, the page sends the event `wolfcell` on `window`, and a caller that read `null` asks again then.
 
-The code face is the family a code block's `font-family` names first in the page's theme, iA Writer Mono S in every theme, and its load has settled once every upright face of that family has.
+The code face is the family a code block's `font-family` names first in the page's theme, and its load has settled once every upright face of that family has.
 
 A code face whose load failed has settled, and the cell is then that of the face the engine draws the rows in. Since an engine may report `error` for a face that still loads, a face reading `error` counts as failed only while `document.fonts.status` reads `loaded`, which an engine may not yet read as `document.fonts.ready` settles, but reads by the time the face's own load has rejected. `present()` measures the cell of the range it makes active as `metrics()` does, and draws a presentation drawn whole in the cell of the range that stands.
 
@@ -160,7 +160,7 @@ Each measurement reads the cell as the page stands. A body with no key's span ke
 
 The character at weight 700 keeps the code face's bold upright face in use beside its regular one, since an engine that rebuilds the page's styles, as when a sheet leaves the page, unloads each face no text uses. So while the probe stands, `metrics()` goes on answering a cell once the code face's load has settled.
 
-`cell(row, col)` answers where the page draws the cell at row `row` and column `col` of the window's grid, as `{left, top, width, height}` in CSS pixels: one cell wide and tall, `col` cells right of the slot's left edge and `anchor + row` cells below its top, as [The rows](#the-rows) places a run. Its coordinates are the viewport's, so a cell scrolled out of the viewport answers a box outside it. It answers `null` when no slot stands or the page drew no row `row`, as for every row after `activate()` and for a row below the last of `lines`.
+`cell(row, col)` answers where the page draws the cell at row `row` and column `col` of the window's grid, as `{left, top, width, height}`: one cell wide and tall, `col` cells right of the slot's left edge and `anchor + row` cells below its top, as [The rows](#the-rows) places a run. Its coordinates are the viewport's, so a cell scrolled out of the viewport answers a box outside it. It answers `null` when no slot stands or the page drew no row `row`, as for every row after `activate()` and for a row below the last of `lines`.
 
 While the window is shown whole, `cell()` answers the cell `col` cells right of the content column's left edge and `row` cells below the viewport's top.
 

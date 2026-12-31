@@ -438,6 +438,54 @@ final class PreviewWidthSeamTests: XCTestCase {
     }
   }
 
+  // MARK: - M17 and M18: a zoomed page
+
+  /// M17: at a zoom other than 1 the style's lengths are the page's CSS pixels, so the content
+  /// box laid out in the zoomed viewport, drawn at the zoom, lands on the editor's grid rect.
+  func testAZoomedStyleLandsTheContentOnTheEditorsGridRectAsDrawn() {
+    for zoom in [16.0 / 14.0, 1.25, 0.8] {
+      for c in cases {
+        let placement = PreviewWidthSeam.placement(
+          pane: c.pane, area: c.area, statusbarHeight: strip, dividerBand: band)
+        let style = PreviewWidthSeam.rootStyle(
+          maxCols: maxCols, cellWidth: cellW, padding: padding, placement: placement,
+          colours: "", zoom: zoom)
+        let frame = placement.frame
+        let viewport = Rect(x: 0, y: 0, w: frame.w / zoom, h: frame.h / zoom)
+        let box = contentBox(style, in: viewport)
+        let drawn = Rect(
+          x: frame.x + box.x * zoom, y: frame.y + box.y * zoom, w: box.w * zoom,
+          h: box.h * zoom)
+        assertRect(
+          drawn, editorGrid(pane: c.pane, maxCols: maxCols),
+          "\(c.name) at zoom \(zoom), style \(style.debugDescription): a box wider by the zoom"
+            + " means a max-width in the view's points, and one narrower or shifted means padding"
+            + " in them")
+      }
+    }
+  }
+
+  /// M18: at a zoom of 1, and at one that is not finite and positive, the style is the one the
+  /// call with no zoom gives, declaration for declaration.
+  func testAStyleAtNoZoomIsTheUnzoomedStyle() {
+    let pane = Rect(x: 1000, y: 0, w: 1000, h: 800)
+    let area = Rect(x: 0, y: 0, w: 2000, h: 800)
+    let placement = PreviewWidthSeam.placement(
+      pane: pane, area: area, statusbarHeight: strip, dividerBand: band)
+    let unzoomed = PreviewWidthSeam.rootStyle(
+      maxCols: maxCols, cellWidth: cellW, padding: padding, placement: placement,
+      colours: colours, cells: cells)
+    for zoom in [1.0, 0.0, -1.0, Double.nan, Double.infinity] {
+      XCTAssertEqual(
+        PreviewWidthSeam.rootStyle(
+          maxCols: maxCols, cellWidth: cellW, padding: padding, placement: placement,
+          colours: colours, cells: cells, zoom: zoom),
+        unzoomed,
+        "the style at zoom \(zoom) must be the unzoomed one, as a page at a font scale of 1"
+          + " carries it")
+    }
+  }
+
   // MARK: - M5: placement
 
   /// M5.

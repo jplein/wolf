@@ -90,6 +90,16 @@ The contract is the fields `full_width`, keyed by window handle, `PreviewInfo.so
 
 Applying the flag is the front-end's job, and it caps the content, never the pane: an editor pane centres its capped grid, and an inline style on a page's root element, a preview's or an edit-in-place pane's, caps and centres its content, so the page's scrollbar sits at the pane's edge ([macOS](../notes/crates-wolf-macos-Sources-WolfMacOS-decisions.md#a-previews-content-width), [GTK](../notes/crates-wolf-gnome-src-preview-decisions.md#the-previews-content-width)).
 
+## Font size
+
+A tab's font scale is its font size over the size it opened at: 1 until a font size command changes the tab's size, and 1 again after Reset Font Size. A size `wolf-config.yaml`'s `font-size` or `WOLF_FONT_PT` sets is the size a tab opens at, so it leaves the scale at 1. Neither the size nor the scale is saved.
+
+A page in Traditional or Modern, a preview's or an edit-in-place pane's, is drawn at its tab's font scale: its web view's zoom, which `markdown::page_zoom` answers for the page's theme, draws everything the theme sizes that many times as large, its text, its line heights, its margins and indents and so the baseline unit, and its pictures. Its text wraps to the content column at that size, which stays the editor's capped columns wide on the screen ([Content width](#content-width)).
+
+So every length a page's root style carries, and every one a front-end reads of a page or hands it, such as a cell's box or a pointer's place, is in the page's CSS pixels, which its view draws at that zoom. A page in Manuscript is never zoomed, since it follows the editor's cells ([Manuscript](markdown-stylesheet.md#manuscript)), and the rows of the block being edited in place take their block's size ([The rows](edit-in-place-page.md#the-rows)), so they are drawn at the scale of the text around them.
+
+A change of scale reaches every page of the tab at once, with no reload, and no other tab's, and a page loaded while the scale is not 1 is drawn at it from its first paint. No command changes a GNOME tab's font size, so its scale is 1.
+
 ## Cursor position
 
 An out-of-band notification closes the loop from the editor cursor to the preview's scroll position. `wolf_markdown_cursor` carries flat scalars `(source_bufnr, line, col, win)`, which core upserts into `Snapshot.markdown_cursors` keyed by the source buffer number — the same key space as `markdown_ticks` and `PreviewInfo.source_bufnr`, so a front-end joins all three on one key. An absent entry, or a `line` of `0`, is the cursor-unknown sentinel, and a front-end must not scroll for it.

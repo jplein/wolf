@@ -1136,6 +1136,7 @@ void* __swift_bridge__$wolf_ffi_preview_scheme(void);
 void* __swift_bridge__$wolf_ffi_preview_patch_js(void);
 void* __swift_bridge__$wolf_ffi_classify_preview_link(void* uri, void* source_path);
 void* __swift_bridge__$wolf_ffi_editor_cell_properties(void* theme, double font_size, double cell_height);
+double __swift_bridge__$wolf_ffi_page_zoom(void* theme, double scale);
 void* __swift_bridge__$wolf_ffi_dom_measure_script(void);
 void* __swift_bridge__$wolf_ffi_dom_fixture_names(void);
 void* __swift_bridge__$wolf_ffi_dom_fixture(void* name);

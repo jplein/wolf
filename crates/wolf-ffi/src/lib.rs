@@ -1544,6 +1544,9 @@ mod ffi {
             font_size: f64,
             cell_height: f64,
         ) -> String;
+        // A free fn needing no live core: the zoom a page in theme `theme`, a `pane_themes` name,
+        // is drawn at for its tab's font scale `scale`.
+        fn wolf_ffi_page_zoom(theme: String, scale: f64) -> f64;
         // A free fn needing no live core, which the app does not call: the script a stylesheet
         // test runs in a loaded preview page, `MEASURE_SCRIPT` of wolf-core's `dom_metrics`.
         fn wolf_ffi_dom_measure_script() -> String;
@@ -3816,6 +3819,18 @@ pub fn wolf_ffi_editor_cell_properties(theme: String, font_size: f64, cell_heigh
     guarded(None, String::new(), || {
         let theme = wolf_core::PreviewTheme::from_name(&theme);
         wolf_core::markdown::editor_cell_properties(theme, font_size, cell_height)
+    })
+}
+
+/// Returns the zoom a page in the theme named `theme` is drawn at for its tab's font scale
+/// `scale`, as [`wolf_core::markdown::page_zoom`] answers it; a name no theme has reads as
+/// Traditional ([`wolf_core::PreviewTheme::from_name`]).
+///
+/// A free FFI fn (no live core required). A panic answers 1, the zoom of a scale of 1.
+#[must_use]
+pub fn wolf_ffi_page_zoom(theme: String, scale: f64) -> f64 {
+    guarded(None, 1.0, || {
+        wolf_core::markdown::page_zoom(wolf_core::PreviewTheme::from_name(&theme), scale)
     })
 }
 

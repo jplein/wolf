@@ -36,6 +36,7 @@ import XCTest
 /// | PP17 | `testAPostedPressDecodesAndAnyOtherBodyDecodesToNil` |
 /// | PP18 | `testOneHitAskIsOutAndADragWaitingLastGivesWayToTheNext` |
 /// | PP19 | `testThePageGridChannelPostsTheGridUnderAnUnsharedName` |
+/// | PP20 | `testACellAnswerIsInTheViewsPointsAtItsZoom` |
 /// | PK1 | `testAFramesBodyComesByAPatchOnlyFromAKeptBodyWithOne` |
 /// | PK2 | `testThePatchScriptPatchesThenPresentsAndPaintsInOneBody` |
 final class PagePresentationSeamTests: XCTestCase {
@@ -670,6 +671,26 @@ final class PagePresentationSeamTests: XCTestCase {
         script.contains(want),
         "the grid script must \(what), holding \(want.debugDescription); it reads"
           + " \(script.debugDescription)")
+    }
+  }
+
+  // MARK: - PP20
+
+  /// PP20. A page drawn at a zoom answers its cell's box in CSS pixels, which its web view draws
+  /// at that zoom, so the box decodes to the view's points as each length times the zoom; a zoom
+  /// of 1, or one that is not finite and positive, leaves it as the page answered it.
+  func testACellAnswerIsInTheViewsPointsAtItsZoom() {
+    let answer = "{\"left\":40,\"top\":-12,\"width\":9.6,\"height\":24}"
+    XCTAssertEqual(
+      PagePresentationSeam.cellBox(answer: answer, zoom: 1.25),
+      PagePresentationSeam.CellBox(left: 50, top: -15, width: 12, height: 30),
+      "the answer {left 40, top -12, width 9.6, height 24} at zoom 1.25 must decode to each"
+        + " length times 1.25; the CSS pixels as answered place the menu off the drawn cell")
+    for zoom in [1.0, 0.0, -1.0, Double.nan, Double.infinity] {
+      XCTAssertEqual(
+        PagePresentationSeam.cellBox(answer: answer, zoom: zoom),
+        PagePresentationSeam.CellBox(left: 40, top: -12, width: 9.6, height: 24),
+        "the answer at zoom \(zoom) must decode to the box as the page answered it")
     }
   }
 

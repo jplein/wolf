@@ -2,7 +2,8 @@
 //! (`specs/pane-model.md#preview-themes`): `FfiPaneLayout`'s `pane_themes`, `theme_names` and
 //! `theme_titles` columns and its `default_theme`, `apply_preview_theme_command`,
 //! `pane_set_theme`, and `FfiPushedBody::page`'s theme by name; and
-//! `wolf_ffi_editor_cell_properties`, the editor's cells for a theme by name.
+//! `wolf_ffi_editor_cell_properties`, the editor's cells for a theme by name, and
+//! `wolf_ffi_page_zoom`, the zoom of a theme's page by name.
 //!
 //! Every case with a core seeds the default in the binary's hermetic `wolf.sqlite` through
 //! `wolf_core::PreviewThemeStore` and reads it back the same way, so each holds [`STORE_LOCK`].
@@ -15,6 +16,7 @@
 //! | W3 | [`preview_page_takes_the_theme_by_name`] |
 //! | W4 | [`pane_set_theme_sets_the_pane_it_names`] |
 //! | W5 | [`the_editor_cells_cross_by_theme_name`] |
+//! | W6 | [`the_page_zoom_crosses_by_theme_name`] |
 
 mod common;
 
@@ -26,9 +28,11 @@ use common::{
     poll_until, send_ex_command, start_attached, wait_for_current_file, wait_for_previews,
     wait_for_pushed_body, POLL_INTERVAL,
 };
-use wolf_core::markdown::{editor_cell_properties, preview_head};
+use wolf_core::markdown::{editor_cell_properties, page_zoom, preview_head};
 use wolf_core::{PreviewTheme, PreviewThemeStore};
-use wolf_ffi::{wolf_ffi_command_kind, wolf_ffi_editor_cell_properties, WolfCoreHandle};
+use wolf_ffi::{
+    wolf_ffi_command_kind, wolf_ffi_editor_cell_properties, wolf_ffi_page_zoom, WolfCoreHandle,
+};
 
 /// Serializes the cases, each of which writes the default to the binary's one `wolf.sqlite`.
 static STORE_LOCK: Mutex<()> = Mutex::new(());
@@ -370,6 +374,34 @@ fn the_editor_cells_cross_by_theme_name() {
             crossed, "",
             "{name:?}, a theme that reads no cell or a name no theme has, must cross no cell; \
              left is what crossed"
+        );
+    }
+}
+
+/// W6. The zoom of a page crosses by theme name as core answers it for the theme, and a name no
+/// theme has reads as Traditional's. Each zoom is compared bit for bit.
+#[test]
+fn the_page_zoom_crosses_by_theme_name() {
+    let scale = 1.25;
+    assert_ne!(
+        page_zoom(PreviewTheme::Manuscript, scale).to_bits(),
+        page_zoom(PreviewTheme::Traditional, scale).to_bits(),
+        "premise: core zooms Manuscript and Traditional apart at a font scale of {scale}, or no \
+         name below tells one theme from another"
+    );
+    for (name, theme) in [
+        ("traditional", PreviewTheme::Traditional),
+        ("modern", PreviewTheme::Modern),
+        ("manuscript", PreviewTheme::Manuscript),
+        ("gothic", PreviewTheme::Traditional),
+    ] {
+        let crossed = wolf_ffi_page_zoom(name.to_owned(), scale);
+        let core = page_zoom(theme, scale);
+        assert_eq!(
+            crossed.to_bits(),
+            core.to_bits(),
+            "{name:?} at a font scale of {scale} must cross core's zoom for {theme:?}, {core}, \
+             but crossed {crossed}"
         );
     }
 }

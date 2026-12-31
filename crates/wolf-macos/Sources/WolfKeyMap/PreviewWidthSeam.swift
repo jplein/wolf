@@ -55,7 +55,10 @@ public enum PreviewWidthSeam {
   /// It pads the page by `padding`, less the placement's insets, so the content box sits where
   /// an editor's grid rect does. With a `maxCols` cap and a positive `cellWidth`, the cases
   /// `PaneGeometry` caps, it adds a `max-width` of the capped columns plus the side padding,
-  /// centred by auto side margins; `nil` is a full-width source.
+  /// centred by auto side margins; `nil` is a full-width source. Each of these lengths is in the
+  /// view's points over `zoom`, the web view's `pageZoom`, which is the page's CSS pixels at that
+  /// zoom, so the content box stays where the grid rect is at any zoom; a `zoom` that is not
+  /// finite and positive reads as 1.
   ///
   /// Then come `cells`, the editor's cells as the declarations core's `editor_cell_properties`
   /// writes them for the page's theme, `""` for a theme that reads none. It ends with `colours`,
@@ -63,19 +66,20 @@ public enum PreviewWidthSeam {
   /// `""`, before Neovim reports them, the page keeps its theme's.
   public static func rootStyle(
     maxCols: Int?, cellWidth: Double, padding: Double, placement: Placement, colours: String,
-    cells: String = ""
+    cells: String = "", zoom: Double = 1
   ) -> String {
+    let over = zoom.isFinite && zoom > 0 ? zoom : 1
     let side = max(0, padding - placement.sideInset)
     let bottom = max(0, padding - placement.bottomInset)
     var declarations = [
       "box-sizing:border-box",
-      "padding-top:\(length(max(0, padding)))",
-      "padding-right:\(length(side))",
-      "padding-bottom:\(length(bottom))",
-      "padding-left:\(length(side))",
+      "padding-top:\(length(max(0, padding) / over))",
+      "padding-right:\(length(side / over))",
+      "padding-bottom:\(length(bottom / over))",
+      "padding-left:\(length(side / over))",
     ]
     if let maxCols, maxCols > 0, cellWidth > 0 {
-      declarations.append("max-width:\(length(Double(maxCols) * cellWidth + 2 * side))")
+      declarations.append("max-width:\(length((Double(maxCols) * cellWidth + 2 * side) / over))")
       declarations.append("margin-left:auto")
       declarations.append("margin-right:auto")
     }

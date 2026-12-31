@@ -1575,6 +1575,20 @@ pub fn editor_cell_properties(theme: PreviewTheme, font_size: f64, cell_height: 
     }
 }
 
+/// The zoom a front-end's web view draws a page in `theme` at for its tab's font scale `scale`,
+/// as specs/preview.md#font-size specifies: `scale` for a theme whose lengths are px, and 1 for
+/// Manuscript, which follows the editor's cells [`editor_cell_properties`] carries, and for a
+/// scale that is not finite and positive.
+#[must_use]
+pub fn page_zoom(theme: PreviewTheme, scale: f64) -> f64 {
+    match theme {
+        PreviewTheme::Traditional | PreviewTheme::Modern if scale.is_finite() && scale > 0.0 => {
+            scale
+        }
+        PreviewTheme::Traditional | PreviewTheme::Modern | PreviewTheme::Manuscript => 1.0,
+    }
+}
+
 /// The invisible marker span for hard line `line` (1-based) and 0-based CHARACTER
 /// column `col`, exactly as the scheme (and the deferred JS) expect:
 /// `<span class="wolf-src" id="wl-{line}-{col}" data-line="{line}" data-col="{col}"></span>`.

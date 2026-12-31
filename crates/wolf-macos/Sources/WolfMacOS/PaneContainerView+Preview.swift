@@ -166,7 +166,9 @@ extension PaneContainerView {
   ///
   /// The same style carries the editor's cells for a theme that reads them, as
   /// `wolf_ffi_editor_cell_properties` writes them from the pane's theme and the grid's
-  /// metrics, and the page's colours, `preview_colour_properties()`. The web view's
+  /// metrics, and the page's colours, `preview_colour_properties()`. The web view's `pageZoom`
+  /// is `wolf_ffi_page_zoom` for the pane's theme at `fontScale`, set before the style, whose
+  /// lengths are the view's points over it (`specs/preview.md#font-size`). The web view's
   /// `underPageBackgroundColor` takes `Normal`'s background, `default_bg()`, and the window's
   /// `PreviewCurtainView` covers the web view in it until the page first finishes loading.
   ///
@@ -188,7 +190,8 @@ extension PaneContainerView {
   /// So the statusbar is never stale; only the web view lags, and it converges on the next
   /// wake via `syncGridSizes` → `handle.resize`. `applyMetrics` calls this function, since a
   /// font-size change moves `cellWidth` (hence the style's `max-width`), `statusbarHeight`
-  /// (hence the frame's top) and the editor's cells a Manuscript page sets its text on.
+  /// (hence the frame's top), the editor's cells a Manuscript page sets its text on and the
+  /// font scale another theme's page is zoomed by.
   ///
   /// Each edit-in-place page is then presented its window's frame (`presentPageFrames(_:)`), and
   /// asked its grid when its shape changed (`askPageGrid(win:)`); a present that changes the
@@ -267,12 +270,17 @@ extension PaneContainerView {
         x: placement.frame.x, y: placement.frame.y, width: placement.frame.w,
         height: placement.frame.h)
       web.isHidden = false
+      let zoom = wolf_ffi_page_zoom(paneTheme ?? "", fontScale)
+      if web.pageZoom != CGFloat(zoom) {
+        web.pageZoom = CGFloat(zoom)
+      }
       let cells = wolf_ffi_editor_cell_properties(
         paneTheme ?? "", Double(CTFontGetSize(metrics.font)), Double(metrics.cellHeight)
       ).toString()
       let style = PreviewWidthSeam.rootStyle(
         maxCols: sourceFullWidth ? nil : Self.maxGridCols, cellWidth: Double(metrics.cellWidth),
-        padding: EditorInset.padding, placement: placement, colours: colours, cells: cells)
+        padding: EditorInset.padding, placement: placement, colours: colours, cells: cells,
+        zoom: zoom)
       if let script = PreviewWidthSeam.styleUpdate(applied: previewRootStyles[win], wanted: style) {
         previewRootStyles[win] = style
         evaluatePreviewJS(script, in: web)
@@ -896,7 +904,8 @@ extension PaneContainerView {
   }
 
   /// Asks window `win`'s page the box of the completion popup's cell (`PagePresentationSeam.cellJS`)
-  /// as the ask `token` of `cellAnchor`, and re-places the popup when the anchor takes the answer.
+  /// as the ask `token` of `cellAnchor`, in the web view's points at the zoom it is asked at, and
+  /// re-places the popup when the anchor takes the answer.
   /// A failed ask answers none, which hides the popup until a later ask answers a box.
   func askMenuCell(win: Int64, token: UInt64) {
     guard let web = previewWebViews[win], let cell = cellAnchor.cell, cell.win == win else {
@@ -906,13 +915,14 @@ extension PaneContainerView {
       PagePresentationSeam.rowArgumentName: NSNumber(value: cell.row),
       PagePresentationSeam.colArgumentName: NSNumber(value: cell.col),
     ]
+    let zoom = Double(web.pageZoom)
     web.callAsyncJavaScript(
       PagePresentationSeam.cellJS, arguments: arguments, in: nil, in: Self.previewWorld
     ) { [weak self] result in
       guard let self else { return }
       var answer: Any?
       if case .success(let value) = result { answer = value }
-      let box = PagePresentationSeam.cellBox(answer: answer)
+      let box = PagePresentationSeam.cellBox(answer: answer, zoom: zoom)
       if self.cellAnchor.answered(token: token, answer: box) {
         self.refreshOverlays()
       }

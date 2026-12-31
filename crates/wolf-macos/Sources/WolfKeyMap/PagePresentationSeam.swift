@@ -302,8 +302,8 @@ public enum PagePresentationSeam {
     "if (!window.__wolfPager) { return null; }\n"
     + "return window.__wolfPager.view();"
 
-  /// The box of a cell of the presented grid, as the page's `cell()` answers it: CSS pixels in
-  /// the page's viewport, which are its web view's points.
+  /// The box of a cell of the presented grid in its web view's points: the CSS pixels in the
+  /// page's viewport that the page's `cell()` answers, times the web view's `pageZoom`.
   public struct CellBox: Equatable {
     public let left: Double
     public let top: Double
@@ -318,10 +318,11 @@ public enum PagePresentationSeam {
     }
   }
 
-  /// The box a page answered to ``cellJS``, as `callAsyncJavaScript` hands it over: a string
-  /// holding a JSON object whose `left`, `top`, `width` and `height` are finite numbers, the last
-  /// two above 0; `nil` for any other answer, such as the `"null"` of a row the page did not draw.
-  public static func cellBox(answer: Any?) -> CellBox? {
+  /// The box a page drawn at `zoom` answered to ``cellJS``, as `callAsyncJavaScript` hands it
+  /// over: a string holding a JSON object whose `left`, `top`, `width` and `height` are finite
+  /// numbers, the last two above 0, each times `zoom`; `nil` for any other answer, such as the
+  /// `"null"` of a row the page did not draw. A `zoom` that is not finite and positive reads as 1.
+  public static func cellBox(answer: Any?, zoom: Double = 1) -> CellBox? {
     guard let text = answer as? String, let data = text.data(using: .utf8),
       let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
     else { return nil }
@@ -334,7 +335,8 @@ public enum PagePresentationSeam {
     guard let left = number("left"), let top = number("top"), let width = number("width"),
       let height = number("height"), width > 0, height > 0
     else { return nil }
-    return CellBox(left: left, top: top, width: width, height: height)
+    let by = zoom.isFinite && zoom > 0 ? zoom : 1
+    return CellBox(left: left * by, top: top * by, width: width * by, height: height * by)
   }
 
   /// Where a menu anchored to `cell` puts its top-left corner in a web view `viewHeight` tall:

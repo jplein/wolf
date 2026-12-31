@@ -26,7 +26,7 @@ Source Serif 4 and Source Sans 3 are one superfamily, chosen for legibility. Eac
 
 ## Baseline grid
 
-The unit is 24px (16px body text times 1.5), declared once as the `--wolf-baseline` token on `body.wolf-markdown` and written B below. Every vertical margin and every declared border-box height is 0 or a whole multiple of B, and the grid is vertical only.
+The unit is 24px (16px body text times 1.5), declared once as the `--wolf-baseline` token on `body.wolf-markdown` and written B below. Every vertical margin and every declared border-box height is 0 or a whole multiple of B, and the grid is vertical only. Each length this spec gives is a page's at a [font scale](preview.md#font-size) of 1.
 
 | element | font-size | line-height | margin-top | margin-bottom                          |
 | ------- | --------- | ----------- | ---------- | -------------------------------------- |
@@ -248,7 +248,7 @@ Its blocks take Traditional's font sizes and line heights, so an edit-in-place p
 
 ## Manuscript
 
-Manuscript sets every element but MathML, which keeps the Latin Modern Math face every theme's head inlines, in iA Writer Mono S, the editor's default face, at the editor's font size, so that its text falls on the editor's character grid, and B is the editor's cell height. A superscript and a subscript keep the `0.75em` of [Superscript leading](#superscript-leading), so their text, a footnote reference's link included, takes less than a cell for each character.
+Manuscript sets every element but MathML, which keeps the Latin Modern Math face every theme's head inlines, in iA Writer Mono S, the editor's default face, at the editor's font size and at no tab's [font scale](preview.md#font-size), so that its text falls on the editor's character grid, and B is the editor's cell height. A superscript and a subscript keep the `0.75em` of [Superscript leading](#superscript-leading), so their text, a footnote reference's link included, takes less than a cell for each character.
 
 Its head inlines the face's four static files, Regular, Italic, Bold and Bold Italic, as `data:font/woff2` URIs at weights 400 and 700, upright and italic, and no other text face. Each file's source is in [the decisions of `src/markdown/`](../notes/crates-wolf-core-src-markdown-decisions.md#the-text-faces).
 

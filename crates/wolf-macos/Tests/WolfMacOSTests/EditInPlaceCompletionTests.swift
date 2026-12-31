@@ -66,7 +66,7 @@ final class EditInPlaceCompletionTests: XCTestCase {
   // MARK: - Reading the page and the popup
 
   /// The page's cursor, its cell and its viewport, in the viewport's CSS pixels, which are the
-  /// web view's points.
+  /// web view's points at the font scale of 1 these tests keep.
   private struct PageCursor: Decodable, CustomStringConvertible {
     /// The drawn cursor's left edge, top edge and height.
     let left: Double
