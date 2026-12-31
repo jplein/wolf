@@ -75,13 +75,13 @@ nix develop --command tools/webview-probe.sh --markdown "$p/cell.md" --js-file "
 - `WKWebView`: three runs of `first-cell.js` read the first `metrics()` `null`, then `wolfcell` at 4 ms with a cell and `ready` at 4 or 5 ms. Three of `fail-cell-r.js` read `inTask` `{"cell":false,"status":"loading"}` and `wolfcell` at 0 to 1 ms with a cell and `loaded`, while `ready` read a cell at 1 ms in two runs and `{"cell":false,"status":"loading"}` at 0 ms in one. Two of `fail-cell-n.js` read `wolfcell` and `ready` at 0 ms, each with a cell.
 - WebKitGTK: three runs of `first-cell.js` read `wolfcell` at 8 or 9 ms and `ready` at 9 ms, each with a cell. Three of `fail-cell-r.js` read `wolfcell` at 1 ms and `ready` at 1 to 2 ms, and two of `fail-cell-n.js` both at 1 or 2 ms, each with a cell and `loaded`.
 
-[Face loading](crates-wolf-core-src-markdown-decisions.md#face-loading): on `cell.md`, each face no text of the page uses read `unloaded` after `ready`, in `WKWebView` on the page logic of commit `529c6bb30cf604bd0c6a93c1293502ef615d8bc2` too. WebKitGTK printed `["Source Serif 4 italic 200 900 unloaded","Source Sans 3 normal 200 900 unloaded","Source Sans 3 italic 200 900 unloaded","iA Writer Mono S italic 400 unloaded","iA Writer Mono S normal 700 unloaded","iA Writer Mono S italic 700 unloaded","Latin Modern Math normal normal unloaded"]`.
-
-A face a script's `load()` loads reads `loaded` though no text uses it, as [A rebuilt page's faces](#a-rebuilt-pages-faces) reads before its rebuild:
+[Face loading](crates-wolf-core-src-markdown-decisions.md#face-loading): on `cell.md`, each face no text of the page uses read `unloaded` after `ready`, in `WKWebView` on the page logic of commit `529c6bb30cf604bd0c6a93c1293502ef615d8bc2` too. WebKitGTK printed `["Source Serif 4 italic 200 900 unloaded","Source Sans 3 normal 200 900 unloaded","Source Sans 3 italic 200 900 unloaded","iA Writer Mono S italic 400 unloaded","iA Writer Mono S normal 700 unloaded","iA Writer Mono S italic 700 unloaded","Latin Modern Math normal normal unloaded"]`:
 
 ```sh
 nix develop --command tools/webview-probe.sh --markdown "$p/cell.md" --js "return Array.from(document.fonts, (f) => f.family.replace(/[\"']/g, '') + ' ' + f.style + ' ' + f.weight + ' ' + f.status).filter((s) => !s.endsWith(' loaded'));"
 ```
+
+A face a script's `load()` loads reads `loaded` though no text uses it, as [A rebuilt page's faces](#a-rebuilt-pages-faces) reads before its rebuild.
 
 ### The failing face's files
 
