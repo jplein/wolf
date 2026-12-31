@@ -145,8 +145,8 @@ pub trait CoreApi {
     #[must_use]
     fn preview_in_other(&self, target_win: i64) -> i64;
 
-    /// Edits the active preview's source in another pane. Through a client: a request. See
-    /// [`WolfCore::edit_in_other`].
+    /// Edits the active preview's source, or the buffer of a pane that edits in place, in another
+    /// pane. Through a client: a request. See [`WolfCore::edit_in_other`].
     #[must_use]
     fn edit_in_other(&self, target_win: i64) -> i64;
 

@@ -1,4 +1,5 @@
-// The View menu's Edit in Place item, built by AppMenu.install, and the mode its gates read.
+// The View menu's Edit in Place item, built by AppMenu.install, the mode its gates read, and
+// the gate of Edit in Another Pane.
 
 import AppKit
 import WolfKeyMap
@@ -10,7 +11,10 @@ import XCTest
 /// View menu offers Edit in Place right after Edit, with no key equivalent and no checkmark,
 /// dispatching through `handleCommandMenuItem(_:)`. Its gate, and Edit's, read whether the active
 /// pane edits in place from the layout the pane container last applied, which a live fixture
-/// reads over each kind of pane; `PaneModeSeamTests`' MK1 holds the rule over those inputs.
+/// reads over each kind of pane; `PaneModeSeamTests`' MK1 holds the rule over those inputs. Edit
+/// in Another Pane is offered over a preview and over a pane in place, by the answer
+/// `validateCommandItem(_:keyController:)` gives over stand-in reads of each kind of pane
+/// (`specs/pane-model.md#edit-in-place`, `specs/pane-model.md#the-edit-in-place-command`).
 ///
 /// A failure prefixed `premise:` is a setup step that did not happen.
 ///
@@ -18,6 +22,7 @@ import XCTest
 /// | --- | --- |
 /// | MM1 | `testTheViewMenuOffersEditInPlaceAfterEditWithNoKeyEquivalentOrCheckmark` |
 /// | MM2 | `testTheActivePanesModeIsReadFromTheAppliedLayout` |
+/// | MM3 | `testEditInAnotherPaneIsOfferedFromAPreviewAndAPaneInPlace` |
 @MainActor
 final class EditInPlaceMenuTests: XCTestCase {
 
@@ -99,5 +104,66 @@ final class EditInPlaceMenuTests: XCTestCase {
     XCTAssertFalse(
       container.activePaneIsPreview,
       "Edit over the pane in place must leave it an edit pane, not a preview")
+  }
+
+  /// MM3. Over each kind of active pane, as the key window's controller reads it, Edit in Another
+  /// Pane is offered from a preview and from a pane in place, on Markdown or not, and from no
+  /// other pane, nor with no Wolf window key.
+  func testEditInAnotherPaneIsOfferedFromAPreviewAndAPaneInPlace() {
+    _ = NSApplication.shared
+    let delegate = AppDelegate()
+    _ = AppMenu.install(target: delegate)
+    defer { NSApp.mainMenu = nil }
+    guard
+      let viewMenu = NSApp.mainMenu?.items.first(where: { $0.submenu?.title == "View" })?.submenu,
+      let item = viewMenu.items.first(where: { $0.title == "Edit in Another Pane" })
+    else {
+      XCTFail("premise: AppMenu.install must set a View menu offering Edit in Another Pane")
+      return
+    }
+    let decoded = CommandKind(ffi: UInt8(truncatingIfNeeded: item.tag))
+    XCTAssertEqual(
+      decoded, .editInOtherPane,
+      "premise: the item's tag \(item.tag) decodes to Edit in Another Pane; it decodes to"
+        + " \(String(describing: decoded))")
+
+    let rows: [(pane: String, reads: StandInReads, offered: Bool)] = [
+      ("a plain edit pane on Markdown", StandInReads(markdown: true), false),
+      ("a plain edit pane on another buffer", StandInReads(), false),
+      ("an edit pane in place on Markdown", StandInReads(markdown: true, inPlace: true), true),
+      ("an edit pane in place on another buffer", StandInReads(inPlace: true), true),
+      ("a preview", StandInReads(preview: true), true),
+      ("a terminal pane, the drawer or no pane", StandInReads(), false),
+    ]
+    for row in rows {
+      let answer = delegate.validateCommandItem(item, keyController: row.reads)
+      XCTAssertEqual(
+        answer, row.offered,
+        "over \(row.pane) (isMarkdownActive \(row.reads.isMarkdownActive), isPreviewActive"
+          + " \(row.reads.isPreviewActive), activePaneEditsInPlace"
+          + " \(row.reads.activePaneEditsInPlace)) Edit in Another Pane must be"
+          + " \(row.offered ? "offered" : "greyed"); validateCommandItem answered \(answer)")
+    }
+    let unkeyed = delegate.validateCommandItem(item, keyController: nil)
+    XCTAssertFalse(
+      unkeyed,
+      "with no Wolf window key, Edit in Another Pane must be greyed; validateCommandItem answered"
+        + " \(unkeyed)")
+  }
+}
+
+/// The reads of a key window's controller that `AppDelegate.validateCommandItem(_:keyController:)`
+/// takes, each set by the test, with nothing to copy and no full width.
+private final class StandInReads: MenuValidationReads {
+  let canCopy = false
+  let isMarkdownActive: Bool
+  let isPreviewActive: Bool
+  let activePaneEditsInPlace: Bool
+  let isFullWidthActive = false
+
+  init(markdown: Bool = false, preview: Bool = false, inPlace: Bool = false) {
+    isMarkdownActive = markdown
+    isPreviewActive = preview
+    activePaneEditsInPlace = inPlace
   }
 }

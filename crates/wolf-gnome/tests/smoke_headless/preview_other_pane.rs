@@ -1,6 +1,10 @@
-//! Preview and Edit in Another Pane reusing the other pane.
+//! Preview and Edit in Another Pane reusing the other pane, and Edit in Another Pane from a pane
+//! that edits in place.
 
+use super::edit_in_place_page::{EP_HEADING, EP_OCR_HEAD, EP_OCR_SOURCE, EP_SOURCE_LINE};
+use super::pane_drag::DragModel;
 use super::preview::PREVIEW_READBACK_PREFIX;
+use super::preview_trust::pt_check;
 use super::*;
 
 // Other-pane reuse fixtures: two Markdown files per smoke, and window-handle readbacks.
@@ -518,5 +522,241 @@ fn edit_in_another_pane_reuses_the_other_pane_under_cage() {
          that received the source ({r2:?}). Edit in Another Pane moves focus to that pane; the \
          preview {preview} current means focus stayed where the command was fired.",
         r2.current
+    );
+}
+
+// --- Edit in Another Pane from a pane in place ----------------------------------------------
+
+/// The in-place smoke's Markdown file. Its name carries no asserted term.
+const OIP_FILE: &str = "oipdoc.md";
+
+/// The paragraph under the in-place smoke's comment, for page density. It spells no asserted
+/// term.
+const OIP_PARAGRAPH: &str = "A paragraph the other pane keeps.";
+
+/// The in-place smoke: the readback after Edit in Place.
+const OIP_WINS_1_NAME: &str = "wolf_gnome_oip_wins_1.txt";
+
+/// The in-place smoke: the readback after Edit in Another Pane.
+const OIP_WINS_2_NAME: &str = "wolf_gnome_oip_wins_2.txt";
+
+/// The in-place smoke's settle after Edit in Place and after Edit in Another Pane, each of which
+/// brings a page: `edit_in_place_page`'s cold page budget, measured here as the smoke's doc says.
+const OIP_PAGE_SETTLE: &str = "3.0";
+
+/// How far inside each half's edges a band starts and stops: past the halves' boundary and the
+/// pane area's left edge, and short of the root padding, `editor_inset::EDITOR_PADDING_PX`, where
+/// each pane's text begins.
+const OIP_HALF_CLEARANCE_PX: f64 = 2.0;
+
+/// The body of [`OIP_FILE`]: [`EP_HEADING`], which the page and the grid both draw, and
+/// [`EP_SOURCE_LINE`] in an HTML comment, which the grid draws and the page does not.
+fn oip_body() -> String {
+    format!("{EP_HEADING}\n\n<!--\n{EP_SOURCE_LINE}\n-->\n\n{OIP_PARAGRAPH}")
+}
+
+/// Body of [`edit_in_another_pane_from_a_pane_in_place_splits_under_cage`], appended to
+/// [`OTHER_PANE_PRELUDE`]: open [`OIP_FILE`], park the cursor on a new last line, turn the lone
+/// pane in place, then run Edit in Another Pane from it, reading the windows back after each and
+/// capturing the screen at the end.
+///
+/// The cursor's line is out of the heading's unit and the comment's, so the page renders both.
+///
+/// ## Exit codes
+///
+/// * `11` — the app died before it was ready for input (the shared convention).
+/// * `14`, `15` — readback 1 or 2 never appeared, so the leg before it lost the keyboard.
+const OIP_BODY: &str = r#"
+# --- Step 1: the file, the cursor off its units, and the pane in place ---------
+wtype -- ":e $OIP_FILE"
+wtype -k Return
+sleep "$SETTLE"
+wtype -- G
+wtype -- o
+wtype -k Escape
+sleep "$SETTLE"
+wtype -- ":WolfEditInPlace"
+wtype -k Return
+sleep "$OIP_PAGE_SETTLE"
+read_wins "$OIP_WINS_1" 14
+
+# --- Step 2: Edit in Another Pane, from the pane in place ----------------------
+wtype -- ":WolfEditInOtherPane"
+wtype -k Return
+sleep "$OIP_PAGE_SETTLE"
+read_wins "$OIP_WINS_2" 15
+grim "$OIP_PNG"
+
+# Best-effort teardown: the app may already be gone.
+set +e
+kill "$app_pid" 2>/dev/null
+wait "$app_pid" 2>/dev/null
+exit 0
+"#;
+
+/// The left or the right half of a two-pane split, below its strip: from
+/// [`OIP_HALF_CLEARANCE_PX`] inside the half's edges, and inside the output's right edge by
+/// [`BAND_X_INSET_PX`] for the right half, down to [`BAND_BOTTOM_CLEARANCE_PX`] above the output's
+/// bottom edge. The strip, which names the file, lies above it.
+fn oip_half_band(right: bool) -> SampleRect {
+    let model = DragModel::at_launch();
+    let output_w = exact_f64(CAGE_OUTPUT_W_EXPECTED, "CAGE_OUTPUT_W_EXPECTED");
+    let output_h = exact_f64(CAGE_OUTPUT_H_EXPECTED, "CAGE_OUTPUT_H_EXPECTED");
+    let what = "a half of the in-place smoke's split";
+    let (x0, x1) = if right {
+        (
+            model.mid_x + OIP_HALF_CLEARANCE_PX,
+            output_w - BAND_X_INSET_PX,
+        )
+    } else {
+        (
+            model.x0 + OIP_HALF_CLEARANCE_PX,
+            model.mid_x - OIP_HALF_CLEARANCE_PX,
+        )
+    };
+    SampleRect {
+        x0: pixel_index(x0, what),
+        x1: pixel_index(x1, what),
+        y0: pixel_index(model.y0 + model.strip_h + OIP_HALF_CLEARANCE_PX, what),
+        y1: pixel_index(output_h - BAND_BOTTOM_CLEARANCE_PX, what),
+    }
+}
+
+/// **Edit in Another Pane from a lone pane that edits in place splits it: the pane it ran from
+/// shows the plain grid on the left, focused, and the pane on its right shows the page.**
+///
+/// ## The scenario
+///
+/// One launch in a lone pane. [`OIP_BODY`] opens [`OIP_FILE`], turns the pane in place with
+/// `:WolfEditInPlace`, then runs `:WolfEditInOtherPane`, which reaches `shell::perform` through
+/// the command drain and passes the shell's own gate. The capture is cropped to each half below
+/// its strip: [`EP_SOURCE_LINE`], which only the grid draws, tells the grid from the page.
+///
+/// ## Assertions
+///
+/// Preconditions panic first. The other assertions are each evaluated and collected, and the test
+/// fails at the end listing every failed one by its ID.
+///
+/// `W` is the window readback 1 names.
+///
+/// | ID | assertion | kind |
+/// | --- | --- | --- |
+/// | — | the scenario ran, both readbacks and the capture exist | precondition |
+/// | — | readback 1 is the one window `W`, showing [`OIP_FILE`] | precondition |
+/// | OIP1 | readback 2 is two windows, both showing [`OIP_FILE`], `W` current | discriminator |
+/// | OIP2 | the left half reads [`EP_OCR_SOURCE`] | discriminator |
+/// | OIP3 | the right half reads [`EP_OCR_HEAD`] and not [`EP_OCR_SOURCE`] | discriminator |
+///
+/// ## Premises
+///
+/// - OCR reads [`EP_OCR_SOURCE`] in a half's grid and [`EP_OCR_HEAD`] in a half's page, which
+///   renders the comment as nothing, at these bands and [`OIP_PAGE_SETTLE`]. Measured on a
+///   mirrored layout of this scenario, in which a typed `:vsplit`, whose new pane on the right
+///   inherits the mode, and `:WolfEdit` take the command's place: the left half, in place, read
+///   [`EP_OCR_HEAD`] and not [`EP_OCR_SOURCE`], and the right half, plain, read both.
+#[test]
+fn edit_in_another_pane_from_a_pane_in_place_splits_under_cage() {
+    const SMOKE: &str = "edit_in_another_pane_from_a_pane_in_place_splits_under_cage";
+
+    let body = oip_body();
+    let rest = body.replace(EP_HEADING, "").replace(EP_SOURCE_LINE, "");
+    for term in [EP_OCR_HEAD, EP_OCR_SOURCE] {
+        assert!(
+            !rest.to_lowercase().contains(term) && !OIP_FILE.contains(term),
+            "{SMOKE}: premise: {OIP_FILE} or its body but the heading and the comment spells \
+             {term:?}, so it would draw the term itself. Reword the fixture."
+        );
+    }
+
+    let runtime_dir = require_smoke_env();
+    let bin = env!("CARGO_BIN_EXE_wolf-gnome");
+
+    let cwd = make_temp_cwd();
+    write_relaunch_fixtures(SMOKE, &cwd, &[(OIP_FILE, body.as_str())]);
+
+    let wins_1 = runtime_dir.join(OIP_WINS_1_NAME);
+    let wins_2 = runtime_dir.join(OIP_WINS_2_NAME);
+    let png = runtime_dir.join("wolf_gnome_oip_split.png");
+    let (left_png, right_png) = (
+        runtime_dir.join("wolf_gnome_oip_left.png"),
+        runtime_dir.join("wolf_gnome_oip_right.png"),
+    );
+    for path in [&wins_1, &wins_2, &png, &left_png, &right_png] {
+        clear_evidence(path, SMOKE);
+    }
+
+    let scenario = format!("{OTHER_PANE_PRELUDE}{OIP_BODY}");
+    let status = cage_command(&scenario, &cwd, &runtime_dir)
+        .env("WOLF_BIN", bin)
+        .env("OIP_FILE", OIP_FILE)
+        .env("OIP_PAGE_SETTLE", OIP_PAGE_SETTLE)
+        .env("OIP_WINS_1", &wins_1)
+        .env("OIP_WINS_2", &wins_2)
+        .env("OIP_PNG", &png)
+        .status()
+        .expect("failed to spawn `cage` for the headless edit-in-place other-pane scenario");
+
+    // --- Preconditions ----------------------------------------------------------------
+    assert!(
+        status.success(),
+        "{SMOKE}: the cage scenario exited unsuccessfully ({status}). Exit 11: the app died before \
+         it was ready for input; exit 40: it never became ready. Exit 14 or 15: readback 1 or 2 \
+         never appeared ({}, {}), so the step before it lost the keyboard or the app died there. \
+         Any other status is `wtype` or `grim` failing under `set -eu`.",
+        wins_1.display(),
+        wins_2.display()
+    );
+    let r1 = read_window_handles(&wins_1, SMOKE);
+    let Some(w) = r1.showing(OIP_FILE).filter(|_| r1.wins.len() == 1) else {
+        panic!(
+            "{SMOKE}: after `:WolfEditInPlace` the captive Neovim's windows are {r1:?}, not the \
+             one window showing {OIP_FILE:?}, so the command below would not run from a lone pane \
+             on the file"
+        )
+    };
+    let r2 = read_window_handles(&wins_2, SMOKE);
+    let left = ocr_band_to_lowercase(&png, oip_half_band(false), &left_png, SMOKE);
+    let right = ocr_band_to_lowercase(&png, oip_half_band(true), &right_png, SMOKE);
+    eprintln!("{SMOKE} readings: readback 2 {r2:?}; the left half reads {left:?}");
+    eprintln!("{SMOKE} readings: the right half reads {right:?}");
+
+    // --- The assertions, collected ------------------------------------------------------
+    let mut failures = Vec::new();
+    let split = r2.wins.len() == 2 && r2.wins.iter().all(|(_, name)| name == OIP_FILE);
+    pt_check(&mut failures, "OIP1", split && r2.current == w, || {
+        format!(
+            "after `:WolfEditInOtherPane` the windows are {r2:?}, not two windows showing \
+             {OIP_FILE:?} with {w}, the window it ran from, current. Readback 1 unchanged means \
+             the command was refused from the pane in place; the new window current means focus \
+             did not stay with the pane that edits."
+        )
+    });
+    pt_check(&mut failures, "OIP2", left.contains(EP_OCR_SOURCE), || {
+        format!(
+            "the left half must read {EP_OCR_SOURCE:?}, which only the grid draws; it reads \
+             {left:?}. Crop kept at {}.",
+            left_png.display()
+        )
+    });
+    pt_check(
+        &mut failures,
+        "OIP3",
+        right.contains(EP_OCR_HEAD) && !right.contains(EP_OCR_SOURCE),
+        || {
+            format!(
+                "the right half must read {EP_OCR_HEAD:?} and not {EP_OCR_SOURCE:?}, the page; it \
+                 reads {right:?}. {EP_OCR_SOURCE:?} present means a grid is on screen there. \
+                 Crop kept at {}.",
+                right_png.display()
+            )
+        },
+    );
+
+    assert!(
+        failures.is_empty(),
+        "{SMOKE}: {} of the assertions failed. Captures kept in {}.\n{}",
+        failures.len(),
+        runtime_dir.display(),
+        failures.join("\n")
     );
 }

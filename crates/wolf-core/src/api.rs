@@ -1108,19 +1108,27 @@ impl WolfCore {
         self.query("preview_in_other", 0, nvim.preview_in_other(target_win))
     }
 
-    /// Edits the active preview pane's SOURCE file in ANOTHER pane — binding the
-    /// source into `target_win` when it is a usable other pane, else splitting
-    /// (the scratch keeps the new right window, the source lands in the
-    /// original) — and returns the bufnr bound into that pane (`0` on error or
-    /// when the active pane is not a preview).
+    /// Edits the active pane's document in ANOTHER pane, from a preview pane, whose document is
+    /// its source, or from an edit pane that edits in place, whose document is its own buffer:
+    /// binds it into `target_win` when that is a usable other pane, else splits, the new right
+    /// window keeping what the pane showed and the original editing. Returns the bufnr bound into
+    /// the pane now editing (`0` on error or from any other pane).
     ///
     /// Runs the `wolf_edit_in_other` helper (see [`crate::nvim::NvimProcess::edit_in_other`])
     /// as a [`query`](Self::query) whose fallback is `0`. The helper gates before any split and
-    /// FOCUSES the pane now editing the source.
+    /// FOCUSES the pane now editing the document, which is then a plain edit pane whatever it
+    /// was (`specs/pane-model.md#edit-in-place`): at once when the helper bound into it, and
+    /// once the next [`sync_panes`](Self::sync_panes) applies the split when it split.
     #[must_use]
     pub fn edit_in_other(&self, target_win: i64) -> i64 {
-        let nvim = self.nvim.borrow();
-        self.query("edit_in_other", 0, nvim.edit_in_other(target_win))
+        let bound = {
+            let nvim = self.nvim.borrow();
+            self.query("edit_in_other", 0, nvim.edit_in_other(target_win))
+        };
+        if bound != 0 {
+            self.land_plain();
+        }
+        bound
     }
 
     /// Splits the whole tab vertically, `path` in a new editor window on the left and

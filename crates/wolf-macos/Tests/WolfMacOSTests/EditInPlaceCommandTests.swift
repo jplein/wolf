@@ -1,4 +1,5 @@
-// Edit in Place and Edit through PaneContainerView, over a live core and Neovim.
+// Edit in Place, Edit and Edit in Another Pane through PaneContainerView, over a live core and
+// Neovim.
 
 import AppKit
 import WebKit
@@ -10,8 +11,10 @@ import XCTest
 /// Edit in Place's dispatch reaches `PaneContainerView.editInPlace()` through
 /// `WolfWindowController.editInPlace()`, so each test calls the container's method over a real
 /// core and Neovim, as Edit's calls `editSource()`: Edit in Place over a plain Markdown pane and
-/// over a preview brings the pane's page where it stands, and Edit over a pane in place brings its
-/// grid with no refusal (`specs/pane-model.md#the-edit-in-place-command`).
+/// over a preview brings the pane's page where it stands, Edit over a pane in place brings its grid
+/// with no refusal (`specs/pane-model.md#the-edit-in-place-command`), and Edit in Another Pane from
+/// a lone pane in place puts a plain grid on the left and the page on the right
+/// (`specs/pane-model.md#edit-in-place`).
 ///
 /// A shown page is one hosted web view, loaded and covering the pane's grid, as
 /// `EditInPlacePageTests`' IP3 reads it. A failure prefixed `premise:` is a setup step that did not
@@ -22,6 +25,7 @@ import XCTest
 /// | MC1 | `testEditInPlaceOverAPlainMarkdownPaneShowsItsPage` |
 /// | MC2 | `testEditInPlaceOverAPreviewShowsItsSourcesPageInThePane` |
 /// | MC3 | `testEditOverAPaneInPlaceShowsItsGridWithNoRefusal` |
+/// | MC4 | `testEditInAnotherPaneFromAPaneInPlaceLeavesAPlainGridLeftAndThePageRight` |
 @MainActor
 final class EditInPlaceCommandTests: XCTestCase {
 
@@ -198,5 +202,90 @@ final class EditInPlaceCommandTests: XCTestCase {
       refused, [],
       "Edit over a pane in place must show no refusal; the toast's new lines holding"
         + " \(RefusalSeam.sourceNotEdited.debugDescription) are left")
+  }
+
+  /// Whether the grid of `pane` is covered, as `draw` decides it, for the page of its window.
+  private func gridOccluded(_ container: PaneContainerView, pane: PaneId) -> Bool {
+    guard let binding = container.panes[pane], let grid = binding.boundGrid,
+      let rect = container.paneRects().first(where: { $0.0 == pane })?.1
+    else { return false }
+    return container.isGridOccluded(paneRect: rect, grid: grid, win: binding.win)
+  }
+
+  /// MC4. Over the lone pane in place on `probe.md`, Edit in Another Pane leaves two panes: on the
+  /// left the active one, hosting no page and showing its grid, and on the right one showing the
+  /// page, its grid covered.
+  func testEditInAnotherPaneFromAPaneInPlaceLeavesAPlainGridLeftAndThePageRight() {
+    guard let fixture = TerminalViewFixture() else { return }
+    defer { fixture.shutdown() }
+    let container = fixture.container
+    let handle = fixture.handle
+    var cwd = ""
+    guard
+      fixture.wake(until: {
+        cwd = handle.cwd().toString()
+        return !cwd.isEmpty
+      })
+    else {
+      XCTFail("premise: Neovim never reported its working directory")
+      return
+    }
+    let probePath = (cwd as NSString).appendingPathComponent("probe.md")
+    do {
+      try PreviewViewFixture.probeSource.write(toFile: probePath, atomically: true, encoding: .utf8)
+    } catch {
+      XCTFail("premise: could not write \(probePath): \(error)")
+      return
+    }
+    guard fixture.edit(probePath),
+      fixture.wake(until: { handle.is_markdown_active() && container.activeWin != 0 })
+    else {
+      XCTFail("premise: the pane must show \(probePath), a Markdown buffer")
+      return
+    }
+    let win = container.activeWin
+    container.editInPlace()
+    guard
+      fixture.wake(until: {
+        container.previewLoadedWins.contains(win) && gridOccluded(container, win: win)
+          && container.activePaneEditsInPlace
+      })
+    else {
+      XCTFail("premise: Edit in Place over the plain pane on probe.md must show its page")
+      return
+    }
+
+    container.editInOtherPane()
+
+    var seen = "no two panes"
+    let split = fixture.wake(until: {
+      let rects = container.paneRects().sorted { $0.1.minX < $1.1.minX }
+      guard rects.count == 2, let left = container.panes[rects[0].0],
+        let right = container.panes[rects[1].0]
+      else { return false }
+      let leftActive = container.activePaneId == rects[0].0
+      let leftHosts = container.previewWebViews[left.win] != nil
+      let leftKind = container.pageKinds[left.win]
+      let leftCovered = gridOccluded(container, pane: rects[0].0)
+      let rightKind = container.pageKinds[right.win]
+      let rightLoaded = container.previewLoadedWins.contains(right.win)
+      let rightCovered = gridOccluded(container, pane: rects[1].0)
+      seen =
+        "left (window \(left.win)): active \(leftActive), hosts a web view \(leftHosts), page"
+        + " kind \(String(describing: leftKind)), grid covered \(leftCovered); right (window"
+        + " \(right.win)): page kind \(String(describing: rightKind)), loaded \(rightLoaded),"
+        + " grid covered \(rightCovered)"
+      return leftActive && !leftHosts && leftKind == nil && !leftCovered
+        && rightKind == .editInPlace && rightLoaded && rightCovered
+    })
+    XCTAssertTrue(
+      split,
+      "Edit in Another Pane from the pane in place must leave two panes, the left active with no"
+        + " page over its grid and the right showing the edit-in-place page, loaded over its"
+        + " grid; read \(seen)")
+    XCTAssertFalse(
+      container.activePaneEditsInPlace,
+      "the active left pane must read plain in the applied layout, so the menu's gates offer"
+        + " Edit in Place there; true means the layout holds it in place")
   }
 }

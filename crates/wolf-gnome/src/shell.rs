@@ -1320,18 +1320,22 @@ impl AppShell {
         }
     }
 
-    /// Binds the active preview's source into ANOTHER pane and moves focus there,
-    /// leaving the preview on screen, or says why it did not.
+    /// Binds the active preview's source, or the buffer of a pane that edits in place, into
+    /// ANOTHER pane, a plain edit pane, and moves focus there, leaving the pane it ran from on
+    /// screen, or says why it did not.
     ///
     /// [`AppShell::preview_in_other_pane`]'s inverse, gated by
-    /// [`preview_ui::edit_press`]: the same target rule with [`OtherSide::Left`], so the pane
-    /// to the left, else the previous leaf, else a split. Core's helper moves focus to the
-    /// pane that receives the source.
+    /// [`preview_ui::edit_press`], whose gate [`preview_ui::offers_edit_in_other_pane`] opens:
+    /// the same target rule with [`OtherSide::Left`], so the pane to the left, else the previous
+    /// leaf, else a split. Core's helper moves focus to the pane that receives the document.
     fn edit_in_other_pane(&self) {
         let liveness = self.read_liveness();
         let shape = self.preview_shape();
 
-        let press = preview_ui::edit_press(liveness, shape.is_some_and(|s| s.preview_active));
+        let offered = shape.is_some_and(|s| {
+            preview_ui::offers_edit_in_other_pane(s.preview_active, s.in_place_active)
+        });
+        let press = preview_ui::edit_press(liveness, offered);
 
         match press {
             EditPress::Refuse(reason) => {

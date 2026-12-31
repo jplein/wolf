@@ -38,4 +38,10 @@ extension PaneModeSeam {
   ) -> Bool {
     previewActive || (markdownActive && !editsInPlace)
   }
+
+  /// Whether Edit in Another Pane is offered: where Edit is, from a preview pane and from an edit
+  /// pane that edits in place.
+  public static func offersEditInOtherPane(previewActive: Bool, editsInPlace: Bool) -> Bool {
+    offersEdit(previewActive: previewActive, editsInPlace: editsInPlace)
+  }
 }

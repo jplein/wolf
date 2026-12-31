@@ -21,12 +21,24 @@
 //!   * `preview_in_other(&self, target_win: i64) -> i64` — previews the active
 //!     markdown pane's file in `target_win` (0 / invalid → split right), returning
 //!     the SOURCE bufnr or the neutral 0 (gate failed / shut down)
-//!   * `edit_in_other(&self, target_win: i64) -> i64` — edits the active preview
-//!     pane's source in `target_win` (0 / invalid → split, source lands LEFT),
-//!     returning the bufnr bound into the target or the neutral 0
+//!   * `edit_in_other(&self, target_win: i64) -> i64` — edits the document of the
+//!     active preview pane, its source, or of a window that edits in place, its own
+//!     buffer, in `target_win` (0 / invalid → split, the editor lands LEFT), returning
+//!     the bufnr bound into the target or the neutral 0
 //!
 //! Both are backed by the `_G.wolf_preview_in_other` / `_G.wolf_edit_in_other`
 //! helpers in `runtime/nvim/init.lua`.
+//!
+//! FO1 and FO2 make a window edit in place by calling `wolf_set_in_place` over it, as core
+//! does for a pane in place, and publish no layout before the command, since a publish sends
+//! Neovim the model's own list, which holds no pane in place there. FO3 turns a pane in place
+//! through the pane model.
+//!
+//! | ID | Test |
+//! | --- | --- |
+//! | FO1 | [`edit_in_other_from_a_window_in_place_splits_and_keeps_its_buffer`] |
+//! | FO2 | [`edit_in_other_from_a_window_in_place_binds_its_buffer_at_its_cursor`] |
+//! | FO3 | [`edit_in_other_from_a_pane_in_place_lands_plain_across_the_bridge`] |
 
 mod common;
 
@@ -34,10 +46,11 @@ use std::thread::sleep;
 use std::time::{Duration, Instant};
 
 use common::{
-    live_window_count, live_windows, poll, poll_last, rows_ending_with, seed_markdown_cwd,
-    send_ex_command, start_attached, wait_for_active_win, wait_for_current_file,
+    active_in_place, live_window_count, live_windows, poll, poll_last, rows_ending_with,
+    seed_markdown_cwd, send_ex_command, start_attached, wait_for_active_win, wait_for_current_file,
     wait_for_markdown_active, wait_for_nonzero_active_win, wait_for_preview_active,
-    wait_for_previews, wait_for_ranked, wait_for_window_count, FLUSH_TIMEOUT, POLL_INTERVAL,
+    wait_for_previews, wait_for_ranked, wait_for_sentinel, wait_for_window_count, FLUSH_TIMEOUT,
+    POLL_INTERVAL,
 };
 use wolf_ffi::FfiPreview;
 
@@ -750,6 +763,217 @@ fn edit_in_other_falls_back_to_edit_when_the_source_bufnr_is_stale() {
     wait_for_previews(&handle, "the scratch moved to the new window", |p| {
         p.iter().any(|row| row.win() == new_win)
     });
+
+    handle.shutdown();
+    drop(tmp);
+}
+
+/// The `:lua` line that makes Neovim's current window one that edits in place, as core's
+/// `wolf_set_in_place` call does for a pane in place.
+const SET_CURRENT_IN_PLACE: &str = ":lua wolf_set_in_place({ vim.api.nvim_get_current_win() })";
+
+/// Has the captive Neovim write `expr`, a Vim expression giving a string or a number, to `path`
+/// in `dir`, behind every key sent before it, and returns the line it wrote.
+fn probe_line(
+    handle: &wolf_ffi::WolfCoreHandle,
+    dir: &std::path::Path,
+    name: &str,
+    expr: &str,
+) -> String {
+    let path = dir.join(name);
+    let _ = std::fs::remove_file(&path);
+    send_ex_command(
+        handle,
+        &format!(":call writefile([{expr}], '{}')", path.display()),
+    );
+    wait_for_sentinel(&path, 1).trim().to_owned()
+}
+
+/// FO1.
+#[test]
+fn edit_in_other_from_a_window_in_place_splits_and_keeps_its_buffer() {
+    // The split path from a window in place: the new right window keeps its buffer, the window
+    // it ran from keeps it too and takes focus.
+    if common::nvim_bin_or_skip().is_none() {
+        return;
+    }
+
+    let tmp = seed_markdown_cwd();
+    let handle = start_attached(tmp.path());
+
+    // --- 1. alpha.md in the one window, which edits in place ------------------
+    open_alpha(&handle);
+    let from_win = wait_for_nonzero_active_win(&handle);
+    send_ex_command(&handle, SET_CURRENT_IN_PLACE);
+    let alpha_bufnr = probe_line(&handle, tmp.path(), "fo1-bufnr.txt", "bufnr('%')");
+    let _ = handle.drain_intents();
+
+    // --- 2. edit_in_other(0): a split, the buffer in both windows -------------
+    let returned = handle.edit_in_other(0);
+    assert_eq!(
+        returned.to_string(),
+        alpha_bufnr,
+        "edit_in_other(0) from the window in place must answer alpha.md's buffer {alpha_bufnr}; \
+         0 means it was refused from a window in place"
+    );
+    let (orientation, split_from, new_win) =
+        poll_for_split_intent(&handle, "edit_in_other(0) from a window in place");
+    assert_eq!(
+        (orientation, split_from),
+        (ORIENTATION_VERTICAL, from_win),
+        "the split must be VERTICAL ({ORIENTATION_VERTICAL}) from the window in place {from_win}; \
+         read (orientation, from)"
+    );
+    wait_for_window_count(&handle, TWO_PANES, "edit_in_other(0) splits");
+    let shown = [from_win, new_win].map(|win| handle.win_buffer(win).abs_path());
+    assert!(
+        new_win != from_win && shown.iter().all(|path| path.ends_with("alpha.md")),
+        "both the window the command ran from, {from_win}, and the split's new window, \
+         {new_win}, must show alpha.md; they show {shown:?}"
+    );
+    wait_for_active_win(
+        &handle,
+        from_win,
+        "edit_in_other moves focus to the window it ran from, which now edits",
+    );
+
+    handle.shutdown();
+    drop(tmp);
+}
+
+/// FO2.
+#[test]
+fn edit_in_other_from_a_window_in_place_binds_its_buffer_at_its_cursor() {
+    // The bind path from a window in place: its buffer goes into the other window at its cursor,
+    // which takes focus, and nothing splits.
+    if common::nvim_bin_or_skip().is_none() {
+        return;
+    }
+
+    let tmp = seed_markdown_cwd();
+    std::fs::write(tmp.path().join("beta.md"), "# Beta Heading\n")
+        .expect("failed to write beta.md");
+    let handle = start_attached(tmp.path());
+
+    // --- 1. Two windows: beta.md in the split, alpha.md in the first ----------
+    open_alpha(&handle);
+    let first_win = wait_for_nonzero_active_win(&handle);
+    send_ex_command(&handle, ":vsplit");
+    let _ = poll_for_split_intent(&handle, "the typed :vsplit");
+    wait_for_window_count(&handle, TWO_PANES, "after the typed :vsplit");
+    send_ex_command(&handle, ":e beta.md");
+    wait_for_current_file(&handle, "beta.md");
+    let other_win = wait_for_nonzero_active_win(&handle);
+    assert_ne!(
+        other_win, first_win,
+        "premise: the :vsplit's new window is current and shows beta.md"
+    );
+
+    // --- 2. Back in the first, its cursor moved; it edits in place ------------
+    send_ex_command(&handle, ":wincmd p");
+    wait_for_active_win(&handle, first_win, "premise: back in the first window");
+    wait_for_current_file(&handle, "alpha.md");
+    send_ex_command(&handle, ":call cursor(3, 3)");
+    send_ex_command(&handle, SET_CURRENT_IN_PLACE);
+    let cursor_of = |name: &str, win: i64| {
+        probe_line(
+            &handle,
+            tmp.path(),
+            name,
+            &format!("join(nvim_win_get_cursor({win}), ',')"),
+        )
+    };
+    let at = cursor_of("fo2-before.txt", first_win);
+    assert_eq!(
+        at, "3,2",
+        "premise: `:call cursor(3, 3)` puts the first window's cursor at line 3, byte 2"
+    );
+    let _ = handle.drain_intents();
+
+    // --- 3. edit_in_other(<the other window>): bind there at the cursor -------
+    let returned = handle.edit_in_other(other_win);
+    assert_ne!(
+        returned, 0,
+        "edit_in_other(<the other window>) from the window in place must answer the bufnr bound \
+         there; 0 means it was refused from a window in place"
+    );
+    wait_for_active_win(
+        &handle,
+        other_win,
+        "edit_in_other moves focus to the window it bound into",
+    );
+    wait_for_current_file(&handle, "alpha.md");
+    let landed = cursor_of("fo2-after.txt", other_win);
+    assert_eq!(
+        landed, at,
+        "the other window {other_win} must take alpha.md at the first window's cursor {at}; it \
+         reads {landed}, its own cursor in alpha.md"
+    );
+    assert_no_split_intent(&handle, "a bind into the other window must NOT split");
+    assert_eq!(
+        live_window_count(&handle),
+        TWO_PANES,
+        "a bind into the other window must keep the window count at two",
+    );
+
+    handle.shutdown();
+    drop(tmp);
+}
+
+/// FO3.
+#[test]
+fn edit_in_other_from_a_pane_in_place_lands_plain_across_the_bridge() {
+    // Through the pane model: from a lone pane in place, the split leaves the pane it ran from
+    // plain and active on the left, and the new pane in place on its right.
+    if common::nvim_bin_or_skip().is_none() {
+        return;
+    }
+
+    let tmp = seed_markdown_cwd();
+    let handle = start_attached(tmp.path());
+    poll(
+        "premise: the first pane to bind and be active over a Markdown buffer",
+        || {
+            handle.sync_panes();
+            active_in_place(&handle).is_some() && handle.is_markdown_active()
+        },
+    );
+    open_alpha(&handle);
+    assert!(
+        handle.edit_in_place(),
+        "premise: edit_in_place() turns the plain pane on alpha.md in place"
+    );
+    poll("premise: the active pane to read in place", || {
+        handle.sync_panes();
+        active_in_place(&handle) == Some(true)
+    });
+    assert_eq!(
+        handle.other_pane_window(false),
+        Some(0),
+        "premise: the lone pane asks for a split"
+    );
+
+    let returned = handle.edit_in_other(0);
+    assert_ne!(
+        returned, 0,
+        "edit_in_other(0) from the pane in place must answer the bufnr it bound; 0 means it was \
+         refused from a pane in place"
+    );
+    let (ids, column, active) = poll_last(
+        || {
+            handle.sync_panes();
+            let layout = handle.pane_layout();
+            (layout.pane_ids(), layout.pane_in_place(), layout.active())
+        },
+        |(ids, column, _)| ids.len() == 2 && column.contains(&true),
+    );
+    assert_eq!(
+        (column.clone(), ids.first().copied()),
+        (vec![false, true], Some(active)),
+        "after the split, pane_in_place() must read [false, true] over the pane ids {ids:?}, the \
+         pane the command ran from first, plain and active ({active}), and the new pane in place; \
+         read (the column, the first id)"
+    );
 
     handle.shutdown();
     drop(tmp);

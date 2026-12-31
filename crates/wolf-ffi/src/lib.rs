@@ -679,8 +679,8 @@ mod ffi {
         // Previews the active Markdown file in `target_win` if usable, else splits right (a vertical
         // Split intent); focus stays put. Blocks briefly; returns the source bufnr, 0 on failure.
         fn preview_in_other(&self, target_win: i64) -> i64;
-        // Edits the active preview's source in `target_win` if usable, else splits (source lands
-        // left), and focuses that pane. Blocks briefly; returns the bound bufnr, 0 on failure.
+        // Edits a preview's source or an in-place pane's buffer in `target_win` if usable, else
+        // splits (editor left), and focuses that pane. Blocks briefly; the bound bufnr, or 0.
         fn edit_in_other(&self, target_win: i64) -> i64;
         // Gives the core the tab ID `saved` names, else a fresh one, for its saved tab, and an
         // unattached core its tab's session for its terminals; returns it lowercase, "" once gone.

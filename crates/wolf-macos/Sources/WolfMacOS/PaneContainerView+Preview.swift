@@ -1221,12 +1221,12 @@ extension PaneContainerView {
     onRenderWake()
   }
 
-  /// Edits the active preview pane's SOURCE file in ANOTHER pane
-  /// (`:WolfEditInOtherPane`): core's pane model resolves the target — prefer the
-  /// pane to the LEFT, else any other pane, else a split (`0`) — and core
-  /// performs the bind (or the atomic split+bind) via `edit_in_other`, focusing
-  /// the pane now editing the source. A `nil` resolution (the drawer is focused)
-  /// and core's `0` are refused, saying why.
+  /// Edits the active pane's document in ANOTHER pane (`:WolfEditInOtherPane`), from a preview
+  /// pane, its source, or from a pane that edits in place, its own buffer: core's pane model
+  /// resolves the target — prefer the pane to the LEFT, else any other pane, else a split (`0`)
+  /// — and core performs the bind (or the atomic split+bind) via `edit_in_other`, focusing the
+  /// pane now editing the document, a plain edit pane. A `nil` resolution (the drawer is
+  /// focused) and core's `0` are refused, saying why.
   func editInOtherPane() {
     guard let target = otherPaneTarget(prefer: .left) else {
       refuse(RefusalSeam.sourceNoOtherPane)

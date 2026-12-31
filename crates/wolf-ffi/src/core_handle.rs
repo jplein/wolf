@@ -1748,13 +1748,13 @@ impl WolfCoreHandle {
         })
     }
 
-    /// Edits the active preview pane's SOURCE file in ANOTHER pane: binds the
-    /// source into `target_win` when it is a usable other pane, else splits (the
-    /// scratch keeps the new right window, the source lands in the original).
-    /// Focuses the pane now editing the source.
+    /// Edits the active preview pane's source, or the buffer of a pane that edits in place, in
+    /// ANOTHER pane, which is then a plain edit pane: binds it into `target_win` when that is a
+    /// usable other pane, else splits (the new right window keeps what the pane showed, and the
+    /// original edits). Focuses the pane now editing the document.
     ///
     /// Blocks briefly on the captive nvim. Returns the bufnr bound into that
-    /// pane (`> 0`) on success; `0` when the active pane is not a preview, on
+    /// pane (`> 0`) on success; `0` from any other pane, on
     /// error, or once the core has been shut down.
     #[must_use]
     pub fn edit_in_other(&self, target_win: i64) -> i64 {

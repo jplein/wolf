@@ -2205,11 +2205,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
   ///    showing that panel) and ALWAYS return `true`, since choosing either
   ///    while the sidebar is hidden reveals it.
   ///
-  /// For tagged Wolf commands it then disables the Copy (`.copy`) command
-  /// unless the key window has something to copy from EITHER source — its
-  /// active pane's page holds a non-empty selection, or the window is
-  /// in visual mode — and disables the Preview (`.preview`) command unless the
-  /// key window's active buffer is Markdown. Every other item stays enabled.
+  /// For tagged Wolf commands it then answers as `validateCommandItem(_:keyController:)` does
+  /// over the key window's controller.
   func validateMenuItem(_ item: NSMenuItem) -> Bool {
     // History items carry no `command_kind` tag, so validate them before the guard. Keep the
     // `?? controllers.first` fallback: without it Back/Forward grey out when no Wolf window is key.
@@ -2239,8 +2236,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
       return true
     }
     guard item.action == #selector(handleCommandMenuItem(_:)) else { return true }
+    return validateCommandItem(
+      item, keyController: controllers.first { $0.owns(effectiveKeyWindow) })
+  }
+
+  /// `validateMenuItem(_:)`'s answer for `item`, which carries a `command_kind` tag, over
+  /// `keyController`, the key window's controller, `nil` when no Wolf window is key. It disables
+  /// Copy unless the window has something to copy from EITHER source — its active pane's page
+  /// holds a non-empty selection, or the window is in visual mode — Preview and Preview in
+  /// Another Pane unless its active buffer is Markdown, and Edit, Edit in Place and Edit in
+  /// Another Pane by the kind of its active pane, through `PaneModeSeam`. It sets Use full
+  /// width's checkmark, and every other item stays enabled.
+  func validateCommandItem(_ item: NSMenuItem, keyController: MenuValidationReads?) -> Bool {
     let kind = CommandKind(ffi: UInt8(truncatingIfNeeded: item.tag))
-    let keyController = controllers.first { $0.owns(effectiveKeyWindow) }
     switch kind {
     case .copy:
       // Both Copy sources, via the decision `copy()` also uses; `isVisualMode` alone would grey the
@@ -2255,7 +2263,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     case .previewInOtherPane:
       return keyController?.isMarkdownActive ?? false
     case .editInOtherPane:
-      return keyController?.isPreviewActive ?? false
+      return PaneModeSeam.offersEditInOtherPane(
+        previewActive: keyController?.isPreviewActive ?? false,
+        editsInPlace: keyController?.activePaneEditsInPlace ?? false)
     case .fullWidth:
       // ALWAYS enabled; only the checkmark tracks the active buffer's
       // full-width state.

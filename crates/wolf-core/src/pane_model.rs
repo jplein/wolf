@@ -518,6 +518,9 @@ pub(crate) struct PaneModel {
     opens: VecDeque<FileOpen>,
     /// The open whose whole-tab split is in flight.
     split_left: Option<FileOpen>,
+    /// The pane that a split of it leaves plain, once the split's pane has taken its mode, in the
+    /// next pass over the layout intents; see [`plain_after_split`](Self::plain_after_split).
+    split_plain: Option<PaneId>,
 }
 
 impl PaneModel {
@@ -539,6 +542,7 @@ impl PaneModel {
             intents: VecDeque::new(),
             opens: VecDeque::new(),
             split_left: None,
+            split_plain: None,
         }
     }
 
@@ -615,6 +619,7 @@ impl PaneModel {
         self.pending = PendingFocus::default();
         self.intents.clear();
         self.split_left = None;
+        self.split_plain = None;
         if matches!(
             self.restore,
             Restore::AwaitingDrawer { .. } | Restore::AwaitingZoom(_)
@@ -809,6 +814,23 @@ impl PaneModel {
             b.mode = Some(mode);
         }
         changed
+    }
+
+    /// Gives the pane bound to window `win` `mode` when it is an edit pane.
+    pub(crate) fn set_mode_of(&mut self, win: i64, mode: EditMode) {
+        let pane = self.pane_for_win(win);
+        let bound = pane.and_then(|id| self.bound.get_mut(&id));
+        if let Some(b) = bound.filter(|b| b.mode.is_some()) {
+            b.mode = Some(mode);
+        }
+    }
+
+    /// Asks that the pane bound to window `win` be plain once the model applies a split of it,
+    /// after the split's pane has taken its mode, as Edit in Another Pane's split leaves the pane
+    /// it ran from. Only the next pass over the layout intents takes the ask: one whose splits
+    /// leave the pane alone drops it.
+    pub(crate) fn plain_after_split(&mut self, win: i64) {
+        self.split_plain = self.pane_for_win(win);
     }
 
     /// Asks the active pane, a preview pane, to edit in place once a report shows it an edit pane,
@@ -1190,6 +1212,7 @@ impl PaneModel {
                 LayoutIntent::DrawerOpen { win } => self.bind_drawer(win, stamp, view),
             }
         }
+        self.split_plain = None;
     }
 
     /// Rule 3.
@@ -1218,6 +1241,12 @@ impl PaneModel {
         }
         self.bind(id, win, view, stamp);
         self.inherit_mode(id, target);
+        if self.split_plain == Some(target) {
+            self.split_plain = None;
+            if let Some(b) = self.bound.get_mut(&target).filter(|b| b.mode.is_some()) {
+                b.mode = Some(EditMode::Plain);
+            }
+        }
         self.set_active(id);
     }
 

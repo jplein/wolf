@@ -192,6 +192,24 @@ impl WolfCore {
         bound
     }
 
+    /// Edit in Another Pane's part in the model, once its helper bound the document: the pane of
+    /// the window the helper focused, which its `wolf_sync_windows` barrier puts in the snapshot,
+    /// is made plain. That is the pane bound into, at once, or on the split path the active pane
+    /// it ran from, when the model applies the split. Publishes the layout and saves the tab.
+    pub(super) fn land_plain(&self) {
+        let landing = self.snapshot.read().active_win;
+        let origin = self.pane_model.borrow().active_mode().map(|(win, _)| win);
+        if let Some(win) = landing {
+            let mut model = self.pane_model.borrow_mut();
+            if Some(win) == origin {
+                model.plain_after_split(win);
+            } else {
+                model.set_mode_of(win, EditMode::Plain);
+            }
+        }
+        self.apply_modes();
+    }
+
     /// Edit's part over a pane that edits in place: makes the active pane, when it edits in
     /// place, a plain edit pane where it stands, publishes the layout and saves the tab, and
     /// answers the number of the buffer its window shows; `None` when it does not edit in place.

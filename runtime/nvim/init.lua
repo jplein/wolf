@@ -4593,12 +4593,19 @@ end
 -- Returns the bound window's buffer, deliberately unlike wolf_edit_source; see
 -- specs/init-lua-helpers.md#wolf_edit_in_othertarget_win.
 function _G.wolf_edit_in_other(target_win)
+	local from = vim.api.nvim_get_current_win()
 	local cur_buf = vim.api.nvim_get_current_buf()
 	local source_path = vim.b[cur_buf].wolf_preview_source
-	if source_path == nil or source_path == "" then
-		return 0
-	end
 	local source_bufnr = vim.b[cur_buf].wolf_preview_source_bufnr
+	-- From a window that edits in place, the document is its own buffer, at its cursor.
+	local at = nil
+	if source_path == nil or source_path == "" then
+		if not in_place_wins[from] then
+			return 0
+		end
+		source_bufnr = cur_buf
+		at = vim.api.nvim_win_get_cursor(from)
+	end
 
 	-- Prefer the window-scoped bufnr bind; :edit the path when the bufnr is stale.
 	local function bind_source_into(win)
@@ -4616,24 +4623,28 @@ function _G.wolf_edit_in_other(target_win)
 		-- editing the document).
 		bind_source_into(target_win)
 		vim.api.nvim_set_current_win(target_win)
+		if at ~= nil then
+			vim.api.nvim_win_set_cursor(target_win, at)
+		end
 		bound_win = target_win
 	else
-		-- Split: the new (right) window keeps the scratch; the ORIGINAL window
-		-- becomes the editor. Bind the source into `from` and focus it.
-		local from = vim.api.nvim_get_current_win()
+		-- Split: the new (right) window keeps what `from` showed, and `from` becomes the editor;
+		-- a window that edits in place already shows the document.
 		_G.wolf_do_split("v")
-		bind_source_into(from)
+		if at == nil then
+			bind_source_into(from)
+		end
 		vim.api.nvim_set_current_win(from)
 		bound_win = from
 	end
 
-	-- Same re-emits as wolf_edit_source: current-file is LOAD-BEARING (focus and
-	-- the current buffer changed), windows is hardening.
-	if _G.wolf_emit_windows then
-		_G.wolf_emit_windows()
-	end
+	-- The current-file re-emit is LOAD-BEARING (focus and the current buffer changed). The windows
+	-- barrier holds the answer until core has the split, the focus and the windows.
 	if _G.wolf_emit_current_file then
 		_G.wolf_emit_current_file()
+	end
+	if _G.wolf_sync_windows then
+		_G.wolf_sync_windows()
 	end
 	if bound_win ~= nil and vim.api.nvim_win_is_valid(bound_win) then
 		return vim.api.nvim_win_get_buf(bound_win)

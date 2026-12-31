@@ -9,8 +9,8 @@
 //! headlessly, the way [`crate::nav_ui`] and [`crate::clipboard_ui`] are. The widget work
 //! of carrying the answers out lives in [`crate::pane_view`].
 //!
-//! Its pure seams are `preview_press`, `edit_press`, `offers_edit`, `offers_edit_in_place`,
-//! `edit_in_place_press`, `preview_file_press`,
+//! Its pure seams are `preview_press`, `edit_press`, `offers_edit`, `offers_edit_in_other_pane`,
+//! `offers_edit_in_place`, `edit_in_place_press`, `preview_file_press`,
 //! `document_update`, `needs_reload`, `arrives`, `changes_theme`, `pushed_body_update`,
 //! `preview_status`, `reported_scroll`, `scroll_to_fraction_js`, `PreviewLoad`, `AppLoads`,
 //! `LoadInFlight` and `FullLoad`.
@@ -35,8 +35,8 @@
 //! both Edit ones: which pane receives the bind is not part of the question either
 //! answers, and splitting the seam in two would leave four rulebooks stating one
 //! rule. That is why their refusal strings name "the preview helpers" rather than a
-//! single Lua function. Edit opens [`edit_press`]'s gate by [`offers_edit`], for a preview pane
-//! or one that edits in place, and Edit in Another Pane for a preview pane alone.
+//! single Lua function. Edit opens [`edit_press`]'s gate by [`offers_edit`] and Edit in Another
+//! Pane by [`offers_edit_in_other_pane`], each for a preview pane or one that edits in place.
 //!
 //! ## The blocking calls
 //!
@@ -291,8 +291,8 @@ pub fn preview_press(liveness: Option<Liveness>, markdown_active: bool) -> Previ
 ///
 /// TOTAL by construction, the same shape as [`preview_press`]: liveness first, then
 /// the `preview_active` gate. Only [`Liveness::Alive`] with the gate open edits: Edit opens it
-/// by [`offers_edit`], for a preview pane or a pane that edits in place, and Edit in Another
-/// Pane for a preview pane alone.
+/// by [`offers_edit`] and Edit in Another Pane by [`offers_edit_in_other_pane`], each for a
+/// preview pane or a pane that edits in place.
 ///
 /// The `preview_active` gate is [`preview_press`]'s `markdown_active` INVERTED in
 /// spirit — Preview needs a source, Edit needs a preview — and copying either
@@ -329,6 +329,13 @@ pub fn edit_press(liveness: Option<Liveness>, preview_active: bool) -> EditPress
 #[must_use]
 pub fn offers_edit(preview_active: bool, in_place_active: bool) -> bool {
     preview_active || in_place_active
+}
+
+/// Whether the active pane offers Edit in Another Pane: where it offers Edit, a preview pane or
+/// an edit pane that edits in place (`specs/pane-model.md#edit-in-place`).
+#[must_use]
+pub fn offers_edit_in_other_pane(preview_active: bool, in_place_active: bool) -> bool {
+    offers_edit(preview_active, in_place_active)
 }
 
 /// Whether the active pane offers Edit in Place: a preview pane, or a plain edit pane whose
@@ -980,7 +987,7 @@ mod tests {
         );
     }
 
-    // === offers_edit, offers_edit_in_place ===
+    // === offers_edit, offers_edit_in_other_pane, offers_edit_in_place ===
 
     /// One kind of active pane, as the shell reads it, and the page commands it offers.
     struct OfferCase {
@@ -989,6 +996,7 @@ mod tests {
         preview_active: bool,
         in_place_active: bool,
         edit: bool,
+        edit_in_other_pane: bool,
         edit_in_place: bool,
     }
 
@@ -1000,6 +1008,7 @@ mod tests {
             preview_active: false,
             in_place_active: false,
             edit: false,
+            edit_in_other_pane: false,
             edit_in_place: true,
         },
         OfferCase {
@@ -1008,6 +1017,7 @@ mod tests {
             preview_active: false,
             in_place_active: false,
             edit: false,
+            edit_in_other_pane: false,
             edit_in_place: false,
         },
         OfferCase {
@@ -1016,6 +1026,7 @@ mod tests {
             preview_active: false,
             in_place_active: true,
             edit: true,
+            edit_in_other_pane: true,
             edit_in_place: false,
         },
         OfferCase {
@@ -1024,6 +1035,7 @@ mod tests {
             preview_active: false,
             in_place_active: true,
             edit: true,
+            edit_in_other_pane: true,
             edit_in_place: false,
         },
         OfferCase {
@@ -1032,6 +1044,7 @@ mod tests {
             preview_active: true,
             in_place_active: false,
             edit: true,
+            edit_in_other_pane: true,
             edit_in_place: true,
         },
         OfferCase {
@@ -1040,33 +1053,39 @@ mod tests {
             preview_active: false,
             in_place_active: false,
             edit: false,
+            edit_in_other_pane: false,
             edit_in_place: false,
         },
     ];
 
-    /// Pins which of Edit and Edit in Place each kind of active pane offers: Edit from a preview
-    /// and from a pane in place, Edit in Place from a preview and from a plain pane on Markdown.
+    /// Pins which of Edit, Edit in Another Pane and Edit in Place each kind of active pane offers:
+    /// Edit and Edit in Another Pane from a preview and from a pane in place, Edit in Place from a
+    /// preview and from a plain pane on Markdown.
     #[test]
     fn the_page_commands_each_kind_of_pane_offers() {
         for case in OFFER_CASES {
             let edit = offers_edit(case.preview_active, case.in_place_active);
+            let edit_in_other_pane =
+                offers_edit_in_other_pane(case.preview_active, case.in_place_active);
             let edit_in_place = offers_edit_in_place(
                 case.markdown_active,
                 case.preview_active,
                 case.in_place_active,
             );
             assert_eq!(
-                (edit, edit_in_place),
-                (case.edit, case.edit_in_place),
+                (edit, edit_in_other_pane, edit_in_place),
+                (case.edit, case.edit_in_other_pane, case.edit_in_place),
                 "over {} (markdown_active = {}, preview_active = {}, in_place_active = {}), \
-                 (offers_edit, offers_edit_in_place) answered ({edit}, {edit_in_place}), not \
-                 ({}, {}). Edit in Place is offered only where it changes the pane, and Edit \
-                 wherever the pane shows a page.",
+                 (offers_edit, offers_edit_in_other_pane, offers_edit_in_place) answered \
+                 ({edit}, {edit_in_other_pane}, {edit_in_place}), not ({}, {}, {}). Edit in \
+                 Place is offered only where it changes the pane, and Edit and Edit in Another \
+                 Pane wherever the pane shows a page.",
                 case.pane,
                 case.markdown_active,
                 case.preview_active,
                 case.in_place_active,
                 case.edit,
+                case.edit_in_other_pane,
                 case.edit_in_place
             );
         }

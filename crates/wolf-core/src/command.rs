@@ -126,9 +126,10 @@ declare_commands! {
         /// existing other pane or split one to the right (only available when the
         /// active buffer is a Markdown file).
         PreviewInOtherPane,
-        /// Edit the active preview pane's source file in ANOTHER pane — reuse an
+        /// Edit the active pane's document in ANOTHER pane, a plain edit pane — reuse an
         /// existing other pane or split one to the left (only has an effect when the
-        /// active pane is a preview pane).
+        /// active pane is a preview pane or one that edits in place,
+        /// `specs/pane-model.md#edit-in-place`).
         EditInOtherPane,
         /// Split the active pane into two stacked top and bottom, as Vim's `:split`
         /// (`<C-w>s`). The new pane is of the active pane's kind (an editor window on

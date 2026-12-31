@@ -43,6 +43,16 @@ extension NSWindow {
   }
 }
 
+/// What `AppDelegate.validateCommandItem(_:keyController:)` reads of the key window's
+/// controller, which a test supplies in its place.
+protocol MenuValidationReads: AnyObject {
+  var canCopy: Bool { get }
+  var isMarkdownActive: Bool { get }
+  var isPreviewActive: Bool { get }
+  var activePaneEditsInPlace: Bool { get }
+  var isFullWidthActive: Bool { get }
+}
+
 /// Owns and drives a single top-level window (one tab) and its own captive Neovim.
 /// Created by the `AppDelegate` coordinator (once per tab); `build()` builds and
 /// shows the window. Wakes reach this controller through its `TabCore`, which
@@ -1075,18 +1085,17 @@ final class WolfWindowController: NSObject, NSWindowDelegate, HistoryNavigating,
       terminalSelection: paneContainer?.activeTerminalSelection)
   }
 
-  /// Whether this window's active buffer is a Markdown file. Read by the
-  /// coordinator's menu validation to enable the View > Preview command only on
-  /// a Markdown buffer.
+  /// Whether this window's active buffer is a Markdown file. Read by the coordinator's menu
+  /// validation for View > Preview, Preview in Another Pane and Edit in Place.
   var isMarkdownActive: Bool { handle?.is_markdown_active() ?? false }
 
-  /// Whether this window's active pane is a PREVIEW pane. Read by the
-  /// coordinator's menu validation for View > Edit and View > Edit in Place.
+  /// Whether this window's active pane is a PREVIEW pane. Read by the coordinator's menu
+  /// validation for View > Edit, Edit in Place and Edit in Another Pane.
   var isPreviewActive: Bool { handle?.is_preview_active() ?? false }
 
   /// Whether this window's active pane is an edit pane that edits in place, by the layout its
-  /// pane container last applied. Read by the coordinator's menu validation for View > Edit and
-  /// View > Edit in Place, with no request to core.
+  /// pane container last applied. Read by the coordinator's menu validation for View > Edit,
+  /// Edit in Place and Edit in Another Pane, with no request to core.
   var activePaneEditsInPlace: Bool { paneContainer?.activePaneEditsInPlace ?? false }
 
   /// Whether this window's active buffer is in FULL-WIDTH mode. Read by the
@@ -1184,7 +1193,7 @@ final class WolfWindowController: NSObject, NSWindowDelegate, HistoryNavigating,
   /// `PaneContainerView.previewInOtherPane()`.
   func previewInOtherPane() { paneContainer?.previewInOtherPane() }
 
-  /// Edits the active preview's source in another pane: `PaneContainerView.editInOtherPane()`.
+  /// Edits the active pane's document in another pane: `PaneContainerView.editInOtherPane()`.
   func editInOtherPane() { paneContainer?.editInOtherPane() }
 
   /// Says why a user action did not happen, in this window's pane container:
@@ -1376,3 +1385,5 @@ final class WolfWindowController: NSObject, NSWindowDelegate, HistoryNavigating,
     }
   }
 }
+
+extension WolfWindowController: MenuValidationReads {}

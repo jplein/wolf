@@ -366,7 +366,7 @@ enum AppMenu {
       commandItem(
         title: "Preview in Another Pane", tag: Tag.previewInOtherPane,
         keyEquivalent: "", target: target))
-    // View > Edit in Another Pane: reuse or split, source lands left. Enabled only from a preview.
+    // View > Edit in Another Pane: reuse or split, editor left. From a preview or a pane in place.
     menu.addItem(
       commandItem(
         title: "Edit in Another Pane", tag: Tag.editInOtherPane,

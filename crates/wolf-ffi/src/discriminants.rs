@@ -203,8 +203,8 @@ pub(crate) mod command_kind {
         /// Preview the active pane's Markdown file in another pane (reuse or split
         /// right).
         PREVIEW_IN_OTHER_PANE = 26,
-        /// Edit the active preview pane's source file in another pane (reuse or
-        /// split, source lands left).
+        /// Edit the active preview's source, or the buffer of a pane that edits in place, in
+        /// another pane (reuse or split, the edit pane lands left).
         EDIT_IN_OTHER_PANE = 27,
         /// Split the active pane into two stacked panes, as Vim's `:split`.
         SPLIT_HORIZONTAL = 28,

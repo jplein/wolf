@@ -67,8 +67,8 @@ public enum CommandKind: CaseIterable {
   /// Preview the active pane's Markdown file in another pane (reuse or split
   /// right).
   case previewInOtherPane
-  /// Edit the active preview pane's source file in another pane (reuse or
-  /// split, source lands left).
+  /// Edit the active preview's source, or the buffer of a pane that edits in place, in another
+  /// pane (reuse or split, the edit pane lands left).
   case editInOtherPane
   /// Split the active pane into two stacked panes, as Vim's `:split`. The new pane is of
   /// the active pane's kind; the terminal drawer refuses it.

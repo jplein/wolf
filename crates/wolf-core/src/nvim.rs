@@ -661,17 +661,18 @@ impl NvimProcess {
         }
     }
 
-    /// Edits the active preview pane's SOURCE file in ANOTHER pane — binding the
-    /// source into `target_win` when it is usable, else splitting (the scratch
-    /// keeps the new right window, the source lands in the original) — and
-    /// returns the bufnr bound into that pane.
+    /// Edits the document of the active preview pane, its source, or of a window that edits in
+    /// place, its own buffer, in ANOTHER pane — binding it into `target_win` when that is usable,
+    /// else splitting (the new right window keeps what the original showed, and the original
+    /// edits) — and returns the bufnr bound into that pane.
     ///
     /// Runs the `_G.wolf_edit_in_other` helper (defined in
     /// `runtime/nvim/init.lua`) over `nvim_exec_lua`, passing `target_win` as a
     /// Lua vararg (never interpolated) — see
-    /// [`crate::api::WolfCore::edit_in_other`]. The helper gates FIRST (returns
-    /// `0` unless the active buffer is a preview scratch, before any split) and
-    /// FOCUSES the pane now editing the source. Returns
+    /// [`crate::api::WolfCore::edit_in_other`]. The helper gates FIRST (returns `0` unless the
+    /// active buffer is a preview scratch or its window edits in place, before any split),
+    /// FOCUSES the pane now editing the document, and answers only once core has folded its
+    /// windows emit. Returns
     /// `nvim_win_get_buf` of the bound window (`> 0`) on success, decoded via
     /// [`Value::as_i64`]; RPC failure maps to [`NvimError::Rpc`].
     pub fn edit_in_other(

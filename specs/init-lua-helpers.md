@@ -215,9 +215,11 @@ A usable target, a valid window other than the current one and not a terminal pa
 
 ### `wolf_edit_in_other(target_win)`
 
-Edits the active preview pane's source in another pane and returns `nvim_win_get_buf` of the bound window, or `0` unless the current buffer carries `b:wolf_preview_source` — gated before any split, like its sibling. Returning the bound window's buffer rather than the recorded bufnr is deliberate: the stale-bufnr `:edit` fallback still reports non-zero, a divergence from `wolf_edit_source`.
+Edits the document of the active preview pane, its source, or of a window that edits in place, its own buffer, in another pane, and returns `nvim_win_get_buf` of the bound window, or `0` unless the current buffer carries `b:wolf_preview_source` or the current window is one [`wolf_set_in_place`](#wolf_set_in_placewins) recorded — gated before any split, like its sibling. Returning the bound window's buffer rather than the recorded bufnr is deliberate: the stale-bufnr `:edit` fallback still reports non-zero, a divergence from `wolf_edit_source`.
 
-A target `wolf_preview_in_other` would use has the source bound into it, as `wolf_edit_source` binds, and is focused. On the split path the new right window keeps the scratch and the original window takes the source and focus: editor left, preview right. It records no recent file, and the re-emits are `wolf_edit_source`'s.
+A target `wolf_preview_in_other` would use has the document bound into it, as `wolf_edit_source` binds, and is focused, and from a window that edits in place it takes that window's cursor. On the split path the new right window keeps what the original window showed, and the original window edits the document, with the focus: from a preview the source is bound into it, and from a window that edits in place both windows show its buffer at its cursor.
+
+It records no recent file and re-emits the current file, as `wolf_edit_source` does, then ends with `wolf_sync_windows`, so core holds the split, the focus and every window when the helper answers.
 
 ### `wolf_open_split_left(path)`
 

@@ -411,7 +411,7 @@ final class EditInPlacePageTests: XCTestCase {
   // MARK: - IP6
 
   /// IP6. The gates that read a pane's kind read the page's pane as an edit pane that edits in
-  /// place: Preview and Edit are offered, Edit in Place and Edit in Another Pane are not, it
+  /// place: Preview, Edit and Edit in Another Pane are offered, Edit in Place is not, it
   /// previews nothing, and its statusbar names its file. `PaneModeSeamTests`' MK1 holds the rule
   /// that turns these inputs into the offers.
   ///
@@ -436,8 +436,8 @@ final class EditInPlacePageTests: XCTestCase {
         + " Place is not; false means the layout the container applied reads the pane plain")
     XCTAssertFalse(
       handle.is_preview_active(),
-      "is_preview_active() must be false over the page's pane, so Edit in Another Pane is not"
-        + " offered; true means core reads the pane as a preview")
+      "is_preview_active() must be false over the page's pane, so the pane is no preview pane;"
+        + " true means core reads the pane as a preview")
     XCTAssertFalse(
       container.activePaneIsPreview,
       "activePaneIsPreview must be false over the page's pane, so a file opened from the sidebar"

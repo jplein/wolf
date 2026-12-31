@@ -144,8 +144,10 @@ pub enum UiAction {
     /// the source on screen and focused. Gated by
     /// [`crate::preview_ui::preview_press`], the same decision as [`Self::OpenPreview`].
     PreviewInOtherPane,
-    /// Bind the focused preview's source into ANOTHER pane and move focus there,
-    /// leaving the preview on screen. Gated by [`crate::preview_ui::edit_press`].
+    /// Bind the focused preview's source, or the buffer of a focused pane that edits in place,
+    /// into ANOTHER pane and move focus there, leaving the focused pane on screen. Gated by
+    /// [`crate::preview_ui::edit_press`], which [`crate::preview_ui::offers_edit_in_other_pane`]
+    /// opens.
     EditInOtherPane,
     /// Present the About dialog carrying the bundled fonts' licence notices.
     ShowAbout,
