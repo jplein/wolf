@@ -72,9 +72,19 @@ So no window or view sets its own `appearance`: every window inherits the `NSApp
 
 ## The toolbar
 
-The toolbar's order is [`HistorySeam.itemIdentifiers`](../crates/wolf-macos/Sources/WolfKeyMap/HistorySeam.swift), with the window title after its items.
+The toolbar's order is [`HistorySeam.itemIdentifiers`](../crates/wolf-macos/Sources/WolfKeyMap/HistorySeam.swift), with the window title after its items, then a flexible space and the pane mode control, which `MainWindow` appends so that the control stands at the trailing edge.
 
-The control's selected segment is derived in one place, [`SidebarToolbarSeam`](../crates/wolf-macos/Sources/WolfKeyMap/Sidebar/SidebarToolbarSeam.swift), from the sidebar's visibility and mode. `MainWindow` applies it whenever the split item's `isCollapsed` changes and at the end of `showSidebar(panel:)` and `restoreSidebar(_:)`. No path that changes the sidebar sets it: set from each path, the control goes stale after any path that forgets, a later one included, while observing the state misses none.
+Each control's selection is derived in one place from the state it shows: the sidebar control's in [`SidebarToolbarSeam`](../crates/wolf-macos/Sources/WolfKeyMap/Sidebar/SidebarToolbarSeam.swift) from the sidebar's visibility and mode, and the pane mode control's in [`PaneModeToolbarSeam`](../crates/wolf-macos/Sources/WolfKeyMap/PaneModeToolbarSeam.swift) from the active pane. No path that changes what a control shows sets it: set from each path, the control goes stale after any path that forgets, a later one included, while reading the state misses none.
+
+`MainWindow` applies the sidebar control's selection whenever the split item's `isCollapsed` changes and at the end of `showSidebar(panel:)` and `restoreSidebar(_:)`, and the pane mode control's after every full render wake and every click on it.
+
+A click on the pane mode control puts it back on the pane's kind before it switches the pane, since a `.selectOne` click has already selected the clicked segment, and then shows what the switch reads back. So a refused command, or a pane that changed under the click, leaves the pane's kind selected at once, and a change on its way shows the kind before it until the wake that brings it. Nothing waits on a timer: a click that changes nothing brings no wake, and a timed refresh would show the clicked kind, one the pane is not in, until it fired.
+
+The pane mode control's reading holds the control while its reads describe no one moment of the pane. A snapshot that moved after the sync the layout came from can hold a window report the layout has not taken, as of a preview's window that now shows its source on its way to edit in place.
+
+Neovim's current-file report, which tells whether the buffer is Markdown, describes another buffer than the active pane's while a focus request is in flight, and after `nvim_buf_set_name` renames a buffer that is not current, as a preview's new scratch buffer is named, since Neovim runs the rename's `BufFilePost` with that buffer current. Each hold ends at a wake, since every change of the snapshot fires one and its full pass reads the pane again.
+
+A click reaches the pane container `MainWindow` is built around, not the window controller: the View menu's Edit, Edit in Place and Preview end in the same container methods, through `CommandDispatcher` and the controller's forwarders, and a test can build the container and the window offscreen, where it cannot build the controller.
 
 Each tab is its own `MainWindow`, with its own toolbar and observer, so a tab switch needs no refresh of its own.
 

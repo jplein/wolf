@@ -11,7 +11,7 @@ bazel test //crates/wolf-macos:WolfMacOSTests
 Each file's header comment and its tests' doc comments say what it covers. Together they cover:
 
 - **Rendering:** the offscreen renderer; panes' cells, cursor and colours; the statusbar and the titlebar; the symbols font cascade, the characters drawn in place of the font and the strikethrough.
-- **Panes:** the layout commands, Edit in Place and Edit, a divider drag and a click reaching core's layout, a pane drag and the presses that arm none, the pane area, the terminal drawer and terminal panes.
+- **Panes:** the layout commands, Edit in Place and Edit, the toolbar's pane mode control, a divider drag and a click reaching core's layout, a pane drag and the presses that arm none, the pane area, the terminal drawer and terminal panes.
 - **Scrollbars:** a thumb drag and a track press, which reach Neovim and the session as no mouse event, an overlay bar under the pointer, and a wake that changes only a window's rows repainting its pane.
 - **Previews:** a preview web view's layout, background, [trust](../../../../specs/preview-trust.md) rules, image scheme handler and place below the overlays, the keys and the pager they run, a link, a drag's selection and the hit test over a clicked preview, the menus' key equivalents over it, and the typing path.
 - **The preview's page:** the [stylesheet's rules](../../../../specs/markdown-stylesheet.md#tests), what they cost a body's [swap](../../../../specs/markdown-stylesheet.md#selector-cost), the [parts](../../../../specs/markdown-stylesheet.md#parts) a body stands in, and the [active range](../../../../specs/edit-in-place-page.md#active-range)'s page logic in its loaded page, what its calls cost and its cell's probe.
@@ -43,7 +43,7 @@ Offscreen differs from a shown window where the tests have met it:
 
 ## Fixtures
 
-A helper file holds no `XCTestCase` subclass and asserts nothing, though one fails the calling test when it cannot stage what the test needs. Each helper file's header comment says what it gives a test, and `TerminalPaneFixture`, a container showing one terminal session, is in `TerminalPaneRenderTests.swift`.
+A helper file holds no `XCTestCase` subclass and asserts nothing, though one fails the calling test when it cannot stage what the test needs. Each helper file's header comment says what it gives a test, and `TerminalPaneFixture` is in `TerminalPaneRenderTests.swift`.
 
 A wait of `EditInPlaceViewFixture` for a frame or a slot can return before the present it brings, so a test that acts on the page first runs render wakes through its `settle()`.
 

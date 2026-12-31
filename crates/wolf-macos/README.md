@@ -54,6 +54,7 @@ Every third-party tree below is downloaded hermetically and sha256-pinned by a `
 | `fonts/` | [`//bazel/jetbrains-mono`](../../bazel/jetbrains-mono/README.md), [`//bazel/ia-writer-mono`](../../bazel/ia-writer-mono/README.md), [`//bazel/nerd-fonts-symbols`](../../bazel/nerd-fonts-symbols/README.md) | Swift: `FontRegistration.swift` CoreText-registers every face at launch |
 | `bin/wolf` | [`//crates/wolf-core:wolf`](../wolf-core/README.md), through `:wolf_cli_tree` | The user, once Install `wolf` Command links it ([below](#the-wolf-command-and-finder)), and the session servers `TabCore.swift` starts ([below](#sessions)) |
 | `Wolf.icon/` | `Wolf.icon.json` plus the masters in [`resources/icons/`](../../resources/icons/README.md) | macOS |
+| `toolbar/` | [`resources/icons/toolbar/`](../../resources/icons/README.md#the-toolbars-icons), through `//resources/icons:toolbar_icons_tree` | Swift: `PaneModeIcons.swift`, for the toolbar's pane mode control |
 
 The font trees land in one `fonts/` directory because each TreeArtifact uses an inner `fonts/` directory and their file sets are disjoint.
 

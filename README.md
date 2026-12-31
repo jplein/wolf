@@ -14,6 +14,8 @@ Both front-ends surface it as two toolbar buttons and as Back and Forward items 
 
 An edit pane can edit a Markdown file in place: it shows the document rendered, with the block under the cursor, or every block a Visual selection covers, as raw source that you type into. Edit in Place, from the command palette, `:WolfEditInPlace` or the macOS View menu, makes the active edit pane or preview pane edit in place, and Edit makes it a plain edit pane again. The page scrolls under the wheel, Vim's scroll commands act on what it shows, search matches show on the rendered text, and a click places the cursor. See [Edit in place](specs/pane-model.md#edit-in-place).
 
+On macOS the window's toolbar ends with Edit, Edit in Place and Preview, which show the active pane's kind and switch it with a click. See [Window toolbar](specs/window-toolbar.md).
+
 ## System requirements
 
 - Linux: Only NixOS is supported. The Rust core (and the GTK front-end) build with Cargo under Nix.

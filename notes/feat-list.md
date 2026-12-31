@@ -136,6 +136,7 @@ The GTK sidebar re-roots from one settle point, on the working directory Neovim 
 | Empty state (Open Folder…, Open Remote Folder…) | `feat/commands` (`2a1eb94`)                               | [x]   | [x]   |
 | Working directory in the window title           | `feat/status-bar` (`6fd2427`)                             | [x]   | [x]   |
 | Unified toolbar (sidebar toggle, nav, title)    | `feat/nav-buttons` (`96d2c97`) / `linux-feat/nav-history` | [x]   | [x]   |
+| Toolbar Edit / Edit in Place / Preview group    | `pane-modes`                                              | [x]   | [ ]   |
 | Native tabs, one Neovim per tab                 | `feat/window-tabs`                                        | [x]   | [x]   |
 | Application state persistence                   | `feat/remember-working-directory`                         | [x]   | [x]   |
 | Pane-layout persistence across relaunch         | `feat/macos-pane-dividers` (`5f8becb`)                    | [x]   | [x]   |

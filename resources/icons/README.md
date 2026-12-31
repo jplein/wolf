@@ -1,6 +1,6 @@
 # resources/icons/
 
-Application-icon exports, in light and dark variants for both desktop targets. `Wolf application icon macOS light/` and `Wolf application icon macos dark/`, the latter with a lowercase "macos", hold the macOS icon as PNGs at the classic `.iconset` sizes. `Wolf application icon GNOME light/` and `Wolf application icon GNOME dark/` hold the GNOME icon as 48, 64, 128 and 256 px PNGs plus a scalable SVG. The rationale for the decisions below is in [this directory's decisions file](../../notes/resources-icons-decisions.md).
+Application-icon exports, in light and dark variants for both desktop targets, and in `toolbar/` the macOS window toolbar's icons. `Wolf application icon macOS light/` and `Wolf application icon macos dark/`, the latter with a lowercase "macos", hold the macOS icon as PNGs at the classic `.iconset` sizes. `Wolf application icon GNOME light/` and `Wolf application icon GNOME dark/` hold the GNOME icon as 48, 64, 128 and 256 px PNGs plus a scalable SVG. The rationale for the decisions below is in [this directory's decisions file](../../notes/resources-icons-decisions.md).
 
 ## What the build consumes
 
@@ -28,3 +28,11 @@ The Figma project these were exported from is the source of truth — any artwor
 2. Verify each PNG against its own filename, since the install maps one export per hicolor directory and nothing re-measures: `file "resources/icons/Wolf application icon GNOME light/icon-silhouette_128x128.png"` must report `128 x 128`, and likewise for 48, 64 and 256.
 3. Rebuild and check: `./tools/wolf-package-smoke.sh`, whose layout test decodes every installed icon and asserts its size against the directory it landed in.
 4. The `.desktop` entry names the icon by basename (`Icon=org.wolf.Wolf`), so a rename here means editing `flake.nix`'s install destinations and that entry together.
+
+## The toolbar's icons
+
+`toolbar/` holds the icons of the window toolbar's Edit, Edit in Place and Preview buttons, which [Window toolbar](../../specs/window-toolbar.md#icons) specifies: `pane-mode-<kind>-dark.svg` for a dark toolbar and `pane-mode-<kind>-light.svg` for a light one. The dark files are the artwork as it was exported, unchanged. Each light file is its dark file with every colour swapped for one dark grey, so the two sets differ only in colour ([why](../../notes/resources-icons-decisions.md#the-light-toolbar-icons)).
+
+`//resources/icons:toolbar_icons_tree` copies the files, named one by one, into a `toolbar/` tree, which `//crates/wolf-macos:Wolf` bundles at `Contents/Resources/toolbar/` and `WolfMacOSTests` stages, and `crates/wolf-macos/bundle_layout_test.sh` fails a bundle that lacks any of them.
+
+To change an icon, export its dark file over the one here, write its light file as the dark one with the grey the other light files hold, and look at the toolbar in a light and a dark appearance.

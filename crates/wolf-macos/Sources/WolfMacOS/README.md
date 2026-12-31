@@ -6,10 +6,10 @@ The AppKit application: windows, views, menus, and `AppDelegate`, the coordinato
 
 ## Layout
 
-Its subdirectories are folders of this module, not modules.
+Its subdirectories are folders, not modules.
 
 - `AppMenu` and `CommandDispatcher` follow [the command lifecycle](../../../../specs/command-lifecycle.md).
-- `validateMenuItem` reads the active pane's mode from the layout the pane container last applied, never a request ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions-edit-in-place.md#one-hosting-for-both-kinds-of-page)).
+- `validateMenuItem` reads the active pane's mode from the applied layout, never a request ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions-edit-in-place.md#one-hosting-for-both-kinds-of-page)).
 - [`Pickers/`](Pickers/README.md) holds the overlays a tab opens over its editor.
 
 ## Tabs and threads
@@ -65,7 +65,7 @@ Its subdirectories are folders of this module, not modules.
 - Terminal and preview web views go below `PaneContainerView.overlayFloor`, a pane drag's ghost directly below it with the drop target's fill under the ghost, and the empty state below the toast ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions.md#the-empty-state-below-the-toast)).
 - A view whose layer takes a dynamic system colour re-resolves it in `viewDidChangeEffectiveAppearance()`, inside `performAsCurrentDrawingAppearance`.
 - No window or view sets its own `appearance`: each inherits the `NSApp.appearance` that `AppDelegate` forces from Wolf's resolved appearance ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions.md#the-titlebar)).
-- Only `MainWindow` sets the toolbar's sidebar control selection, through `SidebarToolbarSeam` ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions.md#the-toolbar)).
+- Only `MainWindow` sets the toolbar's controls, each from the state it shows, through `SidebarToolbarSeam` and `PaneModeToolbarSeam` ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions.md#the-toolbar)).
 
 ## Fonts and colours
 
