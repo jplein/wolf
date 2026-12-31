@@ -551,9 +551,9 @@ final class PageFontScaleTests: XCTestCase {
   /// press on a cell reaches core as that cell, and the completion popup's cell is the box the
   /// page draws it in, in the view's points.
   ///
-  /// The buffer is full width since a capped column is as many CSS pixels wide at every scale,
-  /// the cap growing with the cells as the zoom divides it back, so only a full-width slot fits
-  /// fewer columns at a raised size.
+  /// The buffer is full width since its slot then spans the view, so the slot's CSS width shrinks
+  /// by the whole scale and a raised size fits many fewer columns. A capped column's CSS width
+  /// changes only as far as the native cell's whole-point rounding strays from the scale.
   func testAnEditInPlaceRowIsDrawnAtTheScaleAndItsGridFitsTheSlot() {
     guard let fixture = Fixture.loaded(source: Self.editSource) else { return }
     defer { fixture.shutdown() }
