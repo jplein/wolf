@@ -213,6 +213,7 @@ use crate::nav_ui::{self, NavAvailability, NavPress};
 use crate::palette::{PaletteAction, PaletteHandle};
 use crate::pane_mode_ui::{self, PaneModeToggles, Reading};
 use crate::picker::PickerHandle;
+use crate::preview_theme_ui::{self, PreviewThemeDropDown};
 use crate::preview_ui::{self, EditInPlacePress, EditPress, PreviewPress};
 use crate::refusal;
 use crate::remote_ui::{self, RemoteFolder};
@@ -377,6 +378,9 @@ pub struct ShellParts<'a> {
     /// The header bar's pane mode group, set from the selected tab's active pane by
     /// [`AppShell::on_render_wake`] and [`AppShell::apply_selected_tab`].
     pub pane_mode: &'a PaneModeToggles,
+    /// The header bar's preview theme control, set from the selected tab's active pane by
+    /// [`AppShell::on_render_wake`] and [`AppShell::apply_selected_tab`].
+    pub preview_theme: &'a PreviewThemeDropDown,
     /// The working directory the selected tab was launched in, or the home directory for a
     /// window built to receive a tab — the seed for [`ShellInner::rooted_cwd`].
     pub launch_cwd: PathBuf,
@@ -431,6 +435,8 @@ struct ShellInner {
     nav_forward_button: gtk::Button,
     /// The header bar's pane mode group; see [`ShellParts::pane_mode`].
     pane_mode: PaneModeToggles,
+    /// The header bar's preview theme control; see [`ShellParts::preview_theme`].
+    preview_theme: PreviewThemeDropDown,
     /// The `win.go-to-file` action, stashed by [`AppShell::install_actions`] so the
     /// empty state can disable it.
     go_to_file: RefCell<Option<gio::SimpleAction>>,
@@ -577,6 +583,7 @@ pub fn build(parts: ShellParts<'_>) -> AppShell {
         nav_back_button: parts.nav_back_button.clone(),
         nav_forward_button: parts.nav_forward_button.clone(),
         pane_mode: parts.pane_mode.clone(),
+        preview_theme: parts.preview_theme.clone(),
         go_to_file: RefCell::new(None),
         search_in_project: RefCell::new(None),
         toggle_sidebar: RefCell::new(None),
@@ -661,6 +668,20 @@ pub fn build(parts: ShellParts<'_>) -> AppShell {
     shell.inner.pane_mode.connect_click(move |segment| {
         if let Some(shell) = upgrade(&weak_pane_mode) {
             shell.on_pane_mode_click(segment);
+        }
+    });
+
+    let weak_preview_theme = Rc::downgrade(&shell.inner);
+    shell.inner.preview_theme.connect_choose(move |theme| {
+        if let Some(shell) = upgrade(&weak_preview_theme) {
+            shell.on_preview_theme_choice(theme);
+        }
+    });
+
+    let weak_theme_list = Rc::downgrade(&shell.inner);
+    shell.inner.preview_theme.connect_closed(move || {
+        if let Some(shell) = upgrade(&weak_theme_list) {
+            shell.on_preview_theme_closed();
         }
     });
 
@@ -892,6 +913,7 @@ impl AppShell {
             action.set_enabled(!empty);
         }
         self.show_pane_mode();
+        self.show_preview_theme();
     }
 
     /// Records the window's sidebar page and search panel fields into the selected tab,
@@ -1206,6 +1228,33 @@ impl AppShell {
         if let Some(mode) = pane_mode_ui::switch_target(segment, shown) {
             self.dispatch_command(pane_mode_ui::command(mode));
         }
+    }
+
+    /// Shows the selected tab's active pane in the header bar's preview theme control, by
+    /// [`preview_theme_ui::state`]; with no tab, the first theme, disabled.
+    fn show_preview_theme(&self) {
+        let state = match self.inner.tabs.selected() {
+            Some(tab) => tab.panes().preview_theme_state(),
+            None => {
+                let themes = wolf_core::PaneLayout::default().themes();
+                preview_theme_ui::state(themes, None, None, false)
+            }
+        };
+        self.inner.preview_theme.show(&state);
+    }
+
+    /// Runs Set Theme with `theme`, a person's choice from the header bar's preview theme
+    /// control, on the selected tab's active pane by [`AppShell::set_preview_theme`], the route
+    /// of the Preview Theme commands, whose wake then sets the control from the pane.
+    fn on_preview_theme_choice(&self, theme: PreviewTheme) {
+        self.set_preview_theme(theme);
+    }
+
+    /// Gives the keys back to the selected tab's command-line strip once the list of the header
+    /// bar's preview theme control closes, with a choice or with none, since GTK would move them
+    /// on to another widget of the window.
+    fn on_preview_theme_closed(&self) {
+        self.focus_selected_strip();
     }
 
     /// The focused Neovim window handle, or `None` when there is no core.
@@ -1897,8 +1946,8 @@ impl AppShell {
 
     /// Reacts to the end of `tab`'s wake: reads `tab`'s pane mode, commits the window's
     /// state, and for the SELECTED tab settles the sidebar's root, refreshes the title,
-    /// the bars, the navigation buttons and the pane mode group, then drains and
-    /// dispatches that tab's queued commands.
+    /// the bars, the navigation buttons, the preview theme control and the pane mode group,
+    /// then drains and dispatches that tab's queued commands.
     ///
     /// Runs LAST on each wake (after the pane view and the tree), because a drained
     /// `close_window`, or a `close_tab` on the window's last tab, tears every core down.
@@ -1917,6 +1966,7 @@ impl AppShell {
             self.refresh_title(live.as_deref().filter(|_| !tab.is_empty()));
             self.refresh_titlebar();
             self.refresh_nav_buttons();
+            self.show_preview_theme();
         }
         self.refresh_pane_mode(tab);
         // The coordinator records this window's sidebar and commits every window: one window's wake

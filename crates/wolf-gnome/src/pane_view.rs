@@ -122,7 +122,7 @@ use crate::page_host::{self, HostedPage, PageKind};
 use crate::page_presentation::{CellAnchor, HitAsks, ViewAsks};
 use crate::pane_drag::PaneDrag;
 use crate::pane_mode_ui;
-use crate::preview_theme_label::PreviewThemeLabel;
+use crate::preview_theme_ui;
 use crate::preview_ui::{self, AppLoads, FullLoad, LoadInFlight, PreviewLoad};
 use crate::ready_seam;
 use crate::refusal;
@@ -143,7 +143,6 @@ mod preview;
 mod scrollbar_control;
 mod statusbar_font;
 mod terminal;
-mod theme_label;
 
 use cmdline::strip_height;
 use divider::{
@@ -354,9 +353,6 @@ struct PaneWidgets {
     /// The sample this pane's last draw painted, which [`PaneInner::queue_damaged`] compares
     /// with the wake's own; `None` before its first draw.
     painted: RefCell<Option<PaneSample>>,
-    /// The theme label this pane's last draw laid out on its strip, which a press on the strip
-    /// hits; `None` before its first draw and for a strip that names no theme.
-    theme_label: Cell<Option<PreviewThemeLabel>>,
     /// The session captured at a terminal PRESS, pinned with `drag_button` for the rest of
     /// the sequence, as `drag_grid` is for an editor pane.
     drag_terminal: Cell<Option<TerminalId>>,
@@ -415,7 +411,6 @@ impl PaneWidgets {
             canvas: RefCell::new(None),
             grid_canvas: RefCell::new(None),
             painted: RefCell::new(None),
-            theme_label: Cell::new(None),
             drag_terminal: Cell::new(None),
         }
     }
@@ -876,6 +871,28 @@ impl PaneInner {
             markdown: snap.is_markdown_active(),
         };
         Some((reads, snap.generation))
+    }
+
+    /// What the header bar's preview theme control shows of the active pane
+    /// ([`PaneHandle::preview_theme_state`]).
+    fn preview_theme_state(&self) -> preview_theme_ui::State {
+        let layout = Arc::clone(&self.published.borrow());
+        let active = layout.active;
+        let pane_theme = active
+            .and_then(|id| layout.pane(id))
+            .and_then(|pane| pane.theme);
+        let shows_page = active.is_some_and(|id| {
+            self.panes
+                .borrow()
+                .get(&id)
+                .is_some_and(|p| p.page.borrow().is_some())
+        });
+        preview_theme_ui::state(
+            layout.themes(),
+            pane_theme,
+            layout.default_theme,
+            shows_page,
+        )
     }
 
     /// Whether core's restore of a saved tab still has panes to bind: its rebuild, or the
@@ -1700,6 +1717,14 @@ impl PaneHandle {
     #[must_use]
     pub fn pane_mode_reads(&self) -> Option<(pane_mode_ui::Reads, u64)> {
         self.inner.pane_mode_reads()
+    }
+
+    /// What the header bar's preview theme control shows of this tab's active pane: its theme,
+    /// else the default, from the layout this view last read, enabled while the pane hosts a
+    /// page by the snapshot this view's panes were last refreshed from, with no request to core.
+    #[must_use]
+    pub fn preview_theme_state(&self) -> preview_theme_ui::State {
+        self.inner.preview_theme_state()
     }
 
     /// The `target_win` Preview (`prefer` [`OtherSide::Right`]) or Edit

@@ -50,9 +50,9 @@ use super::preview::{
 use super::preview_in_flight::{
     IF_FIRST_FILE, IF_OCR_AFTER_END, IF_OCR_EDIT, IF_OCR_SWITCHED, IF_SECOND_FILE, IF_THIRD_FILE,
 };
-use super::preview_theme_label::{
-    EIT_B_P_NAME, EIT_B_Q_NAME, EIT_FILE, TL_FILE, TL_G0_NAME, TL_G1_NAME, TL_OCR_MANUSCRIPT,
-    TL_OCR_MODERN, TL_OCR_TRADITIONAL,
+use super::preview_theme::{
+    EIT_B_P_NAME, EIT_B_Q_NAME, EIT_B_S_NAME, EIT_FILE, TC_FILE, TC_N1_NAME, TC_N2_NAME,
+    TC_OCR_MANUSCRIPT, TC_OCR_MODERN, TC_OCR_TRADITIONAL,
 };
 use super::recovery::{
     RESTART_OCR_BANNER, RESTART_OCR_HEADING, RESTART_OCR_OVERLAY, RESTART_OCR_UNSAVED, STALL_FILE,
@@ -380,11 +380,12 @@ use super::*;
 ///   [`TG_OCR_TREE_ROW`], covered through their owners' rows, and on the empty tab's title,
 ///   `new_tab::NT_OCR_TITLE`, which has no row: [`TEMP_CWD_PREFIX`] spells it, so the
 ///   temp-cwd guard would refuse it. That module's own guard checks what its captures draw.
-/// * `an_edit_in_place_panes_label_loads_its_page_in_the_chosen_theme_under_cage` OCRs only
-///   [`TL_OCR_TRADITIONAL`] and [`TL_OCR_MANUSCRIPT`], covered through their owner's rows.
-///   `a_theme_load_whose_web_process_ends_presents_on_the_next_page_under_cage` captures nothing:
-///   its observables are the active-range lines the app writes to the cage log, the answer of the
-///   page script it runs and a readback of its window.
+/// * `a_theme_chosen_for_an_edit_in_place_pane_loads_its_page_in_full_under_cage` OCRs nothing,
+///   and `a_theme_load_whose_web_process_ends_presents_on_the_next_page_under_cage` captures
+///   nothing: their observables are the active-range lines the app writes to the cage log, the
+///   answers of the page scripts they run and readbacks of their windows.
+/// * `theme_control_is_set_without_a_choice_and_keeps_its_width_under_cage` runs no app and
+///   captures nothing: its observables are the lines its payload writes.
 ///
 /// The other pointer smokes DO OCR and their terms are listed below. For
 /// `click_then_close_keeps_keyboard_input_alive_under_cage` the OCR pair is
@@ -935,18 +936,23 @@ const ASSERTED_OCR_TERMS: &[(&str, &str, &str)] = &[
         "tabs_join_the_header_bar_from_the_second_tab_under_cage",
     ),
     (
-        TL_OCR_TRADITIONAL,
-        "TL_OCR_TRADITIONAL",
-        "preview_theme_label_chooses_a_theme_under_cage",
+        TC_OCR_TRADITIONAL,
+        "TC_OCR_TRADITIONAL",
+        "theme_control_follows_the_pane_and_loads_its_choice_under_cage",
     ),
     (
-        TL_OCR_MANUSCRIPT,
-        "TL_OCR_MANUSCRIPT",
-        "preview_theme_label_chooses_a_theme_under_cage",
+        TC_OCR_MANUSCRIPT,
+        "TC_OCR_MANUSCRIPT",
+        "theme_control_follows_the_pane_and_loads_its_choice_under_cage",
     ),
     (
-        TL_OCR_MODERN,
-        "TL_OCR_MODERN",
+        TC_OCR_MODERN,
+        "TC_OCR_MODERN",
+        "theme_control_follows_the_pane_and_loads_its_choice_under_cage",
+    ),
+    (
+        TC_OCR_MODERN,
+        "TC_OCR_MODERN",
         "a_new_pane_takes_the_stored_default_and_a_command_sets_one_pane_under_cage",
     ),
     (
@@ -1199,17 +1205,18 @@ const RELAUNCH_FIXTURE_NAMES: &[(&str, &str, &str)] = fixture_rows! {
     "an_empty_tabs_view_takes_its_neovims_normal_background_under_cage" => [
         TB_READ_NAME,
     ],
-    // The layout readbacks live under XDG_RUNTIME_DIR, but their paths are typed into the cmdline.
-    "preview_theme_label_chooses_a_theme_under_cage" => [
-        TL_FILE,
-        TL_G0_NAME,
-        TL_G1_NAME,
+    // The readbacks live under XDG_RUNTIME_DIR, but their paths are typed into the cmdline.
+    "theme_control_follows_the_pane_and_loads_its_choice_under_cage" => [
+        TC_FILE,
+        TC_N1_NAME,
+        TC_N2_NAME,
     ],
     // The readbacks live under XDG_RUNTIME_DIR, but their paths are typed into the cmdline.
     "a_new_pane_takes_the_stored_default_and_a_command_sets_one_pane_under_cage" => [
         EIT_FILE,
         EIT_B_P_NAME,
         EIT_B_Q_NAME,
+        EIT_B_S_NAME,
     ],
     "a_body_pushed_during_a_full_load_shows_once_the_load_finishes_under_cage" => [
         IF_FIRST_FILE,

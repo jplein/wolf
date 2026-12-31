@@ -23,9 +23,9 @@
 //!
 //! Every `*_under_cage` test is a cage smoke: it launches the real binary under `cage`,
 //! and it runs in the standard suite. The `preview_dom`, `preview_patch`, `preview_active_range`
-//! and `preview_loads` tests and `pane_mode_toggles`'s icon test are the exception: under `cage`
-//! they launch one of this binary's `#[ignore]`d payloads instead of the app. Every other test,
-//! those payloads aside, is a compositor-free guard, which
+//! and `preview_loads` tests, `pane_mode_toggles`'s icon test and `preview_theme`'s control test
+//! are the exception: under `cage` they launch one of this binary's `#[ignore]`d payloads instead
+//! of the app. Every other test, those payloads aside, is a compositor-free guard, which
 //! mechanically enforces an invariant the cage smokes depend on but cannot check
 //! themselves: none calls `require_smoke_env`, takes a global cage slot or spawns a
 //! subprocess, so they still guard on a machine where the compositor is unavailable.
@@ -222,7 +222,7 @@ mod preview_patch;
 mod preview_picker;
 mod preview_render;
 mod preview_search;
-mod preview_theme_label;
+mod preview_theme;
 mod preview_trust;
 mod readbacks;
 mod readiness;
@@ -714,8 +714,8 @@ exit_bands! {
     TB_EXITS = 160..=163;
     /// The exit codes `close_tab::CLOSE_TAB_BATCH_BODY` adds to [`POINTER_PREAMBLE`]'s.
     CTB_EXITS = 164..=168;
-    /// The exit codes of `close_tab::CLOSE_TAB_BATCH_BODY`'s trigger, past [`TL_EXITS`], since the
-    /// codes after [`CTB_EXITS`] are taken.
+    /// The exit codes of `close_tab::CLOSE_TAB_BATCH_BODY`'s trigger, past [`THEME_EXITS`], since
+    /// the codes after [`CTB_EXITS`] are taken.
     CTB_SYNC_EXITS = 31..=32;
     /// The exit codes `titlebar_tabs::HT_BODY` and `titlebar_tabs::HN_BODY` add to
     /// [`POINTER_PREAMBLE`]'s.
@@ -767,9 +767,9 @@ exit_bands! {
     /// The exit codes of `pane_drag::PDB_BODY`'s `wtype` holding Ctrl+Alt, below
     /// [`DD_EXITS`], since [`PDB_EXITS`] fills the codes up to [`SS_LATE_EXITS`].
     PDB_HOLD_EXITS = 69..=70;
-    /// The exit codes `preview_theme_label::TL_BODY` adds to [`POINTER_PREAMBLE`]'s 11-15 and 40,
-    /// past `quit_app`'s 241 and 242, which end it.
-    TL_EXITS = 29..=30;
+    /// The exit codes `preview_theme`'s bodies add to [`POINTER_PREAMBLE`]'s 11-15 and 40, past
+    /// `page_script`'s 16, which [`SLA_EXITS`] holds.
+    THEME_EXITS = 29..=30;
     /// The exit codes of `preview_in_flight::IF_BODY`, past its 11 and 40.
     IF_EXITS = 16..=17;
     /// The exit codes `preview_in_flight::IF_SCROLL_BODY` adds to [`POINTER_PREAMBLE`]'s 11-15
@@ -828,8 +828,8 @@ exit_bands! {
 const SHARED_EXIT_BANDS: &[(&str, &str)] = &[
     ("CTB_SYNC_EXITS", "SLA_LATE_EXITS"),
     ("CTB_SYNC_EXITS", "SLB_EXITS"),
-    ("TL_EXITS", "EM_EXITS"),
-    ("TL_EXITS", "SLA_LATE_EXITS"),
+    ("THEME_EXITS", "EM_EXITS"),
+    ("THEME_EXITS", "SLA_LATE_EXITS"),
     ("PDB_HOLD_EXITS", "EP_A_EXITS"),
     ("PDA_EXITS", "EP_B_EXITS"),
     ("PDA_EXITS", "FA_EXITS"),

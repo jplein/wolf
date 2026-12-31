@@ -97,6 +97,7 @@ use crate::open_folder;
 use crate::palette::{self, PaletteHandle};
 use crate::pane_mode_ui::PaneModeToggles;
 use crate::picker::{self, PickerHandle};
+use crate::preview_theme_ui::PreviewThemeDropDown;
 use crate::ready_seam;
 use crate::search_panel::{self, SearchPanelHandle};
 use crate::session_picker::{self, SessionPickerHandle};
@@ -973,6 +974,9 @@ pub fn build(parts: WindowParts<'_>) -> Built {
     // Packed after the menu, so it stands left of it.
     let pane_mode = PaneModeToggles::build();
     header.pack_end(&pane_mode.widget());
+    // Packed after the group, so it stands left of it.
+    let preview_theme = PreviewThemeDropDown::build(wolf_core::PaneLayout::default().themes());
+    header.pack_end(&preview_theme.widget());
     let titlebar = TitlebarStyle::install(id, &header, &tabs.bar_widget());
 
     // Header, then the split. The slot puts the bar between them, autohiding at one tab, or in the
@@ -1020,6 +1024,7 @@ pub fn build(parts: WindowParts<'_>) -> Built {
         nav_back_button: &nav_back_button,
         nav_forward_button: &nav_forward_button,
         pane_mode: &pane_mode,
+        preview_theme: &preview_theme,
         launch_cwd,
         crash_overlay: &crash,
         tabs: &tabs,

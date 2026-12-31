@@ -179,7 +179,7 @@ impl PaneInner {
 
     /// `pane_id`'s pane-local point `at` in the `container`'s space; `None` while the pane has no
     /// widgets or is not shown.
-    pub(super) fn container_point(&self, pane_id: PaneId, at: (f64, f64)) -> Option<(f64, f64)> {
+    fn container_point(&self, pane_id: PaneId, at: (f64, f64)) -> Option<(f64, f64)> {
         let bounds = self
             .panes
             .borrow()

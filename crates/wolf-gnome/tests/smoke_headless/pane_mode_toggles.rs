@@ -96,7 +96,7 @@ const PM_GROUP_WIDTH_PX: f64 = 114.0;
 const PM_GROUP_RIGHT_INSET_PX: f64 = 160.0;
 
 /// The group's first row in the 47 px header bar, which centres its 34 px height.
-const PM_GROUP_TOP_PX: f64 = 6.0;
+pub(crate) const PM_GROUP_TOP_PX: f64 = 6.0;
 
 /// The group's height, an image button's.
 const PM_GROUP_HEIGHT_PX: f64 = 34.0;
@@ -107,24 +107,24 @@ const PM_LOOK_X_PX: (f64, f64) = (4.0, 10.0);
 
 /// The rows of a toggle's look band, counted from the group's top: inside the toggle's
 /// background, clear of its rounded corners.
-const PM_LOOK_Y_PX: (f64, f64) = (8.0, 26.0);
+pub(crate) const PM_LOOK_Y_PX: (f64, f64) = (8.0, 26.0);
 
 /// How far from its measured place the group's run of ink may start or end: half an image
 /// button, as `header_bar.rs`'s start slack. A child packed between the group and the menu,
 /// or the menu packed left of the group, moves an end by a spacing and a button, at least 40 px.
-const PM_GROUP_SLACK_PX: f64 = 17.0;
+pub(crate) const PM_GROUP_SLACK_PX: f64 = 17.0;
 
 /// How many of a column's group rows must differ from the bar's background for it to be ink, as
 /// `header_bar.rs`'s `HB_INK_MIN_PER_COLUMN`.
 const PM_INK_MIN_PER_COLUMN: usize = 2;
 
 /// `index`, a toggle's index or a column, as an `f64`.
-fn pm_f64(index: usize) -> f64 {
+pub(crate) fn pm_f64(index: usize) -> f64 {
     f64::from(u32::try_from(index).expect("a toggle index or a column fits a u32"))
 }
 
 /// The group's left edge in output pixels: 1006, derived exactly from the constants.
-fn pm_group_x0() -> f64 {
+pub(crate) fn pm_group_x0() -> f64 {
     exact_f64(CAGE_OUTPUT_W_EXPECTED, "CAGE_OUTPUT_W_EXPECTED")
         - PM_GROUP_RIGHT_INSET_PX
         - PM_GROUP_WIDTH_PX
@@ -132,7 +132,7 @@ fn pm_group_x0() -> f64 {
 
 /// The centre of toggle `index`, counting from the left, in output pixels: 1025, 1063 and 1101,
 /// derived exactly.
-fn pm_toggle_x(index: usize) -> f64 {
+pub(crate) fn pm_toggle_x(index: usize) -> f64 {
     let third = PM_GROUP_WIDTH_PX / 3.0;
     pm_group_x0() + third * (pm_f64(index) + 0.5)
 }
@@ -150,7 +150,7 @@ fn pm_toggle_band(index: usize) -> SampleRect {
 }
 
 /// The group's rows, the rows a column's ink is counted over.
-fn pm_group_rows() -> SampleRect {
+pub(crate) fn pm_group_rows() -> SampleRect {
     SampleRect {
         x0: 0,
         x1: 0,
@@ -161,7 +161,7 @@ fn pm_group_rows() -> SampleRect {
 
 /// The header span the titlebar smokes read as the bar's own fill, right of the title band:
 /// its dominant colour is the bar's background.
-fn pm_bar_span() -> SampleRect {
+pub(crate) fn pm_bar_span() -> SampleRect {
     let width = exact_f64(CAGE_OUTPUT_W_EXPECTED, "CAGE_OUTPUT_W_EXPECTED");
     let rows = tg_header_band();
     SampleRect {
@@ -222,7 +222,7 @@ impl GroupLook {
 
 /// The maximal runs of ink columns of `capture`'s group rows from `x0` to the output's edge,
 /// against the bar's background `bg`, as `(first, last)`.
-fn pm_ink_runs(capture: &Capture, x0: usize, bg: Rgb8) -> Vec<(usize, usize)> {
+pub(crate) fn pm_ink_runs(capture: &Capture, x0: usize, bg: Rgb8) -> Vec<(usize, usize)> {
     let rows = pm_group_rows();
     let mut runs = Vec::new();
     let mut start = None;

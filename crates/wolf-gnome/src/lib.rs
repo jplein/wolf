@@ -21,8 +21,6 @@
 //! - [`mod@scrollbar`]: a pane's scrollbar from its window's rows, what a press on it and a thumb
 //!   drag ask for, and its fade.
 //! - [`mod@statusbar_layout`]: the per-pane statusbar's geometry, font size and colours.
-//! - [`mod@preview_theme_label`]: where a pane's theme label lies on its title strip, what the
-//!   file name keeps beside it, and what a press on the strip lands on.
 //! - [`mod@cmdline_ui`]: the command-line strip, the message toast and the completion popup.
 //! - [`mod@config_seam`]: the rules for consuming a [`wolf_core::WolfConfig`].
 //! - [`mod@init_lua`]: where the captive `runtime/nvim/init.lua` lives, as a function of values.
@@ -43,6 +41,8 @@
 //! - [`mod@sidebar_toggles`]: the header bar's Files/Search toggle state and its click rule.
 //! - [`mod@pane_mode_ui`]: what the header bar's pane mode group shows of the active pane, what a
 //!   click on it switches, and where its icons are.
+//! - [`mod@preview_theme_ui`]: what the header bar's preview theme control shows of the active
+//!   pane, and when it is enabled.
 //! - [`launch_decision`] / [`workspace::reroot_decision`]: whether a project is open, where
 //!   Neovim starts, and when the sidebar re-roots.
 //! - [`mod@tree_gate`]: when the sidebar's file tree may refresh and rebuild.
@@ -189,7 +189,7 @@ pub mod persistence;
 pub mod picker;
 #[path = "preview/preview_link.rs"]
 pub mod preview_link;
-pub mod preview_theme_label;
+pub mod preview_theme_ui;
 #[path = "preview/preview_ui.rs"]
 pub mod preview_ui;
 #[path = "preview/preview_width.rs"]

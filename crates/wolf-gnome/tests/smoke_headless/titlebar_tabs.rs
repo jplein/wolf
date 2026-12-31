@@ -67,8 +67,16 @@ const HT_SHADE_COLUMN_X_PX: f64 = 3.0;
 /// a tab may draw at its end.
 const HT_TAB_END_CLEARANCE_PX: f64 = 40.0;
 
+/// How far left of the output's centre the band inside the first tab's entry starts.
+///
+/// The bar is the header's centred title widget, so its tabs narrow as the wider side group,
+/// the end one, grows, and each tab centres its title. In S2 under `cage` the ink of the first
+/// tab's `~/project` ends 76 px left of the centre, and the band starts right of it.
+const HT_TAB_TITLE_CLEARANCE_PX: f64 = 70.0;
+
 /// Half the height of the band inside the first tab's entry, around the header's centre row.
-/// The tab is 34 px tall and centred there; its title is out of the band's columns.
+/// The tab is 34 px tall and centred there; [`HT_TAB_TITLE_CLEARANCE_PX`] keeps its title out
+/// of the band's columns.
 const HT_TAB_BAND_HALF_HEIGHT_PX: f64 = 6.0;
 
 /// libadwaita 1.9.3's dark-scheme `@define-color headerbar_bg_color #2e2e32`, which its
@@ -279,7 +287,7 @@ fn ht_header_spans(shade: f64) -> [SampleRect; 2] {
 fn ht_first_tab_band() -> SampleRect {
     let centre = ht_width() / 2.0;
     tb_rect(
-        centre - TB_TITLE_HALF_WIDTH_PX,
+        centre - HT_TAB_TITLE_CLEARANCE_PX,
         centre - HT_TAB_END_CLEARANCE_PX,
         tg_click_y() - HT_TAB_BAND_HALF_HEIGHT_PX,
         tg_click_y() + HT_TAB_BAND_HALF_HEIGHT_PX,
