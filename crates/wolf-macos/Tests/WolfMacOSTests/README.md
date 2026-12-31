@@ -33,11 +33,12 @@ AppKit routes no event there, though. Such a window has no window number, so `NS
 
 Offscreen differs from a shown window where the tests have met it:
 
-- **No screen.** `NSScreen.screens` is empty, so `cascadeTopLeft(from:)` squeezes a window to 1 pt wide with its top-left at (0, 0) and answers (29, −29). `setFrame(_:display:)` and `setFrameTopLeftPoint(_:)` keep what they are given.
+- **No screen.** `NSScreen.screens` is empty, so `cascadeTopLeft(from:)` squeezes a window to 1 pt wide with its top-left at (0, 0). `setFrame(_:display:)` and `setFrameTopLeftPoint(_:)` keep what they are given.
 - **No key window.** AppKit makes no window key, so a window reports key only through `OffscreenWindow.reportsKey`, and a table never emphasizes its selection by itself.
 - **A capture draws the whole view, whatever was invalidated, and a layer-backed view's own `needsDisplay` stays true** in a window never ordered front, so a test reads invalidation through its layer's `needsDisplay()`.
 - **A change reaches a capture only after `displayIfNeeded()`**, which `OffscreenRenderer` runs before every capture.
 - **A page loads, but no window shows it.** Under the worker's `seatbelt-webkit` profile, a page's `WKWebView` loads it and runs a test's script, and no input reaches it from the window server. There `scrollTo` fires no `scroll` event and no animation frame runs, so a test that needs the event dispatches it, and holds too if the engine's own, which comes [outside a worker](EditInPlaceScrollTests.swift), came first. A test hovers an element with a `leftMouseDragged` at it through `mouseDragged(with:)`, as a synthetic `mouseMoved` never reaches the page.
+- **No alert's panel.** In the worker, ordering an `NSAlert`'s panel traps the test process, leaving no line in its log, so a test begins a plain window's sheet instead, as `RestartPromptTests` does.
 - **No write in the per-user temporary directory.** `FileManager.default.temporaryDirectory` resolves to `/var/folders/…/T` on the worker, and its Seatbelt profile denies the test a write there.
 
 ## Fixtures
@@ -63,7 +64,7 @@ A new file goes directly in this directory, by [the suites' rule](../README.md#a
 
 ## What only a person checks
 
-What needs a delivered event, a key window or a screen reaches no test here, and a loaded page reaches only the stylesheet's, the background's, the typing path's, the theme's, the wait reports', the edit-in-place page's and the clicked preview's tests, so these are a person's checks ([why](../../../../notes/crates-wolf-macos-Tests-decisions.md#testing-posture)):
+What needs a delivered event, a key window, a screen or a shown page reaches no test here, so these are a person's checks ([why](../../../../notes/crates-wolf-macos-Tests-decisions.md#testing-posture)):
 
 - **Delivered events:** `WolfWindowController`'s forwards, the palette's rows, and `CommandDispatcher`'s arms but `.closeTab`'s and `.closeWindow`'s, which the tests call past, though [the app-launch smoke](../README.md#what-the-tests-cover) drives some; the emoji picker and dictation; the tab-switch and window-close captures and the sidebar's change writes; and AppKit's hit-testing and cursor rects over the drawer's edge.
 - **A clicked preview:** on a laptop's own trackpad and keyboard, a click on a link and on text, also with the sidebar holding the keys; then `:e `, `<Right>` and, beside an editor, `<C-w>h` and `a b c` reaching Neovim while the page stays put; a drag's selection drawn as selected, and ⌘C pasting it; ⌘W and ⌘P; and the wheel and trackpad scrolling it, also in a preview opened after another.

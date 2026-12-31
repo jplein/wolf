@@ -40,8 +40,6 @@ The person chose Adobe's Source superfamily for the body and headings of Traditi
 | `source-sans-3-upright.woff2` | Source Sans 3 `3.052R`  | `WOFF2-source-sans-3.052R.zip`, `d7f6724027fe5ca0bab44d6121284f1fa8f66dec5f2864aa969aed347041ac95` | `WOFF2/VF/SourceSans3VF-Upright.ttf.woff2`                           |
 | `source-sans-3-italic.woff2`  | Source Sans 3 `3.052R`  | the same                                                                                           | `WOFF2/VF/SourceSans3VF-Italic.ttf.woff2`                            |
 
-Each family's licence is the `LICENSE.md` at its release's tag in the same repository, which the family's row in `licenses.rs` records with its sha256.
-
 For Manuscript the person chose iA Writer Mono S, the editor's default face, so that the preview's text falls on the editor's character grid. Its files are the four static webfonts of the archive [`bazel/ia-writer-mono`](../bazel/ia-writer-mono/README.md) pins for the editor, copied unchanged, about 0.21 MB of base64 in each theme's head:
 
 | File                                 | Archive and its sha256                                                                                                         | Path in the archive                                      |
@@ -183,7 +181,7 @@ A face counts as loaded only when its `FontFaceSet` entry's `status` reads `load
 
 `MEASURE_SCRIPT` asks `check()` at each face's own style and lowest weight. Measured in both WebKits, a page whose only italic is a bold link left the 400 italic face `unloaded`, and a check at the default weight then answered false for the loaded 700 italic face too.
 
-Which faces a page uses is read from the computed styles of the elements holding text of their own, because on WebKitGTK 2.54.1 every `data:` face read `loaded` once `document.fonts.ready` settled, unused ones included. That a glyph is drawn from a loaded face is inferred from the font stack, not measured.
+Which faces a page uses is read from the computed styles of the elements holding text of their own, because a face's status tells only whether it loaded, by text or by a script's `load()`, and not that text uses it ([readings](preview-face-measurements.md#a-failed-face-settling)). That a glyph is drawn from a loaded face is inferred from the font stack, not measured.
 
 ## Accepted residuals
 
@@ -197,7 +195,7 @@ A centred line, such as a scene marker, may fall off Manuscript's columns, since
 
 The page paints a range of the source with the CSS Custom Highlight API because it adds no element and sets no style. A `mark` around a match would sit between a parent and the block `base.css`'s child selectors select, as a unit wrapper would ([The unit tags](#the-unit-tags)). How core maps a range and how the page paints it are in [a part of their own](crates-wolf-core-src-markdown-decisions-projection.md).
 
-A `::highlight()` rule applies only some properties. The theme sets `color` and `background-color` alone, read through `var()` from the root's custom properties with the palette's tokens behind them; `font-weight` does not apply there. From the repository root this printed `[["rgb(24, 25, 26)","rgb(21, 22, 23)",true],["rgb(10, 11, 12)","rgb(7, 8, 9)",true],3]` on each worker, the palette's colours, then the root's, an unchanged weight and the priority set:
+A `::highlight()` rule applies only some properties. The theme sets `color` and `background-color` alone, read through `var()` from the root's custom properties with the palette's tokens behind them; `font-weight` does not apply there. This printed `[["rgb(24, 25, 26)","rgb(21, 22, 23)",true],["rgb(10, 11, 12)","rgb(7, 8, 9)",true],3]` on each worker, the palette's colours, then the root's, an unchanged weight and the priority set:
 
 ```sh
 nix develop --command tools/webview-probe.sh --markdown README.md --js "const s = document.createElement('style'); s.textContent = 'body.wolf-markdown { --wolf-theme-probe-bg: rgb(21, 22, 23); --wolf-theme-probe-fg: rgb(24, 25, 26); } body.wolf-markdown ::highlight(wolf-probe) { color: var(--wolf-probe-fg, var(--wolf-theme-probe-fg)); background-color: var(--wolf-probe-bg, var(--wolf-theme-probe-bg)); font-weight: 900; }'; document.head.appendChild(s); const p = document.querySelector('p'); const r = new Range(); r.selectNodeContents(p); const h = new Highlight(r); h.priority = 3; CSS.highlights.set('wolf-probe', h); const read = () => { const c = getComputedStyle(p, '::highlight(wolf-probe)'); return [c.color, c.backgroundColor, c.fontWeight === getComputedStyle(p).fontWeight]; }; const palette = read(); document.documentElement.style.setProperty('--wolf-probe-bg', 'rgb(7, 8, 9)'); document.documentElement.style.setProperty('--wolf-probe-fg', 'rgb(10, 11, 12)'); return [palette, read(), CSS.highlights.get('wolf-probe').priority];"

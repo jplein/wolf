@@ -2,9 +2,11 @@
 
 Last verified at commit `8d9bbf04873124048c9bca094da6b84b5524a034`.
 
-The readings behind [The slot](../specs/edit-in-place-page.md#the-slot), [The rows](../specs/edit-in-place-page.md#the-rows) and [The cell](../specs/edit-in-place-page.md#the-cell) as the active range's first block sets them, and behind [The page's cell](crates-wolf-core-src-markdown-decisions-active-range.md#the-pages-cell), [Measuring the cell](crates-wolf-core-src-markdown-decisions-active-range.md#measuring-the-cell) and [Holding a presentation back](crates-wolf-core-src-markdown-decisions-active-range-held.md#holding-a-presentation-back).
+The readings behind [The slot](../specs/edit-in-place-page.md#the-slot), [The rows](../specs/edit-in-place-page.md#the-rows) and [The cell](../specs/edit-in-place-page.md#the-cell) as the active range's first block sets them.
 
-Each ran on the macOS worker from the repository root, at the commit above, but P6 to P9 at the ones their sections name and P9 on the Linux worker, over a scratch directory holding the files quoted below. P1, P2 and P5 to P8 ran through `tools/webview-probe.sh`, whose page logic is `ACTIVE_RANGE_SCRIPT` as the commit it ran at holds it, and P3 and P9 through `tools/nvim-probe.sh`.
+The note also backs [Hiding in place](crates-wolf-core-src-markdown-decisions-active-range.md#hiding-in-place), [The page's cell](crates-wolf-core-src-markdown-decisions-active-range.md#the-pages-cell), [Measuring the cell](crates-wolf-core-src-markdown-decisions-active-range.md#measuring-the-cell) and [Holding a presentation back](crates-wolf-core-src-markdown-decisions-active-range-held.md#holding-a-presentation-back).
+
+Each ran on the macOS worker from the repository root, at the commit above, but P6 to P10 at the ones their sections name, and P9 and P10's WebKitGTK readings on the Linux worker, over a scratch directory holding the files quoted below. P1, P2, P5 to P8 and P10 ran through `tools/webview-probe.sh`, whose page logic is `ACTIVE_RANGE_SCRIPT` as the commit it ran at holds it, and P3 and P9 through `tools/nvim-probe.sh`.
 
 ## The slot and the cell of each block
 
@@ -155,6 +157,57 @@ printf '%s\n' "vim.opt.runtimepath:prepend(\"$d\")" "vim.cmd.runtime(\"plugin/or
 printf '%s\n' 'Para.' '' '```rust' 'fn main() {' '' '    x();' '}' '```' '' 'After.' '' '    indented' '' 'End.' > "$p/doc.md"
 tools/nvim-probe.sh --wolf --ui 30x16 --hl --only grid_line,hl_attr_define --lua "$p/orl.lua" --ex "edit $p/doc.md" --keys 4G0V --keys "<Esc>4G0vj" --eval "[synIDattr(synIDtrans(hlID(\"OrlandoCodeBlock\")), \"bg#\"), synIDattr(synIDtrans(hlID(\"Visual\")), \"bg#\")]"
 ````
+
+## An empty item after its slot
+
+The readings behind [Hiding in place](crates-wolf-core-src-markdown-decisions-active-range.md#hiding-in-place), P10, in `WKWebView` 22626.1.17.11.7 on macOS 27.3.1 (26C91) and in WebKitGTK 2.54.1 on the Linux worker, where each command ran as `./tools/webview-probe.sh` through `regina on linux`.
+
+The `WKWebView` readings ran on the page logic of commit `529c6bb30cf604bd0c6a93c1293502ef615d8bc2`, whose `release()` builds no empty item anew, and the WebKitGTK ones on that of commit `6576f149c9788cc2970672337edf2ff88949f728`, whose `release()` does. `empty-li.md` and `lists.md` are under [The scratch files](#the-scratch-files), with every script here.
+
+`li-edit.js` activates the empty item, moves the range to the item above it, deactivates, waits 200 ms and swaps the body in again, reading each `li`'s height after each:
+
+```sh
+nix develop --command tools/webview-probe.sh --markdown "$p/empty-li.md" --js-file "$p/li-edit.js"
+nix develop --command tools/webview-probe.sh --theme manuscript --markdown "$p/empty-li.md" --js-file "$p/li-edit.js"
+```
+
+`WKWebView` printed `{"before":[48,24,24,24,24,24,24],"active":[48,24,24,51.75,24,24,24],"movedAway":[48,24,51.75,0,24,24,24],"released":[48,24,24,0,24,24,24],"later":[48,24,24,0,24,24,24],"swapOk":true,"afterSwap":[48,24,24,24,24,24,24]}`, and in Manuscript the same with 25 for 24 and 50 for 48. WebKitGTK printed `{"before":[48,24,24,24,24,24,24],"active":[48,24,24,51.75,24,24,24],"movedAway":[48,24,51.75,24,24,24,24],"released":[48,24,24,24,24,24,24],"later":[48,24,24,24,24,24,24],"swapOk":true,"afterSwap":[48,24,24,24,24,24,24]}`, and in Manuscript the same with 25 and 50.
+
+`li-raw2.js` acts with no page logic on a clone of the first list's empty item, `<li data-wolf-unit="4-4 …"></li>`, one variant to a clone, and reads its height during, after, and after another layout:
+
+```sh
+nix develop --command tools/webview-probe.sh --markdown "$p/lists.md" --js-file "$p/li-raw2.js"
+```
+
+In `WKWebView` each variant read 24 before:
+
+| Variant                                                                                         | Reading                               |
+| ----------------------------------------------------------------------------------------------- | ------------------------------------- |
+| R1, `list-style-type: none !important`, a layout, the style restored                            | `during` 0, `after` 24                |
+| R3, the slot alone: a `div` 51.75 px tall appended, a layout, removed                           | `during` 51.75, `after` 0, `forced` 0 |
+| R4, as the page does: the slot appended, `none`, a layout, the slot removed, the style restored | `after` 0                             |
+| R10, R4 with no layout while the slot stood                                                     | `after` 24                            |
+| R5, R4 then `display: none !important`, `getComputedStyle(li).display` read, the style restored | `after` 24                            |
+| R5b, R4 then `display: none !important`, a layout, the style restored                           | `after` 24                            |
+| R5c, R4 then `display: none !important` and the style restored with nothing read between        | `after` 0                             |
+| R6, R4 then `list-style-type: square`, a layout, restored                                       | 0 throughout                          |
+| R7, R4 then `list-style-position: inside`, a layout, restored                                   | `mid` 24, `after` 0                   |
+| R8, R4 with `list-style-type: ""`                                                               | `after` 0                             |
+| R9, R4 with `display: block` in place of `list-style-type: none`                                | `after` 24                            |
+| R11 and R12, R4 then an empty text node, or a zero-width space, appended and removed            | `after` 0                             |
+
+So what loses the item's line is a block laid out inside the empty item and then removed, and one style resolution with the item undisplayed builds the line again. In WebKitGTK every variant read 24 `before`, `after` and `forced`.
+
+`li-logic.js` activates each item of `lines-a.js`' lines alone through the page logic and deactivates it, and `li-logic2.js` then activates each line from the one before, reading every `li`'s height and the top of the paragraph after the lists. A first step `li-marker-sheet.js` gives each marker a 60 px font, so each item's first line takes the marker's height:
+
+```sh
+nix develop --command tools/webview-probe.sh --markdown "$p/lists.md" --js-file "$p/lines-a.js" --js-file "$p/li-logic.js" --js-file "$p/li-logic2.js"
+nix develop --command tools/webview-probe.sh --markdown "$p/lists.md" --js-file "$p/li-marker-sheet.js" --js-file "$p/lines-a.js" --js-file "$p/li-logic.js" --js-file "$p/li-logic2.js"
+```
+
+The lines are an item with text and a nested list, the nested item, an item with text, the empty item, the outer and inner items of `- - lima inner`, the loose items of an ordered list and its tight ones. In `WKWebView` every item read its height back after its release but the empty one, which read 0, and the paragraph's top moved from 336 to 312. With the marker sheet each item's first line read 39.41 px where it read 24, and after its release every item but the empty one read 39.41 again, so a released item with text lays its marker out again; whether it paints is a person's check.
+
+A draft of the rebuild `release()` carries, installed by a first step `delete window.__wolfInPlace;` and a step holding the drafted script, which this note does not hold, then had `li-edit.js` read `"released"` and `"later"` as `[48,24,24,24,24,24,24]` in `WKWebView`, and in Manuscript with 25 for 24 and 50 for 48, and `li-logic.js` read every height back with and without the marker sheet, the paragraph at 336, and at 471 with the sheet.
 
 ## The scratch files
 
@@ -450,4 +503,314 @@ for (const ranged of [false, true]) {
   out[ranged ? "ranged" : "bare"] = { answered: [p.ok, s.ok], key: p.body.firstChild.isEqualNode(s.body.firstChild), before: [p.before, s.before], after: [p.after, s.after], m: [p.m, s.m] };
 }
 return out;
+```
+
+`empty-li.md`:
+
+```markdown
+- india item
+  - juliet nested
+- kilo item
+-
+- - lima inner
+
+1. mike loose
+
+Para after.
+```
+
+`lists.md`:
+
+```markdown
+- india item
+  - juliet nested
+- kilo item
+-
+- - lima inner
+
+1. mike loose
+
+2. november loose
+
+3. oscar tight
+4. papa tight
+
+Para after.
+```
+
+`li-edit.js`:
+
+```js
+const L = window.__wolfInPlace;
+const read = () => Array.from(document.querySelectorAll("li")).map((li) => Math.round(li.getBoundingClientRect().height * 100) / 100);
+const out = { before: read() };
+L.activate(4, 4, 51.75);
+out.active = read();
+L.activate(3, 3, 51.75);
+out.movedAway = read();
+L.deactivate();
+out.released = read();
+void document.body.offsetHeight;
+await new Promise((r) => setTimeout(r, 200));
+out.later = read();
+const html = document.body.innerHTML;
+const ok = L.swap(html);
+out.swapOk = ok;
+out.afterSwap = read();
+return out;
+```
+
+`li-raw2.js`:
+
+```js
+// Raw DOM variants, each on its own clone of the first list's empty item (child index 2).
+const first = document.querySelector("ul");
+const r2 = (v) => Math.round(v * 100) / 100;
+const variants = {};
+const force = () => void document.body.offsetHeight;
+const restore = (el, style) => (style === null ? el.removeAttribute("style") : el.setAttribute("style", style));
+const run = (name, f) => {
+  const ul = first.cloneNode(true);
+  document.body.appendChild(ul);
+  const li = Array.from(ul.children).filter((n) => n.tagName === "LI")[2];
+  const h = () => r2(li.getBoundingClientRect().height);
+  const out = { html: li.outerHTML.slice(0, 160), before: h() };
+  f(li, ul, out, h);
+  out.after = h();
+  force();
+  out.forced = h();
+  variants[name] = out;
+};
+const slotIn = (li) => {
+  const d = document.createElement("div");
+  d.style.height = "51.75px";
+  li.appendChild(d);
+  return d;
+};
+const none = (li) => li.style.setProperty("list-style-type", "none", "important");
+run("R0 control", () => {});
+run("R1 none, layout, restore", (li, ul, out, h) => {
+  const s = li.getAttribute("style");
+  none(li);
+  force();
+  out.during = h();
+  restore(li, s);
+});
+run("R2 none, no layout, restore", (li) => {
+  const s = li.getAttribute("style");
+  none(li);
+  restore(li, s);
+});
+run("R3 slot only", (li, ul, out, h) => {
+  const d = slotIn(li);
+  force();
+  out.during = h();
+  d.remove();
+});
+run("R4 as the page", (li, ul, out, h) => {
+  const s = li.getAttribute("style");
+  const d = slotIn(li);
+  none(li);
+  force();
+  out.during = h();
+  d.remove();
+  restore(li, s);
+});
+run("R4b as the page, style restored before the slot goes", (li, ul, out, h) => {
+  const s = li.getAttribute("style");
+  const d = slotIn(li);
+  none(li);
+  force();
+  restore(li, s);
+  d.remove();
+});
+run("R4c as the page, restore, layout, then slot goes", (li, ul, out, h) => {
+  const s = li.getAttribute("style");
+  const d = slotIn(li);
+  none(li);
+  force();
+  restore(li, s);
+  force();
+  out.mid = h();
+  d.remove();
+});
+run("R5 R4 then display none, style read, restore", (li, ul, out, h) => {
+  const s = li.getAttribute("style");
+  const d = slotIn(li);
+  none(li);
+  force();
+  d.remove();
+  restore(li, s);
+  force();
+  out.broken = h();
+  li.style.setProperty("display", "none", "important");
+  void getComputedStyle(li).display;
+  restore(li, s);
+});
+run("R5b R4 then display none, layout, restore", (li, ul, out, h) => {
+  const s = li.getAttribute("style");
+  const d = slotIn(li);
+  none(li);
+  force();
+  d.remove();
+  restore(li, s);
+  force();
+  li.style.setProperty("display", "none", "important");
+  force();
+  restore(li, s);
+});
+run("R5c R4 then display none, restore, no read between", (li, ul, out, h) => {
+  const s = li.getAttribute("style");
+  const d = slotIn(li);
+  none(li);
+  force();
+  d.remove();
+  restore(li, s);
+  force();
+  li.style.setProperty("display", "none", "important");
+  restore(li, s);
+});
+run("R6 R4 then list-style-type square, layout, restore", (li, ul, out, h) => {
+  const s = li.getAttribute("style");
+  const d = slotIn(li);
+  none(li);
+  force();
+  d.remove();
+  restore(li, s);
+  force();
+  li.style.setProperty("list-style-type", "square", "important");
+  force();
+  out.mid = h();
+  restore(li, s);
+});
+run("R7 R4 then list-style-position inside, layout, restore", (li, ul, out, h) => {
+  const s = li.getAttribute("style");
+  const d = slotIn(li);
+  none(li);
+  force();
+  d.remove();
+  restore(li, s);
+  force();
+  li.style.setProperty("list-style-position", "inside", "important");
+  force();
+  out.mid = h();
+  restore(li, s);
+});
+run('R8 as the page with list-style-type ""', (li, ul, out, h) => {
+  const s = li.getAttribute("style");
+  const d = slotIn(li);
+  li.style.setProperty("list-style-type", '""', "important");
+  force();
+  out.during = h();
+  d.remove();
+  restore(li, s);
+});
+run("R9 as the page with display block in place of list-style-type none", (li, ul, out, h) => {
+  const s = li.getAttribute("style");
+  const d = slotIn(li);
+  li.style.setProperty("display", "block", "important");
+  force();
+  out.during = h();
+  d.remove();
+  restore(li, s);
+});
+run("R10 slot then none, no layout, restore, slot goes", (li, ul, out, h) => {
+  const s = li.getAttribute("style");
+  const d = slotIn(li);
+  none(li);
+  d.remove();
+  restore(li, s);
+});
+run("R11 R4 then an empty text node appended and removed", (li, ul, out, h) => {
+  const s = li.getAttribute("style");
+  const d = slotIn(li);
+  none(li);
+  force();
+  d.remove();
+  restore(li, s);
+  force();
+  const t = document.createTextNode("");
+  li.appendChild(t);
+  force();
+  out.mid = h();
+  t.remove();
+});
+run("R12 R4 then a zero-width space appended, layout, removed", (li, ul, out, h) => {
+  const s = li.getAttribute("style");
+  const d = slotIn(li);
+  none(li);
+  force();
+  d.remove();
+  restore(li, s);
+  force();
+  const t = document.createTextNode("​");
+  li.appendChild(t);
+  force();
+  out.mid = h();
+  t.remove();
+});
+for (let i = 0; i < Object.keys(variants).length; i += 1) document.body.lastElementChild.remove();
+return variants;
+```
+
+`lines-a.js`:
+
+```js
+window.__lines = [1, 2, 3, 4, 5, 7, 9, 11, 12];
+return window.__lines;
+```
+
+`li-logic.js`:
+
+```js
+// Each item activated alone and released by deactivate(), then by activate() of the next line.
+const L = window.__wolfInPlace;
+const r2 = (v) => Math.round(v * 100) / 100;
+const lis = () => Array.from(document.querySelectorAll("li"));
+const read = () => lis().map((li) => r2(li.getBoundingClientRect().height));
+const para = () => {
+  const ps = Array.from(document.querySelectorAll("p"));
+  const p = ps[ps.length - 1];
+  return r2(p.getBoundingClientRect().top + window.scrollY);
+};
+const lst = () => lis().map((li) => getComputedStyle(li).listStyleType);
+const lines = window.__lines;
+const out = { before: read(), para: para(), lst: lst(), byDeactivate: {}, byActivate: {} };
+for (const n of lines) {
+  L.activate(n, n, 51.75);
+  const active = read();
+  L.deactivate();
+  out.byDeactivate[n] = { active, released: read(), para: para(), lst: lst() };
+}
+return out;
+```
+
+`li-logic2.js`:
+
+```js
+const L = window.__wolfInPlace;
+const r2 = (v) => Math.round(v * 100) / 100;
+const read = () => Array.from(document.querySelectorAll("li"), (li) => r2(li.getBoundingClientRect().height));
+const out = {};
+const lines = window.__lines;
+for (let i = 0; i < lines.length - 1; i += 1) {
+  L.activate(lines[i], lines[i], 51.75);
+  L.activate(lines[i + 1], lines[i + 1], 51.75);
+  out[lines[i] + "->" + lines[i + 1]] = read();
+}
+L.deactivate();
+out.end = read();
+return out;
+```
+
+`li-marker-sheet.js`:
+
+```js
+// A sheet before any activation, so that each item's marker sets its first line's height.
+const sheet = document.createElement("style");
+sheet.textContent = "li::marker { font-size: 60px; }";
+document.head.appendChild(sheet);
+void document.body.offsetHeight;
+await new Promise((r) => setTimeout(r, 100));
+return Array.from(document.querySelectorAll("li"), (li) => Math.round(li.getBoundingClientRect().height * 100) / 100);
 ```

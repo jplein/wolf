@@ -1,6 +1,6 @@
 # wolf-core/src/markdown decisions: checking the active range
 
-Last verified at commit `8d9bbf04873124048c9bca094da6b84b5524a034`.
+Last verified at commit `6576f149c9788cc2970672337edf2ff88949f728`.
 
 A part of [the active range's decisions](crates-wolf-core-src-markdown-decisions-active-range.md): the rationale behind the decision of [`crates/wolf-core/src/markdown/README.md`](../crates/wolf-core/src/markdown/README.md) on how `active_range_metrics::check` judges the page logic.
 
@@ -22,7 +22,15 @@ Every reading asks `cell()` for the first cell of each run of the latest present
 
 A paint step declares the text each match paints in each unit it covers, as data in the fixture like the stylesheet fixtures' data, since the checker could read it from the source only by re-implementing the projection. Each reading lists the highlight registry's ranges by their text against those texts, read through one live range the reading keeps, and a `MutationObserver` on the body during a paint step shows any node or style the paint changed ([The page's ranges](crates-wolf-core-src-markdown-decisions-projection.md#the-pages-ranges)).
 
-The `fail-face` step's face has `font-display: swap`, as the page's own faces do. The step asks `metrics()` again in the task that started the load, where its premise is a face reading `error` with `document.fonts.status` reading `loading`, and the check wants `null` there. After `document.fonts.ready` the premise is a face reading `error`, and the check wants the cell.
+The `fail-face` step's face has `font-display: swap`, as the page's own faces do. The step asks `metrics()` again in the task that started the load, where its premise is a face reading `error` with `document.fonts.status` reading `loading`, and the check wants `null` there. The step then awaits the page's `wolfcell` for at most `SETTLE_CEILING_MS`, as a front-end awaits it, and not `document.fonts.ready`, which can come before that load has settled ([Measuring the cell](crates-wolf-core-src-markdown-decisions-active-range.md#measuring-the-cell)).
+
+Its premise is then a face reading `error`, and the check wants the event within that bound, a cell from `metrics()` as it comes, and the cell at the step's reading.
+
+At a step that releases a range for another, the check judges each unit that range held against the latest reading with nothing active, since only a deactivate's reading is compared with the page before the first step, and in `WKWebView` a release by another range left an empty item with no line until the page rebuilt its box ([Hiding in place](crates-wolf-core-src-markdown-decisions-active-range.md#hiding-in-place)).
+
+It wants a unit's height and its left and right edges, and its top only while the unit lies above the new range, since the new slot moves every block below it by what it changes of the body's height. A unit whose box holds the new slot is left out, being an ancestor item, which grows by the slot.
+
+A deactivate is left to the comparison with the page before the first step, and a swap's present step to none, since no reading with nothing active follows its swap.
 
 A shown footnote label's place is its box against the box of its definition's first tag, so a slot above the note, which moves the whole note down the page, moves nothing the check compares. It is read against that tag and not the definition, because a label left on a line of its own above its note's first paragraph lays its text where the floated label lays it within the definition: only the paragraph moves, a line down. A label whose definition holds no tag is read against the definition.
 

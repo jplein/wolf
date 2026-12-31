@@ -1,6 +1,6 @@
 # wolf-macos/Sources/WolfMacOS decisions: sessions
 
-Last verified at commit `8a075fb9fba00511d3be3f6f865ccd4e1d64ad68`.
+Last verified at commit `6576f149c9788cc2970672337edf2ff88949f728`.
 
 A part of [WolfMacOS's decisions](crates-wolf-macos-Sources-WolfMacOS-decisions.md), the rationale behind the decisions of [`crates/wolf-macos/Sources/WolfMacOS/README.md`](../crates/wolf-macos/Sources/WolfMacOS/README.md) that concern tabs attached to session servers. [Sessions](../specs/sessions.md) owns the protocol, and [application-state §8](../specs/application-state.md#8-one-neovim-per-tab) and [§9](../specs/application-state.md#9-closing-a-window-and-quitting) what a tab's session means to the user.
 
@@ -37,6 +37,8 @@ Reconnecting replaces the tab, rather than its client inside the handle, because
 A route attaches through `attachTabCore` on the main thread, so the tab registers its wake token before any of its wakes reaches the main queue ([Tabs of another machine](#tabs-of-another-machine)). `restartSession` runs the restart on a global queue, as End Session's wait is, since it waits for the old server to end, up to `RESTART_WAIT` in wolf-core's registry, and then for a new one to start. Its prompt is a sheet on the route's window, else app-modal, as for launch and a `new-window`.
 
 That window closing before the person answers is Cancel, through `RestartPrompt`, which watches the window from the restart's start. Offscreen, AppKit calls a sheet's handler neither when its window closes under it nor for a sheet begun on a closed window, so without it a `wolf` command waiting on the route would wait out `COMMAND_TIMEOUT`. A display's behaviour is a person's check, [PC10](crates-wolf-core-src-session-decisions-spikes.md#pc10-a-session-of-another-version-on-macos)'s.
+
+Those readings are of a plain window's sheet. In the macOS worker on macOS 27.3.1 (26C91), ordering an `NSAlert`'s panel traps the process, whether by `beginSheetModal(for:)`, by `beginSheet(_:)` or alone by `orderFront(_:)`, and the test's log keeps no line of it. So `RestartPromptTests` begin a plain window's sheet through `RestartPrompt`'s `beginSheet`, and the alert's own sheet is PC10's.
 
 Once the session restarted, the route runs again from the top with `restarted` set, rather than resuming a stored continuation, so it re-resolves a target that changed while the restart ran: `openSession`, whose view was torn down, opens a new window. `restarted` makes a route restart a session at most once, so a server that comes back on another version refuses rather than looping.
 

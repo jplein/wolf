@@ -1,6 +1,6 @@
 # wolf-core/src/markdown decisions: the active range
 
-Last verified at commit `8d9bbf04873124048c9bca094da6b84b5524a034`.
+Last verified at commit `6576f149c9788cc2970672337edf2ff88949f728`.
 
 A part of [the decisions of `src/markdown/`](crates-wolf-core-src-markdown-decisions.md), the rationale behind the decisions of [`crates/wolf-core/src/markdown/README.md`](../crates/wolf-core/src/markdown/README.md) that concern the page logic of an edit pane that edits in place and its check.
 
@@ -15,6 +15,8 @@ The script defines `window.__wolfInPlace` only when the page has none, and insta
 A unit's nodes are hidden where they stand rather than wrapped or removed, for the reason [The unit tags](crates-wolf-core-src-markdown-decisions.md#the-unit-tags) gives against a wrapper: `base.css`'s child selectors select a block by its parent. A holder takes the place of the nodes it holds, inside the same parent, and like an element with `display: none` it lays out no box. Release moves each node back and restores each element's whole `style` attribute, an absent one included, so a page after `deactivate()` is the page before.
 
 A list item is never hidden, because hiding it would hide its nested lists, which stay rendered, and because CSS's `list-item` counter counts only an item that lays out a box, so a hidden item of an ordered list would renumber the items after it (CSS Lists 3, unmeasured here). Its bullet goes by `list-style-type: none`. Measured in an offscreen `WKWebView`, an empty `li` read 24 px tall, and 0 with `list-style-type: none`, which is why that is an empty item's whole hiding.
+
+In `WKWebView` 22626.1.17.11.7, an empty item that held the slot lays out no line once the slot leaves it, though `list-style-type: none` alone leaves no trace, so its release lifts every unit below it a line. One style resolution with the item undisplayed builds the line again, so `release()` runs one on the item the slot stood in. Every other item keeps its box, and WebKitGTK 2.54.1 keeps the empty one's line ([readings](edit-in-place-measurements-slot.md#an-empty-item-after-its-slot)).
 
 The slot goes before the first tag of the range's first unit, never after a run's start span: a `Range` from after a start span to before its end span holds whatever stands between them, a slot too, and that `Range` is how the check reads whether a run is displayed.
 
@@ -46,7 +48,7 @@ A swap that leaves the page shorter than its scroll position clamps the scroll a
 
 WebKitGTK clamps too: with the position read after the swap, the `swap` fixture read 799 where it wants 1056 under `cage`, as it read 880 where it wants 1137 in WebKit. A body swapped in without its slot can be that short, so `reapply` takes the position its caller read before the swap, and reads `scrollY` only when given no number.
 
-`scrollY` drops a fraction: in the same `WKWebView`, `scrollTo(0, 100.5)` read 100, and so did `documentElement.scrollTop`, `pageYOffset` and `visualViewport.pageTop`. The root's box top read −100 too, and an anchoring adjustment by 20.25 px or by 7.5 px read whole in `scrollY` and in the root's top alike. The hold compares the root element's offset, read from its box, with the position to hold. Why every scroll is a whole-pixel `scrollTo` is the spec's.
+`scrollY` drops a fraction: in the same `WKWebView`, `scrollTo(0, 100.5)` read 100, and so did `documentElement.scrollTop`, `pageYOffset` and `visualViewport.pageTop`. The root's box top read −100 too, and an anchoring adjustment by 20.25 px or by 7.5 px read whole in `scrollY` and in the root's top alike. The hold compares the root element's offset, read from its box, with the position to hold.
 
 A top is read against the root's box, which no front-end gives a vertical margin. A left edge is the client rect's plus `scrollX`, never one read against the root's box, because a capped page's root has auto side margins: [`root_style`](../crates/wolf-gnome/src/preview/preview_width.rs) in wolf-gnome, and `PreviewWidthSeam.rootStyle` on macOS. Measured in an offscreen `WKWebView` 960 px wide, a 760 px root's box sat 100 px right of the document's left edge, so a left edge read against it came out 100 px short.
 
@@ -90,13 +92,15 @@ So `metrics()` answers `null` while a `normal` face of the probe's first family 
 
 `error` alone is no failure: WebKit's `FontFace::status()` reads it for `CSSFontFace::Status::TimedOut`, the end of a face's block period, while its load goes on, and `font-display: swap`, which every `@font-face` rule of `markdown.rs` gives its face, makes that period zero. So the code face reads `error` from the moment its load starts until it loads. Such a face keeps `CSSFontFaceSet`'s count of active loads above zero, which only a success or a failure lowers, so the set reads `loading` until it ends.
 
-Measured in an offscreen `WKWebView`, a `swap` face read `error` with the set `loading` while its load was in progress, and a failed one read `error` with the set `loaded` after `document.fonts.ready`. A face's own `load()` promise is no signal: after `document.fonts.ready`, most failed faces' rejection handlers had not yet run. Counting every `error` as settled let a pane's grid take the fallback face's cell, 93 columns where the page answered 96.
+Measured in an offscreen `WKWebView`, a `swap` face read `error` with the set `loading` while its load was in progress, and counting every `error` as settled let a pane's grid take the fallback face's cell, 93 columns where the page answered 96.
 
-The probe is a `pre > code` whose first span holds a hundred characters, so the width is the code face's advance to a hundredth, and its computed face is the rows', so the script never names a face. The page sets the size it measures on that span, so no size a theme gives `pre`, or the holder's, enters the cell.
+After a rebuild of the page's styles, `document.fonts.ready` can settle while the set still reads `loading` in `WKWebView` 22626.1.17.11.7. A failed face's own `loaded` promise rejects with the set reading `loaded`, after `ready` there and on either side of it in WebKitGTK 2.54.1, and neither engine fires `loadingdone` or `loadingerror`. So the page reads the load again at both moments, and sends `wolfcell` once it has settled, which a caller waits on ([readings](preview-face-measurements.md#a-failed-face-settling)).
 
-The page keeps the probe in the key's span, under a `.wolf-src` holder out of flow, of no size and clipping, so a measurement adds no node. A probe appended to the body at each measurement would change the body's children at each `present()`, which costs more with parts than in a flat body ([A node that joins the body's children](crates-wolf-core-src-markdown-decisions-parts.md#a-node-that-joins-the-bodys-children)). A swap replaces the key's span, so `swap()`, and the first measurement of a body, move the probe into the new one.
+The probe's computed face is the rows', so the script never names a face.
 
-The page keeps one probe for its life, with one span it sets each size on, because a [patch](../specs/edit-in-place-page.md#the-patch) must leave the page as a swap does. A probe with a span per size it had measured told a patched page from a swapped one: the patch kept spans a swap's new probe lacked, and a span's width depends on where it starts in the line. `testAPatchLeavesThePageAsASwapDoes` with such a probe read the bodies apart at the key's span, with `metrics()` widths 9.599990234375 against 9.599991455078126.
+The page keeps the probe in the key's span because a probe appended to the body at each measurement would change the body's children at each `present()`, which costs more with parts than in a flat body ([A node that joins the body's children](crates-wolf-core-src-markdown-decisions-parts.md#a-node-that-joins-the-bodys-children)).
+
+The page keeps one probe for its life, with one span it sets each size on, because a [patch](../specs/edit-in-place-page.md#the-patch) must leave the page as a swap does. A probe with a span per size it had measured told a patched page from a swapped one: the patch kept spans a swap's new probe lacked, and a span's width depends on where it starts in the line. `testAPatchLeavesThePageAsASwapDoes` with such a probe read the bodies apart at the key's span.
 
 A new probe at each swap tells the two apart too, after a call that measures nothing: the patched page's span keeps the size last measured, and the swap's holds none ([readings](edit-in-place-measurements-slot.md#a-patch-and-a-swap-after-a-headings-size-was-measured)). The first span starts the line, so its width at a size is the same whatever was measured before, and the size is written only when it differs, so typing in one block writes nothing to the probe.
 
@@ -140,7 +144,7 @@ With a reference of zero counts in place of none, the present with `commands 12 
 
 An alignment scrolls by the frame's whole `cells`, since an alignment sets `cells` to `0` in Neovim and so every cell counted since was typed after it. Each step of a scroll is clamped to the page's maximum, and not left to the engine's clamp of the last `scrollTo`, so cells typed after an alignment past the end count from where the page can stand. With the clamp removed, `commands.markdown`'s step that aligns past the maximum and then scrolls a cell up read `scrollY` 1528 where the rule wants 1504.
 
-An alignment places the cursor's row itself, so no follow runs after one, which would move the row it placed, as when cells that rode in the same presentation took the row out of view. The follow keeps no margin of rows around the cursor: Wolf's runtime leaves `scrolloff` at Neovim's `0`, as [How the keys are built](runtime-nvim-decisions-scroll-commands.md#how-the-keys-are-built) read it, so a plain window keeps none either.
+An alignment places the cursor's row itself, so no follow runs after one, which would move the row it placed, as when cells that rode in the same presentation took the row out of view.
 
 ## What the view shows
 
