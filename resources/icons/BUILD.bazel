@@ -1,3 +1,4 @@
+load("@aspect_bazel_lib//lib:copy_to_directory.bzl", "copy_to_directory")
 load("//tools/lint:defs.bzl", "comment_srcs")
 
 # The two 1024x1024 masters for //crates/wolf-macos:Wolf; actool derives every icon size
@@ -7,6 +8,22 @@ exports_files(
         "Wolf application icon macOS light/icon-silhouette_512x512@2x.png",
         "Wolf application icon macos dark/icon-silhouette_512x512@2x.png",
     ],
+    visibility = ["//crates/wolf-macos:__pkg__"],
+)
+
+# The toolbar's pane mode icons as a `toolbar/` tree, which //crates/wolf-macos:Wolf bundles and
+# its WolfMacOSTests stage. Named one by one, so a missing file fails the build.
+copy_to_directory(
+    name = "toolbar_icons_tree",
+    srcs = [
+        "toolbar/pane-mode-edit-dark.svg",
+        "toolbar/pane-mode-edit-in-place-dark.svg",
+        "toolbar/pane-mode-edit-in-place-light.svg",
+        "toolbar/pane-mode-edit-light.svg",
+        "toolbar/pane-mode-preview-dark.svg",
+        "toolbar/pane-mode-preview-light.svg",
+    ],
+    out = "toolbar_icons_tree",
     visibility = ["//crates/wolf-macos:__pkg__"],
 )
 

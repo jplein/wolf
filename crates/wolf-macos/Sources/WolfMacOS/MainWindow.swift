@@ -38,6 +38,12 @@ final class MainWindow: NSWindow {
   /// The sidebar panel control's toolbar item identifier, from ``SidebarToolbarSeam``.
   static let sidebarPanelsItemIdentifier = NSToolbarItem.Identifier(SidebarToolbarSeam.identifier)
 
+  /// The pane mode control's toolbar item identifier, from ``PaneModeToolbarSeam``.
+  static let paneModeItemIdentifier = NSToolbarItem.Identifier(PaneModeToolbarSeam.identifier)
+
+  /// The pane mode control item's label, where the toolbar names its items.
+  static let paneModeLabel = "Pane Mode"
+
   /// The window controller that owns this window's panes, for the Back / Forward
   /// toolbar buttons. Weak — the controller owns the window, not the reverse.
   /// Assigned in `WolfWindowController.build()` right after construction.
@@ -45,8 +51,8 @@ final class MainWindow: NSWindow {
   /// Fixed initial width of the file-tree sidebar pane in points.
   static let treePaneWidth: CGFloat = 240
 
-  /// The window's `NSToolbar` identifier (a unified toolbar holding Back, Forward
-  /// and the sidebar panel control).
+  /// The window's `NSToolbar` identifier (a unified toolbar holding Back, Forward,
+  /// the sidebar panel control and the pane mode control).
   private static let toolbarIdentifier = NSToolbar.Identifier("com.wolf.editor.toolbar")
 
   /// The window's pristine `backgroundColor`, captured on the FIRST themed
@@ -61,6 +67,13 @@ final class MainWindow: NSWindow {
 
   /// The sidebar body, whose mode the toolbar control shows and switches.
   private let sidebar: SidebarContainerView
+
+  /// The pane container, whose active pane the pane mode control shows and switches.
+  private let paneContainer: PaneContainerView
+
+  /// The mode the pane mode control shows, `nil` while it is disabled: the last reading of the
+  /// active pane that was not a hold.
+  private var paneModeShown: PaneModeToolbarSeam.Mode?
 
   /// KVO on the sidebar item's `isCollapsed`, refreshing the toolbar control on every
   /// collapse or expand. Stored, because a discarded token stops observing.
@@ -173,6 +186,7 @@ final class MainWindow: NSWindow {
   ) {
     splitViewController = splitVC
     self.sidebar = sidebar
+    self.paneContainer = paneContainer
 
     super.init(
       contentRect: contentRect,
@@ -316,11 +330,53 @@ final class MainWindow: NSWindow {
     guard let control = item?.view as? NSSegmentedControl else { return }
     control.selectedSegment = sidebarSelectedSegment
   }
+
+  /// Sets the pane mode control from the active pane: `PaneContainerView.paneModeReading(since:)`
+  /// with `generation`, the snapshot's, read before the sync whose layout the container last read.
+  /// `WolfWindowController.onRenderWake()` calls it after each full pass.
+  func refreshPaneModeToolbar(since generation: UInt64) {
+    showPaneMode(paneContainer.paneModeReading(since: generation))
+  }
+
+  /// Toolbar pane mode control action. A `.selectOne` click has already selected the clicked
+  /// segment, so the control is put back on the pane's kind first; a click on another segment
+  /// then switches the pane, and the control shows the reading the switch answers.
+  @objc func paneModeToolbarAction(_ sender: NSSegmentedControl) {
+    let target = PaneModeToolbarSeam.switchTarget(
+      clicked: sender.selectedSegment, shown: paneModeShown)
+    showPaneMode(.mode(paneModeShown))
+    guard let target else { return }
+    showPaneMode(paneContainer.switchPaneMode(to: target))
+  }
+
+  /// Shows `reading` on the pane mode control; a hold leaves it as it is.
+  private func showPaneMode(_ reading: PaneModeToolbarSeam.Reading) {
+    guard case .mode(let mode) = reading else { return }
+    paneModeShown = mode
+    applyPaneModeShown()
+  }
+
+  /// Puts `paneModeShown` on the pane mode control. A no-op until the toolbar has built the item.
+  private func applyPaneModeShown() {
+    let item = toolbar?.items.first { $0.itemIdentifier == Self.paneModeItemIdentifier }
+    guard let control = item?.view as? NSSegmentedControl else { return }
+    Self.setPaneMode(paneModeShown, on: control)
+  }
+
+  /// Enables `control` with `mode`'s segment selected, or for `nil` disables it with nothing
+  /// selected.
+  private static func setPaneMode(
+    _ mode: PaneModeToolbarSeam.Mode?, on control: NSSegmentedControl
+  ) {
+    control.isEnabled = mode != nil
+    control.selectedSegment = mode.map(PaneModeToolbarSeam.segment(of:)) ?? -1
+  }
 }
 
 /// The window's toolbar delegate, in the LOCKED order `traffic lights → sidebar
-/// separator → back → forward → sidebar control → title`, which lives in the pure
-/// `HistorySeam.itemIdentifiers` so it is unit-testable without AppKit.
+/// separator → back → forward → sidebar control → title → flexible space → pane mode
+/// control`. Its items up to the sidebar control live in the pure
+/// `HistorySeam.itemIdentifiers` so they are unit-testable without AppKit.
 ///
 /// The `.sidebarTrackingSeparator` comes first and is bound to the split view's
 /// first divider, so the navigational items after it ride the sidebar's trailing
@@ -333,12 +389,18 @@ extension MainWindow: NSToolbarDelegate {
     ).map(NSToolbarItem.Identifier.init(_:))
   }
 
+  /// The whole toolbar: the locked ordering, then a flexible space and the pane mode control,
+  /// which so stands at the window's trailing edge.
+  private static var toolbarItemIdentifiers: [NSToolbarItem.Identifier] {
+    orderedItemIdentifiers + [.flexibleSpace, paneModeItemIdentifier]
+  }
+
   func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-    Self.orderedItemIdentifiers
+    Self.toolbarItemIdentifiers
   }
 
   func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-    Self.orderedItemIdentifiers
+    Self.toolbarItemIdentifiers
   }
 
   func toolbar(
@@ -371,7 +433,47 @@ extension MainWindow: NSToolbarDelegate {
     if itemIdentifier == Self.sidebarPanelsItemIdentifier {
       return sidebarPanelsItem(identifier: itemIdentifier)
     }
+    if itemIdentifier == Self.paneModeItemIdentifier {
+      return paneModeItem(identifier: itemIdentifier)
+    }
     return nil
+  }
+
+  /// Builds the pane mode control's item, its control already showing `paneModeShown`.
+  private func paneModeItem(identifier: NSToolbarItem.Identifier) -> NSToolbarItem {
+    let control = Self.paneModeControl { PaneModeIcons.image(for: $0) }
+    control.target = self
+    control.action = #selector(paneModeToolbarAction(_:))
+    Self.setPaneMode(paneModeShown, on: control)
+
+    let item = NSToolbarItem(itemIdentifier: identifier)
+    item.view = control
+    item.label = Self.paneModeLabel
+    item.paletteLabel = Self.paneModeLabel
+    return item
+  }
+
+  /// The pane mode control, disabled with nothing selected: a `.selectOne` segment per mode, each
+  /// with `icon`'s image of its mode, or its command's title where `icon` gives none, and the
+  /// title as its tooltip. It refuses first responder, so a click leaves the keys where they were.
+  static func paneModeControl(
+    icon: (PaneModeToolbarSeam.Mode) -> NSImage?
+  ) -> NSSegmentedControl {
+    let control = NSSegmentedControl()
+    control.segmentCount = PaneModeToolbarSeam.modes.count
+    control.trackingMode = .selectOne
+    for (segment, mode) in PaneModeToolbarSeam.modes.enumerated() {
+      let title = PaneModeToolbarSeam.title(for: mode)
+      if let image = icon(mode) {
+        control.setImage(image, forSegment: segment)
+      } else {
+        control.setLabel(title, forSegment: segment)
+      }
+      control.setToolTip(title, forSegment: segment)
+    }
+    control.refusesFirstResponder = true
+    setPaneMode(nil, on: control)
+    return control
   }
 
   /// Builds the sidebar panel control: one SF-Symbol segment per panel, already showing

@@ -1,0 +1,31 @@
+# Window toolbar
+
+The window's toolbar on macOS and its header bar on GNOME hold a group of three buttons at their trailing side: Edit, Edit in Place and Preview, in that order. The group is the window's, and shows the active pane of the tab in front, whose kind is one of those [Edit in place](pane-model.md#edit-in-place) names.
+
+## What the group shows
+
+While the active pane shows a Markdown file, the group is enabled and the button of the pane's kind is selected: Edit for an Edit pane, Edit in Place for an Edit in place pane and Preview for a Preview pane. A tab's empty `Untitled.md` buffer is a Markdown file.
+
+The group is disabled, with no button selected, while the active pane shows a terminal, the drawer is active, the active pane's file is not Markdown, or the tab has no pane.
+
+The group follows the active pane by whatever route the pane changed: a command, a menu item, a key, a click on another pane, a restore or a document opened. It never shows a kind the pane is not in.
+
+## A click
+
+A click on a button that is not selected runs the command the registry gives the button's title, Edit, Edit in Place or Preview, on the active pane, as that command's menu item does. A click on the selected button runs nothing, and no click moves the keyboard from where it was.
+
+A click whose command changes nothing, because the command refused or the pane changed under it, leaves the pane's kind selected at once. While a command's change is on its way, the group shows the kind the pane had before it, and the button clicked once the pane is of that kind.
+
+## Icons
+
+Each button shows an icon drawn light on a dark toolbar and dark on a light one, by the appearance it is drawn in, so a change of appearance redraws it with no other change. The icons are the files of [`resources/icons/toolbar/`](../resources/icons/README.md): `pane-mode-<kind>-dark.svg` for a dark toolbar and `pane-mode-<kind>-light.svg` for a light one, where `<kind>` is `edit`, `edit-in-place` or `preview`.
+
+## Tooltips
+
+Each button's tooltip and its accessibility description is its command's title, and the group is named Pane Mode where the toolbar names its items.
+
+## Tests
+
+On macOS, [`PaneModeToolbarSeamTests.swift`](../crates/wolf-macos/Tests/WolfKeyMapTests/PaneModeToolbarSeamTests.swift) holds what the group shows over every combination of what it reads of the active pane, and which click switches the pane.
+
+[`PaneModeToolbarTests.swift`](../crates/wolf-macos/Tests/WolfMacOSTests/PaneModeToolbarTests.swift) holds, over a live core, the group's place, each switch by a click, a click on the selected button and a refused one, each pane that disables it, its following the pane, its icons in each appearance and its tooltips. [`bundle_layout_test.sh`](../crates/wolf-macos/bundle_layout_test.sh) fails a bundle without any of the icons.

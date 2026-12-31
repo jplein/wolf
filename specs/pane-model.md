@@ -87,6 +87,8 @@ A document pane is an Edit pane, an Edit in place pane or a Preview pane. The fi
 
 A preview pane, a terminal pane and the drawer have no mode, and neither does a pane whose window no report has named yet.
 
+The window's toolbar shows the active pane's kind, as [Window toolbar](window-toolbar.md) says.
+
 A pane takes its mode when the model first finds it an edit pane, and no setting decides it. A pane made by a split of an edit pane, through the split commands, `<C-w>s`, `<C-w>v`, `:split`, `:vsplit` or `:new`, takes that pane's mode, unless its window first shows a preview or a terminal. A restored tab's edit leaf takes the mode it was saved in, as [Restoring a saved tab](#restoring-a-saved-tab) says. Every other pane is plain, but for a preview pane that [the Edit in Place command](#the-edit-in-place-command) makes an edit pane, which edits in place:
 
 - a new pane, such as a tab's first pane, the empty pane a restore puts where a saved preview's source is missing, the whole-tab split a placed file makes, or a pane that binds after a Neovim restart;

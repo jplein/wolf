@@ -322,4 +322,13 @@ BUNDLE_VERSION=$(plist_get CFBundleVersion || true)
 [ "$BUNDLE_VERSION" = "2" ] || fail "CFBundleVersion must be 2, so Launch Services prefers this copy over stale ones; it has '$BUNDLE_VERSION'"
 echo "PASS check (ae): CFBundleVersion is 2"
 
-echo "PASS: Wolf.app bundles nvim/bin/nvim (executable), the markdown parser, the runtime tree, init.lua, the vendored orlando plugin, the vendored lighthouse colorscheme, the vendored nvim-treesitter + textobjects plugins, the curated compiled treesitter parsers, the JetBrains Mono fonts (4 TTFs + OFL.txt), the iA Writer Mono S fonts (4 TTFs + LICENSE.md), Symbols Nerd Font Mono (TTF + LICENSE + README.md), rg/rg (executable), terminfo/78/xterm-ghostty, bin/wolf (executable), the Markdown and folder document types, and version 0.2.0 (2)"
+# (af) toolbar/, the toolbar's pane mode icons: each mode's light and dark file, non-empty.
+for mode in edit edit-in-place preview; do
+  for look in light dark; do
+    ICON="$RES/toolbar/pane-mode-$mode-$look.svg"
+    [ -s "$ICON" ] || fail "expected the pane mode control's icon at $ICON, but it is missing or empty"
+    echo "PASS check (af:$mode-$look): $ICON exists and is non-empty"
+  done
+done
+
+echo "PASS: Wolf.app bundles nvim/bin/nvim (executable), the markdown parser, the runtime tree, init.lua, the vendored orlando plugin, the vendored lighthouse colorscheme, the vendored nvim-treesitter + textobjects plugins, the curated compiled treesitter parsers, the JetBrains Mono fonts (4 TTFs + OFL.txt), the iA Writer Mono S fonts (4 TTFs + LICENSE.md), Symbols Nerd Font Mono (TTF + LICENSE + README.md), rg/rg (executable), terminfo/78/xterm-ghostty, bin/wolf (executable), the pane mode icons under toolbar/, the Markdown and folder document types, and version 0.2.0 (2)"

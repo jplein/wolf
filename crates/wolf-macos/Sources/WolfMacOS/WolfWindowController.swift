@@ -438,6 +438,9 @@ final class WolfWindowController: NSObject, NSWindowDelegate, HistoryNavigating,
     // Two lock-free snapshot reads, no RPC. Must run after the pane container reads core's
     // layout, so `historyWin` addresses the pane the user now sees.
     window?.refreshHistoryToolbar(canBack: historyCanBack, canForward: historyCanForward)
+    // `paintedGeneration` is this full pass's, read before its syncs, so a snapshot that moved
+    // since holds the pane mode control.
+    if let paintedGeneration { window?.refreshPaneModeToolbar(since: paintedGeneration) }
     // An empty-state window never scans or reroots; the first wake after `didOpenFolder()` reroots
     // the tree at the opened folder.
     if hasFolder {
