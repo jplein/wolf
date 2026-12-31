@@ -51,8 +51,8 @@ use super::preview_in_flight::{
     IF_FIRST_FILE, IF_OCR_AFTER_END, IF_OCR_EDIT, IF_OCR_SWITCHED, IF_SECOND_FILE, IF_THIRD_FILE,
 };
 use super::preview_theme::{
-    EIT_B_P_NAME, EIT_B_Q_NAME, EIT_B_S_NAME, EIT_FILE, TC_FILE, TC_N1_NAME, TC_N2_NAME,
-    TC_OCR_MANUSCRIPT, TC_OCR_MODERN, TC_OCR_TRADITIONAL,
+    EIT_B_P_NAME, EIT_B_Q_NAME, EIT_B_S_NAME, EIT_B_T_NAME, EIT_FILE, TC_FILE, TC_N1_NAME,
+    TC_N2_NAME, TC_OCR_MANUSCRIPT, TC_OCR_MODERN, TC_OCR_TRADITIONAL,
 };
 use super::recovery::{
     RESTART_OCR_BANNER, RESTART_OCR_HEADING, RESTART_OCR_OVERLAY, RESTART_OCR_UNSAVED, STALL_FILE,
@@ -1217,6 +1217,7 @@ const RELAUNCH_FIXTURE_NAMES: &[(&str, &str, &str)] = fixture_rows! {
         EIT_B_P_NAME,
         EIT_B_Q_NAME,
         EIT_B_S_NAME,
+        EIT_B_T_NAME,
     ],
     "a_body_pushed_during_a_full_load_shows_once_the_load_finishes_under_cage" => [
         IF_FIRST_FILE,

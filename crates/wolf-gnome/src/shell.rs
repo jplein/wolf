@@ -871,7 +871,9 @@ impl AppShell {
     /// `win.go-to-file`, `win.search-in-project` and `win.toggle-sidebar` enables. No
     /// selected tab reads as the empty state. Re-applied on every real selection
     /// change, since each tab has its own of both. It also shows the tab's pane mode in
-    /// the header bar's pane mode group, which shows none with no selected tab.
+    /// the header bar's pane mode group, which shows none with no selected tab, and its
+    /// active pane in the preview theme control, which shows the first theme, disabled, with
+    /// no selected tab.
     ///
     /// Disabling `win.go-to-file` and `win.search-in-project` uses the documented
     /// global escape hatch: a disabled action's accelerator does not activate AND the

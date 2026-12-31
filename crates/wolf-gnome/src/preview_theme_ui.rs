@@ -5,11 +5,13 @@
 //! separates them. Only the shell sets the control, from a [`state`] of the active pane, so a
 //! choice, a command and a click on another pane all leave it right.
 //!
-//! ## A set is told from a choice
+//! ## A choice is the list's
 //!
-//! `gtk::DropDown` notifies `selected` for a set as for a person's choice. The handle holds a
-//! flag while [`PreviewThemeDropDown::show`] sets the dropdown, and its notify handler runs the
-//! choice only while the flag is down, so a set never runs Set Theme.
+//! A choice runs from the `activate` of the dropdown's popup list, which a click on a row and
+//! Return raise for any row, the one shown included, and which [`PreviewThemeDropDown::show`]
+//! never raises. `gtk::DropDown`'s own `selected` is notified for a set too, and not for a
+//! choice of the row it holds. The theme chosen is the row the list has selected, the one GTK
+//! sets the dropdown to.
 //!
 //! ## Its width and the keys
 //!
@@ -71,8 +73,6 @@ pub struct PreviewThemeDropDown {
     dropdown: gtk::DropDown,
     /// The themes the dropdown lists, in its order.
     themes: Rc<Cell<&'static [PreviewTheme]>>,
-    /// Up while [`Self::show`] sets the dropdown; see the module docs.
-    setting: Rc<Cell<bool>>,
 }
 
 impl PreviewThemeDropDown {
@@ -96,7 +96,6 @@ impl PreviewThemeDropDown {
         PreviewThemeDropDown {
             dropdown,
             themes: Rc::new(Cell::new(themes)),
-            setting: Rc::new(Cell::new(false)),
         }
     }
 
@@ -109,7 +108,6 @@ impl PreviewThemeDropDown {
     /// Sets the dropdown to `state`: the themes it lists, the one it shows, or none, and
     /// whether it is enabled. It runs no choice; see the module docs.
     pub fn show(&self, state: &State) {
-        self.setting.set(true);
         if state.themes != self.themes.get() {
             self.dropdown.set_model(Some(&title_list(state.themes)));
             self.themes.set(state.themes);
@@ -121,7 +119,6 @@ impl PreviewThemeDropDown {
             .unwrap_or(gtk::INVALID_LIST_POSITION);
         self.dropdown.set_selected(position);
         self.dropdown.set_sensitive(state.enabled);
-        self.setting.set(false);
     }
 
     /// Calls `f` each time the list closes, with a choice or with none, before the choice's
@@ -137,21 +134,39 @@ impl PreviewThemeDropDown {
         }
     }
 
-    /// Calls `f` with the theme a person chooses from the list, and never for [`Self::show`].
+    /// Calls `f` with the theme a person chooses from the list, the one it shows included, and
+    /// never for [`Self::show`]; see the module docs.
     pub fn connect_choose(&self, f: impl Fn(PreviewTheme) + 'static) {
-        let (themes, setting) = (Rc::clone(&self.themes), Rc::clone(&self.setting));
-        self.dropdown.connect_selected_notify(move |dropdown| {
-            if setting.get() {
-                return;
-            }
-            let chosen = usize::try_from(dropdown.selected())
-                .ok()
+        let Some(list) = popup_list(self.dropdown.upcast_ref()) else {
+            return;
+        };
+        let themes = Rc::clone(&self.themes);
+        list.connect_activate(move |list, _| {
+            let chosen = list
+                .model()
+                .and_downcast::<gtk::SingleSelection>()
+                .and_then(|selection| usize::try_from(selection.selected()).ok())
                 .and_then(|index| themes.get().get(index).copied());
             if let Some(theme) = chosen {
                 f(theme);
             }
         });
     }
+}
+
+/// The first `gtk::ListView` under `widget`, depth first: a dropdown's popup list.
+fn popup_list(widget: &gtk::Widget) -> Option<gtk::ListView> {
+    let mut child = widget.first_child();
+    while let Some(current) = child {
+        if let Some(list) = current.downcast_ref::<gtk::ListView>() {
+            return Some(list.clone());
+        }
+        if let Some(list) = popup_list(&current) {
+            return Some(list);
+        }
+        child = current.next_sibling();
+    }
+    None
 }
 
 /// The titles of `themes`, in order, as the dropdown's list.

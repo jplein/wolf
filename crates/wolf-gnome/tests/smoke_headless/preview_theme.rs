@@ -607,11 +607,39 @@ fn td_marks(widget: &gtk::Widget, marks: &mut Vec<(String, f64)>) {
     }
 }
 
+/// The first list view under `widget`, depth first: the control's popup list.
+fn td_list(widget: &gtk::Widget) -> Option<gtk::ListView> {
+    let mut child = widget.first_child();
+    while let Some(c) = child {
+        if let Some(list) = c.downcast_ref::<gtk::ListView>() {
+            return Some(list.clone());
+        }
+        if let Some(list) = td_list(&c) {
+            return Some(list);
+        }
+        child = c.next_sibling();
+    }
+    None
+}
+
+/// Chooses row `position` of the popup list `list` as a click on the row does: the row is
+/// selected, then activated.
+fn td_choose(list: &gtk::ListView, position: u32, payload: &str) {
+    for (action, args) in [
+        ("list.select-item", (position, false, false).to_variant()),
+        ("list.activate-item", position.to_variant()),
+    ] {
+        list.activate_action(action, Some(&args))
+            .unwrap_or_else(|e| panic!("{payload}: {action} on the control's list failed: {e}"));
+    }
+}
+
 /// The payload TD runs inside its cage: builds the control as the window does over core's
 /// themes, shows it in a window of its own, and writes to `WOLF_TD_OUT` one tab-separated line
 /// per reading: its tooltip; its list; for each set, the position it shows, whether it is
-/// sensitive, how many items it lists and its natural width; the themes its choices ran; whether
-/// its button is focusable; and with its list open, each row's title and check icon's opacity.
+/// sensitive, how many items it lists and its natural width; whether its button is focusable;
+/// with its list open, each row's title and check icon's opacity; and the themes its choices
+/// ran, once it has chosen from the list Manuscript, the theme shown, then Traditional.
 ///
 /// It returns at once when `WOLF_TD_OUT` is unset, so a run of the ignored tests outside TD's
 /// cage passes it.
@@ -691,9 +719,6 @@ fn preview_theme_dropdown_payload() {
             titles(&dropdown).len()
         ));
     }
-    dropdown.set_selected(0);
-    let ran: Vec<&str> = chosen.borrow().iter().map(|theme| theme.name()).collect();
-    lines.push_str(&format!("chosen\t{}\n", ran.join(",")));
     let mut child = dropdown.first_child();
     while let Some(c) = child {
         if c.is::<gtk::ToggleButton>() {
@@ -723,6 +748,19 @@ fn preview_theme_dropdown_payload() {
     for (title, opacity) in marks {
         lines.push_str(&format!("mark\t{title}\t{opacity}\n"));
     }
+    let list = td_list(dropdown.upcast_ref())
+        .unwrap_or_else(|| panic!("{PAYLOAD}: the control's popup holds no list view"));
+    for theme in [PreviewTheme::Manuscript, PreviewTheme::Traditional] {
+        let position = themes
+            .iter()
+            .position(|listed| *listed == theme)
+            .and_then(|index| u32::try_from(index).ok())
+            .unwrap_or_else(|| panic!("{PAYLOAD}: core's themes {themes:?} lack {theme:?}"));
+        td_choose(&list, position, PAYLOAD);
+        td_spin_until(TD_SETTLE_SPINS, || false);
+    }
+    let ran: Vec<&str> = chosen.borrow().iter().map(|theme| theme.name()).collect();
+    lines.push_str(&format!("chosen\t{}\n", ran.join(",")));
     std::fs::write(&out, lines).unwrap_or_else(|e| {
         panic!(
             "{PAYLOAD}: failed to write {}: {e}",
@@ -732,14 +770,16 @@ fn preview_theme_dropdown_payload() {
 }
 
 /// **TD. The control carries the spec's tooltip and core's themes by title; a set shows its
-/// theme and its sensitivity and runs no choice, while a selection made on the dropdown runs
-/// one; it is as wide whichever theme it shows; its button takes no focus; and its open list
-/// marks the theme it shows and no other** (`specs/window-toolbar.md#the-preview-theme-control`).
+/// theme and its sensitivity and runs no choice, while each choice from its list runs one, of
+/// the theme it shows too; it is as wide whichever theme it shows; its button takes no focus;
+/// and its open list marks the theme it shows and no other**
+/// (`specs/window-toolbar.md#the-preview-theme-control`).
 ///
 /// It runs [`preview_theme_dropdown_payload`] in a cage, which builds the control as the window
-/// does, shows it in a window of its own, sets it through `PreviewThemeDropDown::show`, selects
-/// Traditional on the dropdown itself as the list does when a person chooses, and opens the list
-/// through the dropdown's `activate` signal.
+/// does, shows it in a window of its own, sets it through `PreviewThemeDropDown::show`, opens
+/// the list through the dropdown's `activate` signal, and chooses from it Manuscript, the theme
+/// shown, then Traditional, each by the list's `list.select-item` and `list.activate-item`
+/// actions, as a click on a row runs them.
 ///
 /// | ID | assertion | kind |
 /// | --- | --- | --- |
@@ -747,10 +787,16 @@ fn preview_theme_dropdown_payload() {
 /// | TD1 | the tooltip is [`TD_TOOLTIP`] | behaviour |
 /// | TD2 | the list is core's themes' titles, in order | behaviour |
 /// | TD3 | each set shows its theme's position and its sensitivity, and the two-theme set lists two | behaviour |
-/// | TD4 | no set ran a choice, and the selection made on the dropdown ran one, of Traditional | behaviour |
+/// | TD4 | no set ran a choice, and the choices from the list ran one each, of Manuscript, the theme shown, then of Traditional | behaviour |
 /// | TD5 | the natural width is the same for each of core's themes shown | behaviour |
 /// | TD6 | the dropdown's button is not focusable | behaviour |
-/// | TD7 | with the list open, the row of the theme shown, Traditional, and no other has its check icon opaque | behaviour |
+/// | TD7 | with the list open, the row of the theme shown, Manuscript, and no other has its check icon opaque | behaviour |
+///
+/// ## Premises
+///
+/// A probe of the pinned GTK under `cage` measured that a click on a row of the list and Return
+/// in it raise the list's `activate` for the row shown too, as its `list.select-item` and
+/// `list.activate-item` actions do, open or closed, and that a set of the dropdown raises none.
 #[test]
 fn theme_control_is_set_without_a_choice_and_keeps_its_width_under_cage() {
     const SMOKE: &str = "theme_control_is_set_without_a_choice_and_keeps_its_width_under_cage";
@@ -813,10 +859,11 @@ fn theme_control_is_set_without_a_choice_and_keeps_its_width_under_cage() {
     );
     assert_eq!(
         field("chosen"),
-        [vec!["traditional"]],
-        "{SMOKE}: TD4: no set may run a choice, and the selection made on the dropdown must run \
-         one, of Traditional. A theme for each set that changed the position means a set ran \
-         Set Theme; none at all means a person's choice runs nothing"
+        [vec!["manuscript,traditional"]],
+        "{SMOKE}: TD4: no set may run a choice, and each choice from the list must run one, of \
+         Manuscript, the theme shown, then of Traditional. A theme for each set that changed \
+         the position means a set ran Set Theme; Traditional alone means a choice of the theme \
+         shown runs nothing; none at all means a person's choice runs nothing"
     );
     let widths: Vec<&str> = sets
         .iter()
@@ -841,8 +888,8 @@ fn theme_control_is_set_without_a_choice_and_keeps_its_width_under_cage() {
         .map(|mark| mark[0])
         .collect();
     assert!(
-        marks.len() == 3 && opaque == ["Traditional"],
-        "{SMOKE}: TD7: with the list open, the row of the theme shown, Traditional, and no other \
+        marks.len() == 3 && opaque == ["Manuscript"],
+        "{SMOKE}: TD7: with the list open, the row of the theme shown, Manuscript, and no other \
          must have its check icon opaque; the rows' marks are {marks:?}. No marks at all means \
          the list draws its rows through the button's factory"
     );
@@ -1472,14 +1519,17 @@ pub(crate) const EIT_B_Q_NAME: &str = "wolf_gnome_eit_b_q.txt";
 /// GT2's readback of S's window, as [`EIT_B_P_NAME`] is.
 pub(crate) const EIT_B_S_NAME: &str = "wolf_gnome_eit_b_s.txt";
 
+/// GT2's readback of T's window, as [`EIT_B_P_NAME`] is.
+pub(crate) const EIT_B_T_NAME: &str = "wolf_gnome_eit_b_t.txt";
+
 /// What GT2's exit codes mean, for failure messages.
 const EIT_B_CODES: &str = "Exit 16: a page script did not run: gdbus is not on PATH, its \
      org.gtk.Actions.Activate of the page-script action exited non-zero, or the app logged no \
      further answer line. 29: Neovim did not answer readback P, after Edit in Place. 30: Neovim \
-     did not answer readback Q or S, after a split.";
+     did not answer readback Q, S or T, after a split.";
 
 /// GT2's readings, in order, and whether each sets the probe.
-const EIT_B_READINGS: [(&str, bool); 8] = [
+const EIT_B_READINGS: [(&str, bool); 10] = [
     ("R1", true),
     ("R2", false),
     ("R3", false),
@@ -1488,10 +1538,12 @@ const EIT_B_READINGS: [(&str, bool); 8] = [
     ("R6", false),
     ("R7", false),
     ("R8", false),
+    ("R9", false),
+    ("R10", false),
 ];
 
 /// The markers [`EIT_B_BODY`] writes to stderr, in order; each splits the cage log.
-const EIT_B_MARKERS: [&str; 8] = [
+const EIT_B_MARKERS: [&str; 10] = [
     "EIT_B_M1_LOADED",
     "EIT_B_M2_MODERN",
     "EIT_B_M3_PALETTE",
@@ -1500,16 +1552,21 @@ const EIT_B_MARKERS: [&str; 8] = [
     "EIT_B_M6_Q_MODERN",
     "EIT_B_M7_P_AGAIN",
     "EIT_B_M8_S",
+    "EIT_B_M9_P_BACK",
+    "EIT_B_M10_T",
 ];
 
 /// Body of [`a_new_pane_takes_the_stored_default_and_a_command_sets_one_pane_under_cage`],
-/// appended to [`POINTER_PREAMBLE`], [`EXTRAS_HELPERS`], [`FR_HELPERS`] and [`SL_HELPERS`].
+/// appended to [`POINTER_PREAMBLE`], [`EXTRAS_HELPERS`], [`FR_HELPERS`], [`SL_HELPERS`] and
+/// [`TC_HELPERS`].
 ///
 /// It opens [`EIT_FILE`] in the lone pane P and runs `:WolfEditInPlace`; P, R1, M1. It types
 /// `:WolfPreviewThemeModern`; R2, M2, C1. It runs Preview Theme: Manuscript from the palette,
 /// queried as [`EIT_PALETTE_QUERY`]; R3, M3. `<C-w>v` makes Q; Q, R4, M4. `<C-w>w` goes to P;
 /// R5, M5. `<C-w>w` goes back to Q and `:WolfPreviewThemeModern` is typed there; R6, M6.
-/// `<C-w>w` goes to P; R7, M7. `<C-w>v` makes S of P; S, R8, M8.
+/// `<C-w>w` goes to P; R7, M7. `<C-w>v` makes S of P; S, R8, M8. `<C-w>p` goes back to P; R9,
+/// M9. `tc_choose_last` chooses Manuscript, the theme the header bar's control shows, and
+/// `<C-w>v` makes T of P; T, R10, M10.
 ///
 /// ## Exit codes it adds to [`POINTER_PREAMBLE`]'s 11-15
 ///
@@ -1517,7 +1574,7 @@ const EIT_B_MARKERS: [&str; 8] = [
 /// | --- | --- | --- |
 /// | `16` | a reading | a page script did not run, as [`SL_HELPERS`]' `page_script` exits |
 /// | `29` | P | Neovim did not answer after Edit in Place |
-/// | `30` | Q, S | Neovim did not answer after a split |
+/// | `30` | Q, S, T | Neovim did not answer after a split |
 const EIT_B_BODY: &str = r#"
 # The page's full load in the chosen theme; see THEME_SETTLE in extras.rs.
 THEME_SETTLE=4.0
@@ -1578,6 +1635,18 @@ read_back "$EIT_S" "[win_getid()]" 30
 page_script "$EIT_R8"
 echo EIT_B_M8_S >&2
 
+chord_w p
+sleep "$MOVE_SETTLE"
+page_script "$EIT_R9"
+echo EIT_B_M9_P_BACK >&2
+
+tc_choose_last
+chord_w v
+sleep "$FR_PAGE_SETTLE"
+read_back "$EIT_T" "[win_getid()]" 30
+page_script "$EIT_R10"
+echo EIT_B_M10_T >&2
+
 hsend quit
 exit 0
 "#;
@@ -1585,17 +1654,18 @@ exit 0
 /// GT2: **a Preview Theme command, typed or run from the palette, loads the page of the active
 /// pane that edits in place in that theme and makes it the default, which a new pane that never
 /// showed a page takes for its first; a command on one pane leaves the other's page alone; the
-/// header bar's control follows a command; and setting the control as the focus moves to a pane
-/// of another theme sets no default** (`specs/pane-model.md#preview-themes`,
-/// `specs/preview.md#loading-a-page`, `specs/window-toolbar.md#the-preview-theme-control`).
+/// header bar's control follows a command; setting the control as the focus moves to a pane of
+/// another theme sets no default; and choosing from it the theme it shows makes that theme the
+/// default** (`specs/pane-model.md#preview-themes`, `specs/preview.md#loading-a-page`,
+/// `specs/window-toolbar.md#the-preview-theme-control`).
 ///
 /// ## The scenario
 ///
 /// One launch in a lone pane at the default font, with `ACTIVE_RANGE_LOG_ENV` and
 /// [`SMOKE_PAGE_SCRIPT_ENV`] set. [`EIT_B_BODY`] walks P, which edits in place on [`EIT_FILE`],
-/// Q, the split `<C-w>v` makes of it, and S, the split it makes of P last, the page answering
-/// [`EIT_B_READINGS`] in turn. P, Q and S read `[win_getid()]`. C1 is read by OCR of the header
-/// bar's control, in TC's band.
+/// Q, the split `<C-w>v` makes of it, S, the split it makes of P next, and T, the split it makes
+/// of P last, the page answering [`EIT_B_READINGS`] in turn. P, Q, S and T read
+/// `[win_getid()]`. C1 is read by OCR of the header bar's control, in TC's band.
 ///
 /// ## Assertions
 ///
@@ -1604,8 +1674,8 @@ exit 0
 ///
 /// | ID | assertion | kind |
 /// | --- | --- | --- |
-/// | — | the scenario ran; P, Q and S each name a window, and no two are the same; the markers are in order; R1, R2, R3, R5 and R7 answer from P's window, R4 and R6 from Q's and R8 from S's | precondition |
-/// | — | R1's face is Traditional's alone | premise |
+/// | — | the scenario ran; the control's centre is inside the output; P, Q, S and T each name a window, and no two are the same; the markers are in order; R1, R2, R3, R5, R7 and R9 answer from P's window, R4 and R6 from Q's, R8 from S's and R10 from T's | precondition |
+/// | — | R1's face is Traditional's alone; R9's is Manuscript's alone, the theme the control shows when it is chosen | premise |
 /// | EB1 | R2's probe is gone and its face is Modern's alone | behaviour |
 /// | EB2 | C1: the header bar's control reads Modern's name, and not Traditional's | behaviour |
 /// | EB3 | R3's face is Manuscript's alone | behaviour |
@@ -1613,6 +1683,7 @@ exit 0
 /// | EB5 | R6's face, Q's after its command, is Modern's alone | behaviour |
 /// | EB6 | R7's probe, which R5 set, is kept and its face is Manuscript's alone | behaviour |
 /// | EB7 | R8's face, S's first page's, is Modern's alone: the default Q's command set | behaviour |
+/// | EB8 | R10's face, T's first page's, is Manuscript's alone: the default the choice of the theme the control showed set | behaviour |
 ///
 /// ## Premises
 ///
@@ -1625,6 +1696,11 @@ exit 0
 /// - The `<C-w>w` to P before S's split changes the theme the control shows, from Q's Modern to
 ///   P's Manuscript, so a set of the control that ran Set Theme would make Manuscript the default
 ///   S takes, and EB7 tells it from one that ran none.
+/// - `<C-w>p` from S, just made of P, goes back to P, as the pinned Neovim answers with the app's
+///   `init.lua`, so R9 reads P's page. TC's premises about the list hold, so `tc_choose_last`
+///   chooses the list's last row, Manuscript, which the control then shows.
+/// - A split takes the default rather than its pane's theme, which EB7 shows, so EB8 tells a
+///   choice of the theme shown that ran Set Theme from one that ran none.
 #[test]
 fn a_new_pane_takes_the_stored_default_and_a_command_sets_one_pane_under_cage() {
     const SMOKE: &str =
@@ -1638,61 +1714,74 @@ fn a_new_pane_takes_the_stored_default_and_a_command_sets_one_pane_under_cage() 
     let p_path = runtime_dir.join(EIT_B_P_NAME);
     let q_path = runtime_dir.join(EIT_B_Q_NAME);
     let s_path = runtime_dir.join(EIT_B_S_NAME);
+    let t_path = runtime_dir.join(EIT_B_T_NAME);
     let c1_png = runtime_dir.join("wolf_gnome_eit_b_c1.png");
     let c1_band = runtime_dir.join("wolf_gnome_eit_b_c1_control.png");
     let out_png = runtime_dir.join("wolf_gnome_eit_b_unused.png");
-    for path in [&p_path, &q_path, &s_path, &c1_png] {
+    for path in [&p_path, &q_path, &s_path, &t_path, &c1_png] {
         clear_evidence(path, SMOKE);
     }
+    let (tc_x, tc_y) = tc_click_point();
 
-    let body = format!("{EXTRAS_HELPERS}\n{FR_HELPERS}\n{SL_HELPERS}\n{EIT_B_BODY}");
+    let body = format!("{EXTRAS_HELPERS}\n{FR_HELPERS}\n{SL_HELPERS}\n{TC_HELPERS}\n{EIT_B_BODY}");
     let mut cmd = pointer_command(&body, &cwd, &runtime_dir, &out_png);
     eit_env(SMOKE, "b", &mut cmd, &runtime_dir, &EIT_B_READINGS);
     cmd.env("EIT_P", &p_path)
         .env("EIT_Q", &q_path)
         .env("EIT_S", &s_path)
+        .env("EIT_T", &t_path)
         .env("EIT_QUERY", EIT_PALETTE_QUERY)
-        .env("C1_PNG", &c1_png);
+        .env("C1_PNG", &c1_png)
+        .env("TC_X", tc_x.to_string())
+        .env("TC_Y", tc_y.to_string());
     let status = cmd
         .status()
         .expect("failed to spawn `cage` for the headless edit-in-place theme command scenario");
     if !eit_leg_exit(status) {
         assert_pointer_scenario_succeeded(SMOKE, status, &cwd, &out_png);
     }
+    let extents = read_output_extents(&cwd, SMOKE);
 
     // --- Preconditions ----------------------------------------------------------------
+    assert_inside_extents(SMOKE, "the control's centre", (tc_x, tc_y), extents);
     let evidence = Evidence {
         smoke: SMOKE,
         status,
-        files: &[&p_path, &q_path, &s_path, &c1_png],
+        files: &[&p_path, &q_path, &s_path, &t_path, &c1_png],
         codes: EIT_B_CODES,
     };
-    evidence.require(&[&p_path, &q_path, &s_path, &c1_png], "every leg");
-    let (p_win, q_win, s_win) = (
+    evidence.require(&[&p_path, &q_path, &s_path, &t_path, &c1_png], "every leg");
+    let (p_win, q_win, s_win, t_win) = (
         eit_win(&p_path, SMOKE),
         eit_win(&q_path, SMOKE),
         eit_win(&s_path, SMOKE),
+        eit_win(&t_path, SMOKE),
     );
     assert!(
-        p_win != q_win && s_win != p_win && s_win != q_win,
+        p_win != q_win
+            && s_win != p_win
+            && s_win != q_win
+            && ![p_win, q_win, s_win].contains(&t_win),
         "{SMOKE}: precondition: each <C-w>v must make a window of its own; P is {p_win}, Q \
-         {q_win} and S {s_win}"
+         {q_win}, S {s_win} and T {t_win}"
     );
     let log = SlLog::read(SMOKE, &runtime_dir, &EIT_B_MARKERS);
     log.print(SMOKE);
     let whose = |label: &str| match label {
         "R4" | "R6" => (q_win, "Q"),
         "R8" => (s_win, "S"),
+        "R10" => (t_win, "T"),
         _ => (p_win, "P"),
     };
-    let [r1, r2, r3, r4, r5, r6, r7, r8] = EIT_B_READINGS.map(|(label, _)| {
+    let [r1, r2, r3, r4, r5, r6, r7, r8, r9, r10] = EIT_B_READINGS.map(|(label, _)| {
         let (win, name) = whose(label);
         eit_answer(SMOKE, &log, label, win, name)
     });
     let c1 = tc_text(&c1_png, &c1_band, SMOKE);
     println!(
-        "{SMOKE} readings: P {p_win}, Q {q_win}, S {s_win}; R1 {r1:?}; R2 {r2:?}; R3 {r3:?}; R4 \
-         {r4:?}; R5 {r5:?}; R6 {r6:?}; R7 {r7:?}; R8 {r8:?}; the control reads C1 {c1:?}"
+        "{SMOKE} readings: P {p_win}, Q {q_win}, S {s_win}, T {t_win}; R1 {r1:?}; R2 {r2:?}; R3 \
+         {r3:?}; R4 {r4:?}; R5 {r5:?}; R6 {r6:?}; R7 {r7:?}; R8 {r8:?}; R9 {r9:?}; R10 {r10:?}; \
+         the control reads C1 {c1:?}"
     );
 
     // --- The assertions, collected ------------------------------------------------------
@@ -1786,6 +1875,33 @@ fn a_new_pane_takes_the_stored_default_and_a_command_sets_one_pane_under_cage() 
                  the default Q's command set, Modern; R8 is {r8:?}, whose face names {:?}. \
                  Manuscript means setting the header bar's control to P's theme ran Set Theme",
                 r8.themes()
+            )
+        },
+    );
+    pt_check(
+        &mut failures,
+        "premise",
+        r9.themes() == [PreviewTheme::Manuscript],
+        || {
+            format!(
+                "premise: back on P before the choice, P's page must be in Manuscript, the theme \
+                 the header bar's control then shows and the choice picks; R9 is {r9:?}, whose \
+                 face names {:?}",
+                r9.themes()
+            )
+        },
+    );
+    pt_check(
+        &mut failures,
+        "EB8",
+        r10.themes() == [PreviewTheme::Manuscript],
+        || {
+            format!(
+                "T, split from P once Manuscript, the theme the header bar's control showed, was \
+                 chosen from it, must load its first page in Manuscript, the default that choice \
+                 set; R10 is {r10:?}, whose face names {:?}. Modern, the default Q's command set, \
+                 means a choice of the theme shown ran no Set Theme",
+                r10.themes()
             )
         },
     );
