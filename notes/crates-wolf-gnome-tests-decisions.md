@@ -6,7 +6,9 @@ The rationale behind the decisions of [`crates/wolf-gnome/tests/README.md`](../c
 
 ## Deliberate test gaps
 
-The keystroke injector cannot click a header-bar menu button, and keyboard navigation to one is too fragile to be worth the flake, so no smoke opens the primary menu popover. The About dialog's row is reachable only from that popover, so its widget layer is covered by nothing. Its text is asserted from the compiled artifact instead, with every licence phrase re-typed in the test rather than imported, so the assertion is about what ships.
+No smoke clicks an item of the primary menu popover. An item whose action carries a chord, a drained command or a palette row is reached through those, which perform the same `UiAction`, and a font size smoke opens the popover with the pointer injector only to read its font size items.
+
+The About dialog's row is reachable only from that popover, so its widget layer is covered by nothing. Its text is asserted from the compiled artifact instead, with every licence phrase re-typed in the test rather than imported, so the assertion is about what ships.
 
 A header-bar button offers no probe click for Neovim to report back. Clicking Back or Forward would need a theme-owned inset pinned as a second measured constant, with nothing to cross-check it, or buttons distorted to buy hit margin. The sidebar's toggle group is clicked from such an inset anyway, because its state shows in its own pixels and its effect in the sidebar band, so a wrong target fails instead of passing.
 

@@ -94,7 +94,7 @@ A render node per row would need a custom widget with a `snapshot` vfunc in plac
 
 ## The coordinator and its windows
 
-Each process-scoped thing is there because a second copy would be wrong rather than wasteful: the one `AppStateStore`, the window stacking order, the config read, the `CellMetrics`, the `app.` actions, the launch plans, the readiness probe, the open channel's listener, the held `close-tab` commands, and the tab ids with the tabs moving between windows.
+Each process-scoped thing is there because a second copy would be wrong rather than wasteful: the one `AppStateStore`, the window stacking order, the config read, the launch `CellMetrics`, the `app.` actions, the launch plans, the readiness probe, the open channel's listener, the held `close-tab` commands, and the tab ids with the tabs moving between windows.
 
 [The coordinator and its windows](wolf-gnome/the-coordinator-and-its-windows.md) gives each reason, why restore is positional, why it maps the windows backmost first, each after the one behind it, how a request from outside Wolf is routed, and how a window command is carried out.
 
@@ -124,11 +124,15 @@ A pane's scrollbar is a control the pane's gesture tries before a pane drag's pr
 
 ## The accelerator namespace
 
-Every action lives in one table, and no Neovim key may become unreachable, so the namespace is `Ctrl+Shift+<letter>` with `Alt+Left` and `Alt+Right` the one exception. [The accelerator namespace](wolf-gnome/the-accelerator-namespace.md) states the invariant and what each chord costs.
+Every action lives in one table, and no Neovim key may become unreachable, so the namespace is `Ctrl+Shift+<letter>`, beside bare `Ctrl` chords over symbols, each bound at a measured price, and `Alt+Left` and `Alt+Right`, a deliberate exception. [The accelerator namespace](wolf-gnome/the-accelerator-namespace.md) states the invariant and what each chord costs.
 
 ## Typography
 
 The shared `wolf-config.yaml` is read once per process, at activate, next to the state store and before any window exists — the same point macOS reads it at, through the same resolution `wolf_ffi_load_config` uses. A config edit therefore takes effect on the next launch. An unresolvable preferences directory degrades with one message to the built-in defaults, matching the state store's convention; `wolf_core::load_or_create` creates the file when it is absent, which is why every smoke pins `WOLF_CONFIG_DIR`.
+
+**A tab's font size is the tab's own**, as on macOS, where a tab is a window with a size of its own. Increase Font Size and Decrease Font Size step the selected tab's size by `font_size_ui`'s step between its bounds, the ones macOS's `FontSizeSeam` holds, and Reset Font Size returns it to the launch size, which `config_seam::resolve_font_pt` answers. A new tab opens at the launch size and nothing saves a size. The tab's pane view holds the size, beside the launch cell for Reset, so a pane the tab gains later, a Neovim restart and a move to another window keep it.
+
+**A change reaches what is drawn at once, from the action, with no wake.** The pane view takes the new cell, with the statusbar strip's layout and fonts made from it, and sets again what it made from the old one: the command line's height, each pane's floor, each page's root style and an edit-in-place page's grid, every grid and session size, and the popups. It redraws every surface, and the canvases make new ones because their keys hold the cell. The pointer reads the cell at each event, and nothing sets the window's size, so it keeps it while each pane's floor fits.
 
 **`WOLF_FONT_PT` wins over the configured `font-size`**, and that is parity rather than a Linux quirk: `CellMetrics.defaultPointSize` gives the override the same precedence on macOS, [the crate README](../crates/wolf-gnome/README.md) documents it, and the compositor smokes drive it — the one that must let the config decide the size removes it on purpose. The rule lives in a pure seam that takes the override as an argument, so it is testable without touching the process environment.
 

@@ -4,11 +4,11 @@ Last verified at commit `b163dafd735756e06139260d1d0e58c03e2dac02`.
 
 A part of [the decisions of wolf-gnome's `src/`](../crates-wolf-gnome-src-decisions.md).
 
-A process-scoped coordinator sits above the window-scoped shell, and what lives up there is only what a second copy of would be wrong rather than merely wasteful: the one `AppStateStore`, the window stacking order, the one config read, the one `CellMetrics` measurement, the `app.`-namespace actions and the session's launch plans.
+A process-scoped coordinator sits above the window-scoped shell, and what lives up there is only what a second copy of would be wrong rather than merely wasteful: the one `AppStateStore`, the window stacking order, the one config read, the launch `CellMetrics` measurement, the `app.`-namespace actions and the session's launch plans.
 
 It also holds the test-only [readiness probe](../crates-wolf-gnome-src-decisions.md#the-readiness-file), whose condition spans every window a launch restores, the open channel's listener, the `close-tab` commands held until their tabs close, the tab ids with the tabs moving between windows, the channels to other machines, and the recent folders of every machine. Everything else is per-window and stays there.
 
-The config is read once so two windows cannot disagree about the font mid-session; the metrics because they are deterministic given the config and already shared by `Rc` inside a window; the plans because a launch restores a session rather than a window; and the stacking order because it ranks the windows against each other.
+The config is read once so two windows cannot disagree about the font mid-session; the launch metrics because they are deterministic given the config and every new tab opens at them; the plans because a launch restores a session rather than a window; and the stacking order because it ranks the windows against each other.
 
 The listener lives up there because a state directory has one socket, a second bind is refused as in use, and a request can name a tab of any window; the held commands because a tab can close in a window other than the one it was in when its command came; and the tab ids because a tab keeps its id when it moves ([below](#moving-a-tab-between-windows)). The store's reason is sharper.
 

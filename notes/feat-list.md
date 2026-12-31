@@ -138,6 +138,7 @@ The GTK sidebar re-roots from one settle point, on the working directory Neovim 
 | Unified toolbar (sidebar toggle, nav, title)    | `feat/nav-buttons` (`96d2c97`) / `linux-feat/nav-history` | [x]   | [x]   |
 | Toolbar Edit / Edit in Place / Preview group    | `pane-modes`                                              | [x]   | [ ]   |
 | Toolbar preview theme control                   | `pane-modes`                                              | [x]   | [x]   |
+| Font size commands, each tab's own size         | `pane-modes`                                              | [x]   | [x]   |
 | Native tabs, one Neovim per tab                 | `feat/window-tabs`                                        | [x]   | [x]   |
 | Application state persistence                   | `feat/remember-working-directory`                         | [x]   | [x]   |
 | Pane-layout persistence across relaunch         | `feat/macos-pane-dividers` (`5f8becb`)                    | [x]   | [x]   |
@@ -148,9 +149,9 @@ The GTK sidebar re-roots from one settle point, on the working directory Neovim 
 | Close Window and Quit, refusing unsaved changes | `close-commands-2`                                        | [x]   | [x]   |
 | ⌘N opens a new untitled Markdown buffer         | `feat/colon-q-remapping` (`0266b96`)                      | [x]   | [x]   |
 
-`wolf-gnome` calls `WolfCore::drain_commands()` on every render wake, behind a total `Command` to `UiAction` mapping in `command_action.rs` with no catch-all arm, so a new core command fails to compile until it is classified. Every command dispatches except `HideApplication`, which has no GNOME equivalent since the shell owns window visibility, and the font-size commands (`ResetFontSize`, `IncreaseFontSize`, `DecreaseFontSize`), which are deferred with a distinct printed reason.
+`wolf-gnome` calls `WolfCore::drain_commands()` on every render wake, behind a total `Command` to `UiAction` mapping in `command_action.rs` with no catch-all arm, so a new core command fails to compile until it is classified. Every command dispatches except `HideApplication`, which has no GNOME equivalent since the shell owns window visibility.
 
-The Linux multiple-windows box means N windows in one process: a coordinator owns the single state store, the one config read and the one cell measurement, while each window carries its own tabs, each with its own captive Neovim and its own wake, and its own entry in the saved window state. New Window opens a fresh empty window at the active window's normal size and inherits nothing else — not the working directory, not the layout — which is macOS's behaviour for the same row.
+The Linux multiple-windows box means N windows in one process: a coordinator owns the single state store, the one config read and the launch cell measurement, while each window carries its own tabs, each with its own captive Neovim and its own wake, and its own entry in the saved window state. New Window opens a fresh empty window at the active window's normal size and inherits nothing else — not the working directory, not the layout — which is macOS's behaviour for the same row.
 
 A GTK window carries an `adw::TabBar` over N live `adw::TabPage`s, each running its own captive Neovim: `Ctrl+Shift+T`, the New Tab menu item and `:WolfNewTab` open in that window the empty tab New Window opens, with a Neovim of its own, and closing a tab shuts its Neovim down. Closing the last tab closes the window, because a window with no tab holds no editor.
 

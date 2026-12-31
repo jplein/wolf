@@ -15,7 +15,7 @@ Each file's `//!` doc says what it covers.
 
 Most test the library's pure code, with no display, Neovim or compositor: keys; a pane drag's gesture and its ghost's place; a scrollbar's geometry in rows, its presses, its drag's pace and its fade; the layout's arithmetic, pane damage and a wake's passes; the preview, with its editor cells, theme-change load, patch rule and the body it holds back during a full load; the page a pane hosts and, for an edit-in-place page, its frames, grid, scripts, menus, view and presses.
 
-They also cover the sidebar, the overlays and the pickers; tabs and windows; the titlebar, the header bar's pane mode group and theme control, and the command line; the saved state and opening files; terminal panes; the session and remote seams; Save As; the About text; and the frame-time instrument with nothing armed.
+They also cover the sidebar, the overlays and the pickers; tabs and windows, and a tab's font size; the titlebar, the header bar's pane mode group and theme control, and the command line; the saved state and opening files; terminal panes; the session and remote seams; Save As; the About text; and the frame-time instrument with nothing armed.
 
 The rest cover what pure code cannot reach:
 
@@ -54,8 +54,8 @@ A file with `mod common;` never defines a name the module defines or re-exports,
 
 What this front-end does that is deliberately not smoked, and what covers it instead where anything does ([why](../../../notes/crates-wolf-gnome-tests-decisions.md#deliberate-test-gaps)).
 
-- **The primary menu popover.** The action namespace's tests check that every item names a declared action with its command's title, and the smokes reach items' actions by their chords, the command drain and the palette. No smoke activates `win.close-tab`, though the Close Tab smoke runs its `UiAction` from the palette.
-- **The About dialog**, reachable only from that popover. The tests of [`about.rs`](../src/about.rs) and `about_notices.rs` assert its text's licence phrases, `actions.rs` pins its row and `command_action.rs` its `UiAction`.
+- **A click on an item of the primary menu.** The action namespace's tests check that every item names a declared action with its command's title, a font size smoke reads its font size items off the open popover, and the smokes reach items' actions by their chords, the command drain and the palette.
+- **The About dialog**, reachable only from the primary menu. The tests of [`about.rs`](../src/about.rs) and `about_notices.rs` assert its text's licence phrases, `actions.rs` pins its row and `command_action.rs` its `UiAction`.
 - **A click on the header bar's Back and Forward buttons.** The Alt+Left smoke drives the action Back activates, and the tables of [`nav_ui.rs`](../src/nav_ui.rs) cover the buttons' sensitivity and per-pane rules. [`smoke_headless/sidebar_toggles.rs`](smoke_headless/sidebar_toggles.rs) does click the sidebar's toggle group.
 - **The Files/Search group's insensitivity in a project-less window.** No smoke clicks the group there, and nothing asserts that `apply_selected_tab` desensitizes it.
 - **The pane mode group as a person sees it**: its icons on a dark and a light header bar and dimmed while disabled, a real click's look, its tooltips on hover, and a window at the header bar's minimum width, which `cage`'s maximized window never is. The smoke `pane_mode_toggles.rs` reads its place and colours, and the icons and tooltips of a group it builds.

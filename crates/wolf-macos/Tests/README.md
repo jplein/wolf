@@ -23,6 +23,7 @@ Each of these Swift files, in `WolfKeyMapTests/` unless its bullet links one in 
 - `PaneModeToolbarSeamTests.swift`'s PS1 to PS8, with [`pane_mode_ui.rs`](../../wolf-gnome/tests/pane_mode_ui.rs), whose PS8 names the symbolic icons and no toolbar identifier.
 - `PreviewThemeToolbarSeamTests.swift`'s TS1 and TS2, with [`preview_theme_ui.rs`](../../wolf-gnome/tests/preview_theme_ui.rs), which names Manuscript over a list without it where the Swift names `sepia`.
 - `PaneZoomTests.swift`'s K10, with K10 in [`pane_render.rs`](../../wolf-gnome/tests/pane_render.rs).
+- `FontSizeSeamTests.swift`'s step, bound and clamp cases, with [`font_size_ui.rs`](../../wolf-gnome/tests/font_size_ui.rs).
 - `PaneDragSeamTests.swift`'s PD1 to PD9 and PD11 to PD16, with [`pane_drag.rs`](../../wolf-gnome/tests/pane_drag.rs).
 - `TerminalPickerSeamTests.swift`, with [`terminal_picker.rs`](../../wolf-gnome/tests/terminal_picker.rs).
 - `WakePassTests.swift`, with [`wake_pass.rs`](../../wolf-gnome/tests/wake_pass.rs).

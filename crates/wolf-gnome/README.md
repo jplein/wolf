@@ -63,7 +63,7 @@ nix develop --command cargo test -p wolf-gnome
 
 After editing `flake.nix`, use `nix develop --command` explicitly: an already-loaded direnv environment is stale and has no GTK.
 
-Running needs a Wayland or X11 session, or the headless compositor the smoke tests launch. `WOLF_FONT_PT` overrides the configured `font-size` and wins over it ([typography](../../notes/crates-wolf-gnome-src-decisions.md#typography)). `WOLF_CONFIG_DIR` overrides where `wolf-config.yaml` is read and created, and belongs to [`config.rs`](../wolf-core/src/config.rs).
+Running needs a Wayland or X11 session, or the headless compositor the smoke tests launch. `WOLF_FONT_PT` overrides the configured `font-size` and wins over it ([typography](../../notes/crates-wolf-gnome-src-decisions.md#typography)). That size is the one each tab opens at, and Increase Font Size, Decrease Font Size and Reset Font Size, at `Ctrl+=`, `Ctrl+-` and `Ctrl+0`, change the selected tab's alone. `WOLF_CONFIG_DIR` overrides where `wolf-config.yaml` is read and created, and belongs to [`config.rs`](../wolf-core/src/config.rs).
 
 `WOLF_STATE_DIR` overrides where the `wolf.sqlite` database and the per-project swap directories are kept. `WOLF_INIT_LUA` names the captive `runtime/nvim/init.lua` outright, ahead of both paths the binary would otherwise resolve, and is deliberately not checked for existence, so a typo fails loudly instead of falling through to another file.
 
