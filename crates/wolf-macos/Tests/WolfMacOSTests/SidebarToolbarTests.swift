@@ -154,9 +154,9 @@ final class SidebarToolbarTests: XCTestCase {
     return sent
   }
 
-  /// The toolbar runs separator, Back, Forward, the control, then a flexible space and the pane
-  /// mode control, with no system sidebar toggle; the control's item is navigational, and its
-  /// two segments carry the seam's tooltips.
+  /// The toolbar runs separator, Back, Forward, the control, then a flexible space, the preview
+  /// theme control and the pane mode control, with no system sidebar toggle; the control's item
+  /// is navigational, and its two segments carry the seam's tooltips.
   func testTheToolbarHoldsTheControlAfterBackAndForward() {
     guard let fixture = SidebarToolbarFixture() else { return }
     defer { fixture.shutdown() }
@@ -166,12 +166,12 @@ final class SidebarToolbarTests: XCTestCase {
       [
         .sidebarTrackingSeparator, MainWindow.backItemIdentifier,
         MainWindow.forwardItemIdentifier, MainWindow.sidebarPanelsItemIdentifier,
-        .flexibleSpace, MainWindow.paneModeItemIdentifier,
+        .flexibleSpace, MainWindow.previewThemeItemIdentifier, MainWindow.paneModeItemIdentifier,
       ],
       "the toolbar must run tracking separator, Back, Forward, sidebar control, flexible space,"
-        + " pane mode control, but it runs \(ids.map(\.rawValue)). A toggleSidebar entry means the"
-        + " system toggle is still installed; the control ahead of Back means it does not follow"
-        + " Back and Forward")
+        + " preview theme control, pane mode control, but it runs \(ids.map(\.rawValue)). A"
+        + " toggleSidebar entry means the system toggle is still installed; the control ahead of"
+        + " Back means it does not follow Back and Forward")
     XCTAssertFalse(
       ids.contains(.toggleSidebar), "the system sidebar toggle must be gone from the toolbar")
 

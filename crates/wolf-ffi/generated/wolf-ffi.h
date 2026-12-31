@@ -1124,6 +1124,7 @@ void* __swift_bridge__$FfiPaneLayout$pane_wins(void* self);
 void* __swift_bridge__$FfiPaneLayout$pane_grids(void* self);
 void* __swift_bridge__$FfiPaneLayout$pane_terminals(void* self);
 void* __swift_bridge__$FfiPaneLayout$pane_themes(void* self);
+void* __swift_bridge__$FfiPaneLayout$default_theme(void* self);
 void* __swift_bridge__$FfiPaneLayout$pane_in_place(void* self);
 void* __swift_bridge__$FfiPaneLayout$theme_names(void* self);
 void* __swift_bridge__$FfiPaneLayout$theme_titles(void* self);

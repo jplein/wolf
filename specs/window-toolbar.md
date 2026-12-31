@@ -28,6 +28,20 @@ On GNOME each button shows `pane-mode-<kind>-symbolic.svg` in the header bar's t
 
 Each button's tooltip and its accessibility description is its command's title, and the group is named Pane Mode where the toolbar names its items.
 
+## The preview theme control
+
+On macOS the toolbar of every tab's window holds a preview theme control between the flexible space and the group, so that it stands left of the group. Its width is the same whichever theme it shows.
+
+It shows the active pane's theme by its title. For an active pane that has none, such as a terminal pane, and in a tab with no pane, it shows the default the layout holds, and before core has published either, the first theme `PaneLayout::themes` gives. A name that list does not hold counts as none.
+
+Its menu lists every theme `PaneLayout::themes` gives, by its title and in that order, and the theme it shows has the checkmark.
+
+It is enabled while the active pane shows a page: a Preview pane, or an Edit in place pane on a Markdown file. It is disabled wherever else [Set Theme](pane-model.md#preview-themes) would do nothing: in an Edit pane whatever its file, an Edit in place pane whose file is not Markdown and a terminal pane, with the drawer active and in a tab with no pane. A disabled control still shows a theme as above.
+
+A choice runs Set Theme on the active pane with that theme, so that the pane's page loads in it and it becomes the default. The control is then set from the pane, so a choice core did not take leaves the pane's theme showing, and the keyboard stays where it was.
+
+Its tooltip reads "Preview theme", and it is named Preview Theme where the toolbar names its items.
+
 ## Tests
 
 On macOS, [`PaneModeToolbarSeamTests.swift`](../crates/wolf-macos/Tests/WolfKeyMapTests/PaneModeToolbarSeamTests.swift) holds what the group shows over every combination of what it reads of the active pane, and which click switches the pane.

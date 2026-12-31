@@ -1,7 +1,6 @@
 //! Tests for `wolf_gnome::preview_theme_label`: the theme label and its chevron at the right end
 //! of a preview strip's text span, the file name giving way to them first, and what a press on
-//! the strip lands on. The cases share their ids and bounds with the Swift tests of
-//! `PreviewThemeLabel`.
+//! the strip lands on.
 //!
 //! Pure: no display, no Neovim and no compositor. Every case lays a label 68 px wide in a 14 px
 //! font over a span from x 20, on a line from y 3 18 px tall. Each expected value comes from the

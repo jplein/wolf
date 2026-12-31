@@ -244,17 +244,18 @@ final class PaneModeToolbarTests: XCTestCase {
     return rep.tiffRepresentation
   }
 
-  /// PT1. The control is the toolbar's last item, a flexible space ahead of it, in a toolbar
-  /// that takes no customisation. Each segment's tooltip and its image's description are its
-  /// command's registry title, the item's label names it, and the control, once enabled,
+  /// PT1. The control is the toolbar's last item, the preview theme control ahead of it, in a
+  /// toolbar that takes no customisation. Each segment's tooltip and its image's description are
+  /// its command's registry title, the item's label names it, and the control, once enabled,
   /// refuses first responder, so a click leaves the keys where they were.
   func testTheControlEndsTheToolbarNamedByItsCommandsTitles() {
     guard let fixture = PaneModeToolbarFixture() else { return }
     defer { fixture.shutdown() }
     let ids = fixture.window.toolbar?.items.map(\.itemIdentifier) ?? []
     XCTAssertEqual(
-      Array(ids.suffix(2)), [.flexibleSpace, MainWindow.paneModeItemIdentifier],
-      "the control must be the toolbar's last item with a flexible space ahead of it, which"
+      Array(ids.suffix(2)),
+      [MainWindow.previewThemeItemIdentifier, MainWindow.paneModeItemIdentifier],
+      "the control must be the toolbar's last item, after the preview theme control, which"
         + " puts it at the trailing edge, but the toolbar runs \(ids.map(\.rawValue))")
     XCTAssertEqual(
       fixture.window.toolbar?.allowsUserCustomization, false,

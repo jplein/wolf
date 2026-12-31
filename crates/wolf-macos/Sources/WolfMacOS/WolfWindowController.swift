@@ -441,6 +441,7 @@ final class WolfWindowController: NSObject, NSWindowDelegate, HistoryNavigating,
     // `paintedGeneration` is this full pass's, read before its syncs, so a snapshot that moved
     // since holds the pane mode control.
     if let paintedGeneration { window?.refreshPaneModeToolbar(since: paintedGeneration) }
+    window?.refreshPreviewThemeToolbar()
     // An empty-state window never scans or reroots; the first wake after `didOpenFolder()` reroots
     // the tree at the opened folder.
     if hasFolder {

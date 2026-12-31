@@ -6,13 +6,13 @@ Core keeps each tab's pane model: the tree of editor panes, each pane's binding 
 
 `WolfCore::sync_panes` advances the model on the caller's thread: it takes the layout intents and what Neovim reported since the last call, carries out what they cause, and publishes the result. A front-end calls it from each wake and then reads `pane_layout`, a shared, immutable `PaneLayout`. A caller that reads the layout never calls `drain_intents`, because both take the same intents. A call made while one runs returns at once.
 
-`PaneLayout` holds a `version`, `0` before anything is published and one more per published change; the tree as `root`, `None` until the first pane binds and while every tree pane has closed; the drawer's pane and its share; every bound pane's binding to its window, grid and terminal session, with an edit pane's mode as `edit_mode` and a pane's preview theme once it has one, however it took it, the tree's leaves depth-first and then the drawer; the active pane; the zoomed pane; and the restore's phase.
+`PaneLayout` holds a `version`, `0` before anything is published and one more per published change; the tree as `root`, `None` until the first pane binds and while every tree pane has closed; the drawer's pane and its share; every bound pane's binding to its window, grid and terminal session, with an edit pane's mode as `edit_mode` and a pane's preview theme once it has one, however it took it, the tree's leaves depth-first and then the drawer; the active pane; the zoomed pane; the restore's phase; and the default theme.
 
 A tree split carries its orientation, one weight per child and its children: a `Vertical` split places its children side by side and divides width, a `Horizontal` one stacks them and divides height.
 
 `shown_terminals` names the sessions the pane area shows: every pane's, or the zoomed pane's alone while it is bound. A pane id is allocated from 1 per core and never reused, a Neovim restart included.
 
-`PaneLayout::themes` lists every theme a pane may take, Traditional first, each with the display name `PreviewTheme::title` gives, so a front-end keeps no list of its own.
+`PaneLayout::themes` lists every theme a pane may take, Traditional first, each with the display name `PreviewTheme::title` gives, so a front-end keeps no list of its own. `PaneLayout::default_theme` is the default as [Preview themes](#preview-themes) says core last read or set it, for a front-end to show for an active pane that has no theme, and `None` until core has read it.
 
 Both front-ends read the layout, and neither keeps a pane tree of its own.
 
@@ -158,6 +158,8 @@ Every pane has a preview theme of its own, one of those [the stylesheet](markdow
 So a pane that goes back to its source and previews again, previews another document by a followed link, a source switch or any other path, or goes from a preview to an edit-in-place page or back, keeps the theme it had. A pane that has shown neither kind of page, and took no theme from a restore, has none: an edit pane that edits in place takes none while its window shows no named Markdown buffer, and a split of a pane is a new pane, which takes the default at its first page.
 
 The default is the theme the person chose last, which `wolf.sqlite` keeps ([application-state.md §1](application-state.md#1-storage)). Core reads it when a pane first shows a page, never from a copy of its own, so a choice made in one tab reaches a pane that first shows one in another, and changing it changes no pane that has a theme. A restored preview pane, and a restored edit pane that edits in place, takes the theme its saved pane holds instead ([§2](application-state.md#pane)), unless it restores empty ([§5](application-state.md#5-restoring-at-launch)).
+
+The layout's `default_theme` is the default as core last read it, which core does while it holds none and whenever a pane first shows a page, or as Set Theme last set it. No pane takes it, so it can be behind a choice made in another tab until core next reads the default, while a pane that first shows a page takes the one read at that moment.
 
 Set Theme sets the theme of a pane that shows a page of either kind and makes that theme the default, and does nothing for a pane that shows neither. The commands Preview Theme: Traditional, Preview Theme: Modern and Preview Theme: Manuscript, `:WolfPreviewThemeTraditional`, `:WolfPreviewThemeModern` and `:WolfPreviewThemeManuscript`, each run Set Theme on the active pane with their theme, so on a pane that shows no page they do nothing.
 

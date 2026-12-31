@@ -208,7 +208,7 @@ The document deliberately differs from the saved tree's own serde shape, so core
 
 ### Output: the pane layout (core → front-end)
 
-Core keeps each tab's pane model: the tree of editor panes, each pane's window, grid, terminal session and preview theme, each edit pane's mode, the active pane, the zoom, the drawer and its share, and the restore of a saved tab. `sync_panes`, called from a front-end's wake, advances it from the intents and the snapshot, and the front-end then reads the published `PaneLayout`, a snapshot under a wake.
+Core keeps each tab's pane model: the tree of editor panes, each pane's window, grid, terminal session and preview theme, each edit pane's mode, the default theme as it last read or set it, the active pane, the zoom, the drawer and its share, and the restore of a saved tab. `sync_panes`, called from a front-end's wake, advances it from the intents and the snapshot, and the front-end then reads the published `PaneLayout`, a snapshot under a wake.
 
 Operations reach it through `pane_op` (split, close, resize, move, focus, zoom, the drawer and a pane's theme), `place_file`, `other_pane_window`, `restore_panes` and `edit_in_place`.
 

@@ -148,9 +148,8 @@ extension PaneContainerView {
   /// whenever its body version moves or its pane's theme changes (the live-on-change gate; core
   /// renders a keystroke burst on its own cadence). Every such window is recorded in `pageKinds`,
   /// so `scrollbar(of:at:)` gives the pane no scrollbar, and a preview's grid in
-  /// `previewNamesByGrid`, so `paintStatusbar` shows `Preview: <name>`, and each page's grid with
-  /// its pane's theme's display name in `previewThemeTitlesByGrid`, for the strip's theme label.
-  /// Web views for windows that no longer host a page (or closed) are removed.
+  /// `previewNamesByGrid`, so `paintStatusbar` shows `Preview: <name>`. Web views for windows
+  /// that no longer host a page (or closed) are removed.
   ///
   /// A preview whose pane zoom hides stays live: its web view is kept, or created,
   /// with `isHidden` set, and it keeps reloading. A removed one would reload and lose
@@ -203,7 +202,6 @@ extension PaneContainerView {
     previewNamesByGrid.removeAll(keepingCapacity: true)
     previewDisplayPathsByGrid.removeAll(keepingCapacity: true)
     previewFullWidthByGrid.removeAll(keepingCapacity: true)
-    previewThemeTitlesByGrid.removeAll(keepingCapacity: true)
     var liveWins = Set<Int64>()
     var current: [Int64: PreviewSeam.PreviewLoad] = [:]
     var currentCursors: [Int64: PreviewScrollSeam.CursorPos] = [:]
@@ -241,7 +239,6 @@ extension PaneContainerView {
       let sourceFullWidth = document.fullWidth
       previewFullWidthByGrid[grid] = sourceFullWidth
       let paneTheme = published.paneThemes[pane]
-      previewThemeTitlesByGrid[grid] = published.themes.first { $0.name == paneTheme }?.title
 
       // `PreviewLoad` keeps the cursor out, so a cursor-only change cannot arm the reload. Version 0
       // is no body yet, and a pane with no theme yet has no load either.

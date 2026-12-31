@@ -89,6 +89,10 @@ pub struct PaneLayout {
     pub zoomed: Option<PaneId>,
     /// Where the restore of a saved tab stands.
     pub restore: RestorePhase,
+    /// The default theme as the model last read or set it, which a front-end shows for a pane
+    /// that has none; `None` until the model has read it. No pane takes it: a pane that first
+    /// shows a page takes the default read at that moment.
+    pub default_theme: Option<PreviewTheme>,
 }
 
 impl Default for PaneLayout {
@@ -102,6 +106,7 @@ impl Default for PaneLayout {
             active: None,
             zoomed: None,
             restore: RestorePhase::None,
+            default_theme: None,
         }
     }
 }
@@ -521,6 +526,9 @@ pub(crate) struct PaneModel {
     /// The pane that a split of it leaves plain, once the split's pane has taken its mode, in the
     /// next pass over the layout intents; see [`plain_after_split`](Self::plain_after_split).
     split_plain: Option<PaneId>,
+    /// The default theme as last read or set here, which the layout publishes. Another session
+    /// server may have stored another since.
+    default_theme: Option<PreviewTheme>,
 }
 
 impl PaneModel {
@@ -543,6 +551,7 @@ impl PaneModel {
             opens: VecDeque::new(),
             split_left: None,
             split_plain: None,
+            default_theme: None,
         }
     }
 
@@ -591,6 +600,7 @@ impl PaneModel {
             active: self.active,
             zoomed: self.zoomed,
             restore: self.restore.phase(),
+            default_theme: self.default_theme,
         }
     }
 
@@ -710,6 +720,7 @@ impl PaneModel {
                 let showing = win.is_some_and(|w| view.shows_page(w));
                 if let Some(target) = self.bound.get_mut(&pane).filter(|_| showing) {
                     target.theme = Some(theme);
+                    self.default_theme = Some(theme);
                     fx.push(PaneEffect::WriteDefaultTheme(theme));
                 }
             }
@@ -718,24 +729,26 @@ impl PaneModel {
         fx
     }
 
-    /// Asks for the stored default when a bound pane shows a page with no theme yet. It is read
-    /// anew each time, never kept, since every session server is a process of its own and
-    /// another may have changed it.
+    /// Asks for the stored default when the model holds no copy of it, and when a bound pane
+    /// shows a page with no theme yet. Such a pane takes the default read then, never the copy,
+    /// since every session server is a process of its own and another may have changed it.
     fn ask_default_theme(&self, view: &View, fx: &mut Vec<PaneEffect>) {
         let unthemed = |b: &Bound| b.theme.is_none() && view.shows_page(b.win);
-        if self.bound.values().any(unthemed) {
+        if self.default_theme.is_none() || self.bound.values().any(unthemed) {
             fx.push(PaneEffect::ReadDefaultTheme);
         }
     }
 
     /// The stored `default`, read for [`PaneEffect::ReadDefaultTheme`] with `view` read after
-    /// it: every bound pane showing a page with no theme yet takes it.
+    /// it: every bound pane showing a page with no theme yet takes it, and it is the model's
+    /// copy from then on.
     pub(crate) fn theme_new_pages(&mut self, default: PreviewTheme, view: &View) {
         for bound in self.bound.values_mut() {
             if bound.theme.is_none() && view.shows_page(bound.win) {
                 bound.theme = Some(default);
             }
         }
+        self.default_theme = Some(default);
     }
 
     /// Records saved tab `content`, as saved, to restore on a later sync, replacing an earlier

@@ -1,4 +1,4 @@
-// An edit-in-place page in its pane's theme, its theme label and the Preview Theme commands, live.
+// An edit-in-place page in its pane's theme, the toolbar's theme control and the commands, live.
 
 import AppKit
 import WebKit
@@ -9,14 +9,15 @@ import XCTest
 
 /// The page of an edit pane that edits in place renders in its pane's theme
 /// (specs/pane-model.md#preview-themes, specs/preview.md#edit-in-place-pages): a pane that never
-/// showed a page loads its first in the stored default, a theme chosen from the pane's label or
-/// by a Preview Theme command loads the page again in full in that theme
+/// showed a page loads its first in the stored default, a theme chosen through the toolbar's
+/// control or by a Preview Theme command loads the page again in full in that theme
 /// (specs/preview.md#loading-a-page), after which the page stands as after any full load: its
 /// cell is the theme's, the grid fits it, the frame and the search matches are presented again
 /// and a typed character reaches it (specs/edit-in-place.md#presenting-frames,
 /// specs/edit-in-place.md#the-panes-grid, specs/page-search.md#search-matches). Typing presents
-/// frames with no full load, the pane keeps its theme as a preview and back, and the label shows
-/// exactly while the pane shows a page and arms no pane drag (specs/pane-model.md#moving-a-pane).
+/// frames with no full load, the pane keeps its theme as a preview and back, and the toolbar's
+/// control is enabled exactly while the pane shows a page
+/// (specs/window-toolbar.md#the-preview-theme-control).
 ///
 /// Each test starts from `EditInPlaceViewFixture.loaded(source:)`: its lone pane P edits in place
 /// on `probe.md`, its page loaded in Traditional, the stored default. The target's tests share one
@@ -28,9 +29,10 @@ import XCTest
 /// present. A page's theme is read from its body's computed `fontFamily`, which names that
 /// theme's face first.
 ///
-/// No screen means no menu tracking, so a test that presses a label stands a recorder in for
-/// `presentThemeMenu` and chooses with `performActionForItem(at:)`, as `PreviewThemeMenuTests`
-/// does.
+/// The fixture's window has no toolbar, so a test chooses a theme through
+/// `PaneContainerView.chooseActivePaneTheme(_:)`, which the toolbar control's action calls, and
+/// reads what the control shows from `PaneContainerView.previewThemeState`, which the control is
+/// set from. `PreviewThemeToolbarTests` covers the control itself.
 ///
 /// ## Premises
 ///
@@ -43,16 +45,16 @@ import XCTest
 ///   (`crates/wolf-core/src/markdown/themes/manuscript.css`), and no theme's body `font-family`
 ///   names another's.
 /// - P4: a split of a pane that edits in place edits in place on the same file, as core's IT2 in
-///   `crates/wolf-core/tests/in_place_theme.rs` asserts. ET1 and ET5 check it first.
+///   `crates/wolf-core/tests/in_place_theme.rs` asserts. ET1 checks it first.
 ///
 /// | ID | Test |
 /// | --- | --- |
 /// | ET1 | `testANewPaneLoadsItsFirstPageInTheStoredDefault` |
-/// | ET2 | `testAThemeChosenFromTheLabelLoadsThePageInThatTheme` |
+/// | ET2 | `testAThemeChosenThroughTheControlLoadsThePageInThatTheme` |
 /// | ET3 | `testTypingInModernTakesNoFullLoad` |
 /// | ET4 | `testThePaneKeepsItsThemeAsAPreviewAndBack` |
-/// | ET5 | `testTheLabelShowsWhileThePaneShowsItsPageAndArmsNoDrag` |
-/// | ET6 | `testAPreviewThemeCommandLoadsThePageAsTheMenuDoes` |
+/// | ET5 | `testTheControlIsEnabledExactlyWhileThePaneShowsItsPage` |
+/// | ET6 | `testAPreviewThemeCommandLoadsThePageAsTheControlDoes` |
 @MainActor
 final class EditInPlaceThemeTests: XCTestCase {
 
@@ -194,41 +196,10 @@ final class EditInPlaceThemeTests: XCTestCase {
       + " \(String(describing: container.pageKinds[win]))"
   }
 
-  /// Presses pane `pane`'s label at its centre with a recorder standing in for
-  /// `presentThemeMenu`, and answers the menus it recorded; `nil`, with the test failed as a
-  /// premise, when the pane shows no label.
-  private func pressLabel(
-    _ fixture: Fixture, of pane: PaneId, file: StaticString = #filePath, line: UInt = #line
-  ) -> [NSMenu]? {
-    let container = fixture.container
-    var presented: [NSMenu] = []
-    container.presentThemeMenu = { menu, _, _ in presented.append(menu) }
-    guard let label = container.previewThemeLabel(ofPane: pane)?.layout.label else {
-      XCTFail("premise: pane \(pane) shows its theme label", file: file, line: line)
-      return nil
-    }
-    let at = CGPoint(x: label.x + label.w / 2, y: label.y + label.h / 2)
-    guard let down = fixture.base.mouseEvent(.leftMouseDown, at: at, file: file, line: line),
-      let up = fixture.base.mouseEvent(.leftMouseUp, at: at, file: file, line: line)
-    else { return nil }
-    container.mouseDown(with: down)
-    container.mouseUp(with: up)
-    return presented
-  }
-
-  /// Chooses the item titled `title` from `menu`; `false`, with the test failed as a premise,
-  /// when it lists none.
-  private func choose(
-    _ title: String, from menu: NSMenu, file: StaticString = #filePath, line: UInt = #line
-  ) -> Bool {
-    guard let index = menu.items.firstIndex(where: { $0.title == title }) else {
-      XCTFail(
-        "premise: the theme menu lists \(title): \(menu.items.map(\.title))", file: file,
-        line: line)
-      return false
-    }
-    menu.performActionForItem(at: index)
-    return true
+  /// What the toolbar control shows over the active pane, for a failure message.
+  private func shownState(_ fixture: Fixture) -> String {
+    let shown = fixture.container.previewThemeState
+    return "enabled \(shown.enabled) on \(String(describing: shown.selected))"
   }
 
   /// The window of the split `<C-w>v` made from P, which edits in place on `probe.md` (P4), once
@@ -263,8 +234,8 @@ final class EditInPlaceThemeTests: XCTestCase {
   // MARK: - ET1
 
   /// ET1. With the default set to Modern on P, a split Q, a pane that never showed a page, loads
-  /// its first page in Modern; Manuscript chosen from Q's label loads Q's page in it and leaves
-  /// P's page in Modern, unreloaded.
+  /// its first page in Modern; Manuscript chosen for Q, the active pane, as the toolbar's control
+  /// chooses, loads Q's page in it and leaves P's page in Modern, unreloaded.
   func testANewPaneLoadsItsFirstPageInTheStoredDefault() {
     guard let fixture = Fixture.loaded(source: Self.source) else { return }
     defer { fixture.shutdown() }
@@ -302,14 +273,16 @@ final class EditInPlaceThemeTests: XCTestCase {
     }
     guard setProbe(fixture, pWin) else { return }
 
-    guard let menus = pressLabel(fixture, of: q), let menu = menus.first, menus.count == 1 else {
-      XCTFail("premise: a press on Q's label presents one theme menu")
+    guard container.activePaneId == q else {
+      XCTFail(
+        "premise: Q, the split's new pane, is the active pane; the active pane is"
+          + " \(String(describing: container.activePaneId))")
       return
     }
-    guard choose("Manuscript", from: menu) else { return }
+    container.chooseActivePaneTheme("manuscript")
     XCTAssertTrue(
       waitForPage(fixture, qWin, in: "manuscript"),
-      "Manuscript chosen from Q's label must load Q's page in Manuscript;"
+      "Manuscript chosen for Q, the active pane, must load Q's page in Manuscript;"
         + " \(pageState(fixture, qWin))")
 
     // A reload of P's page would put a navigation in flight or a new live document at some wake.
@@ -337,11 +310,12 @@ final class EditInPlaceThemeTests: XCTestCase {
 
   // MARK: - ET2
 
-  /// ET2. With the cursor below the first viewport and a search's matches painted, Manuscript
-  /// chosen from P's label loads P's page in full in Manuscript; the page then answers the
+  /// ET2. With the cursor below the first viewport and a search's matches painted, the toolbar's
+  /// control shows P's theme, enabled, and Manuscript chosen for P as the control chooses loads
+  /// P's page in full in Manuscript; the page then answers the
   /// editor's cell, the grid fits it, the frame's rows and the matches are drawn, the cursor's
   /// row is in view and a typed character is presented. Rests on P2 and P3.
-  func testAThemeChosenFromTheLabelLoadsThePageInThatTheme() {
+  func testAThemeChosenThroughTheControlLoadsThePageInThatTheme() {
     guard let fixture = Fixture.loaded(source: Self.source) else { return }
     defer { fixture.shutdown() }
     let container = fixture.container
@@ -383,21 +357,17 @@ final class EditInPlaceThemeTests: XCTestCase {
     }
     guard setProbe(fixture, win) else { return }
 
-    guard let menus = pressLabel(fixture, of: p) else { return }
-    XCTAssertEqual(menus.count, 1, "a press on P's label must present one theme menu")
-    guard let menu = menus.first else { return }
-    XCTAssertEqual(
-      menu.items.filter { $0.state == .on }.map(\.title), ["Traditional"],
-      "P's menu must check P's theme alone, Traditional; left is every item checked")
-    XCTAssertEqual(
-      container.activePaneId, p,
-      "a press on P's label must leave P the active pane; left is the active pane")
-    guard choose("Manuscript", from: menu) else { return }
+    let shown = container.previewThemeState
+    XCTAssertTrue(
+      shown.enabled && shown.selected == "traditional",
+      "over P, which shows its page, the toolbar's control must be enabled on P's theme,"
+        + " Traditional; it is \(shownState(fixture))")
+    container.chooseActivePaneTheme("manuscript")
 
     let loaded = waitForPage(fixture, win, in: "manuscript")
     XCTAssertTrue(
       loaded,
-      "Manuscript chosen from P's label must load P's page in Manuscript and present a frame;"
+      "Manuscript chosen for P must load P's page in Manuscript and present a frame;"
         + " \(pageState(fixture, win)). A traditional live document means the page ignored its"
         + " pane's theme")
     guard loaded else { return }
@@ -604,84 +574,18 @@ final class EditInPlaceThemeTests: XCTestCase {
 
   // MARK: - ET5
 
-  /// ET5. P's label names its theme while it shows its page; a press on it, dragged to Q, arms no
-  /// drag and moves no pane where a press beside it arms one; it goes when P turns plain and when
-  /// P's window shows a file that is not Markdown, and comes back with the page each time.
-  func testTheLabelShowsWhileThePaneShowsItsPageAndArmsNoDrag() {
+  /// ET5. The toolbar's control is enabled on P's theme while P shows its page, and disabled when
+  /// P turns plain and when P's window shows a file that is not Markdown, still showing P's
+  /// theme, and enabled again with the page each time.
+  func testTheControlIsEnabledExactlyWhileThePaneShowsItsPage() {
     guard let fixture = Fixture.loaded(source: Self.source) else { return }
     defer { fixture.shutdown() }
     let container = fixture.container
-    let handle = fixture.handle
-    let win = fixture.win
-    guard let p = pane(fixture, win), let qWin = split(fixture), let q = pane(fixture, qWin)
-    else { return }
-    guard
-      waitForLoadedPage(
-        of: qWin, in: container, live: fixture.base.live, file: #filePath, line: #line)
-    else { return }
-    container.onRenderWake()
+    guard let p = pane(fixture, fixture.win) else { return }
     guard coreTheme(fixture, of: p) == "traditional" else {
       XCTFail(
         "premise: core lists P in Traditional, the stored default every test leaves:"
           + " \(String(describing: coreTheme(fixture, of: p)))")
-      return
-    }
-    XCTAssertEqual(
-      container.previewThemeLabel(ofPane: p)?.title, "Traditional",
-      "P, which edits in place, must show its theme label naming Traditional, as core lists it;"
-        + " nil means its strip shows no label")
-
-    let rects = Dictionary(container.paneRects(), uniquingKeysWith: { first, _ in first })
-    guard let pRect = rects[p], let qRect = rects[q],
-      let label = container.previewThemeLabel(ofPane: p)?.layout.label
-    else {
-      XCTFail("premise: P and Q are shown and P shows its label: \(container.paneRects())")
-      return
-    }
-    let labelCentre = CGPoint(x: label.x + label.w / 2, y: label.y + label.h / 2)
-    let target = CGPoint(x: qRect.midX, y: qRect.midY)
-    // A plain press beside the label on the same strip arms a drag, so a press that arms none
-    // tells a label press from a strip that arms nothing.
-    let beside = CGPoint(x: pRect.minX + CGFloat(EditorInset.padding), y: labelCentre.y)
-    guard let down = fixture.base.mouseEvent(.leftMouseDown, at: beside),
-      let moved = fixture.base.mouseEvent(
-        .leftMouseDragged, at: CGPoint(x: beside.x, y: beside.y + 4 * PaneDragSeam.threshold))
-    else { return }
-    container.mouseDown(with: down)
-    container.mouseDragged(with: moved)
-    guard container.paneDrag.isActive else {
-      XCTFail(
-        "premise: a plain press on P's strip at \(beside), left of the label, moved past"
-          + " PaneDragSeam.threshold, arms a drag")
-      container.resetPaneDrag()
-      return
-    }
-    container.resetPaneDrag()
-
-    var presented = 0
-    container.presentThemeMenu = { _, _, _ in presented += 1 }
-    let leaves = container.paneLayout?.leaves()
-    guard let press = fixture.base.mouseEvent(.leftMouseDown, at: labelCentre),
-      let over = fixture.base.mouseEvent(.leftMouseDragged, at: target),
-      let release = fixture.base.mouseEvent(.leftMouseUp, at: target)
-    else { return }
-    container.mouseDown(with: press)
-    container.mouseDragged(with: over)
-    XCTAssertTrue(
-      container.dragGhost.isHidden && container.dropOverlay.isHidden
-        && !container.paneDrag.isActive,
-      "a press on P's label at \(labelCentre), dragged to Q's centre \(target), must arm no drag:"
-        + " ghost hidden \(container.dragGhost.isHidden), fill hidden"
-        + " \(container.dropOverlay.isHidden), drag active \(container.paneDrag.isActive)")
-    container.mouseUp(with: release)
-    XCTAssertEqual(
-      container.paneLayout?.leaves(), leaves,
-      "the release of a press on P's label must move no pane; left is the leaves after it")
-    XCTAssertEqual(presented, 1, "a press on P's label must open its theme menu once")
-
-    container.focusClickedPane(p)
-    guard fixture.base.wake(until: { container.activeWin == win }) else {
-      XCTFail("premise: focusClickedPane(P) makes window \(win) active: \(container.activeWin)")
       return
     }
     let notePath = (fixture.probePath as NSString).deletingLastPathComponent + "/note.txt"
@@ -691,43 +595,42 @@ final class EditInPlaceThemeTests: XCTestCase {
       XCTFail("premise: could not write \(notePath): \(error)")
       return
     }
-    let steps: [(name: String, act: () -> Bool, title: String?)] = [
+    let steps: [(name: String, act: () -> Bool, enabled: Bool)] = [
+      ("P shows its page", { true }, true),
       (
         "Edit turns P plain",
         {
           container.editSource()
           return true
-        }, nil
+        }, false
       ),
       (
         "Edit in Place turns P back in place",
         {
           container.editInPlace()
           return true
-        }, "Traditional"
+        }, true
       ),
-      ("P's window edits note.txt", { fixture.base.edit(notePath) }, nil),
-      ("P's window edits probe.md again", { fixture.base.edit(fixture.probePath) }, "Traditional"),
+      ("P's window edits note.txt", { fixture.base.edit(notePath) }, false),
+      ("P's window edits probe.md again", { fixture.base.edit(fixture.probePath) }, true),
     ]
     for step in steps {
       guard step.act() else { return }
-      var title: String?
-      _ = fixture.base.wake(until: {
-        title = container.previewThemeLabel(ofPane: p)?.title
-        return title == step.title
-      })
-      XCTAssertEqual(
-        title, step.title,
-        "once \(step.name), P's label must name \(String(describing: step.title)), nil for"
-          + " none, since it shows exactly while the pane shows a page; left is the label's name")
+      _ = fixture.base.wake(until: { container.previewThemeState.enabled == step.enabled })
+      let shown = container.previewThemeState
+      XCTAssertTrue(
+        shown.enabled == step.enabled && shown.selected == "traditional",
+        "once \(step.name), the toolbar's control must be"
+          + " \(step.enabled ? "enabled" : "disabled") on P's theme, Traditional, since it is"
+          + " enabled exactly while the pane shows a page; it is \(shownState(fixture))")
     }
   }
 
   // MARK: - ET6
 
   /// ET6. Preview Theme: Modern on P, which edits in place, sets P's theme in core, loads its page
-  /// in full in Modern and has its label name Modern, as the menu's item does.
-  func testAPreviewThemeCommandLoadsThePageAsTheMenuDoes() {
+  /// in full in Modern and has the toolbar's control show Modern, as a choice on the control does.
+  func testAPreviewThemeCommandLoadsThePageAsTheControlDoes() {
     guard let fixture = Fixture.loaded(source: Self.source) else { return }
     defer { fixture.shutdown() }
     let container = fixture.container
@@ -757,8 +660,10 @@ final class EditInPlaceThemeTests: XCTestCase {
       ["gone", "modern"],
       "the page in Modern must be a new document, its probe gone, setting its body in Source Sans"
         + " 3; left is the probe and the themes whose face fontFamily \(face.font) names")
-    XCTAssertEqual(
-      container.previewThemeLabel(ofPane: p)?.title, "Modern",
-      "after Preview Theme: Modern, P's label must name Modern; left is its name, nil for none")
+    let shown = container.previewThemeState
+    XCTAssertTrue(
+      shown.enabled && shown.selected == "modern",
+      "after Preview Theme: Modern, the toolbar's control must be enabled on Modern; it is"
+        + " \(shownState(fixture))")
   }
 }

@@ -26,11 +26,9 @@ struct PanePaintKey: Equatable {
   /// Whether the pane's window hosts a page, which hides its synthetic scrollbar.
   let hostsPage: Bool
   let fullWidth: Bool
-  /// The statusbar strip's preview name, path and theme, its status lines, and whether it is
-  /// active.
+  /// The statusbar strip's preview name and path, its status lines, and whether it is active.
   let previewName: String?
   let previewPath: String?
-  let previewTheme: String?
   let filename: String
   let path: String
   let active: Bool
@@ -137,7 +135,6 @@ extension PaneContainerView {
       paintsGrid: session == nil && !occluded, hostsPage: pageKinds[panes[id]?.win ?? 0] != nil,
       fullWidth: fullWidth(forGrid: grid),
       previewName: previewNamesByGrid[grid], previewPath: previewDisplayPathsByGrid[grid],
-      previewTheme: previewThemeTitlesByGrid[grid],
       filename: status.filename().toString(), path: status.display_path().toString(),
       active: id == activePane, scrollbar: scrollbar)
   }

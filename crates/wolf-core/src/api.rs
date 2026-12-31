@@ -277,9 +277,10 @@ pub struct WolfCore {
     /// nothing auto-records into it; only an explicit palette activation records via
     /// the handle handed out by [`WolfCore::command_mru`].
     command_mru: CommandMru,
-    /// The default preview theme (`preview_theme` in `<state_dir>/wolf.sqlite`), read when a pane
-    /// first shows a page and written when Set Theme sets a pane's theme. Read anew each time,
-    /// since a session server of another process may have set it.
+    /// The default preview theme (`preview_theme` in `<state_dir>/wolf.sqlite`), read when the
+    /// pane model holds no copy of it and when a pane first shows a page, and written when Set
+    /// Theme sets a pane's theme. A pane takes what is read then, never the model's copy, since a
+    /// session server of another process may have set it.
     preview_theme: PreviewThemeStore,
     /// The configured working directory: the file picker's FALLBACK search root
     /// and the FALLBACK `directory` scope for MRU records/reads. The live search

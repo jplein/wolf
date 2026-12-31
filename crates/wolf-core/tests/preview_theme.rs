@@ -3,7 +3,8 @@
 //! its theme across a link, a source switch and a return to its source, and a restored preview
 //! pane takes and saves the theme its saved pane holds; Set Theme and the Preview Theme commands
 //! set a preview pane's theme and the default, and change nothing on a plain editor pane, which
-//! shows no page. Every edit pane here is plain.
+//! shows no page; and the layout publishes the default as core last read or set it, which no pane
+//! takes. Every edit pane here is plain.
 //!
 //! Every case seeds the default in the binary's hermetic `wolf.sqlite` through
 //! [`PreviewThemeStore`] before its core starts, and reads it back the same way, so each holds
@@ -29,9 +30,13 @@
 //! | PT6 | [`the_preview_theme_commands_set_the_focused_preview_pane`] |
 //! | PT7 | [`setting_the_theme_of_a_pane_that_is_no_preview_changes_nothing`] |
 //! | PT8 | [`a_restored_preview_pane_takes_its_saved_theme_and_saves_it`] |
+//! | PT9 | [`a_core_publishes_no_default_until_its_first_sync`] |
+//! | PT10 | [`the_published_default_follows_set_theme_and_each_read`] |
 //!
 //! Each case's body takes any `CoreApi` and runs twice: `<name>` on a `WolfCore` in process, and
-//! `<name>_through_server` on a `SessionClient` through a session server.
+//! `<name>_through_server` on a `SessionClient` through a session server. PT9 runs in process
+//! alone: a session server syncs at its own wakes, so its client may never present a layout from
+//! before the first sync.
 
 mod common;
 
@@ -329,6 +334,101 @@ fn setting_a_theme_changes_that_pane_and_the_default_alone_case<C: CoreApi>(
         PreviewTheme::Manuscript,
         "Set Theme on pane {p1} must store Manuscript as the default, but the store reads \
          {default:?}"
+    );
+    t.core.shutdown().expect("shutdown should be Ok");
+}
+
+/// PT9.
+#[test]
+fn a_core_publishes_no_default_until_its_first_sync() {
+    let _lock = lock_store();
+    let t = unsynced(start_core_at, PreviewTheme::Modern, &["a.md"]);
+    let before = t.core.pane_layout().default_theme;
+    assert_eq!(
+        before, None,
+        "a core that has never synced must publish no default, but its layout holds {before:?}"
+    );
+
+    t.core.sync_panes();
+    let after = t.core.pane_layout().default_theme;
+    assert_eq!(
+        after,
+        Some(PreviewTheme::Modern),
+        "the first sync must read the stored default, Modern, though no pane shows a page, but \
+         the layout holds {after:?}"
+    );
+    t.core.shutdown().expect("shutdown should be Ok");
+}
+
+/// PT10.
+#[test]
+fn the_published_default_follows_set_theme_and_each_read() {
+    let _lock = lock_store();
+    the_published_default_follows_set_theme_and_each_read_case(start_core_at);
+}
+
+/// PT10 through a session server.
+#[test]
+fn the_published_default_follows_set_theme_and_each_read_through_server() {
+    let _lock = lock_store();
+    the_published_default_follows_set_theme_and_each_read_case(start_served_at);
+}
+
+/// PT10's body, on a core `start` starts.
+fn the_published_default_follows_set_theme_and_each_read_case<C: CoreApi>(
+    start: impl FnOnce(PathBuf) -> (C, FlushWaiter),
+) {
+    let t = themed(start, PreviewTheme::Traditional);
+    let first = t.core.pane_layout().default_theme;
+    assert_eq!(
+        first,
+        Some(PreviewTheme::Traditional),
+        "once the first pane binds, the layout must hold the default its first sync read, \
+         Traditional, but holds {first:?}"
+    );
+
+    t.open("a.md");
+    let (p1, _, src, _) = t.preview_active();
+    let chosen = t.set_theme(p1, PreviewTheme::Manuscript).default_theme;
+    assert_eq!(
+        chosen,
+        Some(PreviewTheme::Manuscript),
+        "the layout in which Set Theme gives pane {p1} Manuscript must hold Manuscript as the \
+         default, but holds {chosen:?}"
+    );
+
+    write_default(PreviewTheme::Modern);
+    let behind = sync_settle(&t.core, &t.waiter, SETTLE).default_theme;
+    assert_eq!(
+        behind,
+        Some(PreviewTheme::Manuscript),
+        "with no pane showing its first page, core must not read the default again, so its \
+         layout keeps Manuscript after another core stored Modern, but holds {behind:?}"
+    );
+
+    let (p2, _) = split_by_op(&t.core, &t.waiter, SplitOrientation::Vertical);
+    let (layout, _) = t.poll_panes(
+        &format!(
+            "premise: split pane {p2} to preview source {src} as pane {p1} does, and to have a \
+             theme"
+        ),
+        |l, previews| {
+            l.pane(p2)
+                .is_some_and(|b| previews.get(&b.win) == Some(&src) && b.theme.is_some())
+        },
+    );
+    let taken = theme_of(&layout, p2);
+    assert_eq!(
+        taken,
+        Some(PreviewTheme::Modern),
+        "split pane {p2}, showing its first page, must take the default stored since, Modern, \
+         and never the layout's Manuscript, but has {taken:?}"
+    );
+    assert_eq!(
+        layout.default_theme,
+        Some(PreviewTheme::Modern),
+        "the read that gave pane {p2} its theme must become the layout's default, Modern; left \
+         is the layout's default"
     );
     t.core.shutdown().expect("shutdown should be Ok");
 }

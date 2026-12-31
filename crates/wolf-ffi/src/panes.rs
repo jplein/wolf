@@ -227,6 +227,17 @@ impl FfiPaneLayout {
         })
     }
 
+    /// The default theme's [`wolf_core::PreviewTheme::name`], as core last read or set it, which
+    /// a front-end shows for a pane with no theme; `""` until core has read it.
+    #[must_use]
+    pub fn default_theme(&self) -> String {
+        guarded(None, String::new(), || {
+            self.layout
+                .default_theme
+                .map_or_else(String::new, |t| t.name().to_owned())
+        })
+    }
+
     /// Per bound pane: whether it is an edit pane that edits in place, by its
     /// [`wolf_core::PaneBinding::edit_mode`].
     #[must_use]

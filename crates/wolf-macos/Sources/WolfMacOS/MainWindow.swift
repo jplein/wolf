@@ -44,6 +44,16 @@ final class MainWindow: NSWindow {
   /// The pane mode control item's label, where the toolbar names its items.
   static let paneModeLabel = "Pane Mode"
 
+  /// The preview theme control's toolbar item identifier, from ``PreviewThemeToolbarSeam``.
+  static let previewThemeItemIdentifier = NSToolbarItem.Identifier(
+    PreviewThemeToolbarSeam.identifier)
+
+  /// The preview theme control item's label, where the toolbar names its items.
+  static let previewThemeLabel = "Preview Theme"
+
+  /// The preview theme control's tooltip.
+  static let previewThemeToolTip = "Preview theme"
+
   /// The window controller that owns this window's panes, for the Back / Forward
   /// toolbar buttons. Weak — the controller owns the window, not the reverse.
   /// Assigned in `WolfWindowController.build()` right after construction.
@@ -52,7 +62,7 @@ final class MainWindow: NSWindow {
   static let treePaneWidth: CGFloat = 240
 
   /// The window's `NSToolbar` identifier (a unified toolbar holding Back, Forward,
-  /// the sidebar panel control and the pane mode control).
+  /// the sidebar panel control, the preview theme control and the pane mode control).
   private static let toolbarIdentifier = NSToolbar.Identifier("com.wolf.editor.toolbar")
 
   /// The window's pristine `backgroundColor`, captured on the FIRST themed
@@ -68,7 +78,8 @@ final class MainWindow: NSWindow {
   /// The sidebar body, whose mode the toolbar control shows and switches.
   private let sidebar: SidebarContainerView
 
-  /// The pane container, whose active pane the pane mode control shows and switches.
+  /// The pane container, whose active pane the pane mode control shows and switches, and the
+  /// preview theme control shows and sets the theme of.
   private let paneContainer: PaneContainerView
 
   /// The mode the pane mode control shows, `nil` while it is disabled: the last reading of the
@@ -371,11 +382,50 @@ final class MainWindow: NSWindow {
     control.isEnabled = mode != nil
     control.selectedSegment = mode.map(PaneModeToolbarSeam.segment(of:)) ?? -1
   }
+
+  /// Sets the preview theme control from the active pane, `PaneContainerView.previewThemeState`.
+  /// A no-op until the toolbar has built the item. `WolfWindowController.onRenderWake()` calls it
+  /// after each full pass.
+  func refreshPreviewThemeToolbar() {
+    let item = toolbar?.items.first { $0.itemIdentifier == Self.previewThemeItemIdentifier }
+    guard let popUp = item?.view as? NSPopUpButton else { return }
+    Self.setPreviewTheme(paneContainer.previewThemeState, on: popUp)
+  }
+
+  /// Toolbar preview theme control action. AppKit has already selected the chosen item, whose
+  /// theme `PaneContainerView.chooseActivePaneTheme(_:)` sets on the active pane; the control is
+  /// then set from the pane again, which undoes a choice core did not take.
+  @objc func previewThemeToolbarAction(_ sender: NSPopUpButton) {
+    if let name = sender.selectedItem?.representedObject as? String {
+      paneContainer.chooseActivePaneTheme(name)
+    }
+    refreshPreviewThemeToolbar()
+  }
+
+  /// Puts `state` on `popUp`: its items rebuilt only when the themes differ, the shown theme
+  /// selected, which checks it in the menu, and the control enabled or not.
+  private static func setPreviewTheme(
+    _ state: PreviewThemeToolbarSeam.State, on popUp: NSPopUpButton
+  ) {
+    let listed = popUp.itemArray.map {
+      PreviewThemeChoice(name: $0.representedObject as? String ?? "", title: $0.title)
+    }
+    if listed != state.themes {
+      popUp.removeAllItems()
+      for theme in state.themes {
+        popUp.addItem(withTitle: theme.title)
+        popUp.lastItem?.representedObject = theme.name
+      }
+    }
+    let index = state.selected.map { popUp.indexOfItem(withRepresentedObject: $0) } ?? -1
+    if popUp.indexOfSelectedItem != index { popUp.selectItem(at: index) }
+    if popUp.isEnabled != state.enabled { popUp.isEnabled = state.enabled }
+  }
 }
 
 /// The window's toolbar delegate, in the LOCKED order `traffic lights → sidebar
-/// separator → back → forward → sidebar control → title → flexible space → pane mode
-/// control`. Its items up to the sidebar control live in the pure
+/// separator → back → forward → sidebar control → title → flexible space → preview theme
+/// control → pane mode control`. Its items up to the sidebar control live in the pure
 /// `HistorySeam.itemIdentifiers` so they are unit-testable without AppKit.
 ///
 /// The `.sidebarTrackingSeparator` comes first and is bound to the split view's
@@ -389,10 +439,10 @@ extension MainWindow: NSToolbarDelegate {
     ).map(NSToolbarItem.Identifier.init(_:))
   }
 
-  /// The whole toolbar: the locked ordering, then a flexible space and the pane mode control,
-  /// which so stands at the window's trailing edge.
+  /// The whole toolbar: the locked ordering, then a flexible space, the preview theme control
+  /// and the pane mode control, which so stands at the window's trailing edge.
   private static var toolbarItemIdentifiers: [NSToolbarItem.Identifier] {
-    orderedItemIdentifiers + [.flexibleSpace, paneModeItemIdentifier]
+    orderedItemIdentifiers + [.flexibleSpace, previewThemeItemIdentifier, paneModeItemIdentifier]
   }
 
   func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
@@ -436,7 +486,31 @@ extension MainWindow: NSToolbarDelegate {
     if itemIdentifier == Self.paneModeItemIdentifier {
       return paneModeItem(identifier: itemIdentifier)
     }
+    if itemIdentifier == Self.previewThemeItemIdentifier {
+      return previewThemeItem(identifier: itemIdentifier)
+    }
     return nil
+  }
+
+  /// Builds the preview theme control's item, its control already showing the active pane's
+  /// theme: a pop-up button, which shows its selected item's title and checks that item in its
+  /// menu. It refuses first responder, so a choice leaves the keys where they were.
+  private func previewThemeItem(identifier: NSToolbarItem.Identifier) -> NSToolbarItem {
+    let popUp = NSPopUpButton(frame: .zero, pullsDown: false)
+    popUp.bezelStyle = .toolbar
+    popUp.autoenablesItems = false
+    popUp.refusesFirstResponder = true
+    popUp.toolTip = Self.previewThemeToolTip
+    popUp.target = self
+    popUp.action = #selector(previewThemeToolbarAction(_:))
+    Self.setPreviewTheme(paneContainer.previewThemeState, on: popUp)
+
+    let item = NSToolbarItem(itemIdentifier: identifier)
+    item.view = popUp
+    item.label = Self.previewThemeLabel
+    item.paletteLabel = Self.previewThemeLabel
+    item.toolTip = Self.previewThemeToolTip
+    return item
   }
 
   /// Builds the pane mode control's item, its control already showing `paneModeShown`.

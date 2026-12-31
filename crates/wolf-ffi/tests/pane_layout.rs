@@ -69,6 +69,7 @@ struct Columns {
     grids: Vec<u64>,
     terminals: Vec<u64>,
     restore: u8,
+    default_theme: String,
 }
 
 impl Columns {
@@ -111,6 +112,7 @@ fn columns(layout: &FfiPaneLayout) -> Columns {
         grids: layout.pane_grids(),
         terminals: layout.pane_terminals(),
         restore: layout.restore(),
+        default_theme: layout.default_theme(),
     }
 }
 
@@ -471,6 +473,12 @@ fn a_gone_core_answers_the_neutral_layout() {
     }
     let (_tmp, cwd) = canonical_cwd();
     let (handle, one) = start_one_pane(&cwd);
+    assert!(
+        !one.default_theme.is_empty(),
+        "premise: the live core's layout names the default its first sync read, so an empty name \
+         after shutdown is the neutral layout's; default_theme() answered {:?}",
+        one.default_theme
+    );
     handle.shutdown();
 
     let synced = handle.sync_panes();
@@ -487,10 +495,11 @@ fn a_gone_core_answers_the_neutral_layout() {
             && gone.wins.is_empty()
             && gone.grids.is_empty()
             && gone.terminals.is_empty()
-            && gone.active == 0,
+            && gone.active == 0
+            && gone.default_theme.is_empty(),
         "after shutdown, sync_panes must answer false and pane_layout the version 0 layout \
-         with empty columns, where the live core had published version {}; read {synced} and \
-         {gone:?}",
+         with empty columns and no default, where the live core had published version {}; read \
+         {synced} and {gone:?}",
         one.version
     );
     assert_eq!(

@@ -1,7 +1,8 @@
 //! Real-nvim integration test for the bridge to each pane's preview theme
 //! (`specs/pane-model.md#preview-themes`): `FfiPaneLayout`'s `pane_themes`, `theme_names` and
-//! `theme_titles` columns, `apply_preview_theme_command`, `pane_set_theme`, and
-//! `FfiPushedBody::page`'s theme by name; and `wolf_ffi_editor_cell_properties`, the editor's cells for a theme by name.
+//! `theme_titles` columns and its `default_theme`, `apply_preview_theme_command`,
+//! `pane_set_theme`, and `FfiPushedBody::page`'s theme by name; and
+//! `wolf_ffi_editor_cell_properties`, the editor's cells for a theme by name.
 //!
 //! Every case with a core seeds the default in the binary's hermetic `wolf.sqlite` through
 //! `wolf_core::PreviewThemeStore` and reads it back the same way, so each holds [`STORE_LOCK`].
@@ -145,6 +146,12 @@ fn a_preview_panes_theme_crosses_in_the_layout_columns() {
         before, "",
         "editor pane {pane}, which has never previewed, must cross with the empty theme name, \
          but its pane_themes entry is {before:?}"
+    );
+    assert_eq!(
+        handle.pane_layout().default_theme(),
+        "modern",
+        "with no pane showing a page, the layout must cross the default core's first sync read, \
+         Modern, by name; left is default_theme()"
     );
 
     preview_a_md(&handle);

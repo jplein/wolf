@@ -288,17 +288,21 @@ public struct PublishedLayout: Equatable {
   public let zoomed: PaneId?
   /// Where the restore of a saved tab stands.
   public let restore: RestorePhase
+  /// The default theme by name, as core last read or set it, which the toolbar shows for an
+  /// active pane with no theme; `nil` until core has read it.
+  public let defaultTheme: String?
 
   /// The layout before core publishes one: version `0` and no pane.
   public static let empty = PublishedLayout(
     version: 0, root: nil, drawer: nil, drawerShare: 0, bindings: [:], paneThemes: [:],
-    inPlace: [], themes: [], active: nil, zoomed: nil, restore: .none)
+    inPlace: [], themes: [], active: nil, zoomed: nil, restore: .none, defaultTheme: nil)
 
   /// Creates a layout from its components.
   public init(
     version: UInt64, root: PaneLayout?, drawer: PaneId?, drawerShare: Double,
     bindings: [PaneId: PaneBinding], paneThemes: [PaneId: String], inPlace: Set<PaneId>,
-    themes: [PreviewThemeChoice], active: PaneId?, zoomed: PaneId?, restore: RestorePhase
+    themes: [PreviewThemeChoice], active: PaneId?, zoomed: PaneId?, restore: RestorePhase,
+    defaultTheme: String?
   ) {
     self.version = version
     self.root = root
@@ -311,6 +315,7 @@ public struct PublishedLayout: Equatable {
     self.active = active
     self.zoomed = zoomed
     self.restore = restore
+    self.defaultTheme = defaultTheme
   }
 
   /// Reads `layout`'s accessors once each and decodes them, `0` ids meaning none.
@@ -335,11 +340,17 @@ public struct PublishedLayout: Equatable {
         titles: layout.theme_titles().map { $0.as_str().toString() }),
       active: id(layout.active()),
       zoomed: id(layout.zoomed()),
-      restore: RestorePhase(ffi: layout.restore()))
+      restore: RestorePhase(ffi: layout.restore()),
+      defaultTheme: PublishedLayout.decodeDefaultTheme(layout.default_theme().toString()))
   }
 
   /// The tree's leaves, depth-first; empty with no tree.
   public var leaves: [PaneId] { root?.leaves() ?? [] }
+
+  /// Decodes the default theme's name, the empty name meaning none.
+  public static func decodeDefaultTheme(_ name: String) -> String? {
+    name.isEmpty ? nil : name
+  }
 
   /// Decodes the bound panes' theme column, parallel to `ids`, leaving out a pane with no
   /// theme, whose name is empty. Columns of unequal length decode to no theme.

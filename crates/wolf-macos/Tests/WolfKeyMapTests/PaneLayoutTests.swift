@@ -231,6 +231,17 @@ final class PaneLayoutTests: XCTestCase {
       choices, [], "columns of unequal length must decode to no theme choice; got \(choices)")
   }
 
+  // MARK: - S8: decoding the default theme
+
+  func testTheDefaultThemeDecodesTheEmptyNameAsNone() {
+    XCTAssertEqual(
+      PublishedLayout.decodeDefaultTheme("modern"), "modern",
+      "a default core has read must decode as its name")
+    XCTAssertNil(
+      PublishedLayout.decodeDefaultTheme(""),
+      "the empty name, core's before it has read the default, must decode as none")
+  }
+
   // MARK: - S4: pane rects
 
   func testSplitThenPaneRectsSideBySide() {

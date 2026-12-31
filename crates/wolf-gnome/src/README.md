@@ -29,7 +29,6 @@ Many seams here port one in [`WolfKeyMap`](../../wolf-macos/Sources/WolfKeyMap/R
 - `open_request.rs` ports [`FileOpenSeam.swift`](../../wolf-macos/Sources/WolfKeyMap/FileOpenSeam.swift), keyed by `TabRef`, the `(WindowId, TabId)` pair.
 - `layout.rs`'s `shown_alone` and [`PaneZoom.swift`](../../wolf-macos/Sources/WolfKeyMap/PaneZoom.swift) share K10, `shown_alone` standing in for `visibleRects`, as GTK allocates only the host shown. Nothing freezes a divider here, since none exists while zoomed.
 - `statusbar_layout.rs` and [`StatusbarText.swift`](../../wolf-macos/Sources/WolfKeyMap/StatusbarText.swift) share their constants, blend, rounding and `statusbar_text_table`.
-- `preview_theme_label.rs` ports [`PreviewThemeLabel.swift`](../../wolf-macos/Sources/WolfKeyMap/PreviewThemeLabel.swift).
 - `pane_mode_ui.rs` ports [`PaneModeToolbarSeam.swift`](../../wolf-macos/Sources/WolfKeyMap/PaneModeToolbarSeam.swift)'s reading of the pane and its click rule.
 - `titlebar_background.rs` is the counterpart of [`TitlebarBackground.swift`](../../wolf-macos/Sources/WolfKeyMap/TitlebarBackground.swift).
 - `session_ui.rs` ports [`AttachSeam.swift`](../../wolf-macos/Sources/WolfKeyMap/AttachSeam.swift), [`EndSessionSeam.swift`](../../wolf-macos/Sources/WolfKeyMap/EndSessionSeam.swift), [`SessionPickerSeam.swift`](../../wolf-macos/Sources/WolfKeyMap/SessionPickerSeam.swift) and [`RestartSeam.swift`](../../wolf-macos/Sources/WolfKeyMap/RestartSeam.swift).
