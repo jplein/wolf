@@ -2,7 +2,7 @@
 
 The AppKit application: windows, views, menus, and `AppDelegate`, the coordinator of launch and restore, the live tabs, the window state and the menus' actions. It holds only what needs a window; the decisions it acts on live in the pure [`WolfKeyMap/`](../WolfKeyMap/README.md) seam.
 
-[`WolfMacOSTests`](../../Tests/WolfMacOSTests/README.md) tests this module offscreen and lists what only a person checks. The rationale for the decisions below is in [WolfMacOS's decisions](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions.md), which links its parts.
+[`WolfMacOSTests`](../../Tests/WolfMacOSTests/README.md) tests this module offscreen and lists what only a person checks. The rationale for the decisions below is in [WolfMacOS's decisions](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions.md).
 
 ## Layout
 
@@ -46,7 +46,7 @@ Its subdirectories are folders, not modules.
 
 - A preview's web view follows [Preview trust](../../../../specs/preview-trust.md).
 - `WolfKeyMap`'s `PageHostSeam`, `PreviewScrollSeam` and `PreviewCopySeam`, `PaneContainerView+Preview.swift`, `PreviewScrollStateHandler` and `PreviewNavigationDelegate` share a model of how a document reaches its web view; read [it](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions.md#how-a-preview-reaches-its-web-view) before changing any of them.
-- An edit pane that edits in place hosts its page through the preview's code, so every rule here for a preview's web view holds for it. A behaviour that differs by kind of page is a `PageHostSeam.Kind` answer, never a copy of the hosting ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions-edit-in-place.md#one-hosting-for-both-kinds-of-page)).
+- An edit pane that edits in place hosts its page through the preview's code, and a behaviour that differs by kind of page is a `PageHostSeam.Kind` answer, never a copy of the hosting ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions-edit-in-place.md#one-hosting-for-both-kinds-of-page)).
 - An edit-in-place page gives the keyboard back to `PaneContainerView` after a click's focus and at every wake ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions-edit-in-place.md#the-keyboard)).
 - An edit-in-place page shows its window's frames, each new body by core's patch where the page takes one, and core's match string as [Presenting frames](../../../../specs/edit-in-place.md#presenting-frames) says ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions-edit-in-place.md#the-active-range)), and `syncGridSizes` leaves its pane's grid alone ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions-edit-in-place.md#the-pages-grid)).
 - A preview's page takes its window's match string as [A preview's page](../../../../specs/preview-navigation.md#a-previews-page) says, and one that turns to edit in place is first handed `paint('')` when it was handed one ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions-edit-in-place.md#the-active-range)).
@@ -55,7 +55,7 @@ Its subdirectories are folders, not modules.
 - An edit-in-place page's presses go to core as [Clicks](../../../../specs/edit-in-place.md#clicks) says ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions-edit-in-place.md#a-press-on-the-page)).
 - A view placed by a cell of an edit-in-place page's grid, a completion popup included, goes through `PagePresentationSeam.CellAnchor` to the box the page's [`cell()`](../../../../specs/edit-in-place-page.md#the-cell) answers ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions-edit-in-place.md#a-cell-of-the-page)).
 - A preview's web view spans its pane below the statusbar strip, and its page caps its own content ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions.md#a-previews-content-width)).
-- A page's root style carries the editor's cells as `wolf_ffi_editor_cell_properties` writes them for its pane's theme, and `applyMetrics` sends it at once ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions-page-cells.md#a-page-follows-the-editors-cells)).
+- A page's root style carries the editor's cells `wolf_ffi_editor_cell_properties` writes for its pane's theme, and its web view the zoom `wolf_ffi_page_zoom` gives it at the tab's font scale, both sent at once by `applyMetrics` ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions-page-cells.md#a-page-follows-the-editors-cells)).
 - A preview's web view never accepts first responder, and a click in it gives every key to `PaneContainerView`; a responder between that web view and the window passes every command it does not handle on to `super` ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions.md#keys-over-a-preview)).
 - A preview's web view is a `PreviewWebView`, which hands its container a press that arms a pane drag and takes back one that turns out a click ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions.md#a-pane-drag)).
 

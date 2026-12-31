@@ -1,16 +1,14 @@
 # wolf-core/src/markdown
 
-The stylesheets and font payloads that [`markdown.rs`](../markdown.rs) compiles into the head of every preview page, in one `<style>` block in the order `preview_head`'s doc gives, and the page logic of an edit pane that edits in place. `base.css` holds Traditional's faces, its structure and the marker rule. The [stylesheet spec](../../../../specs/markdown-stylesheet.md) owns the sheets' rules, and bans markup in every embedded sheet ([No markup](../../../../specs/markdown-stylesheet.md#no-markup)).
+The stylesheets and font payloads that [`markdown.rs`](../markdown.rs) compiles into the head of every preview page, in one `<style>` block in the order `preview_head`'s doc gives, and the page logic of an edit pane that edits in place. The [stylesheet spec](../../../../specs/markdown-stylesheet.md) owns the sheets' rules, and bans markup in every embedded sheet ([No markup](../../../../specs/markdown-stylesheet.md#no-markup)).
 
 `themes/default.css` is Traditional's sheet and holds the colours and the link face every theme takes. It reads them from the custom properties a front-end puts on the page's root element, which [Colours](../../../../specs/markdown-stylesheet.md#colours) maps from Neovim's groups, and shows its dark palette and `prefers-color-scheme: light` one only while the root carries none.
 
-`themes/modern.css` and `themes/manuscript.css` follow it in Modern's and Manuscript's heads and hold only where each differs ([Modern](../../../../specs/markdown-stylesheet.md#modern), [Manuscript](../../../../specs/markdown-stylesheet.md#manuscript)). Manuscript reads the editor's cells from the root element too, from the declarations `editor_cell_properties` in `markdown.rs` writes.
+`themes/modern.css` and `themes/manuscript.css` follow it in Modern's and Manuscript's heads and hold only where each differs ([Modern](../../../../specs/markdown-stylesheet.md#modern), [Manuscript](../../../../specs/markdown-stylesheet.md#manuscript)). Manuscript reads the editor's cells from the root element too, from the declarations `editor_cell_properties` in `markdown.rs` writes, and `page_zoom` there gives the zoom a page in each theme is drawn at for its tab's font scale ([Font size](../../../../specs/preview.md#font-size)).
 
 `assets/` holds the preview's faces and the licence texts [`licenses.rs`](../licenses.rs) compiles in.
 
 `presentation.rs` builds what the page logic's `present()` draws of a window's frame ([The presentation](../../../../specs/edit-in-place-page.md#the-presentation)), `patch.rs` the patch from one body of a source to a later one ([The patch](../../../../specs/edit-in-place-page.md#the-patch)), and `slice.rs` the slice core asks Neovim for from the page's view ([The slice](../../../../specs/edit-in-place.md#the-slice)).
-
-`projection.rs` maps a body's source to its units' rendered text and back, and writes the string `paint()` takes ([The projection](../../../../specs/page-projection.md#the-projection)).
 
 The module's own decisions are in [`../README.md`](../README.md#preview). The rationale for the decisions below, and the residuals the grid accepts, are in [the decisions of `src/markdown/`](../../../../notes/crates-wolf-core-src-markdown-decisions.md).
 

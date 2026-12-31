@@ -8,16 +8,16 @@ bazel test //crates/wolf-macos:WolfMacOSTests
 
 ## What the tests cover
 
-Each file's header comment and its tests' doc comments say what it covers. Together they cover:
+Each file's header and its tests' docs say what it covers. Together they cover:
 
 - **Rendering:** the offscreen renderer; panes' cells, cursor and colours; the statusbar and the titlebar; the symbols font cascade, the characters drawn in place of the font and the strikethrough.
 - **Panes:** the layout commands, Edit in Place and Edit, the toolbar's pane mode control, a divider drag and a click reaching core's layout, a pane drag and the presses that arm none, the pane area, the terminal drawer and terminal panes.
 - **Scrollbars:** a thumb drag and a track press, which reach Neovim and the session as no mouse event, an overlay bar under the pointer, and a wake that changes only a window's rows repainting its pane.
-- **Previews:** a preview web view's layout, background, [trust](../../../../specs/preview-trust.md) rules, image scheme handler and place below the overlays, the keys and the pager they run, a link, a drag's selection and the hit test over a clicked preview, the menus' key equivalents over it, and the typing path.
+- **Previews:** a preview web view's layout, font scale, background, [trust](../../../../specs/preview-trust.md) rules, image scheme handler and place below the overlays, the keys and the pager they run, a link, a drag's selection and the hit test over a clicked preview, the menus' key equivalents over it, and the typing path.
 - **The preview's page:** the [stylesheet's rules](../../../../specs/markdown-stylesheet.md#tests), what they cost a body's [swap](../../../../specs/markdown-stylesheet.md#selector-cost), the [parts](../../../../specs/markdown-stylesheet.md#parts) a body stands in, and the [active range](../../../../specs/edit-in-place-page.md#active-range)'s page logic in its loaded page, what its calls cost and its cell's probe.
 - **A page's waits:** what a wait reports of a page that does not finish loading and of a script that does not settle within its bound, and the website data store a page's web view is built on.
 - **Preview themes:** the toolbar's theme control, a page's reload by it or a theme command, and Manuscript on the editor's cells.
-- **The edit-in-place page:** its text, colours, theme, width, coming and going, grid, scrolling, command gates and clicks; and its frames: the slot, a retarget, edits and reloads, a selection, completion, the search matches, a search line's landing range, a `:` line shown whole, a substitute previewed in the active range's rows, and its view against Vim's scroll commands.
+- **The edit-in-place page:** its text, colours, theme, width, font scale, coming and going, grid, scrolling, command gates and clicks; and its frames: the slot, a retarget, edits and reloads, a selection, completion, the search matches, a search line's landing range, a `:` line shown whole, a substitute previewed in the active range's rows, and its view against Vim's scroll commands.
 - **Tabs and windows:** tab cores' lives, a tab on a session server or of another version, tab and window IDs, closing, new-window placement and the menus' items.
 - **State and opening:** the launch restore, Open Folder's read, the viewport capture, and requests from the real `wolf`.
 - **The sidebar and overlays:** the toolbar control, file tree and search rows; the overlay list; and the pickers.
