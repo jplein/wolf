@@ -137,7 +137,7 @@ The GTK sidebar re-roots from one settle point, on the working directory Neovim 
 | Working directory in the window title           | `feat/status-bar` (`6fd2427`)                             | [x]   | [x]   |
 | Unified toolbar (sidebar toggle, nav, title)    | `feat/nav-buttons` (`96d2c97`) / `linux-feat/nav-history` | [x]   | [x]   |
 | Toolbar Edit / Edit in Place / Preview group    | `pane-modes`                                              | [x]   | [ ]   |
-| Toolbar preview theme control                   | `pane-modes`                                              | [x]   | [ ]   |
+| Toolbar preview theme control                   | `pane-modes`                                              | [x]   | [x]   |
 | Native tabs, one Neovim per tab                 | `feat/window-tabs`                                        | [x]   | [x]   |
 | Application state persistence                   | `feat/remember-working-directory`                         | [x]   | [x]   |
 | Pane-layout persistence across relaunch         | `feat/macos-pane-dividers` (`5f8becb`)                    | [x]   | [x]   |
@@ -158,7 +158,7 @@ A window persists every tab, in tab order, and a launch restores each saved wind
 
 The GNOME counterpart to the macOS menu bar is a header-bar primary menu driven by the same `gio` action namespace as the accelerators, so menu, chords and drained commands cannot drift apart. The accelerator scheme is documented in [The accelerator namespace](wolf-gnome/the-accelerator-namespace.md).
 
-That header bar is also the unified toolbar: Back and Forward and the sidebar's Files and Search toggles at the start, the pane mode group and the primary menu at the end, and the window title between them. Under `gtk-titlebar-style: tabs`, the default, a window of two tabs or more draws its tab bar there in place of the title; `native` keeps the bar in a row of its own, and macOS ignores the key.
+That header bar is also the unified toolbar: Back and Forward and the sidebar's Files and Search toggles at the start, the preview theme control, the pane mode group and the primary menu at the end, and the window title between them. Under `gtk-titlebar-style: tabs`, the default, a window of two tabs or more draws its tab bar there in place of the title; `native` keeps the bar in a row of its own, and macOS ignores the key.
 
 The application-state store is read and written.
 
@@ -182,7 +182,6 @@ One thing is deliberately not persisted on Linux: the window position, which Way
 | "Preview in Another Pane" / "Edit in Another Pane" | —                                      | [x]   | [x]   |
 | Preview theme follows light/dark                   | `fix/dark-mode` (`3edf74e`, `66ce35e`) | [x]   | [x]   |
 | Per-pane preview themes, Preview Theme commands    | —                                      | [x]   | [x]   |
-| Theme picker on a preview's title strip            | —                                      | [ ]   | [x]   |
 | Manuscript on the editor's font size and cells     | —                                      | [x]   | [x]   |
 | Typography tuning for the preview                  | `feat/typography` (`6838614`)          | [x]   | [x]   |
 | Syntax-highlighted code blocks                     | `feat/code-block-syntax-highlighting`  | [x]   | [x]   |

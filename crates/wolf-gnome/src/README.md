@@ -30,6 +30,7 @@ Many seams here port one in [`WolfKeyMap`](../../wolf-macos/Sources/WolfKeyMap/R
 - `layout.rs`'s `shown_alone` and [`PaneZoom.swift`](../../wolf-macos/Sources/WolfKeyMap/PaneZoom.swift) share K10, `shown_alone` standing in for `visibleRects`, as GTK allocates only the host shown. Nothing freezes a divider here, since none exists while zoomed.
 - `statusbar_layout.rs` and [`StatusbarText.swift`](../../wolf-macos/Sources/WolfKeyMap/StatusbarText.swift) share their constants, blend, rounding and `statusbar_text_table`.
 - `pane_mode_ui.rs` ports [`PaneModeToolbarSeam.swift`](../../wolf-macos/Sources/WolfKeyMap/PaneModeToolbarSeam.swift)'s reading of the pane and its click rule.
+- `preview_theme_ui.rs`'s `state` ports [`PreviewThemeToolbarSeam.swift`](../../wolf-macos/Sources/WolfKeyMap/PreviewThemeToolbarSeam.swift)'s.
 - `titlebar_background.rs` is the counterpart of [`TitlebarBackground.swift`](../../wolf-macos/Sources/WolfKeyMap/TitlebarBackground.swift).
 - `session_ui.rs` ports [`AttachSeam.swift`](../../wolf-macos/Sources/WolfKeyMap/AttachSeam.swift), [`EndSessionSeam.swift`](../../wolf-macos/Sources/WolfKeyMap/EndSessionSeam.swift), [`SessionPickerSeam.swift`](../../wolf-macos/Sources/WolfKeyMap/SessionPickerSeam.swift) and [`RestartSeam.swift`](../../wolf-macos/Sources/WolfKeyMap/RestartSeam.swift).
 - `remote_ui.rs` ports [`RemoteSeam.swift`](../../wolf-macos/Sources/WolfKeyMap/RemoteSeam.swift) and [`RefusalSeam.swift`](../../wolf-macos/Sources/WolfKeyMap/RefusalSeam.swift)'s remote texts.
@@ -43,6 +44,7 @@ Many seams here port one in [`WolfKeyMap`](../../wolf-macos/Sources/WolfKeyMap/R
 - A row's `app.` or `win.` prefix decides who installs it: the coordinator the `app.` rows, once per process before the first window, and each window's `shell.rs` the `win.` rows before `present()`. Each window registers the accelerators of both, for the menu's labels.
 - A tab moving between windows is held by the coordinator's `SharedTabs`, which mints every tab's id, so it keeps its id. While one is in flight, `Coordinator::commit_tree` submits nothing, and Quit and the last window's close are refused ([why](../../../notes/wolf-gnome/the-coordinator-and-its-windows.md#moving-a-tab-between-windows)).
 - Closing a tab asks its Neovim, and Close Window and Quit ask every tab, but for a tab that detaches from its session, which closes unasked. `tabs_ui.rs` decides ([why](../../../notes/crates-wolf-gnome-src-decisions-closing.md)).
+- Only the shell sets the header bar's [preview theme control](../../../specs/window-toolbar.md#the-preview-theme-control), a set runs no Set Theme, its button takes no focus, and the shell gives the keys back to the pane when its list closes ([why](../../../notes/wolf-gnome/window-structure.md)).
 
 ## Sessions
 
@@ -57,9 +59,8 @@ Many seams here port one in [`WolfKeyMap`](../../wolf-macos/Sources/WolfKeyMap/R
 ## Panes and input
 
 - The pane view paints the layout core publishes and sends every pane operation and placed file to core ([Pane model](../../../specs/pane-model.md)).
-- A pane drag starts from a primary press that `wolf_core::may_drag_pane` allows, on a pane's title strip or with Ctrl+Alt held anywhere in it ([why](../../../notes/wolf-gnome/the-pane-drag.md#ctrlalt-not-super)), but never on a preview's page, a theme label or a scrollbar's strip, moved past GTK's drag threshold ([Moving a pane](../../../specs/pane-model.md#moving-a-pane)).
+- A pane drag starts from a primary press that `wolf_core::may_drag_pane` allows, on a pane's title strip or with Ctrl+Alt held anywhere in it ([why](../../../notes/wolf-gnome/the-pane-drag.md#ctrlalt-not-super)), but never on a preview's page or a scrollbar's strip, moved past GTK's drag threshold ([Moving a pane](../../../specs/pane-model.md#moving-a-pane)).
 - `pane_drag.rs` decides the drag, and the pane view holds its press back, so no mouse event of a drag, a wheel's included, reaches Neovim or a terminal ([why](../../../notes/wolf-gnome/the-pane-drag.md)).
-- The title strip of a pane that shows a page, a preview or an edit-in-place page, ends in its theme's name and a chevron, which `preview_theme_label.rs` places, and a primary press on either opens a `gtk::PopoverMenu` of core's themes, whose item sets that pane's theme ([why](../../../notes/wolf-gnome/the-preview-theme-label.md)).
 - Once a press becomes a drag, its ghost follows the pointer where `pane_drag::ghost` places it, above the fill and every pane, and goes when the drag ends ([why](../../../notes/wolf-gnome/the-pane-drag.md#the-ghost)).
 - A pane's scrollbar is a control, measured in an editor window's [screen rows](../../../specs/architecture.md#5-scrolling-belongs-to-neovim-the-scrollbar-asks-it-to-scroll) or a terminal's scrollback rows. A press, the pointer's motion or a thumb drag on its strip at the pane's right edge is the bar's alone, tried before a pane drag's press ([why](../../../notes/wolf-gnome/the-scrollbar.md#the-scrollbar-is-a-control)).
 - A press on a scrollbar's track follows GTK's `gtk-primary-button-warps-slider` ([why](../../../notes/wolf-gnome/the-scrollbar.md#the-tracks-click-setting)), and with `gtk-overlay-scrolling` set the bars fade as GTK's overlay scrollbars do ([why](../../../notes/wolf-gnome/the-scrollbar.md#the-fade)).
