@@ -23,9 +23,9 @@
 //!
 //! Every `*_under_cage` test is a cage smoke: it launches the real binary under `cage`,
 //! and it runs in the standard suite. The `preview_dom`, `preview_patch`, `preview_active_range`
-//! and `preview_loads` tests are the exception: under `cage` they launch one of this binary's
-//! `#[ignore]`d payloads instead of the app. Every other test, those payloads aside, is a
-//! compositor-free guard, which
+//! and `preview_loads` tests and `pane_mode_toggles`'s icon test are the exception: under `cage`
+//! they launch one of this binary's `#[ignore]`d payloads instead of the app. Every other test,
+//! those payloads aside, is a compositor-free guard, which
 //! mechanically enforces an invariant the cage smokes depend on but cannot check
 //! themselves: none calls `require_smoke_env`, takes a global cage slot or spawns a
 //! subprocess, so they still guard on a machine where the compositor is unavailable.
@@ -202,6 +202,7 @@ mod new_tab;
 mod open_folder;
 mod packaged;
 mod pane_drag;
+mod pane_mode_toggles;
 mod panes;
 mod pointer;
 mod pointer_harness;

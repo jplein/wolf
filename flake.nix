@@ -713,6 +713,15 @@
               install -Dm644 ${gnomeIconSvg} \
                 "$out/share/icons/hicolor/scalable/apps/org.wolf.Wolf.svg"
 
+              # --- Pane mode icons: the header bar's group finds them by name in this directory ---
+              # `INSTALLED_ICONS_RELATIVE` in crates/wolf-gnome/src/pane_mode_ui.rs names it from bin/.
+              install -Dm644 ${./resources/icons/toolbar/pane-mode-edit-symbolic.svg} \
+                "$out/share/wolf/icons/pane-mode-edit-symbolic.svg"
+              install -Dm644 ${./resources/icons/toolbar/pane-mode-edit-in-place-symbolic.svg} \
+                "$out/share/wolf/icons/pane-mode-edit-in-place-symbolic.svg"
+              install -Dm644 ${./resources/icons/toolbar/pane-mode-preview-symbolic.svg} \
+                "$out/share/wolf/icons/pane-mode-preview-symbolic.svg"
+
               # --- Editor fonts: `iA Writer Mono S` is `default_config()`'s family, JetBrains Mono the other
               # The icon face joins them; the file sets are disjoint, so one directory holds all three.
               for f in ${iaWriterMono}/share/fonts/truetype/*.ttf; do

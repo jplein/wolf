@@ -95,6 +95,7 @@ use crate::frame_metrics;
 use crate::im_ui;
 use crate::open_folder;
 use crate::palette::{self, PaletteHandle};
+use crate::pane_mode_ui::PaneModeToggles;
 use crate::picker::{self, PickerHandle};
 use crate::ready_seam;
 use crate::search_panel::{self, SearchPanelHandle};
@@ -969,6 +970,9 @@ pub fn build(parts: WindowParts<'_>) -> Built {
         .menu_model(&shell::build_menu_model())
         .build();
     header.pack_end(&menu_button);
+    // Packed after the menu, so it stands left of it.
+    let pane_mode = PaneModeToggles::build();
+    header.pack_end(&pane_mode.widget());
     let titlebar = TitlebarStyle::install(id, &header, &tabs.bar_widget());
 
     // Header, then the split. The slot puts the bar between them, autohiding at one tab, or in the
@@ -1015,6 +1019,7 @@ pub fn build(parts: WindowParts<'_>) -> Built {
         paned: &paned,
         nav_back_button: &nav_back_button,
         nav_forward_button: &nav_forward_button,
+        pane_mode: &pane_mode,
         launch_cwd,
         crash_overlay: &crash,
         tabs: &tabs,

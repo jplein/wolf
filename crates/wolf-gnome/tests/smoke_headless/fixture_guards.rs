@@ -29,6 +29,7 @@ use super::editor::{
     OCR_WORD, PALETTE_FILE, PALETTE_OCR_ABSENT, PALETTE_OCR_PRESENT, PICKER_NAV_OCR_ABSENT,
     PICKER_NAV_OCR_PRESENT, PICKER_OCR, PUM_OCR_ITEM, PUM_OCR_ITEM2,
 };
+use super::pane_mode_toggles::{PM_DOC_FILE, PM_OCR_TERM, PM_READ_PREFIX, PM_TEXT_FILE};
 use super::panes::{
     CHORD_CLOSE_OCR_GONE, CHORD_CLOSE_OCR_KEEP, CLOSE_OCR_GONE, CLOSE_OCR_KEEP, FOCUS_OCR_LEFT,
     FOCUS_OCR_MARKER, FOCUS_OCR_RIGHT, HSPLIT_OCR_BOTTOM, HSPLIT_OCR_TOP, QUIT_OCR_GONE,
@@ -1013,6 +1014,11 @@ const ASSERTED_OCR_TERMS: &[(&str, &str, &str)] = &[
         "EP_OCR_STATUS",
         "edit_in_place_grid_follows_the_pane_width_and_a_preview_beside_it_under_cage",
     ),
+    (
+        PM_OCR_TERM,
+        "PM_OCR_TERM",
+        "pane_mode_toggles_switch_and_follow_the_pane_under_cage",
+    ),
 ];
 
 /// Turns `"owner" => [CONST, …]` groups into `(CONST, stringify!(CONST), "owner")` rows, so a
@@ -1232,6 +1238,11 @@ const RELAUNCH_FIXTURE_NAMES: &[(&str, &str, &str)] = fixture_rows! {
         FR_DOC_FILE,
         FB_W0_NAME,
         FB_W1_NAME,
+    ],    // The readbacks live under XDG_RUNTIME_DIR, but their paths are typed into the cmdline.
+    "pane_mode_toggles_switch_and_follow_the_pane_under_cage" => [
+        PM_DOC_FILE,
+        PM_TEXT_FILE,
+        PM_READ_PREFIX,
     ],
 };
 

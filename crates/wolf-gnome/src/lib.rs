@@ -41,6 +41,8 @@
 //! - [`mod@search_panel`]: the search panel's guard, rows, Enter rule, open route and status line.
 //! - [`mod@sidebar`]: which of the sidebar's two pages may refresh.
 //! - [`mod@sidebar_toggles`]: the header bar's Files/Search toggle state and its click rule.
+//! - [`mod@pane_mode_ui`]: what the header bar's pane mode group shows of the active pane, what a
+//!   click on it switches, and where its icons are.
 //! - [`launch_decision`] / [`workspace::reroot_decision`]: whether a project is open, where
 //!   Neovim starts, and when the sidebar re-roots.
 //! - [`mod@tree_gate`]: when the sidebar's file tree may refresh and rebuild.
@@ -180,6 +182,7 @@ pub mod page_presentation;
 pub mod palette;
 pub mod pane_damage;
 pub mod pane_drag;
+pub mod pane_mode_ui;
 pub mod pane_view;
 pub mod persistence;
 #[path = "overlays/picker.rs"]

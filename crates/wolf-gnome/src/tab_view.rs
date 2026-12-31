@@ -98,6 +98,7 @@ use crate::appearance;
 use crate::drawer::DrawerShare;
 use crate::liveness_ui::{self, liveness_ui_of, LivenessUi};
 use crate::overlay_list::FocusTarget;
+use crate::pane_mode_ui::PaneMode;
 use crate::pane_view::{self, PaneHandle};
 use crate::persistence::{self, StateHandle, StateParts};
 use crate::search_panel::SearchFields;
@@ -262,10 +263,14 @@ struct TabInner {
     /// What this tab's Neovim last answered Close Tab's ask, until
     /// [`TabHandle::take_close_answer`] takes it.
     close_answer: Cell<Option<CloseTabAnswer>>,
-    /// The snapshot `generation` this tab's last full pass read; `None` before the first.
+    /// The snapshot `generation` this tab's last full pass read, before its sync; `None` before
+    /// the first.
     painted_generation: Cell<Option<u64>>,
     /// Set by [`TabHandle::wake`]: the next wake runs the full pass.
     wake_requested: Cell<bool>,
+    /// The pane mode this tab's wakes last read, which the header bar's pane mode group shows
+    /// while the tab is selected; `None` before the first and while the group shows none.
+    pane_mode: Cell<Option<PaneMode>>,
     /// The state of this tab's connection to its session, kept between wakes.
     link: Cell<SessionLink>,
     /// Whether an End Session of this tab waits for its server's answer, so a second does
@@ -531,16 +536,18 @@ impl TabHandle {
     }
 
     /// What this wake of the tab runs, by [`wake_pass::wake_pass`], recording the generation a
-    /// full pass reads. It advances core's pane model once, through `WolfCore::sync_panes`, so
-    /// the full pass reads the layout this sync published. A [`TabHandle::wake`] or a layout
-    /// change the sync reports asks for the full pass. [`WakePass::Skip`] when the core is gone.
+    /// full pass reads, as it stood before the sync. It advances core's pane model once, through
+    /// `WolfCore::sync_panes`, so the full pass reads the layout this sync published, and a
+    /// snapshot write during the sync leaves the next wake a full pass. A [`TabHandle::wake`] or
+    /// a layout change the sync reports asks for the full pass. [`WakePass::Skip`] when the core
+    /// is gone.
     #[must_use]
     pub fn wake_pass(&self) -> WakePass {
         let requested = self.inner.wake_requested.replace(false);
         // Own statement: the core borrow drops before the pane view is asked.
         let read = self.inner.core.borrow().as_ref().map(|core| {
-            let layout_changed = core.sync_panes();
-            (core.read_snapshot().generation, layout_changed)
+            let generation = core.read_snapshot().generation;
+            (generation, core.sync_panes())
         });
         let Some((generation, layout_changed)) = read else {
             return WakePass::Skip;
@@ -556,6 +563,25 @@ impl TabHandle {
             self.inner.painted_generation.set(Some(generation));
         }
         pass
+    }
+
+    /// The snapshot generation this tab's last full pass read before its sync, or `None` before
+    /// the first: the `since` of the header bar's pane mode reading.
+    #[must_use]
+    pub fn painted_generation(&self) -> Option<u64> {
+        self.inner.painted_generation.get()
+    }
+
+    /// The pane mode this tab's wakes last read ([`crate::pane_mode_ui::reading`]), `None` before
+    /// the first and while the header bar's group shows none for it.
+    #[must_use]
+    pub fn pane_mode(&self) -> Option<PaneMode> {
+        self.inner.pane_mode.get()
+    }
+
+    /// Records the pane mode a wake read for this tab.
+    pub fn set_pane_mode(&self, mode: Option<PaneMode>) {
+        self.inner.pane_mode.set(mode);
     }
 
     /// Where this tab sits in the tab BAR, counting from zero.
@@ -1037,6 +1063,7 @@ impl TabsInner {
                 close_answer: Cell::new(None),
                 painted_generation: Cell::new(None),
                 wake_requested: Cell::new(false),
+                pane_mode: Cell::new(None),
                 link: Cell::new(SessionLink::Live),
                 ending: Cell::new(false),
             }),

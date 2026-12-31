@@ -111,7 +111,7 @@ exit 0
 "#;
 
 /// The most common colour in `rect` and its share of the rect.
-fn hb_dominant(capture: &Capture, rect: SampleRect, what: &str) -> (Rgb8, f64) {
+pub(crate) fn hb_dominant(capture: &Capture, rect: SampleRect, what: &str) -> (Rgb8, f64) {
     let mut counts: std::collections::BTreeMap<Rgb8, usize> = std::collections::BTreeMap::new();
     for y in rect.y0..rect.y1 {
         for x in rect.x0..rect.x1 {
@@ -126,7 +126,7 @@ fn hb_dominant(capture: &Capture, rect: SampleRect, what: &str) -> (Rgb8, f64) {
 }
 
 /// How many of column `x`'s pixels in `band`'s rows are not exactly `bg`.
-fn hb_column_ink(capture: &Capture, x: usize, band: SampleRect, bg: Rgb8) -> usize {
+pub(crate) fn hb_column_ink(capture: &Capture, x: usize, band: SampleRect, bg: Rgb8) -> usize {
     (band.y0..band.y1)
         .filter(|&y| capture.pixel(x, y) != bg)
         .count()

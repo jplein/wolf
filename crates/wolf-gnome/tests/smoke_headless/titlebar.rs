@@ -92,13 +92,15 @@ pub(crate) const TB_HEADER_ROW_INSET_PX: f64 = 3.0;
 pub(crate) const TB_HEADER_SHADE_PX: f64 = 1.0;
 
 /// How far in from each side of the output the two header spans start, past the start buttons
-/// (the Back/Forward pair and the sidebar's toggle group) and the end ones (the primary menu
-/// and any window controls).
+/// (the Back/Forward pair and the sidebar's toggle group) and the end ones (the pane mode
+/// group, the primary menu and any window controls).
 ///
 /// libadwaita 1.9.3 pads the bar's box by 7 px and spaces each group by 6 px, an image button
-/// is about 34 px wide and the toggle group about 75 px, so the start group ends near 156 px:
-/// 7 + 68 + 6 + 75. The rest is room for a window control more at the end.
-pub(crate) const TB_HEADER_BUTTON_CLEARANCE_PX: f64 = 240.0;
+/// is about 34 px wide and the sidebar's toggle group about 75 px, so the start group ends near
+/// 156 px: 7 + 68 + 6 + 75. Under `cage` the window controls are about 108 px and the pane mode
+/// group about 114 px, so the end group starts near 275 px in: 7 + 108 + 6 + 34 + 6 + 114. The
+/// rest is room for a window control more at the end.
+pub(crate) const TB_HEADER_BUTTON_CLEARANCE_PX: f64 = 320.0;
 
 /// Half the width of the title band, centred on the output. It holds `~/project` in
 /// libadwaita's bold title with its 12 px side padding, about 100 px in all, and stops short of

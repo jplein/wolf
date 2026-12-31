@@ -50,6 +50,7 @@ use std::path::{Path, PathBuf};
 
 use cairo::ImageSurface;
 use wolf_gnome::init_lua::{INIT_LUA_ENV, INSTALLED_INIT_LUA_RELATIVE};
+use wolf_gnome::pane_mode_ui::INSTALLED_ICONS_RELATIVE;
 
 // ---------------------------------------------------------------------------
 // The precondition, and the commands that satisfy it.
@@ -689,6 +690,54 @@ fn the_packaged_icons_are_installed_at_the_sizes_their_directories_name() {
          plausible mistake.",
         svg.display()
     );
+}
+
+// ---------------------------------------------------------------------------
+// The header bar's pane mode icons, at the resolver's own path.
+
+/// The pane mode icons' file names, written out by hand: `pane_mode_ui::icon_name`'s answers
+/// with `.svg`.
+const PANE_MODE_ICON_FILES: [&str; 3] = [
+    "pane-mode-edit-symbolic.svg",
+    "pane-mode-edit-in-place-symbolic.svg",
+    "pane-mode-preview-symbolic.svg",
+];
+
+/// The packaged pane mode icons sit where [`INSTALLED_ICONS_RELATIVE`] says, and each is
+/// byte-identical to the checkout's file of its name in `resources/icons/toolbar/`.
+///
+/// It joins `<out>/bin` with the constant, as test 1 joins [`INSTALLED_INIT_LUA_RELATIVE`], so
+/// `pane_mode_ui`'s executable-relative directory and `flake.nix`'s destination are one
+/// contract. Without the files there, the installed app falls through to the checkout this
+/// crate was built from, which is no store path, and its toggles show GTK's missing image.
+#[test]
+#[ignore = "reads the installed Nix output; run through ./tools/wolf-package-smoke.sh"]
+fn the_packaged_output_carries_the_pane_mode_icons_at_the_resolvers_own_path() {
+    const TEST: &str = "the_packaged_output_carries_the_pane_mode_icons_at_the_resolvers_own_path";
+
+    let out = packaged_out(TEST);
+    let installed = out.join("bin").join(INSTALLED_ICONS_RELATIVE);
+    let checkout = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../resources/icons/toolbar");
+    for name in PANE_MODE_ICON_FILES {
+        let packaged = installed.join(name);
+        assert!(
+            packaged.is_file(),
+            "{TEST}: no file at {}, `<out>/bin` joined with INSTALLED_ICONS_RELATIVE = \
+             {INSTALLED_ICONS_RELATIVE:?} and {name:?}. The derivation's `postInstall` does not \
+             install this icon there, so the packaged header bar cannot find it by name.",
+            packaged.display()
+        );
+        let packaged_bytes = read_bytes(TEST, "the packaged icon", &packaged);
+        let checkout_bytes = read_bytes(TEST, "the checkout's icon", &checkout.join(name));
+        assert!(
+            packaged_bytes == checkout_bytes,
+            "{TEST}: the packaged {name} at {} is {} bytes and the checkout's is {} bytes, and \
+             they differ: the package installs another file under this icon's name.",
+            packaged.display(),
+            packaged_bytes.len(),
+            checkout_bytes.len()
+        );
+    }
 }
 
 // ---------------------------------------------------------------------------

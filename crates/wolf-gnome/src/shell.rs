@@ -211,6 +211,7 @@ use crate::frame_stats::Bucket;
 use crate::liveness_ui::{restart_outcome, OverlayMode, RestartOutcome};
 use crate::nav_ui::{self, NavAvailability, NavPress};
 use crate::palette::{PaletteAction, PaletteHandle};
+use crate::pane_mode_ui::{self, PaneModeToggles, Reading};
 use crate::picker::PickerHandle;
 use crate::preview_ui::{self, EditInPlacePress, EditPress, PreviewPress};
 use crate::refusal;
@@ -373,6 +374,9 @@ pub struct ShellParts<'a> {
     pub nav_back_button: &'a gtk::Button,
     /// The header bar's Forward button; see [`ShellParts::nav_back_button`].
     pub nav_forward_button: &'a gtk::Button,
+    /// The header bar's pane mode group, set from the selected tab's active pane by
+    /// [`AppShell::on_render_wake`] and [`AppShell::apply_selected_tab`].
+    pub pane_mode: &'a PaneModeToggles,
     /// The working directory the selected tab was launched in, or the home directory for a
     /// window built to receive a tab — the seed for [`ShellInner::rooted_cwd`].
     pub launch_cwd: PathBuf,
@@ -425,6 +429,8 @@ struct ShellInner {
     nav_back_button: gtk::Button,
     /// The header bar's Forward button; see [`ShellInner::nav_back_button`].
     nav_forward_button: gtk::Button,
+    /// The header bar's pane mode group; see [`ShellParts::pane_mode`].
+    pane_mode: PaneModeToggles,
     /// The `win.go-to-file` action, stashed by [`AppShell::install_actions`] so the
     /// empty state can disable it.
     go_to_file: RefCell<Option<gio::SimpleAction>>,
@@ -570,6 +576,7 @@ pub fn build(parts: ShellParts<'_>) -> AppShell {
         paned: parts.paned.clone(),
         nav_back_button: parts.nav_back_button.clone(),
         nav_forward_button: parts.nav_forward_button.clone(),
+        pane_mode: parts.pane_mode.clone(),
         go_to_file: RefCell::new(None),
         search_in_project: RefCell::new(None),
         toggle_sidebar: RefCell::new(None),
@@ -647,6 +654,13 @@ pub fn build(parts: ShellParts<'_>) -> AppShell {
     shell.inner.sidebar.toggles().connect_click(move |clicked| {
         if let Some(shell) = upgrade(&weak_toggles) {
             shell.on_sidebar_toggle_click(clicked);
+        }
+    });
+
+    let weak_pane_mode = Rc::downgrade(&shell.inner);
+    shell.inner.pane_mode.connect_click(move |segment| {
+        if let Some(shell) = upgrade(&weak_pane_mode) {
+            shell.on_pane_mode_click(segment);
         }
     });
 
@@ -835,7 +849,8 @@ impl AppShell {
     /// window's widgets: the sidebar, its header-bar toggle group, and the
     /// `win.go-to-file`, `win.search-in-project` and `win.toggle-sidebar` enables. No
     /// selected tab reads as the empty state. Re-applied on every real selection
-    /// change, since each tab has its own of both.
+    /// change, since each tab has its own of both. It also shows the tab's pane mode in
+    /// the header bar's pane mode group, which shows none with no selected tab.
     ///
     /// Disabling `win.go-to-file` and `win.search-in-project` uses the documented
     /// global escape hatch: a disabled action's accelerator does not activate AND the
@@ -876,6 +891,7 @@ impl AppShell {
         if let Some(action) = self.inner.toggle_sidebar.borrow().as_ref() {
             action.set_enabled(!empty);
         }
+        self.show_pane_mode();
     }
 
     /// Records the window's sidebar page and search panel fields into the selected tab,
@@ -1155,6 +1171,41 @@ impl AppShell {
         let buttons = nav_ui::nav_buttons(liveness, active_win, history);
         self.inner.nav_back_button.set_sensitive(buttons.back);
         self.inner.nav_forward_button.set_sensitive(buttons.forward);
+    }
+
+    /// Records `tab`'s pane mode, [`pane_mode_ui::reading`]'s answer over what its pane view
+    /// reads since the generation its last full pass read, and shows it in the header bar's
+    /// group while `tab` is selected. A hold keeps the mode the tab read last, and a tab with no
+    /// core or no full pass yet has none. The window's tabs share the one group, so each keeps its
+    /// own mode for [`AppShell::apply_selected_tab`] to show once it is selected.
+    fn refresh_pane_mode(&self, tab: &TabHandle) {
+        let reading = match (tab.panes().pane_mode_reads(), tab.painted_generation()) {
+            (Some((reads, now)), Some(since)) => pane_mode_ui::reading(reads, since, now),
+            _ => Reading::Mode(None),
+        };
+        if let Reading::Mode(mode) = reading {
+            tab.set_pane_mode(mode);
+        }
+        if tab.is_selected() {
+            self.inner.pane_mode.show(tab.pane_mode());
+        }
+    }
+
+    /// Shows the selected tab's pane mode in the header bar's group, or none with no tab.
+    fn show_pane_mode(&self) {
+        let mode = self.inner.tabs.selected().and_then(|tab| tab.pane_mode());
+        self.inner.pane_mode.show(mode);
+    }
+
+    /// Runs the command of the pane mode toggle at `segment` on the selected tab through
+    /// [`AppShell::dispatch_command`], the route its Ex command and palette row take, gate
+    /// included, unless [`pane_mode_ui::switch_target`] finds it the toggle the group shows. The
+    /// group changes only when a wake reads the pane changed.
+    fn on_pane_mode_click(&self, segment: i64) {
+        let shown = self.inner.tabs.selected().and_then(|tab| tab.pane_mode());
+        if let Some(mode) = pane_mode_ui::switch_target(segment, shown) {
+            self.dispatch_command(pane_mode_ui::command(mode));
+        }
     }
 
     /// The focused Neovim window handle, or `None` when there is no core.
@@ -1844,9 +1895,10 @@ impl AppShell {
         self.inner.tabs.selected().and_then(|tab| tab.liveness())
     }
 
-    /// Reacts to the end of `tab`'s wake: commits the window's state, and for the
-    /// SELECTED tab settles the sidebar's root, refreshes the title, the bars and the
-    /// navigation buttons, then drains and dispatches that tab's queued commands.
+    /// Reacts to the end of `tab`'s wake: reads `tab`'s pane mode, commits the window's
+    /// state, and for the SELECTED tab settles the sidebar's root, refreshes the title,
+    /// the bars, the navigation buttons and the pane mode group, then drains and
+    /// dispatches that tab's queued commands.
     ///
     /// Runs LAST on each wake (after the pane view and the tree), because a drained
     /// `close_window`, or a `close_tab` on the window's last tab, tears every core down.
@@ -1866,6 +1918,7 @@ impl AppShell {
             self.refresh_titlebar();
             self.refresh_nav_buttons();
         }
+        self.refresh_pane_mode(tab);
         // The coordinator records this window's sidebar and commits every window: one window's wake
         // must not commit a tree that forgot the others.
         if let Some(coordinator) = coordinator::upgrade(&self.inner.coordinator) {

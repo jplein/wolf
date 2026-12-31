@@ -107,8 +107,8 @@ use wolf_core::saved_tab::{restored_views, PaneView};
 #[cfg(doc)]
 use wolf_core::WolfCore;
 use wolf_core::{
-    OpenWait, OtherSide, PaneBinding, PaneLayout, PaneOp, PaneStatus, PreviewTheme, RestorePhase,
-    TerminalCommand, TerminalId, WindowCursor,
+    EditMode, OpenWait, OtherSide, PaneBinding, PaneLayout, PaneOp, PaneStatus, PreviewTheme,
+    RestorePhase, TerminalCommand, TerminalId, WindowCursor,
 };
 
 use crate::drawer::DrawerShare;
@@ -121,6 +121,7 @@ use crate::mouse::{PaneScroll, ScrollAccumulator};
 use crate::page_host::{self, HostedPage, PageKind};
 use crate::page_presentation::{CellAnchor, HitAsks, ViewAsks};
 use crate::pane_drag::PaneDrag;
+use crate::pane_mode_ui;
 use crate::preview_theme_label::PreviewThemeLabel;
 use crate::preview_ui::{self, AppLoads, FullLoad, LoadInFlight, PreviewLoad};
 use crate::ready_seam;
@@ -848,6 +849,33 @@ impl PaneInner {
     /// The active pane: the one keys go to, whose statusbar strip draws at full strength.
     fn active_pane(&self) -> Option<PaneId> {
         self.published.borrow().active
+    }
+
+    /// What the header bar's pane mode group reads of the active pane, with the snapshot's
+    /// generation, every snapshot field read off one guard so that the reads describe one
+    /// moment ([`PaneHandle::pane_mode_reads`]).
+    fn pane_mode_reads(&self) -> Option<(pane_mode_ui::Reads, u64)> {
+        let layout = Arc::clone(&self.published.borrow());
+        let terminal = self.active_terminal().is_some();
+        let core_ref = self.core.borrow();
+        let core = core_ref.as_ref()?;
+        let snap = core.read_snapshot();
+        let active = layout.active.and_then(|id| layout.pane(id));
+        let win = active.map(|pane| pane.win);
+        let pane_path = win
+            .and_then(|win| snap.win_buffers.get(&win))
+            .and_then(|buffer| buffer.path.as_deref());
+        let reads = pane_mode_ui::Reads {
+            has_pane: active.is_some(),
+            drawer: layout.drawer.is_some() && layout.drawer == layout.active,
+            terminal,
+            preview: win.is_some_and(|win| snap.previews.contains_key(&win)),
+            edits_in_place: active.is_some_and(|pane| pane.edit_mode == Some(EditMode::InPlace)),
+            current_is_panes: !snap.is_preview_active()
+                && snap.current_file.as_deref() == pane_path,
+            markdown: snap.is_markdown_active(),
+        };
+        Some((reads, snap.generation))
     }
 
     /// Whether core's restore of a saved tab still has panes to bind: its rebuild, or the
@@ -1663,6 +1691,15 @@ impl PaneHandle {
     #[must_use]
     pub fn active_terminal(&self) -> Option<TerminalId> {
         self.inner.active_terminal()
+    }
+
+    /// What the header bar's pane mode group reads of this tab's active pane, with the
+    /// snapshot's generation at the read, or `None` with no core: the layout this view last read,
+    /// its terminal panes, the snapshot's previews and Neovim's current-file report, with no
+    /// request to core.
+    #[must_use]
+    pub fn pane_mode_reads(&self) -> Option<(pane_mode_ui::Reads, u64)> {
+        self.inner.pane_mode_reads()
     }
 
     /// The `target_win` Preview (`prefer` [`OtherSide::Right`]) or Edit
