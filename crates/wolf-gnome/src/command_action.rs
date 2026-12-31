@@ -322,8 +322,8 @@ mod tests {
     /// reason is documentation, and pinning one sentence of prose per unimplemented
     /// command here would make a wording tweak look like a behaviour regression. A count is
     /// deliberately not given — it moves with every classification change, which is exactly
-    /// what this file does. The reason strings' actual contract (non-empty, clause-shaped, unique) is asserted by
-    /// [`unimplemented_reasons_are_distinct_and_non_empty`].
+    /// what this file does. The reason strings' actual contract (non-empty, clause-shaped,
+    /// unique) is asserted by [`unimplemented_reasons_are_distinct_and_non_empty`].
     enum Want {
         /// An exact [`UiAction`], one wolf-gnome dispatches.
         Exact(UiAction),
