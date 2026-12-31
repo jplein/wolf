@@ -46,6 +46,11 @@ const TOLERANCE_PX: f64 = 0.01;
 /// worker's web view is, can run its timers late.
 const LAPSE_CEILING_MS: u32 = 5000;
 
+/// How long a `fail-face` step waits, in milliseconds from its second ask, for the page's
+/// `wolfcell`: far past the few milliseconds the failed load took in either engine, as
+/// [`LAPSE_CEILING_MS`] is past [`HOLD_MS`].
+const SETTLE_CEILING_MS: u32 = 5000;
+
 /// The opening line of a fixture's expectation block, trimmed.
 const EXPECT_OPEN: &str = "<!-- expect";
 
@@ -1044,7 +1049,16 @@ for (const step of STEPS) {
         .map((f) => f.status),
       fonts: document.fonts.status,
     };
-    await document.fonts.ready;
+    // A caller that read no cell asks again once the page sends `wolfcell`, as a front-end does.
+    const asked = performance.now();
+    unsettled.settled = await new Promise((resolve) => {
+      const late = setTimeout(() => resolve(null), SETTLE_CEILING_MS);
+      const settled = () => {
+        clearTimeout(late);
+        resolve({ ms: performance.now() - asked, cell: logic.metrics() });
+      };
+      window.addEventListener('wolfcell', settled, { once: true });
+    });
   } else if (step.op === 'restyle') {
     const loads = () =>
       Array.from(document.fonts, (f) => ({
@@ -1961,7 +1975,8 @@ impl Fixture {
     /// `paintMutations`. A `fail-face`
     /// appends a style giving code an `@font-face` with `font-display: swap` whose `data:` URL
     /// holds no font, calls `metrics()`, which starts the face's load, asks it again in the same
-    /// task, and awaits `document.fonts.ready`. A `restyle` loads every face and awaits the loads,
+    /// task, and awaits the page's `wolfcell` for at most [`SETTLE_CEILING_MS`], as a front-end
+    /// awaits it. A `restyle` loads every face and awaits the loads,
     /// then appends a style holding a rule to the head, removes it and is read in one task. A
     /// `scroll` or a `scroll slot` scrolls through the page's own `scrollTo`, waits 100 ms, never
     /// an animation frame, and dispatches a `scroll` event on the window; every other step runs
@@ -1978,8 +1993,8 @@ impl Fixture {
     /// the latest presentation the steps composed up to it, and for the row below its last line,
     /// column 0; before any present step, for row 0, column 0. A `fail-face` step's reading also
     /// holds what its second ask answered, with the code face's load statuses and
-    /// `document.fonts.status` then, and a `restyle` step's the load status of each face before the
-    /// style came and after it went.
+    /// `document.fonts.status` then, and what `metrics()` answered as `wolfcell` came, and a
+    /// `restyle` step's the load status of each face before the style came and after it went.
     ///
     /// A `read` step hands the page logic's `read()` its two questions in one task and its reading
     /// holds what the first answered under `read`. An `open` step sets `open` on the first
@@ -2114,7 +2129,8 @@ impl Fixture {
             .collect();
         format!(
             "{SCENARIO_HEAD}{ACTIVE_RANGE_SCRIPT}const STEPS = {};\nconst WATCHED = {};\n\
-             const PUSHED = {};\nconst LAPSE_CEILING_MS = {LAPSE_CEILING_MS};\n{SCENARIO_TAIL}",
+             const PUSHED = {};\nconst LAPSE_CEILING_MS = {LAPSE_CEILING_MS};\n\
+             const SETTLE_CEILING_MS = {SETTLE_CEILING_MS};\n{SCENARIO_TAIL}",
             Value::Array(steps),
             Value::Array(watched),
             Value::from(self.pushed.as_str())
@@ -3077,6 +3093,19 @@ struct Unsettled {
     cell: Option<rows::Cell>,
     code_faces: Vec<String>,
     fonts: String,
+    /// What `metrics()` answered as the page sent `wolfcell`, or `None` when it sent none within
+    /// [`SETTLE_CEILING_MS`].
+    #[serde(deserialize_with = "Option::deserialize")]
+    settled: Option<Settled>,
+}
+
+/// What a `fail-face` step read as the page sent `wolfcell`: the milliseconds since its second
+/// ask, and what `metrics()` answered then.
+#[derive(Deserialize)]
+struct Settled {
+    ms: f64,
+    #[serde(deserialize_with = "Option::deserialize")]
+    cell: Option<rows::Cell>,
 }
 
 /// What a `restyle` step read of every face of `document.fonts`: before its style joined the
@@ -3674,6 +3703,15 @@ pub fn check(fixture: &Fixture, readings: &str) -> Result<Vec<Violation>, CheckE
         if tags_match {
             check_hidden(&mut judge, reading, range, matches!(op, Op::Deactivate));
             check_watched(&mut judge, fixture, reading, range);
+        }
+        // `check_hidden` judges a deactivate's release, and a swap leaves no reading to judge by.
+        let releases = !matches!(op, Op::Deactivate | Op::Present { swap: true, .. });
+        if let (true, false, true, Some(left), Some(bare)) =
+            (tags_match, held_back, releases, left, unslotted)
+        {
+            if range != Some(left) {
+                check_released(&mut judge, reading, bare, left, range);
+            }
         }
         let held = in_force.filter(|&(first, last, _)| holds(reading, (first, last)));
         let height = held.map(|(_, _, height)| height.px(reading.line()));
@@ -4452,7 +4490,8 @@ fn check_read(judge: &mut Judge, fixture: &Fixture, reading: &Reading, range: Op
 
 /// `Premise`: after a `fail-face` step, a face of the code blocks' first family reads `error`,
 /// and in the task that started its load it read `error` while `document.fonts` read `loading`.
-/// `Cell`: `metrics()` asked in that task answers `null`, since that load has not settled.
+/// `Cell`: `metrics()` asked in that task answers `null`, since that load has not settled, and
+/// the page then sends `wolfcell` within [`SETTLE_CEILING_MS`], as `metrics()` answers a cell.
 fn check_failed_face(judge: &mut Judge, reading: &Reading) {
     if !reading.code_faces.iter().any(|status| status == "error") {
         judge.fail(
@@ -4489,6 +4528,23 @@ fn check_failed_face(judge: &mut Judge, reading: &Reading) {
                  wants null while that load is in progress"
             ),
         );
+    }
+    match &unsettled.settled {
+        None => judge.fail(
+            Rule::Cell,
+            format!(
+                "the page sent no wolfcell within {SETTLE_CEILING_MS} ms of the null ask, wants \
+                 one once the code face's load settles"
+            ),
+        ),
+        Some(Settled { ms, cell: None }) => judge.fail(
+            Rule::Cell,
+            format!(
+                "metrics() reads null as the page sends wolfcell, {ms} ms after the null ask, \
+                 wants the cell, since the code face's load has settled"
+            ),
+        ),
+        Some(_) => {}
     }
 }
 
@@ -4678,6 +4734,54 @@ fn check_hidden(
                 label.rect, was.rect
             );
             judge.fail(rule, detail);
+        }
+    }
+}
+
+/// `HiddenUnits`, at a step that releases the range `left` for `range`: each tag of a unit `left`
+/// held and `range` does not, displayed in `bare`, the latest reading with nothing active, and
+/// holding no slot, has the height and the left and right edges of its box there, and its top
+/// too while it lies above `range`.
+fn check_released(
+    judge: &mut Judge,
+    reading: &Reading,
+    bare: &Reading,
+    left: (u32, u32),
+    range: Option<(u32, u32)>,
+) {
+    for (tag, was) in reading.units.iter().zip(&bare.units) {
+        let released = shares(tag.lines(), left) && !range.is_some_and(|r| shares(tag.lines(), r));
+        let (true, true, Some(now), Some(then)) = (released, was.displayed, tag.rect, was.rect)
+        else {
+            continue;
+        };
+        let inside = |slot: &Slot| {
+            slot.rect.top >= now.top - TOLERANCE_PX && slot.rect.bottom <= now.bottom + TOLERANCE_PX
+        };
+        if reading.slots.iter().any(inside) {
+            continue;
+        }
+        let above = range.is_none_or(|r| tag.lines().is_some_and(|(_, last)| last < r.0));
+        let kept = eq(now.bottom - now.top, then.bottom - then.top)
+            && eq(now.left, then.left)
+            && eq(now.right, then.right)
+            && (!above || eq(now.top, then.top));
+        if !kept {
+            let want = if above {
+                "exactly"
+            } else {
+                "the height and edges of"
+            };
+            judge.fail(
+                Rule::HiddenUnits,
+                format!(
+                    "{} reads the box {now:?} once the range {}-{} that held it is released, \
+                     wants {want} its box with nothing active, {then:?}",
+                    tag.name(),
+                    left.0,
+                    left.1
+                ),
+            );
         }
     }
 }

@@ -124,7 +124,7 @@ final class EditInPlaceViewFixture {
   /// `PaneContainerView.previewWorld`, and returns the string it answers; `nil`, with the
   /// calling test failed, when the pane hosts no web view, or the script throws, answers
   /// anything but a string, or does not settle within `PreviewViewFixture.pageTimeout`. No
-  /// render wake runs meanwhile, so no reload replaces the page.
+  /// render wake runs meanwhile, though a preview reload a wake armed before the call can.
   func evaluateInPage(_ script: String, file: StaticString = #filePath, line: UInt = #line)
     -> String?
   {

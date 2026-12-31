@@ -217,8 +217,8 @@ pub const PAGE_GRID_HANDLER: &str = "wolfPageGrid";
 /// `[columns, rows]` of `metrics()` to [`PAGE_GRID_HANDLER`], and calls it on every `resize` and
 /// on every `wolfgrid`, the event the page logic sends when the columns that fit its slot change.
 ///
-/// A `metrics()` of `null`, while the code face loads, is asked again once
-/// `document.fonts.ready` settles, and posts nothing when it is still `null`.
+/// A `metrics()` of `null`, while the code face loads, is asked again once the page sends
+/// `wolfcell`, as that load settles, and posts nothing when it is still `null`.
 pub const PAGE_GRID_JS: &str = "(function () {
   if (window.__wolfReportGrid) { return; }
   function report(retry) {
@@ -228,7 +228,7 @@ pub const PAGE_GRID_JS: &str = "(function () {
     if (m) {
       window.webkit.messageHandlers.wolfPageGrid.postMessage(JSON.stringify([m.columns, m.rows]));
     } else if (retry) {
-      document.fonts.ready.then(function () { report(false); });
+      window.addEventListener('wolfcell', function () { report(false); }, { once: true });
     }
   }
   window.__wolfReportGrid = function () { report(true); };

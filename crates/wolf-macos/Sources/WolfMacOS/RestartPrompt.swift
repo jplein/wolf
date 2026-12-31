@@ -12,6 +12,13 @@ import WolfKeyMap
 /// wait out its timeout. A window that closed while the unforced restart ran asks nothing, and
 /// one that closes while the sheet is up ends the sheet.
 final class RestartPrompt {
+  /// Begins `alert` as a sheet on `window`, whose end calls `chosen` with the response it ended
+  /// with, and answers the sheet's window, which the window's close ends.
+  typealias BeginSheet = (
+    _ alert: NSAlert, _ window: NSWindow,
+    _ chosen: @escaping (NSApplication.ModalResponse) -> Void
+  ) -> NSWindow
+
   /// The window the prompt shows on, `nil` for an app-modal prompt.
   private let window: NSWindow?
   /// The folder the refusals name.
@@ -24,12 +31,20 @@ final class RestartPrompt {
   private(set) var sheet: NSWindow?
   /// The registration for `window`'s close.
   private var observer: NSObjectProtocol?
+  /// How the prompt's sheet begins on `window`.
+  private let beginSheet: BeginSheet
 
   /// The restart of the session of `folder` for a route whose prompt shows on `window`, which
-  /// `then` answers.
-  init(window: NSWindow?, folder: String, then: @escaping (String?) -> Void) {
+  /// `then` answers. `beginSheet` begins the prompt's sheet on `window`: `alertSheet`, but in a
+  /// test, which begins another window's sheet in its place, since ordering an alert's panel
+  /// traps in the macOS worker's sandbox.
+  init(
+    window: NSWindow?, folder: String, beginSheet: @escaping BeginSheet = RestartPrompt.alertSheet,
+    then: @escaping (String?) -> Void
+  ) {
     self.window = window
     self.folder = folder
+    self.beginSheet = beginSheet
     self.then = then
     guard let window else { return }
     observer = NotificationCenter.default.addObserver(
@@ -68,11 +83,19 @@ final class RestartPrompt {
       restart()
     }
     if let window {
-      sheet = alert.window
-      alert.beginSheetModal(for: window, completionHandler: chosen)
+      sheet = beginSheet(alert, window, chosen)
     } else {
       chosen(alert.runModal())
     }
+  }
+
+  /// Begins `alert`'s own sheet on `window`, whose end calls `chosen`, and answers the alert's
+  /// window.
+  static func alertSheet(
+    _ alert: NSAlert, _ window: NSWindow, _ chosen: @escaping (NSApplication.ModalResponse) -> Void
+  ) -> NSWindow {
+    alert.beginSheetModal(for: window, completionHandler: chosen)
+    return alert.window
   }
 
   /// `window` closed: a sheet still up ends, which answers the route as Cancel.

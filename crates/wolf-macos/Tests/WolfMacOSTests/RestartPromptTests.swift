@@ -10,12 +10,16 @@ import XCTest
 /// or while it asks, which answers the route as Cancel, so a `wolf` command it carries out is
 /// answered rather than left to wait out its timeout (`specs/sessions.md#versions`).
 ///
+/// Each prompt begins a plain window's sheet in place of its alert's, through `RestartPrompt`'s
+/// `beginSheet`, since ordering an `NSAlert`'s panel traps the test process on the macOS worker.
+/// The alert's own sheet, on a display, is PC10's.
+///
 /// Premises, measured offscreen on the macOS worker
 /// (`notes/crates-wolf-macos-Sources-WolfMacOS-decisions-sessions.md#a-session-of-another-version`):
-/// a sheet begun on a never-shown window returns at once, and AppKit calls its handler neither
-/// when the window closes under it nor for a sheet begun on a closed window. `close()` posts the
-/// window's `willCloseNotification` before it returns, and `endSheet(_:returnCode:)` calls the
-/// handler with that code before it returns. Whether a window on a display behaves alike is PC10's.
+/// a plain window's sheet begun on a never-shown window returns at once, and AppKit calls its
+/// handler neither when the window closes under it nor for a sheet begun on a closed window.
+/// `close()` posts the window's `willCloseNotification` before it returns, and
+/// `endSheet(_:returnCode:)` calls the handler with that code before it returns.
 @MainActor
 final class RestartPromptTests: XCTestCase {
 
@@ -37,6 +41,19 @@ final class RestartPromptTests: XCTestCase {
     return window
   }
 
+  /// Begins a plain window's sheet on `window` in place of `alert`'s, whose end calls `chosen`,
+  /// and answers the sheet's window, as `RestartPrompt.alertSheet` answers the alert's.
+  private static func plainSheet(
+    _ alert: NSAlert, _ window: NSWindow, _ chosen: @escaping (NSApplication.ModalResponse) -> Void
+  ) -> NSWindow {
+    let sheet = NSWindow(
+      contentRect: NSRect(x: 0, y: 0, width: 200, height: 100), styleMask: [.titled],
+      backing: .buffered, defer: true)
+    sheet.isReleasedWhenClosed = false
+    window.beginSheet(sheet, completionHandler: chosen)
+    return sheet
+  }
+
   /// The prompt a refusal for unsaved work asks.
   private var asked: EndSessionSeam.Prompt {
     EndSessionSeam.Prompt(message: "Restart the session \(folder)?", detail: "test")
@@ -49,7 +66,9 @@ final class RestartPromptTests: XCTestCase {
     let window = Self.makeWindow()
     var answers: [String?] = []
     var restarts = 0
-    let prompt = RestartPrompt(window: window, folder: folder) { answers.append($0) }
+    let prompt = RestartPrompt(window: window, folder: folder, beginSheet: Self.plainSheet) {
+      answers.append($0)
+    }
     withExtendedLifetime(prompt) {
       prompt.ask(asked) { restarts += 1 }
       guard answers.isEmpty, prompt.sheet != nil else {
@@ -81,7 +100,9 @@ final class RestartPromptTests: XCTestCase {
     let window = Self.makeWindow()
     var answers: [String?] = []
     var restarts = 0
-    let prompt = RestartPrompt(window: window, folder: folder) { answers.append($0) }
+    let prompt = RestartPrompt(window: window, folder: folder, beginSheet: Self.plainSheet) {
+      answers.append($0)
+    }
     withExtendedLifetime(prompt) {
       window.close()
       XCTAssertEqual(
@@ -105,7 +126,9 @@ final class RestartPromptTests: XCTestCase {
     let window = Self.makeWindow()
     var answers: [String?] = []
     var restarts = 0
-    let prompt = RestartPrompt(window: window, folder: folder) { answers.append($0) }
+    let prompt = RestartPrompt(window: window, folder: folder, beginSheet: Self.plainSheet) {
+      answers.append($0)
+    }
     withExtendedLifetime(prompt) {
       prompt.ask(asked) { restarts += 1 }
       guard answers.isEmpty, let sheet = prompt.sheet else {
@@ -132,7 +155,9 @@ final class RestartPromptTests: XCTestCase {
     let window = Self.makeWindow()
     var answers: [String?] = []
     var restarts = 0
-    let prompt = RestartPrompt(window: window, folder: folder) { answers.append($0) }
+    let prompt = RestartPrompt(window: window, folder: folder, beginSheet: Self.plainSheet) {
+      answers.append($0)
+    }
     withExtendedLifetime(prompt) {
       prompt.ask(asked) { restarts += 1 }
       guard answers.isEmpty, let sheet = prompt.sheet else {

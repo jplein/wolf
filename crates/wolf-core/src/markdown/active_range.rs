@@ -55,6 +55,8 @@ pub const HOLD_MS: u32 = hold_ms!();
 /// - `metrics()` answers the active range's cell and the grid that fits its slot, or the body's
 ///   cell and the grid that fits the content column with no range active, or while `present()`
 ///   holds a presentation back, the cell and the grid of the slot that presentation's range takes.
+///   It answers `null` while the code face's load has not settled, and the page sends the event
+///   `wolfcell` on `window` once that load settles.
 /// - `slot()` answers the slot's box in the document's coordinates.
 /// - `cell(row, col)` answers the box of a cell of the presented grid in the viewport's
 ///   coordinates.
@@ -349,7 +351,7 @@ pub const ACTIVE_RANGE_SCRIPT: &str = concat!(
   };
 
   let range = null;
-  let applied = { slot: null, styled: [], holders: [] };
+  let applied = { slot: null, item: null, styled: [], holders: [] };
   let presented = null;
   const undrawn = () => ({
     container: null,
@@ -537,7 +539,19 @@ pub const ACTIVE_RANGE_SCRIPT: &str = concat!(
         el.setAttribute('style', style);
       }
     }
-    applied = { slot: null, styled: [], holders: [] };
+    // WebKit lays an empty item that held a slot out with no line until its box is built anew.
+    // See notes/crates-wolf-core-src-markdown-decisions-active-range.md#hiding-in-place
+    if (applied.item !== null && applied.item.isConnected) {
+      const style = applied.item.getAttribute('style');
+      applied.item.style.setProperty('display', 'none', 'important');
+      void getComputedStyle(applied.item).display;
+      if (style === null) {
+        applied.item.removeAttribute('style');
+      } else {
+        applied.item.setAttribute('style', style);
+      }
+    }
+    applied = { slot: null, item: null, styled: [], holders: [] };
   };
   const apply = () => {
     const key = keyOf();
@@ -595,6 +609,7 @@ pub const ACTIVE_RANGE_SCRIPT: &str = concat!(
     const head = active[0];
     if (head.kind === 'item') {
       head.node.appendChild(slot);
+      applied.item = head.node;
     } else {
       head.node.parentNode.insertBefore(slot, head.node);
     }
@@ -719,6 +734,45 @@ pub const ACTIVE_RANGE_SCRIPT: &str = concat!(
   const baseline = () =>
     parseFloat(getComputedStyle(document.body).getPropertyValue('--wolf-baseline'));
   const unquote = (family) => family.trim().replace(/^["']|["']$/g, '');
+  // WebKit reads `error` on a face whose block period ended while it still loads, so `error` is
+  // a failed load only once no font load is in progress.
+  const settled = (face) =>
+    face.status === 'loaded' || (face.status === 'error' && document.fonts.status !== 'loading');
+  // The code face's family while a measurement finds its load unsettled, the faces it awaits,
+  // and whether it awaits `document.fonts.ready` too.
+  let unsettled = null;
+  const awaited = new WeakSet();
+  let readied = false;
+  // Sends `wolfcell` once every upright face of that family has settled, so that a caller that
+  // read no cell asks again. See specs/edit-in-place-page.md#the-cell
+  const cellSettled = () => {
+    const waits = (f) => unquote(f.family) === unsettled && f.style === 'normal' && !settled(f);
+    if (unsettled !== null && !Array.from(document.fonts).some(waits)) {
+      unsettled = null;
+      window.dispatchEvent(new Event('wolfcell'));
+    }
+  };
+  // `ready` can come while the font set still reads `loading`, and a face's load end after it.
+  // See notes/crates-wolf-core-src-markdown-decisions-active-range.md#measuring-the-cell
+  const awaitFace = (face, family) => {
+    unsettled = family;
+    if (!readied) {
+      readied = true;
+      document.fonts.ready.then(() => {
+        readied = false;
+        cellSettled();
+      });
+    }
+    if (awaited.has(face)) {
+      return;
+    }
+    awaited.add(face);
+    const done = () => {
+      awaited.delete(face);
+      cellSettled();
+    };
+    face.loaded.then(done, done);
+  };
   // The code face and its advance, from a probe the page keeps in the key's span, out of flow
   // and clipped, so a measurement adds no node. See specs/edit-in-place-page.md#the-cell
   let probe = null;
@@ -778,16 +832,13 @@ pub const ACTIVE_RANGE_SCRIPT: &str = concat!(
       holder.remove();
     }
     const first = unquote(cell.family.split(',')[0]);
-    // WebKit reads `error` on a face whose block period ended while it still loads, so `error` is
-    // a failed load only once no font load is in progress.
-    const loading = document.fonts.status === 'loading';
     for (const face of document.fonts) {
-      const settled = face.status === 'loaded' || (face.status === 'error' && !loading);
-      if (unquote(face.family) === first && face.style === 'normal' && !settled) {
+      if (unquote(face.family) === first && face.style === 'normal' && !settled(face)) {
         cell.loaded = false;
         if (face.status === 'unloaded') {
           face.load().catch(() => {});
         }
+        awaitFace(face, first);
       }
     }
     return cell;

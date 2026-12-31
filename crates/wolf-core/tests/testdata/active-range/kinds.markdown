@@ -54,4 +54,7 @@ activate Quebec..Sierra 120.25
 resize 60.5
 swap
 deactivate
+present @20 1
+present kilo 1
+deactivate
 -->

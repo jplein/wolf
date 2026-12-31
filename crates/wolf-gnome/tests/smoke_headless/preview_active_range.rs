@@ -30,10 +30,12 @@
 //! | AG2 | [`in_place_cell_metrics_hold_full_width_under_cage`] |
 //! | AG3 | [`active_range_fixtures_hold_in_modern_under_cage`] |
 //! | AG4 | [`active_range_fixtures_hold_in_manuscript_under_cage`] |
+//! | AG5 | [`the_grid_report_posts_once_a_failed_code_face_settles_under_cage`] |
 
 use wolf_core::markdown::active_range_metrics::{check, Fixture};
 use wolf_core::markdown::PreviewTheme;
 use wolf_gnome::editor_inset::{column_cap, EDITOR_PADDING_PX};
+use wolf_gnome::page_presentation::ASK_GRID_JS;
 
 use super::preview_dom::{cage_reading, fixture_page_in};
 use super::*;
@@ -221,6 +223,73 @@ fn active_range_fixtures_hold_in_manuscript_under_cage() {
     assert_fixtures_hold_in(
         "active_range_fixtures_hold_in_manuscript_under_cage",
         PreviewTheme::Manuscript,
+    );
+}
+
+/// The script AG5 runs in its page: it catches what the page posts to the grid handler, gives code
+/// a face whose `data:` URL holds no font, asks the grid as a pane does through
+/// [`ASK_GRID_JS`], and answers what `metrics()` read in that task, what the report posted
+/// within [`GRID_POST_CEILING_MS`] and what `metrics()` answers after.
+const FAILED_FACE_GRID_SCRIPT: &str = r#"const posted = [];
+window.webkit.messageHandlers.wolfPageGrid.postMessage = (grid) => posted.push(grid);
+const logic = window.__wolfInPlace;
+logic.metrics();
+await document.fonts.ready;
+const style = document.createElement('style');
+style.textContent = "@font-face { font-family: 'Wolf Unloadable'; font-display: swap; " +
+  "src: url(data:font/ttf;base64,AAAA); } " +
+  "body.wolf-markdown code { font-family: 'Wolf Unloadable', monospace !important; }";
+document.head.appendChild(style);
+const first = logic.metrics();
+ASK_GRID;
+const asked = performance.now();
+while (posted.length === 0 && performance.now() - asked < CEILING_MS) {
+  await new Promise((resolve) => setTimeout(resolve, 10));
+}
+const m = logic.metrics();
+return JSON.stringify({ first, posted, after: m && JSON.stringify([m.columns, m.rows]) });"#;
+
+/// How long AG5 waits for the grid report to post, in milliseconds from its ask: far past the
+/// few milliseconds a failed code face's load took to settle in WebKitGTK.
+const GRID_POST_CEILING_MS: u32 = 5000;
+
+/// AG5. On [`CELL_FIXTURE`]'s page, once a style gives code a face whose load fails, the grid
+/// report the page's view installs, `wolf_gnome::page_presentation::PAGE_GRID_JS`, asked as a
+/// pane asks it, posts the columns and rows `metrics()` answers once that load settles, though
+/// `metrics()` reads `null` in the task that starts it (specs/edit-in-place-page.md#the-cell).
+#[test]
+fn the_grid_report_posts_once_a_failed_code_face_settles_under_cage() {
+    const TEST: &str = "the_grid_report_posts_once_a_failed_code_face_settles_under_cage";
+    let source_path = fixture_dir().join(format!("{CELL_FIXTURE}.markdown"));
+    let (_, page, base) = fixture_page_in(
+        PreviewTheme::Traditional,
+        TEST,
+        &source_path,
+        column_cap(false, CAPPED_CELL_W),
+        None,
+    );
+    let script = FAILED_FACE_GRID_SCRIPT
+        .replace("ASK_GRID", ASK_GRID_JS.trim_end_matches(';'))
+        .replace("CEILING_MS", &GRID_POST_CEILING_MS.to_string());
+    let reading = cage_reading(TEST, "the cell fixture's page", &page, &base, &script);
+    let read: serde_json::Value = serde_json::from_str(&reading)
+        .unwrap_or_else(|e| panic!("{TEST}: the script answered no JSON: {e}\n{reading}"));
+    assert!(
+        read["first"].is_null(),
+        "{TEST}: premise: metrics() asked in the task that starts the failing face's load must \
+         read null, so the report waits for that load; it read {reading}"
+    );
+    assert!(
+        read["after"].is_string(),
+        "{TEST}: premise: metrics() must answer a cell once the failed load settled; read \
+         {reading}"
+    );
+    assert_eq!(
+        read["posted"],
+        serde_json::json!([read["after"]]),
+        "{TEST}: the grid report must post once, the columns and rows the page measures once the \
+         failed code face's load settles, asking again as the page sends wolfcell; it read \
+         {reading}"
     );
 }
 

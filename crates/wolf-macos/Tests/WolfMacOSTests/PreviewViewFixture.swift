@@ -228,10 +228,44 @@ final class PreviewViewFixture {
     return given
   }
 
+  /// Runs render wakes until the page holds the body core holds, then spins the main run loop
+  /// with no wake for `reloadDrain`, so that a preview reload a wake armed has run, and repeats
+  /// until the page still holds core's body after the spin. It returns that body's version, or
+  /// `nil`, with the calling test failed with a `premise:` message, when the page holds none
+  /// within `pageTimeout`.
+  ///
+  /// A script `evaluateInPage(_:)` runs next then takes no body while it runs: no wake runs
+  /// meanwhile, and a body core renders later reaches the page only through a wake's reload.
+  func waitForSettledBody(file: StaticString = #filePath, line: UInt = #line) -> UInt64? {
+    var applied: UInt64 = 0
+    var core: UInt64 = 0
+    let settled = base.live.waitFor(timeout: Self.pageTimeout) {
+      container.onRenderWake()
+      guard appliedLoad?.bodyVersion == coreBodyVersion else { return false }
+      RunLoop.main.run(until: Date().addingTimeInterval(Self.reloadDrain))
+      applied = appliedLoad?.bodyVersion ?? 0
+      core = coreBodyVersion
+      return applied > 0 && applied == core
+    }
+    guard settled else {
+      XCTFail(
+        "premise: the page never held the body core holds once the preview reloads a wake armed"
+          + " had run: the container last gave it version \(applied) and core holds \(core)",
+        file: file, line: line)
+      return nil
+    }
+    return applied
+  }
+
+  /// How long `waitForSettledBody()` spins with no wake, past the preview reload's throttle,
+  /// `PickerRefreshCoalescer.refreshInterval`, so that the reload a wake armed has run.
+  nonisolated static let reloadDrain = 3 * PickerRefreshCoalescer.refreshInterval
+
   /// Runs `script` in the loaded page as `evaluateInLoadedPage(_:in:file:line:)` runs it, with
   /// each of `arguments` bound to its key, and returns the string it answers; `nil`, with the
   /// calling test failed, when it throws, answers anything but a string, or does not settle
-  /// within `timeout`. No render wake runs meanwhile, so no reload replaces the page.
+  /// within `timeout`. No render wake runs meanwhile, though a preview reload a wake armed
+  /// before the call can, which `waitForSettledBody()` waits out.
   func evaluateInPage(
     _ script: String, arguments: [String: Any] = [:],
     timeout: TimeInterval = PreviewViewFixture.pageTimeout, file: StaticString = #filePath,
@@ -749,8 +783,8 @@ struct PageScriptError: Error, CustomStringConvertible {
 /// nothing holds once the page collects that promise, answered anything but a string, or did not
 /// settle within `timeout`. A script that did not is waited on for a further `timeout`, and the
 /// reason is then `PreviewSeam.ScriptWait.report`'s, with `webViewReport(of:)` read at the
-/// bound and at the end of that wait. No render wake runs meanwhile, so no reload replaces the
-/// page.
+/// bound and at the end of that wait. No render wake runs meanwhile, though a preview reload a
+/// wake armed before the call can.
 ///
 /// A script that settles past a third of `PreviewViewFixture.pageTimeout` writes its time to
 /// standard error, among the lines XCTest writes for the test, so a passing run's log records how

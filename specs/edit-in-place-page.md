@@ -146,11 +146,11 @@ The cell is the page's own and the active range's: its width is the advance of o
 
 While `present()` holds a presentation back, `metrics()` answers the cell and the columns of the slot that presentation's range would take, its left edge where [The slot](#the-slot) places it, read with no slot placed for it, so a front-end sizes the grid for the frame the presentation waits for.
 
-It answers `null` while the code face's load has not settled, since the cell would then measure a fallback face, and asking starts the load, so a caller asks again once `document.fonts.ready` settles.
+It answers `null` while the code face's load has not settled, since the cell would then measure a fallback face, and asking starts the load. Once that load settles, which the page reads as each of its faces ends its own load and as `document.fonts.ready` settles, the page sends the event `wolfcell` on `window`, and a caller that read `null` asks again then.
 
 The code face is the family a code block's `font-family` names first in the page's theme, iA Writer Mono S in every theme, and its load has settled once every upright face of that family has.
 
-A code face whose load failed has settled, and the cell is then that of the face the engine draws the rows in. Since an engine may report `error` for a face that still loads, a face reading `error` counts as failed only while `document.fonts.status` reads `loaded`. `present()` measures the cell of the range it makes active as `metrics()` does, and draws a presentation drawn whole in the cell of the range that stands.
+A code face whose load failed has settled, and the cell is then that of the face the engine draws the rows in. Since an engine may report `error` for a face that still loads, a face reading `error` counts as failed only while `document.fonts.status` reads `loaded`, which an engine may not yet read as `document.fonts.ready` settles, but reads by the time the face's own load has rejected. `present()` measures the cell of the range it makes active as `metrics()` does, and draws a presentation drawn whole in the cell of the range that stands.
 
 The page measures the cell in a probe it keeps in the key's span: a code block's `pre > code` holding a span of a hundred characters and one more character at weight 700, in a holder positioned out of flow, of no size and clipping what it holds, so the probe lays out nothing and adds no node among the body's children. The page sets the font size it measures on the span itself, whenever the span holds another, and the advance at that size is a hundredth of the span's width, so no size a theme gives `pre`, or the holder's font size of 0, enters it.
 
@@ -158,7 +158,7 @@ The page keeps one probe. It places it the first time it measures a body, and mo
 
 Each measurement reads the cell as the page stands. A body with no key's span keeps no probe: a measurement there adds one and removes it.
 
-The character at weight 700 keeps the code face's bold upright face in use beside its regular one, since an engine that rebuilds the page's styles, as when a sheet leaves the page, unloads each face no text uses, and `metrics()` would then answer `null` again. So while the probe stands, `metrics()` goes on answering a cell once the code face's load has settled.
+The character at weight 700 keeps the code face's bold upright face in use beside its regular one, since an engine that rebuilds the page's styles, as when a sheet leaves the page, unloads each face no text uses. So while the probe stands, `metrics()` goes on answering a cell once the code face's load has settled.
 
 `cell(row, col)` answers where the page draws the cell at row `row` and column `col` of the window's grid, as `{left, top, width, height}` in CSS pixels: one cell wide and tall, `col` cells right of the slot's left edge and `anchor + row` cells below its top, as [The rows](#the-rows) places a run. Its coordinates are the viewport's, so a cell scrolled out of the viewport answers a box outside it. It answers `null` when no slot stands or the page drew no row `row`, as for every row after `activate()` and for a row below the last of `lines`.
 
@@ -242,7 +242,7 @@ Otherwise, when `align` rose, the page first scrolls the cursor's row, `rowTop` 
 
 A scroll by `c` cells is from `y` to `round(y + c × cell)`, and each step is clamped to `[0, max(0, scrollHeight - innerHeight)]`. The cursor-follow rule then applies from that position, but not after an alignment, which has placed the row, and the whole runs in one task and ends in one `scrollTo`. The page keeps no margin of rows around the cursor when it follows, as `scrolloff` is `0` in the window.
 
-Every scroll the page makes is `window.scrollTo` with a whole number of CSS pixels, never `window.scrollBy` and never a fraction. After a fractional scroll, WebKitGTK's compositor paints at an offset that keeps the fraction while `window.scrollY` drops it, as the presentation prototype measured from captured frames. The difference adds up over calls, 2 px after six retargets, and lasts until the next wheel scroll, so a grid placed from `slot()` would sit that far off the slot.
+Every scroll the page makes is `window.scrollTo` with a whole number of CSS pixels, never `window.scrollBy` and never a fraction. After a fractional scroll, WebKitGTK's compositor paints at an offset that keeps the fraction while `window.scrollY` drops it, which adds up over calls until the next wheel scroll, so a grid placed from `slot()` would sit off the slot.
 
 A position in the document's coordinates is measured from the corner of the root's margin box. Each front-end's root style, [`root_style`](../crates/wolf-gnome/src/preview/preview_width.rs) and [`PreviewWidthSeam.rootStyle`](../crates/wolf-macos/Sources/WolfKeyMap/PreviewWidthSeam.swift), may give `html` padding and auto side margins, so `documentElement`'s box is not the document's origin.
 
@@ -254,7 +254,9 @@ A preview's page takes no presentation. The same script defines `window.__wolfPa
 
 The [active range](#active-range)'s tests run its page logic in each front-end's preview web view, as the [stylesheet's tests](markdown-stylesheet.md#tests) do. For a fixture of `crates/wolf-core/tests/testdata/active-range/`, `scenario_script` in [`active_range_metrics.rs`](../crates/wolf-core/src/markdown/active_range_metrics.rs) composes one script that installs `ACTIVE_RANGE_SCRIPT`, runs the fixture's steps and reads the page after each, and `check` there judges the readings against this spec's rules, each violation naming its section.
 
-It judges the units each step hides, whether each word its fixture watches shows, the slot, its height and the grid below a presented one, the rows, their runs and the cursor against the presentation, which rows a presentation of one changed row touched, the cell and the grid `metrics()` answers at every reading, and the scroll each step leaves, with the scroll a presentation's commands leave. It also judges the box `cell()` answers for the first cell of each run and for a row the page did not draw, and `metrics()` during and after a step that makes the code face's load fail.
+It judges the units each step hides, whether each word its fixture watches shows, the slot, its height and the grid below a presented one, the rows, their runs and the cursor against the presentation, which rows a presentation of one changed row touched, the cell and the grid `metrics()` answers at every reading, and the scroll each step leaves, with the scroll a presentation's commands leave. It also judges the box `cell()` answers for the first cell of each run and for a row the page did not draw, and `metrics()` during, at `wolfcell` and after a step that makes the code face's load fail.
+
+At a step that releases a range for another, it judges each unit that range held, but one whose box holds the new slot, against its box in the latest reading with nothing active: its height and edges, and its top while it lies above the new range. It judges the cell after a `restyle` step too, which rebuilds the page's styles once every face has loaded.
 
 It judges the slot's left edge against where its first block's text stood in the latest reading with nothing active, read from the box, the insets and the first-line indent of the block's element, and its right edge against the content column's. It judges the cell against that block's computed font size and line height, its width against the code face's advance at that size as a probe of the reading's own measures it, and the columns `metrics()` answers against the slot.
 
@@ -270,4 +272,4 @@ At every reading it judges each marker against the latest paint step's points, a
 
 wolf-gnome's [`preview_active_range.rs`](../crates/wolf-gnome/tests/smoke_headless/preview_active_range.rs) and wolf-macos's [`PreviewActiveRangeDomTests.swift`](../crates/wolf-macos/Tests/WolfMacOSTests/PreviewActiveRangeDomTests.swift) run every such fixture in each theme on a capped root, and `cell.markdown` in each theme on a full-width root too. The [stylesheet's DOM tests](markdown-stylesheet.md#tests) measure each of their pages with the page logic installed and nothing active.
 
-wolf-macos puts the theme's style into the page the app loaded, as its stylesheet's DOM tests do. Both front-ends' stylesheet tests read `metrics()` across a `present()` and a root style in Traditional, and in Manuscript with the editor's cells on the root too.
+Both front-ends' stylesheet tests read `metrics()` across a `present()` and a root style in Traditional, and in Manuscript with the editor's cells on the root too.

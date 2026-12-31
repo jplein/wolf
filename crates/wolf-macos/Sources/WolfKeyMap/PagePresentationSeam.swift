@@ -226,12 +226,14 @@ public enum PagePresentationSeam {
   /// range, or the range of a presentation the page holds back, or the content column with none
   /// (`specs/edit-in-place-page.md#the-cell`), as `[columns, rows]`, or `null` while the page
   /// logic answers none. `metrics()` answers `null` while the code face loads, and asking starts
-  /// the load, so it asks again once `document.fonts.ready` settles.
+  /// the load, so it asks again once the page sends `wolfcell`, as that load settles.
   public static let metricsJS =
     "if (!window.__wolfInPlace) { return null; }\n"
     + "var m = window.__wolfInPlace.metrics();\n"
     + "if (m === null) {\n"
-    + "  await document.fonts.ready;\n"
+    + "  await new Promise(function (settled) {\n"
+    + "    window.addEventListener('wolfcell', settled, { once: true });\n"
+    + "  });\n"
     + "  m = window.__wolfInPlace.metrics();\n"
     + "}\n"
     + "return m === null ? null : [m.columns, m.rows];"

@@ -234,12 +234,14 @@ final class PagePresentationSeamTests: XCTestCase {
       "if (!window.__wolfInPlace) { return null; }\n"
         + "var m = window.__wolfInPlace.metrics();\n"
         + "if (m === null) {\n"
-        + "  await document.fonts.ready;\n"
+        + "  await new Promise(function (settled) {\n"
+        + "    window.addEventListener('wolfcell', settled, { once: true });\n"
+        + "  });\n"
         + "  m = window.__wolfInPlace.metrics();\n"
         + "}\n"
         + "return m === null ? null : [m.columns, m.rows];",
-      "the ask must answer the page logic's columns and rows, asking again once the fonts settle"
-        + " when the first answer is null")
+      "the ask must answer the page logic's columns and rows, asking again once the page sends"
+        + " wolfcell when the first answer is null")
     XCTAssertEqual(
       [PagePresentationSeam.rowArgumentName, PagePresentationSeam.colArgumentName], ["row", "col"],
       "the cell ask's argument names are the keys its caller's arguments use")
