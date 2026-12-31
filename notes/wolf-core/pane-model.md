@@ -54,7 +54,9 @@ A placed file while a restored zoom waits for Neovim also ends the restore. §5.
 
 ## Reading the default theme
 
-Every session server is a process of its own, so a default a core kept would miss a choice made in another tab. Core reads `wolf.sqlite` instead, whenever a sync finds a bound pane showing a page, a preview or an edit-in-place page, with no theme yet. The model stays pure by asking for the read as `PaneEffect::ReadDefaultTheme`, whose answer goes back with a view read after it, and a sync that finds no such pane asks for nothing, so the steady state reads nothing.
+Every session server is a process of its own, so a default a core kept would miss a choice made in another tab. A pane that first shows a page, a preview or an edit-in-place page, takes the default `wolf.sqlite` holds then instead, read in the sync that finds it with no theme. The model stays pure by asking for the read as `PaneEffect::ReadDefaultTheme`, whose answer goes back with a view read after it.
+
+The model also keeps the default it last read or Set Theme set, which the layout publishes so that a front-end can show the theme a pane with none would take without a read of its own. It asks for a read while it holds none, so once per model, and no pane takes this copy, so a choice made in another tab reaches the next pane that first shows a page at once and the published copy at that read. A sync that holds a copy and finds no pane to theme asks for nothing, so the steady state reads nothing.
 
 A theme kept by pane, not by source, survives a link, a source switch and a return to the source with no tracking of what the pane shows, and lets two panes show one source in two themes. A front-end loads a preview pane's page only once its binding carries a theme, so a page never loads in one theme to reload in another at once. Through a session client, the replica can show a window previewing before the `state` that themes its pane arrives. The server themes the pane in the sync that sees the preview, so the client waits only for that `state`.
 

@@ -49,7 +49,7 @@ A discriminant module declares its constants through `discriminants!`, which als
 
 ## Panes
 
-`sync_panes`, `pane_layout` and the `pane_*` operations bridge core's [pane model](../../../specs/pane-model.md), which says when a front-end calls each. `FfiPaneLayout` crosses the published tree in pre-order as parallel columns of per-node values, and the bound panes as parallel columns of their own, each pane's preview theme among them by name. It also crosses every theme a pane may take, by name and display name, so Swift keeps no list of its own.
+`sync_panes`, `pane_layout` and the `pane_*` operations bridge core's [pane model](../../../specs/pane-model.md), which says when a front-end calls each. `FfiPaneLayout` crosses the published tree in pre-order as parallel columns of per-node values, and the bound panes as parallel columns of their own, each pane's preview theme among them by name. It also crosses every theme a pane may take, by name and display name, so Swift keeps no list of its own, and the default theme by name, empty until core has read it.
 
 ## Preview
 

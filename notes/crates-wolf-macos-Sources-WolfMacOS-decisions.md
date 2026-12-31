@@ -8,7 +8,7 @@ Parts hold sections of their own: [the coordinator's decisions](crates-wolf-maco
 
 [The edit-in-place page's part](crates-wolf-macos-Sources-WolfMacOS-decisions-edit-in-place.md) holds the sections on an edit-in-place pane's page. The pickers' are [their own](crates-wolf-macos-Sources-WolfMacOS-Pickers-decisions.md).
 
-[The theme label's part](crates-wolf-macos-Sources-WolfMacOS-decisions-theme-label.md) holds the sections on a preview's theme label and on its page following the editor's cells, [the terminal panes' part](crates-wolf-macos-Sources-WolfMacOS-decisions-terminal-panes.md) the macOS choices behind terminal panes and the drawer, and [the limitations' part](crates-wolf-macos-Sources-WolfMacOS-decisions-present-limitations.md) the module's present limitations.
+[The page cells' part](crates-wolf-macos-Sources-WolfMacOS-decisions-page-cells.md) holds the section on a page following the editor's cells, [the terminal panes' part](crates-wolf-macos-Sources-WolfMacOS-decisions-terminal-panes.md) the macOS choices behind terminal panes and the drawer, and [the limitations' part](crates-wolf-macos-Sources-WolfMacOS-decisions-present-limitations.md) the module's present limitations.
 
 ## Text input
 
@@ -72,11 +72,11 @@ So no window or view sets its own `appearance`: every window inherits the `NSApp
 
 ## The toolbar
 
-The toolbar's order is [`HistorySeam.itemIdentifiers`](../crates/wolf-macos/Sources/WolfKeyMap/HistorySeam.swift), with the window title after its items, then a flexible space and the pane mode control, which `MainWindow` appends so that the control stands at the trailing edge.
+The toolbar's order is [`HistorySeam.itemIdentifiers`](../crates/wolf-macos/Sources/WolfKeyMap/HistorySeam.swift), with the window title after its items, then a flexible space, the preview theme control and the pane mode control, which `MainWindow` appends so that the pane mode control stands at the trailing edge and the theme's control left of it.
 
 Each control's selection is derived in one place from the state it shows: the sidebar control's in [`SidebarToolbarSeam`](../crates/wolf-macos/Sources/WolfKeyMap/Sidebar/SidebarToolbarSeam.swift) from the sidebar's visibility and mode, and the pane mode control's in [`PaneModeToolbarSeam`](../crates/wolf-macos/Sources/WolfKeyMap/PaneModeToolbarSeam.swift) from the active pane. No path that changes what a control shows sets it: set from each path, the control goes stale after any path that forgets, a later one included, while reading the state misses none.
 
-`MainWindow` applies the sidebar control's selection whenever the split item's `isCollapsed` changes and at the end of `showSidebar(panel:)` and `restoreSidebar(_:)`, and the pane mode control's after every full render wake and every click on it.
+`MainWindow` applies the sidebar control's selection whenever the split item's `isCollapsed` changes and at the end of `showSidebar(panel:)` and `restoreSidebar(_:)`, and the pane mode and preview theme controls' after every full render wake and every click or choice on them.
 
 A click on the pane mode control puts it back on the pane's kind before it switches the pane, since a `.selectOne` click has already selected the clicked segment, and then shows what the switch reads back. So a refused command, or a pane that changed under the click, leaves the pane's kind selected at once, and a change on its way shows the kind before it until the wake that brings it. Nothing waits on a timer: a click that changes nothing brings no wake, and a timed refresh would show the clicked kind, one the pane is not in, until it fired.
 
@@ -85,6 +85,10 @@ The pane mode control's reading holds the control while its reads describe no on
 Neovim's current-file report, which tells whether the buffer is Markdown, describes another buffer than the active pane's while a focus request is in flight, and after `nvim_buf_set_name` renames a buffer that is not current, as a preview's new scratch buffer is named, since Neovim runs the rename's `BufFilePost` with that buffer current. Each hold ends at a wake, since every change of the snapshot fires one and its full pass reads the pane again.
 
 A click reaches the pane container `MainWindow` is built around, not the window controller: the View menu's Edit, Edit in Place and Preview end in the same container methods, through `CommandDispatcher` and the controller's forwarders, and a test can build the container and the window offscreen, where it cannot build the controller.
+
+The preview theme control's selection is derived in [`PreviewThemeToolbarSeam`](../crates/wolf-macos/Sources/WolfKeyMap/PreviewThemeToolbarSeam.swift) from the active pane's theme and the layout's default, and whether it is enabled from `pageKinds`, the windows the last wake hosted a page in. Those follow core's preview and in-place rows, the windows Set Theme acts on, where the pane mode control's reading would count an Edit in place pane whose page has not come yet, and holds over a focus in flight.
+
+A choice on it reaches the pane container, as a click on the pane mode control does, and the control is then set from the pane again rather than left on the item chosen: core's Set Theme does nothing for a pane that shows no page by its own reports, so that item can name a theme the pane is not in. Through a session server the layout with the new theme comes a state later, so until that wake the control shows the old one.
 
 Each tab is its own `MainWindow`, with its own toolbar and observer, so a tab switch needs no refresh of its own.
 
