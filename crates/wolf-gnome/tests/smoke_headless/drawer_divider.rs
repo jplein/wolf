@@ -633,15 +633,12 @@ fn resize_premises(smoke: &str) -> ResizePremises {
 /// share's position to the editor's floor, and the share that clamp would leave gives the
 /// drawer at least [`MIN_CLAMP_ROW_GAP`] rows fewer than the dragged one at the launch size.
 ///
-/// The outer-grid reference for a readback with the drawer open is G, not L: L's `&lines` is
-/// read with the drawer closed, and need not match a readback with the drawer open at the
-/// same window size.
-///
 /// ## The legs
 ///
 /// | ID | assertion |
 /// | --- | --- |
 /// | A1 | precondition: the output's extents are the launch size; L has one window, O two with the last tagged |
+/// | C40b | A1b: O's `&columns` and `&lines` are L's, the editor area's whatever the drawer's state |
 /// | A2 | precondition: G's drawer is taller than O's and its editor shorter |
 /// | A3 | precondition: the capture is the shrunk size; S's `&lines` is below G's, its editor at the floor's rows, its drawer below G's, and it has two windows |
 /// | C1, C2 | A4: B's `&columns` and `&lines` are G's, and its editor and drawer `winheight` are G's |
@@ -747,6 +744,16 @@ fn a_dragged_share_survives_a_window_shrink_and_grow_under_cage() {
          window without w:wolf_drawer means winheight(winnr('$')) measures some other window.",
         o.tagged,
         o.count
+    );
+
+    // --- A1b (C40b): the drawer leaves the outer grid the editor area's -------------------
+    assert_eq!(
+        o.outer, l.outer,
+        "{SMOKE}: with the drawer open Neovim reports (&columns, &lines) {:?}, against {:?} at \
+         launch; want them equal, since the outer grid is the editor area's whatever the \
+         drawer's state. One row fewer at launch means grid 1 took the command line's height \
+         before GTK allocated it.",
+        o.outer, l.outer
     );
 
     // --- A2 (precondition): the drag moved the divider --------------------------------

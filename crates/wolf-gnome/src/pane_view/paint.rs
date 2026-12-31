@@ -331,14 +331,15 @@ impl PaneInner {
         self.draw_strip(cr, width, rect.x, status, text);
         frame_metrics::end(Bucket::DrawStatus, status_start);
 
+        let cell = self.metrics();
         if let Some(frame) = paint.terminal.as_deref() {
             // The session's cells replace the placeholder's grid and the Neovim cursor.
             let focused = matches!(body, PaneBody::Terminal { focused: true, .. });
             if let Some(p) = self.panes.borrow().get(&pane_id) {
                 let mut canvas = p.canvas.borrow_mut();
                 let canvas = canvas.get_or_insert_with(TerminalCanvas::new);
-                canvas.update(cr, frame, &self.metrics, scale);
-                canvas.paint(cr, rect, frame, &self.metrics, focused);
+                canvas.update(cr, frame, &cell, scale);
+                canvas.paint(cr, rect, frame, &cell, focused);
             }
             let rows = scrollbar::terminal_rows(frame.scrollbar);
             if let Some(bar) = ScrollbarGeometry::new(width, rect, rows) {
@@ -365,7 +366,7 @@ impl PaneInner {
                 *grid,
                 &grid_paint.frame,
                 &grid_paint.highlights,
-                &self.metrics,
+                &cell,
                 scale,
             );
             canvas.paint(cr, rect.x, rect.y);
@@ -374,13 +375,7 @@ impl PaneInner {
         if let Some(mark) = cursor {
             // The canvas's whole-pixel origin, so the cursor lands on its cell.
             cr.translate(rect.x.round(), rect.y.round());
-            draw_cursor(
-                cr,
-                mark,
-                &grid_paint.frame,
-                &grid_paint.highlights,
-                &self.metrics,
-            );
+            draw_cursor(cr, mark, &grid_paint.frame, &grid_paint.highlights, &cell);
         }
         cr.restore().expect("cairo restore failed after the grid");
 
@@ -414,7 +409,7 @@ impl PaneInner {
         };
         let (fg, bg) = sample.colors;
         set_source(cr, bg);
-        cr.rectangle(0.0, 0.0, width, self.statusbar.height);
+        cr.rectangle(0.0, 0.0, width, self.font().statusbar.height);
         cr.fill().expect("cairo strip copy fill failed");
         let rect = self.pane_grid_rect_for(width, height, self.pane_cap(sample.full_width));
         let text = statusbar_layout::statusbar_text(fg, bg, sample.active);
@@ -431,19 +426,20 @@ impl PaneInner {
         status: &PaneStatus,
         text: StatusbarText,
     ) {
+        let font = self.font();
         cr.save().expect("cairo save failed before the statusbar");
-        cr.rectangle(0.0, 0.0, width, self.statusbar.height);
+        cr.rectangle(0.0, 0.0, width, font.statusbar.height);
         cr.clip();
         let primary_font = if text.primary_bold {
-            &self.statusbar_primary_bold
+            &font.primary_bold
         } else {
-            &self.statusbar_primary
+            &font.primary
         };
         draw_text_line(
             cr,
             primary_font,
             text_x,
-            self.statusbar.primary_line_top,
+            font.statusbar.primary_line_top,
             &status.filename,
             text.primary,
         );
@@ -452,9 +448,9 @@ impl PaneInner {
         if !status.display_path.is_empty() {
             draw_text_line(
                 cr,
-                &self.statusbar_secondary,
+                &font.secondary,
                 text_x,
-                self.statusbar.secondary_line_top,
+                font.statusbar.secondary_line_top,
                 &status.display_path,
                 text.secondary,
             );

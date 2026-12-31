@@ -1,5 +1,5 @@
 //! The PROCESS-scoped layer above `wolf-gnome`'s windows: the one state store,
-//! the one config read, the one cell measurement, the ordered registry of live
+//! the one config read, the launch cell measurement, the ordered registry of live
 //! windows, and the `app.`-namespace actions.
 //!
 //! Its pure seam is `next_free_id`.
@@ -18,8 +18,8 @@
 //!   launch from the saved window state.
 //! - **The config.** One file, one read. N reads are N chances for two windows
 //!   to disagree about the font mid-session.
-//! - **The [`CellMetrics`].** Deterministic given the config, and already shared
-//!   by `Rc` inside a window.
+//! - **The launch [`CellMetrics`].** The cell each new tab opens at and Reset Font Size returns
+//!   a tab to, deterministic given the config. A tab's own size is its pane view's.
 //! - **The `app.`-namespace actions.** `gio::ActionMap::add_action` REPLACES an
 //!   existing entry, so installing them per window leaves the last window's
 //!   closure holding the whole application's Quit — and closing that window
@@ -179,8 +179,8 @@ pub struct CoordinatorInner {
     store: Option<AppStateStore>,
     /// The user configuration, read once at `activate`.
     config: WolfConfig,
-    /// The cell metrics measured once from [`CoordinatorInner::config`], shared
-    /// by `Rc` with every window's draw and resize closures.
+    /// The cell metrics measured from [`CoordinatorInner::config`] at the launch size, which every
+    /// new tab opens at.
     metrics: Rc<CellMetrics>,
     /// The live windows, in the order they were opened. [`CoordinatorInner::stacking`]
     /// orders them for the save.
@@ -252,8 +252,8 @@ pub struct Coordinator {
 pub fn build() -> Coordinator {
     // The config is read once per process; see notes/crates-wolf-gnome-src-decisions.md#typography.
     let config = app::load_config();
-    // Measured once and shared by `Rc`, so a resize that fires before the first draw still has it.
-    let metrics = Rc::new(app::measure_metrics(&config));
+    // The launch cell, measured before any window so that a resize before the first draw has one.
+    let metrics = Rc::new(app::measure_metrics(&config, app::launch_font_pt(&config)));
     let state = wolf_core::state_dir();
     let remotes = state
         .clone()

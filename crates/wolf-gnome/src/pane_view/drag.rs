@@ -52,7 +52,7 @@ impl PaneInner {
             drag.press(Press {
                 pane: pane_id,
                 button,
-                on_title_strip: pane_drag::on_title_strip(at.1, self.statusbar.height),
+                on_title_strip: pane_drag::on_title_strip(at.1, self.font().statusbar.height),
                 state,
                 may_drag: wolf_core::may_drag_pane(&self.published.borrow(), pane_id),
                 at: point,
@@ -237,7 +237,7 @@ impl PaneInner {
         let placed = match (bounds, area, window) {
             (Some(bounds), Some(area), Some(window)) => {
                 let strip = PaneRect {
-                    h: self.statusbar.height,
+                    h: self.font().statusbar.height,
                     ..pane_rect(&bounds)
                 };
                 let press = (strip.x + press.0, strip.y + press.1);

@@ -13,8 +13,9 @@
 //! GApplication's command-line forwarding.
 //!
 //! Everything a window is lives in [`mod@crate::window`]; everything the process
-//! owns exactly once lives in [`mod@crate::coordinator`], which calls four of the
-//! helpers below; [`mod@crate::tab_view`] calls [`init_lua_path`] once per tab.
+//! owns exactly once lives in [`mod@crate::coordinator`], which calls [`load_config`],
+//! [`measure_metrics`], [`launch_font_pt`], [`open_state_store`] and [`ready_file_path`];
+//! [`mod@crate::tab_view`] calls [`init_lua_path`] once per tab.
 //! The split is `notes/wolf-gnome/the-coordinator-and-its-windows.md`'s to justify.
 //!
 //! The coordinator is held in an `Rc<RefCell<Option<_>>>` captured by the
@@ -166,16 +167,22 @@ pub(crate) fn load_config() -> WolfConfig {
     wolf_core::load_or_create(&dir)
 }
 
-/// Measures the monospace cell metrics ONCE from `config`, using a throwaway 1x1
-/// offscreen surface purely to obtain a Pango context (its pixel size is
+/// Measures the monospace cell metrics of `config`'s family and line height at `pt` points,
+/// using a throwaway 1x1 offscreen surface purely to obtain a Pango context (its pixel size is
 /// irrelevant).
 #[must_use]
-pub(crate) fn measure_metrics(config: &WolfConfig) -> CellMetrics {
+pub(crate) fn measure_metrics(config: &WolfConfig, pt: f64) -> CellMetrics {
     let surface = cairo::ImageSurface::create(cairo::Format::ARgb32, 1, 1)
         .expect("failed to create probe surface for font measurement");
     let cr = cairo::Context::new(&surface).expect("failed to create probe Cairo context");
-    let pt = config_seam::resolve_font_pt(font_pt_override(), config.font_size);
     CellMetrics::for_font(&cr, &config.font_family, pt, config.line_height)
+}
+
+/// The point size every tab opens at and Reset Font Size returns a tab to: `WOLF_FONT_PT` when
+/// usable, else the configured `font-size` ([`config_seam::resolve_font_pt`]).
+#[must_use]
+pub(crate) fn launch_font_pt(config: &WolfConfig) -> f64 {
+    config_seam::resolve_font_pt(font_pt_override(), config.font_size)
 }
 
 /// Resolves the captive `runtime/nvim/init.lua` this process launches Neovim with.

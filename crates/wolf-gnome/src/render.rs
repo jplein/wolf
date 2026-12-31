@@ -132,11 +132,13 @@ pub struct CellMetrics {
     pub strikethrough_position: f64,
     /// The face's strikethrough thickness, in device units.
     pub strikethrough_thickness: f64,
-    /// The configured font size converted to DEVICE PIXELS — the same number the
+    /// The measured font size converted to DEVICE PIXELS — the same number the
     /// cell height is derived from, exposed because the per-pane statusbar sizes
     /// its two lines from it (`statusbar_layout` is unit-agnostic and this crate
     /// calls it in device pixels).
     pub size_px: f64,
+    /// The point size the cell was measured at, which a tab's font size commands step from.
+    pub size_pt: f64,
     /// The paint description, naming [`family_list`] of the configured family; cloned and
     /// toggled for bold/italic per cell. The cell was measured without the list (see
     /// [`CellMetrics::for_font`]).
@@ -222,6 +224,7 @@ impl CellMetrics {
             strikethrough_position,
             strikethrough_thickness,
             size_px,
+            size_pt,
             font,
         }
     }

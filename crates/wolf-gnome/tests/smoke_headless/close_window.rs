@@ -175,7 +175,12 @@ fn assert_query_ranks_first(smoke: &str, project: &str, query: &str, command: wo
 
 /// Writes each `(name, heading)` fixture into `cwd` and plants one window of a tab on each,
 /// rooted at `project`, with the first tab selected.
-fn plant_two_file_tabs(smoke: &str, cwd: &Path, project: &str, files: [(&str, &str); 2]) {
+pub(crate) fn plant_two_file_tabs(
+    smoke: &str,
+    cwd: &Path,
+    project: &str,
+    files: [(&str, &str); 2],
+) {
     for (name, heading) in files {
         let path = cwd.join(name);
         std::fs::write(&path, format!("{heading}\n"))

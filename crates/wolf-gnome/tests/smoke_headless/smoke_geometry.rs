@@ -216,7 +216,7 @@ const MAX_INJECTED_PIXEL: f64 = 65_535.0;
 /// cannot be allowed to drift: a re-typed `28.0` here would keep compiling after
 /// someone changed `SMOKE_FONT_PT`, and every pixel target would then be computed
 /// against a cell size the app does not use.
-fn smoke_font_pt() -> f64 {
+pub(crate) fn smoke_font_pt() -> f64 {
     SMOKE_FONT_PT.parse::<f64>().unwrap_or_else(|e| {
         panic!(
             "SMOKE_FONT_PT = {SMOKE_FONT_PT:?} does not parse as an f64 ({e}). It is handed to the \
@@ -259,20 +259,24 @@ pub(crate) fn smoke_line_height() -> f64 {
 /// line-height through the `wolf-config.yaml` [`smoke_config_dir`] seeds, the
 /// points through `WOLF_FONT_PT`, which wins over the file's `font-size`.
 pub(crate) fn cell_metrics_for_smoke() -> CellMetrics {
+    cell_metrics_at(smoke_font_pt())
+}
+
+/// The cell the app measures at `pt` points: its `CellMetrics::for_font` call, as
+/// [`cell_metrics_for_smoke`] makes it, in the seeded family and line height at `pt`.
+pub(crate) fn cell_metrics_at(pt: f64) -> CellMetrics {
     let probe = ImageSurface::create(Format::ARgb32, 1, 1)
         .expect("failed to create the 1x1 probe surface for cell measurement");
     let cr = Context::new(&probe).expect("failed to create the probe Cairo context");
-    let metrics =
-        CellMetrics::for_font(&cr, SMOKE_FONT_FAMILY, smoke_font_pt(), smoke_line_height());
+    let metrics = CellMetrics::for_font(&cr, SMOKE_FONT_FAMILY, pt, smoke_line_height());
     drop(cr);
     assert!(
         metrics.cell_w > 0.0 && metrics.cell_h > 0.0,
-        "CellMetrics::for_font({SMOKE_FONT_FAMILY:?}, {}, {}) produced a non-positive cell size \
+        "CellMetrics::for_font({SMOKE_FONT_FAMILY:?}, {pt}, {}) produced a non-positive cell size \
          (cell_w = {}, cell_h = {}). Every pixel target in every pointer smoke is derived from \
          these two numbers, so nothing below can mean anything. The usual cause is a missing \
          FONTCONFIG_FILE (the flake devShell pins DejaVu Sans Mono through it), which leaves Pango \
          resolving the family to nothing.",
-        smoke_font_pt(),
         smoke_line_height(),
         metrics.cell_w,
         metrics.cell_h

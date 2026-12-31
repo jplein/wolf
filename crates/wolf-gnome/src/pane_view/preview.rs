@@ -1675,8 +1675,9 @@ impl PaneInner {
             )
         });
         let theme = self.published.borrow().pane(pane_id).and_then(|b| b.theme);
+        let cell = self.metrics();
         let cells = theme
-            .map(|theme| editor_cell_properties(theme, self.metrics.size_px, self.metrics.cell_h))
+            .map(|theme| editor_cell_properties(theme, cell.size_px, cell.cell_h))
             .unwrap_or_default();
         let panes = self.panes.borrow();
         let Some(p) = panes.get(&pane_id) else {
@@ -1687,7 +1688,7 @@ impl PaneInner {
             return;
         };
         view.set_margin_start(0);
-        view.set_margin_top(px(self.statusbar.height));
+        view.set_margin_top(px(self.font().statusbar.height));
         view.set_margin_end(0);
         view.set_margin_bottom(0);
         let style = preview_width::root_style(

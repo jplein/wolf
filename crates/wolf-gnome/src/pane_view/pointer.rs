@@ -339,7 +339,8 @@ impl PaneInner {
             let p = panes.get(&pane_id)?;
             self.pane_grid_rect(&p.area, self.pane_cap(p.full_width.get()))
         };
-        let (cell_w, cell_h) = (self.metrics.cell_w, self.metrics.cell_h);
+        let cell = self.metrics();
+        let (cell_w, cell_h) = (cell.cell_w, cell.cell_h);
         let size = self
             .sent_terminal_sizes
             .borrow()
@@ -452,17 +453,11 @@ impl PaneInner {
         let Some(input) = mouse::mouse_input(button, state) else {
             return;
         };
+        let cell = self.metrics();
         // GTK gives pane-local coordinates, `cell_at` wants grid-local; a press in the strip or a gutter
         // goes negative and clamps to the nearest edge cell.
         let (gx, gy) = editor_inset::grid_local(x, y, target.grid_rect);
-        let (row, col) = cell_at(
-            gx,
-            gy,
-            self.metrics.cell_w,
-            self.metrics.cell_h,
-            target.cols,
-            target.rows,
-        );
+        let (row, col) = cell_at(gx, gy, cell.cell_w, cell.cell_h, target.cols, target.rows);
         if let Some(core) = self.core.borrow().as_ref() {
             core.send_mouse(MouseEvent {
                 button: input.button,
@@ -516,7 +511,8 @@ impl PaneInner {
         else {
             return;
         };
-        let threshold = mouse::scroll_threshold(unit, self.metrics.cell_h);
+        let cell = self.metrics();
+        let threshold = mouse::scroll_threshold(unit, cell.cell_h);
 
         // One scoped borrow, dropped before the core: `PaneScroll` is `Copy`, so get/modify/set.
         let Some((steps, pointer)) = ({
@@ -538,14 +534,7 @@ impl PaneInner {
         // position, translated to grid-local as the mouse path's is.
         let (px, py) = pointer;
         let (gx, gy) = editor_inset::grid_local(px, py, target.grid_rect);
-        let (row, col) = cell_at(
-            gx,
-            gy,
-            self.metrics.cell_w,
-            self.metrics.cell_h,
-            target.cols,
-            target.rows,
-        );
+        let (row, col) = cell_at(gx, gy, cell.cell_w, cell.cell_h, target.cols, target.rows);
         if let Some(core) = self.core.borrow().as_ref() {
             for _ in 0..count {
                 core.send_scroll(ScrollEvent {
@@ -569,7 +558,7 @@ impl PaneInner {
         unit: gdk::ScrollUnit,
         state: gdk::ModifierType,
     ) {
-        let threshold = mouse::scroll_threshold(unit, self.metrics.cell_h);
+        let threshold = mouse::scroll_threshold(unit, self.metrics().cell_h);
         let Some((steps, pointer)) = ({
             let panes = self.panes.borrow();
             panes.get(&pane_id).map(|p| {

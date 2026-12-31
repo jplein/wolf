@@ -2241,6 +2241,7 @@ impl AppShell {
             UiAction::EditSource => self.edit_source(),
             UiAction::PreviewInOtherPane => self.preview_in_other_pane(),
             UiAction::EditInOtherPane => self.edit_in_other_pane(),
+            UiAction::ChangeFontSize(change) => self.inner.tabs.change_font_size(change),
             UiAction::SetPreviewTheme(theme) => self.set_preview_theme(theme),
             // Unreachable through an installed action (install_actions skips these)
             // and already reported by the drain, but never silent either way.

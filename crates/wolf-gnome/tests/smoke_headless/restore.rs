@@ -2461,8 +2461,8 @@ fn window_summary(window: &Window) -> WindowSummary {
 /// cage has its own private `dbus-run-session` bus, so a second launch while the
 /// first is alive hands off to it through single-instance activation, which
 /// exercises the launch path rather than a second window. The palette is the only
-/// route this harness can drive — New Window carries no accelerator, and the primary
-/// menu popover cannot be clicked (see the deliberate gaps in `tests/README.md`).
+/// route this harness can drive — New Window carries no accelerator, and no smoke clicks an
+/// item of the primary menu (see the deliberate gaps in `tests/README.md`).
 ///
 /// ## Step 6 is `app.quit`'s ONLY coverage in this suite
 ///

@@ -109,8 +109,8 @@ impl PaneInner {
                 continue;
             }
             let (cols, rows) = self.pane_grid_size(width, height, self.pane_cap(full_width));
-            let size =
-                terminal_geometry::size(cols, rows, self.metrics.cell_w, self.metrics.cell_h);
+            let cell = self.metrics();
+            let size = terminal_geometry::size(cols, rows, cell.cell_w, cell.cell_h);
             let sent = self.sent_terminal_sizes.borrow().get(&session).copied();
             let stale = core
                 .terminal_frame(session)

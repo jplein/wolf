@@ -96,6 +96,7 @@ use wolf_core::{
 
 use crate::appearance;
 use crate::drawer::DrawerShare;
+use crate::font_size_ui::FontSizeChange;
 use crate::liveness_ui::{self, liveness_ui_of, LivenessUi};
 use crate::overlay_list::FocusTarget;
 use crate::pane_mode_ui::PaneMode;
@@ -152,8 +153,7 @@ pub fn with_core<R>(source: &CoreSource, f: impl FnOnce(&TabCore) -> R) -> Optio
 /// What [`build`] needs, as one struct rather than positional parameters (the
 /// [`StateParts`] / [`crate::shell::ShellParts`] precedent).
 pub struct TabsParts<'a> {
-    /// The cell metrics, measured once for the process and handed to each tab's
-    /// pane view.
+    /// The cell metrics the app launched with, which each new tab's pane view opens at.
     pub metrics: &'a Rc<CellMetrics>,
     /// The user configuration, whose appearance each tab's Neovim is started
     /// under ([`crate::appearance::apply_at_launch`]).
@@ -853,7 +853,7 @@ struct TabsInner {
     /// The bar, below the header bar or inside it ([`crate::tab_bar_slot`]). Held here so a
     /// move between the two never drops it.
     bar: adw::TabBar,
-    /// The cell metrics, handed to each new tab's pane view.
+    /// The cell metrics the app launched with, which each new tab's pane view opens at.
     metrics: Rc<CellMetrics>,
     /// The user configuration, for each new tab's appearance.
     config: WolfConfig,
@@ -1694,6 +1694,14 @@ impl TabsHandle {
         self.inner
             .view
             .connect_create_window(move |_view| f().map(|tabs| tabs.inner.view.clone()));
+    }
+
+    /// Steps the selected tab's font size by `change` ([`PaneHandle::change_font_size`]) at the
+    /// configured family and line height. No other tab's size changes.
+    pub fn change_font_size(&self, change: FontSizeChange) {
+        if let Some(tab) = self.selected() {
+            tab.panes().change_font_size(change, &self.inner.config);
+        }
     }
 
     /// Moves `tab` the way a drop does: onto the end of `to`'s bar, or, with `None`, to the

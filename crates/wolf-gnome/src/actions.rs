@@ -350,33 +350,36 @@ pub const ACTION_TABLE: &[ActionBinding] = &[
         note: "B is the cross-platform sidebar letter and gives up only the \
                Ctrl+Shift alias for <C-b>",
     },
-    // --- Reserved for later units (declared here so the scheme is auditable) --
+    // --- The font size commands -------------------------------------------------
     ActionBinding {
         action: "win.increase-font-size",
         accel: Some("<Control>equal"),
         ctrl_fold: None,
         command: Some(Command::IncreaseFontSize),
-        status: BindingStatus::Reserved,
-        note: "<C-=> has no built-in Neovim meaning, so the idiomatic bare-Ctrl \
-               chord is safe here",
+        status: BindingStatus::Bound,
+        note: "measured: Neovim reads an unmapped <C-=> as a bare = in every mode, so \
+               this gives up only that alias, and a terminal pane's program stops \
+               reading the ESC [61;5u the chord sent",
     },
     ActionBinding {
         action: "win.decrease-font-size",
         accel: Some("<Control>minus"),
         ctrl_fold: None,
         command: Some(Command::DecreaseFontSize),
-        status: BindingStatus::Reserved,
-        note: "<C--> has no built-in Neovim meaning, so the idiomatic bare-Ctrl \
-               chord is safe here",
+        status: BindingStatus::Bound,
+        note: "measured: Neovim reads an unmapped <C--> as a bare - in every mode, so \
+               this gives up only that alias, and a terminal pane's program stops \
+               reading the ESC [45;5u the chord sent",
     },
     ActionBinding {
         action: "win.reset-font-size",
         accel: Some("<Control>0"),
         ctrl_fold: None,
         command: Some(Command::ResetFontSize),
-        status: BindingStatus::Reserved,
-        note: "assumed free because <C-0> has no index.txt entry, which is an \
-               assumption and not a verified fact",
+        status: BindingStatus::Bound,
+        note: "measured: Neovim reads an unmapped <C-0> as a bare 0 in every mode, so \
+               this gives up only that alias, and a terminal pane's program stops \
+               reading the 0 the chord typed",
     },
     ActionBinding {
         action: "win.terminal",
@@ -528,6 +531,22 @@ pub const MENU_SECTIONS: &[MenuSection] = &[
     MenuSection {
         items: &[
             MenuItemSpec {
+                label: "Reset Font Size",
+                action: "win.reset-font-size",
+            },
+            MenuItemSpec {
+                label: "Increase Font Size",
+                action: "win.increase-font-size",
+            },
+            MenuItemSpec {
+                label: "Decrease Font Size",
+                action: "win.decrease-font-size",
+            },
+        ],
+    },
+    MenuSection {
+        items: &[
+            MenuItemSpec {
                 label: "Copy",
                 action: "win.copy",
             },
@@ -639,7 +658,7 @@ pub fn bound_bindings() -> impl Iterator<Item = &'static ActionBinding> {
 /// swallow the key for an action that does nothing — but that consequence follows from
 /// the row's CLASSIFICATION rather than from `Reserved` itself:
 /// `shell::AppShell::install_actions` never reads `status` and installs any row whose
-/// command classifies to a real `UiAction`. It holds because every Reserved row's
+/// command classifies to a real `UiAction`. It holds while a Reserved row's
 /// command classifies `Deferred`; one that classified otherwise would have a working
 /// action sitting behind a chord nothing registers.
 ///
@@ -938,18 +957,21 @@ mod tests {
 
     /// The actions whose accelerators are actually registered — the
     /// [`BindingStatus::Bound`] rows of [`ACTION_TABLE`] — sorted.
-    const EXPECTED_BOUND_ACTIONS: [&str; 15] = [
+    const EXPECTED_BOUND_ACTIONS: [&str; 18] = [
         "app.quit",
         "win.buffer-picker",
         "win.close-pane",
         "win.command-palette",
         "win.copy",
+        "win.decrease-font-size",
         "win.go-to-file",
         "win.history-back",
         "win.history-forward",
+        "win.increase-font-size",
         "win.new-buffer",
         "win.new-tab",
         "win.paste",
+        "win.reset-font-size",
         "win.save",
         "win.search-in-project",
         "win.terminal",
@@ -1159,7 +1181,7 @@ mod tests {
             // the <Control> test runs first, or this row would answer UnknownKey.
             ("<Alt>Left", CtrlFold::NotCtrl),
             ("<Shift>p", CtrlFold::NotCtrl),
-            // --- <Control> over a symbol outside 0x40..=0x7F: the Reserved font-size rows. Neovim sees an
+            // --- <Control> over a symbol outside 0x40..=0x7F: the font-size rows. Neovim sees an
             // ordinary key, not a control byte, so `ctrl_fold: None` is legal.
             ("<Control>0", CtrlFold::NoFold),
             ("<Control>equal", CtrlFold::NoFold),
@@ -1411,7 +1433,7 @@ mod tests {
     /// `win.terminal` is a row that moves all three:
     ///
     /// - `action_for_key_table` — for EVERY Bound row, because that table asserts
-    ///   each of the fifteen chords resolves to its action and [`action_for_key`]
+    ///   each Bound chord resolves to its action and [`action_for_key`]
     ///   scans `Bound` rows only, so a demoted row's chord answers `None`. The
     ///   `Ctrl+grave -> win.terminal` row is what makes that true of this one
     ///   (measured).
@@ -1442,15 +1464,15 @@ mod tests {
 
         assert_eq!(
             bound, expected,
-            "the set of BOUND accelerators changed. wolf-gnome registers exactly fifteen \
+            "the set of BOUND accelerators changed. wolf-gnome registers exactly these \
              (Ctrl+Shift+O go-to-file, Ctrl+Shift+N new-buffer, Ctrl+Shift+T new-tab, \
              Ctrl+Shift+S save, \
              Ctrl+Shift+P command-palette, Ctrl+Shift+E buffer-picker, \
              Ctrl+Shift+F search-in-project, Ctrl+Shift+W close-pane, \
              Ctrl+Shift+Q quit, Alt+Left history-back, Alt+Right history-forward, Ctrl+Shift+B \
-             toggle-sidebar, Ctrl+Shift+C copy, Ctrl+Shift+V paste, Ctrl+grave terminal); every \
-             other \
-             row of the table is Reserved for a later unit or MenuOnly. A one-element diff naming \
+             toggle-sidebar, Ctrl+Shift+C copy, Ctrl+Shift+V paste, Ctrl+grave terminal, \
+             Ctrl+equal increase-font-size, Ctrl+minus decrease-font-size, Ctrl+0 \
+             reset-font-size); every other row of the table is MenuOnly. A one-element diff naming \
              \"win.terminal\" means the terminal-drawer chord was demoted back to Reserved, in \
              which case `action_for_key` stops scanning the row and Ctrl+backtick falls through to \
              Neovim as <C-@> — the drawer is then reachable only from the primary menu, and \
@@ -1504,23 +1526,24 @@ mod tests {
     /// GTK's own keymap-aware matching does not fire under `wtype` (see the module
     /// docs) — so every row below is a user-visible behaviour:
     ///
-    /// * **The fifteen Bound chords must fire, in BOTH letter cases where they
-    ///   have one.** A real keymap delivers the SHIFTED glyph for Ctrl+Shift+O —
+    /// * **The Bound chords must fire, in BOTH letter cases where they have
+    ///   one.** A real keymap delivers the SHIFTED glyph for Ctrl+Shift+O —
     ///   keyval `O`, not `o` (`input::gdk_key`'s shift contract, and what
     ///   `tests/gdk_key.rs` pins) — so a case-SENSITIVE comparison would mean the
     ///   chord never fires on real hardware while a lowercase-only test still
     ///   passed. The two ARROW chords (`<Alt>Left` / `<Alt>Right`) have no letter
     ///   case at all: they resolve through [`key_name_matches`]' named-key branch,
     ///   which compares `gdk::Key` constants directly, so they carry one row each.
-    /// * **`Ctrl+grave` is the one PUNCTUATION chord, and it must fire without
-    ///   Shift and only without Shift.** `win.terminal` is the only Bound row whose
-    ///   key is a punctuation NAME, so it is the only one that reaches
-    ///   [`key_symbol`]'s punctuation arm through the live matcher — every other
-    ///   punctuation row is Reserved, and a Reserved row is never scanned. Its two
-    ///   negative rows are not decoration: the accel names no Shift and the match is
-    ///   EXACT, so a delivered `grave` with Shift held must miss, and a real keymap
-    ///   delivers keyval `asciitilde` for that press anyway (`<C-~>` folds to 0x1E,
-    ///   not 0x00), which is the spelling the third row keeps as Neovim's.
+    /// * **`Ctrl+grave`, `Ctrl+equal` and `Ctrl+minus`, the PUNCTUATION chords, must
+    ///   each fire without Shift and only without Shift.** They are the Bound rows
+    ///   whose keys are punctuation NAMES, which reach [`key_symbol`]'s punctuation
+    ///   arm through the live matcher. Their negative rows are not decoration: the
+    ///   accel names no Shift and the match is EXACT, so a delivered key with Shift
+    ///   held must miss. Under `cage`, `wtype` with Shift held delivers `equal` and
+    ///   `minus` with Shift in the state (measured), so their Shift rows are what a
+    ///   layout typing them with Shift meets. A real keymap delivers keyval
+    ///   `asciitilde` for Shift+grave anyway (`<C-~>` folds to 0x1E, not 0x00), which
+    ///   is the spelling the third grave row keeps as Neovim's.
     /// * **A bare `Ctrl+<letter>` must NOT fire.** This is the mechanical
     ///   enforcement of the invariant in the module docs: the matcher runs in the
     ///   CAPTURE phase, ahead of the key controller that forwards to Neovim and
@@ -1546,9 +1569,6 @@ mod tests {
     ///   modifiers EXACTLY so `<Control><Shift>c` cannot match a state without
     ///   Shift, and the bubble-phase controller then encodes `Key::Char('c')` with
     ///   `ctrl: true` as `<C-c>`. The two rows below are what keep that true.
-    /// * **A Reserved row must NOT fire.** Its action is not installed, so a match
-    ///   would swallow the key and do nothing at all — worse than not binding it.
-    ///   `Ctrl+minus` (`win.decrease-font-size`) is the row carrying that bucket.
     /// * **The modifier match is EXACT, not "at least".** Adding Alt to a bound
     ///   Ctrl+Shift chord must miss, and adding Ctrl to a bound ALT chord must miss
     ///   too — `Ctrl+Alt+Left` is not `<Alt>Left`, so it stays Neovim's. A modifier
@@ -1571,7 +1591,7 @@ mod tests {
 
         // (description, delivered keyval, modifier state, expected action)
         let cases: Vec<(&str, gdk::Key, gdk::ModifierType, Option<&'static str>)> = vec![
-            // --- The fifteen BOUND chords, in both letter cases where they have one
+            // --- The BOUND chords, in both letter cases where they have one
             (
                 "Ctrl+Shift+o -> win.go-to-file",
                 key_from_char('o'),
@@ -1757,6 +1777,44 @@ mod tests {
                 none,
                 None,
             ),
+            (
+                "Ctrl+equal -> win.increase-font-size",
+                key_from_char('='),
+                ctrl,
+                Some("win.increase-font-size"),
+            ),
+            (
+                "Ctrl+minus -> win.decrease-font-size",
+                key_from_char('-'),
+                ctrl,
+                Some("win.decrease-font-size"),
+            ),
+            (
+                "Ctrl+0 -> win.reset-font-size",
+                key_from_char('0'),
+                ctrl,
+                Some("win.reset-font-size"),
+            ),
+            (
+                "Ctrl+Shift+equal -> None: the match is exact, so a layout that types = with Shift \
+                 does not reach the row",
+                key_from_char('='),
+                ctrl | shift,
+                None,
+            ),
+            (
+                "Ctrl+Shift+minus -> None: the match is exact, so a layout that types - with Shift \
+                 does not reach the row",
+                key_from_char('-'),
+                ctrl | shift,
+                None,
+            ),
+            (
+                "Ctrl+plus -> None: Ctrl+Shift+= on a US layout delivers plus, which no row binds",
+                key_from_char('+'),
+                ctrl,
+                None,
+            ),
             // --- Bare Ctrl+<letter> stays Neovim's ---------------------------
             (
                 "Ctrl+o (no Shift) -> None, so <C-o> still reaches Neovim",
@@ -1835,13 +1893,6 @@ mod tests {
                 ctrl,
                 None,
             ),
-            // --- Reserved rows must never match ------------------------------
-            (
-                "Ctrl+minus -> None: win.decrease-font-size is Reserved, not installed",
-                key_from_char('-'),
-                ctrl,
-                None,
-            ),
             // --- The arrow chords match EXACTLY too ---------------------------
             (
                 "Ctrl+Alt+Left -> None: the accel names Alt alone, and the match is exact",
@@ -1903,13 +1954,9 @@ mod tests {
     ///
     /// The NAMED-key branch (`Left` / `Right`) is LIVE: `<Alt>Left` and
     /// `<Alt>Right` are Bound, so [`action_for_key`] reaches it on every press of
-    /// either arrow chord and `action_for_key_table` covers it end to end. So is
-    /// part of the PUNCTUATION-name branch: `<Control>grave` is Bound for
-    /// `win.terminal`, and `action_for_key_table` covers the `grave` rows the same
-    /// way. What remains reserved-only is `equal` and `minus`, whose two font-size
-    /// rows are Reserved, so those cases are exercised here and nowhere else.
-    /// Pinning them keeps a later promotion a one-line status change instead of a
-    /// debugging session over a chord that silently never fires.
+    /// either arrow chord and `action_for_key_table` covers it end to end. So is the
+    /// PUNCTUATION-name branch: `<Control>grave`, `<Control>equal` and `<Control>minus`
+    /// are Bound, and `action_for_key_table` covers their rows end to end.
     ///
     /// The negative rows are the point: a name outside the known set must be
     /// `false` rather than a guess, and a punctuation name compared against a
@@ -2018,6 +2065,60 @@ mod tests {
         }
     }
 
+    /// The font size rows: each is Bound at its chord for its command, and the primary menu lists
+    /// them in a section of their own, in the order and with the titles written here.
+    #[test]
+    fn the_font_size_rows_are_bound_and_listed() {
+        let rows = [
+            ("win.reset-font-size", "<Control>0", Command::ResetFontSize),
+            (
+                "win.increase-font-size",
+                "<Control>equal",
+                Command::IncreaseFontSize,
+            ),
+            (
+                "win.decrease-font-size",
+                "<Control>minus",
+                Command::DecreaseFontSize,
+            ),
+        ];
+        for (action, accel, command) in rows {
+            let binding = binding_for_action(action)
+                .unwrap_or_else(|| panic!("{action} is not declared in ACTION_TABLE"));
+            assert_eq!(
+                (binding.status, binding.accel, binding.command),
+                (BindingStatus::Bound, Some(accel), Some(command)),
+                "{action} must be Bound at {accel} for {command:?}. A Reserved row registers no \
+                 chord, so the chord would reach Neovim; another chord is another row's"
+            );
+        }
+        let section = MENU_SECTIONS
+            .iter()
+            .find(|section| {
+                section
+                    .items
+                    .iter()
+                    .any(|item| item.action == "win.reset-font-size")
+            })
+            .expect("no section of MENU_SECTIONS lists win.reset-font-size");
+        let listed: Vec<(&str, &str)> = section
+            .items
+            .iter()
+            .map(|item| (item.label, item.action))
+            .collect();
+        assert_eq!(
+            listed,
+            [
+                ("Reset Font Size", "win.reset-font-size"),
+                ("Increase Font Size", "win.increase-font-size"),
+                ("Decrease Font Size", "win.decrease-font-size"),
+            ],
+            "the font size items must be a section of their own, Reset, Increase and Decrease, \
+             titled as the registry titles their commands; another item here, or one missing, \
+             is a menu that lost an item or merged a section"
+        );
+    }
+
     /// The menu never lists a RESERVED action: a reserved chord is neither
     /// registered nor scanned by [`action_for_key`], so the item would sit in the
     /// primary menu under a chord that cannot fire.
@@ -2025,8 +2126,8 @@ mod tests {
     /// This is a POLICY over [`MENU_SECTIONS`], not a consequence of
     /// [`BindingStatus`]: `shell::AppShell::install_actions` keys installation on
     /// the row's `UiAction` classification and never reads `status`, so a Reserved
-    /// row is skipped there only because every Reserved row's command happens to
-    /// classify as `Deferred`. The assertion message spells out both failures.
+    /// row is skipped there only while its command classifies as `Deferred`. The
+    /// assertion message spells out both failures.
     #[test]
     fn menu_never_lists_a_reserved_action() {
         for section in MENU_SECTIONS {
@@ -2047,8 +2148,8 @@ mod tests {
                      Installation does NOT follow from `status` — `install_actions` adds a \
                      `SimpleAction` for every row whose command classifies to a real `UiAction`, \
                      whatever the status — so the two failures this rule forbids DIFFER: a \
-                     Reserved row classifying to `Deferred`, as each Reserved row's command does, \
-                     is never installed and gio renders the item INSENSITIVE at popup time, while \
+                     Reserved row classifying to `Deferred` is never installed and gio renders \
+                     the item INSENSITIVE at popup time, while \
                      one classifying to a real `UiAction` gets a WORKING item under a chord that \
                      never fires. Keeping Reserved rows out of MENU_SECTIONS is a policy over \
                      this table, not a consequence of `status`.",

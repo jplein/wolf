@@ -104,6 +104,7 @@ use gtk::{gio, glib};
 
 use wolf_core::app_state::{Node, TabContent};
 use wolf_core::saved_tab::{restored_views, PaneView};
+use wolf_core::WolfConfig;
 #[cfg(doc)]
 use wolf_core::WolfCore;
 use wolf_core::{
@@ -111,8 +112,10 @@ use wolf_core::{
     RestorePhase, TerminalCommand, TerminalId, WindowCursor,
 };
 
+use crate::app;
 use crate::drawer::DrawerShare;
 use crate::editor_inset::{self, ColumnCap, GridRect, EDITOR_PADDING_PX};
+use crate::font_size_ui::{self, FontSizeChange};
 use crate::frame_metrics;
 use crate::frame_stats::Bucket;
 use crate::grid_canvas::GridCanvas;
@@ -484,6 +487,42 @@ struct PaneState {
     terminal: Option<TerminalId>,
 }
 
+/// A tab's cell and what the statusbar strip takes from it, its layout and its fonts, all in
+/// device pixels, the unit of `statusbar_layout` here and of Cairo.
+struct TabFont {
+    /// The cell every grid, session, strip and page of the tab is sized in.
+    metrics: Rc<CellMetrics>,
+    /// The per-pane statusbar strip's vertical layout, from [`CellMetrics::size_px`].
+    statusbar: StatusbarLayout,
+    /// The strip's primary (filename) font at regular weight, for an INACTIVE pane.
+    primary: pango::FontDescription,
+    /// The strip's primary font at bold weight, for the ACTIVE pane.
+    primary_bold: pango::FontDescription,
+    /// The strip's secondary (path) font.
+    secondary: pango::FontDescription,
+}
+
+impl TabFont {
+    /// The strip's layout and fonts for `metrics`, in `ui_family` when the desktop names one.
+    fn new(metrics: Rc<CellMetrics>, ui_family: Option<&str>) -> Self {
+        let primary_px = metrics.size_px;
+        let secondary_px = statusbar_layout::secondary_font_size(primary_px);
+        let statusbar = statusbar_layout::statusbar_layout(
+            primary_px,
+            secondary_px,
+            STATUSBAR_VERTICAL_PADDING,
+            STATUSBAR_LINE_GAP,
+        );
+        Self {
+            statusbar,
+            primary: strip_font(&metrics.font, ui_family, primary_px, false),
+            primary_bold: strip_font(&metrics.font, ui_family, primary_px, true),
+            secondary: strip_font(&metrics.font, ui_family, secondary_px, false),
+            metrics,
+        }
+    }
+}
+
 /// The pane view's shared, interior-mutable state. All access is on the single GTK
 /// main thread, so `Cell`/`RefCell` (not a `Mutex`) suffices.
 struct PaneInner {
@@ -550,19 +589,13 @@ struct PaneInner {
     /// [`crate::page_presentation::cell_reading_js`] answers, which the menu log writes; a failed
     /// ask's is `None`.
     menu_page: RefCell<Option<String>>,
-    /// Shared cell metrics (measured once in `app.rs`).
-    metrics: Rc<CellMetrics>,
-    /// The per-pane statusbar strip's vertical layout, in device pixels.
-    ///
-    /// Measured ONCE in [`build`] from `metrics.size_px`. The metrics never change
-    /// for the life of the process, so the strip is not re-derived per frame.
-    statusbar: StatusbarLayout,
-    /// The strip's primary (filename) font at regular weight, for an INACTIVE pane.
-    statusbar_primary: pango::FontDescription,
-    /// The strip's primary font at bold weight, for the ACTIVE pane.
-    statusbar_primary_bold: pango::FontDescription,
-    /// The strip's secondary (path) font.
-    statusbar_secondary: pango::FontDescription,
+    /// The tab's cell and the strip's layout and fonts made from it, which a font size command
+    /// replaces ([`PaneHandle::change_font_size`]).
+    font: RefCell<Rc<TabFont>>,
+    /// The tab's [`TabFont`] at the cell the app launched with, which Reset Font Size returns to.
+    launch: Rc<TabFont>,
+    /// The desktop's UI family, read once per tab, which the strip's fonts take.
+    ui_family: Option<String>,
     /// The live core, shared with the rest of the app.
     core: CoreCell,
     /// The pane layout this view last read from core ([`Self::read_layout`]): the tree and its
@@ -629,6 +662,58 @@ struct PaneInner {
 type ShownGrid = (PaneId, u64, Option<(u16, u16)>);
 
 impl PaneInner {
+    /// The tab's [`TabFont`], cloned out of its cell so that no borrow outlives the call.
+    fn font(&self) -> Rc<TabFont> {
+        self.font.borrow().clone()
+    }
+
+    /// The tab's cell.
+    fn metrics(&self) -> Rc<CellMetrics> {
+        self.font().metrics.clone()
+    }
+
+    /// Makes `font` the tab's and lays the tab out at its cell at once, with no wake: the command
+    /// line's height and each pane's floor, each page's root style, every grid and session size
+    /// and the popups, then a redraw of every surface.
+    fn apply_font(self: &Rc<Self>, font: Rc<TabFont>) {
+        let cell_h = font.metrics.cell_h;
+        *self.font.borrow_mut() = font;
+        self.cmdline_area.set_content_height(strip_height(cell_h));
+        let ids: Vec<PaneId> = self.panes.borrow().keys().copied().collect();
+        for id in &ids {
+            let area = self.panes.borrow().get(id).map(|p| p.area.clone());
+            if let Some(area) = area {
+                self.set_pane_floor(&area);
+            }
+        }
+        for id in ids {
+            self.apply_preview_frame(id);
+        }
+        self.apply_drawer_frame();
+        self.sync_pane_grids();
+        self.resize_global();
+        self.sync_terminal_sizes();
+        // Re-asked at the new cell, which a page in Manuscript draws its rows in.
+        self.clear_cell_anchor();
+        self.refresh_message_surfaces();
+        self.queue_redraw();
+    }
+
+    /// Gives `area` the content floor of one grid cell plus the strip and the gutters at the
+    /// tab's cell. With `shrink-*-child(false)` no child starves, and a bare-cell floor could
+    /// round a grid to nothing, reflowing its buffer to one column.
+    fn set_pane_floor(&self, area: &gtk::DrawingArea) {
+        let font = self.font();
+        let (min_w, min_h) = editor_inset::min_pane_size(
+            font.metrics.cell_w,
+            font.metrics.cell_h,
+            font.statusbar.height,
+            EDITOR_PADDING_PX,
+        );
+        area.set_content_width(cell_floor(min_w));
+        area.set_content_height(cell_floor(min_h));
+    }
+
     /// Orchestrates a render wake: read the layout core published, refresh each pane's
     /// statusbar text, previews and grid sizes, then queue the redraws whose samples changed.
     fn on_render_wake(self: &Rc<Self>) {
@@ -1157,7 +1242,7 @@ impl PaneInner {
     /// `b:wolf_full_width` is a buffer variable reported per window, so two panes
     /// side by side can legitimately disagree.
     fn pane_cap(&self, full_width: bool) -> ColumnCap {
-        editor_inset::column_cap(full_width, self.metrics.cell_w)
+        editor_inset::column_cap(full_width, self.metrics().cell_w)
     }
 
     /// The Neovim grid size for a pane allocated `width` x `height` device pixels,
@@ -1169,12 +1254,13 @@ impl PaneInner {
     /// pane must never call it directly, or the grid it asks Neovim for is the size of
     /// the whole `DrawingArea` and the bottom rows land under the neighbouring pane.
     fn pane_grid_size(&self, width: i32, height: i32, cap: ColumnCap) -> (u16, u16) {
+        let font = self.font();
         editor_inset::grid_size_for_pane(
             width,
             height,
-            self.statusbar.height,
+            font.statusbar.height,
             EDITOR_PADDING_PX,
-            self.metrics.cell_h,
+            font.metrics.cell_h,
             cap,
         )
     }
@@ -1188,7 +1274,8 @@ impl PaneInner {
     /// divider drag and window resize, and a stale rect would offset every click by
     /// the difference.
     fn pane_grid_rect_for(&self, width: f64, height: f64, cap: ColumnCap) -> GridRect {
-        editor_inset::grid_rect(width, height, self.statusbar.height, EDITOR_PADDING_PX, cap)
+        let strip = self.font().statusbar.height;
+        editor_inset::grid_rect(width, height, strip, EDITOR_PADDING_PX, cap)
     }
 
     /// The pane-local rectangle `area`'s grid paints into, from its CURRENT
@@ -1270,16 +1357,7 @@ impl PaneInner {
             .hexpand(true)
             .vexpand(true)
             .build();
-        // Floor of one grid cell plus strip and gutters: with `shrink-*-child(false)` no child starves,
-        // and a bare-cell floor could round a grid to nothing, reflowing its buffer to one column.
-        let (min_w, min_h) = editor_inset::min_pane_size(
-            self.metrics.cell_w,
-            self.metrics.cell_h,
-            self.statusbar.height,
-            EDITOR_PADDING_PX,
-        );
-        area.set_content_width(cell_floor(min_w));
-        area.set_content_height(cell_floor(min_h));
+        self.set_pane_floor(&area);
 
         {
             let weak = Rc::downgrade(self);
@@ -1409,6 +1487,10 @@ impl PaneInner {
     /// pane model the pane area's size in cells (`PaneOp::SetArea`), which a divider drag keeps
     /// its smallest pane in.
     ///
+    /// The editor area's height is [`Self::container`]'s, never the pane area's plus the command
+    /// line's: GTK allocates the command line after the pane area, whose panes' resizes call
+    /// this, so the command line still holds its last height here, and 0 at launch.
+    ///
     /// **Deliberately the un-inset [`grid_size_for`], not
     /// [`Self::pane_grid_size`].** Grid 1 is not a pane: it covers the whole editor
     /// area, so with N panes there is no single statusbar strip to subtract and no
@@ -1424,12 +1506,13 @@ impl PaneInner {
     fn resize_global(&self) {
         let width = self.pane_area.width();
         let area_height = self.pane_area.height();
-        let height = area_height + self.cmdline_area.height();
+        let height = self.container.height();
         if width <= 0 || area_height <= 0 {
             return;
         }
-        let global = grid_size_for(width, height, self.metrics.cell_w, self.metrics.cell_h);
-        let area = grid_size_for(width, area_height, self.metrics.cell_w, self.metrics.cell_h);
+        let cell = self.metrics();
+        let global = grid_size_for(width, height, cell.cell_w, cell.cell_h);
+        let area = grid_size_for(width, area_height, cell.cell_w, cell.cell_h);
         let core_ref = self.core.borrow();
         let Some(core) = core_ref.as_ref() else {
             return;
@@ -1846,6 +1929,24 @@ impl PaneHandle {
         published.drawer.is_some() && published.drawer == published.active
     }
 
+    /// Steps this tab's font size by `change`, by [`font_size_ui::next_size`] from its size and
+    /// the launch size, and lays the tab out at the cell `config`'s family and line height take
+    /// at the new size ([`PaneInner::apply_font`]). A step at a bound does nothing.
+    pub fn change_font_size(&self, change: FontSizeChange, config: &WolfConfig) {
+        let current = self.inner.metrics().size_pt;
+        let launch = self.inner.launch.metrics.size_pt;
+        let Some(next) = font_size_ui::next_size(change, current, launch) else {
+            return;
+        };
+        let font = if change == FontSizeChange::Reset {
+            self.inner.launch.clone()
+        } else {
+            let metrics = Rc::new(app::measure_metrics(config, next));
+            Rc::new(TabFont::new(metrics, self.inner.ui_family.as_deref()))
+        };
+        self.inner.apply_font(font);
+    }
+
     /// Hands `path`, chosen in the picker, the sidebar or the open dialog, to this tab's core
     /// as [`PaneHandle::open_file`] does a file with no wait, opening it at `at` when given.
     /// The caller wakes the tab.
@@ -1857,8 +1958,9 @@ impl PaneHandle {
     }
 }
 
-/// Builds the pane view (container, pane area host, cmdline strip) and returns a
-/// [`PaneHandle`]. No panes exist until a wake reads a layout core published with one.
+/// Builds the pane view (container, pane area host, cmdline strip) at `metrics`, the cell the app
+/// launched with, and returns a [`PaneHandle`]. No panes exist until a wake reads a layout core
+/// published with one.
 #[must_use]
 pub fn build(core: &CoreCell, metrics: &Rc<CellMetrics>) -> PaneHandle {
     let cmdline_area = gtk::DrawingArea::builder()
@@ -1902,23 +2004,14 @@ pub fn build(core: &CoreCell, metrics: &Rc<CellMetrics>) -> PaneHandle {
     container.append(&pane_area);
     container.append(&cmdline_area);
 
-    // Measured once: `metrics` never changes. Device pixels, the unit of `statusbar_layout` here and
-    // of Cairo. The UI family is read once per tab, so a `gtk-font-name` change reaches new tabs.
-    let primary_px = metrics.size_px;
-    let secondary_px = statusbar_layout::secondary_font_size(primary_px);
-    let statusbar = statusbar_layout::statusbar_layout(
-        primary_px,
-        secondary_px,
-        STATUSBAR_VERTICAL_PADDING,
-        STATUSBAR_LINE_GAP,
-    );
-    // `gtk::Settings::default()` answers None with no display; `ui_font_family` then
-    // answers None as well and the strip keeps the base description's family.
+    // Read once per tab, so a `gtk-font-name` change reaches new tabs. With no display, both
+    // `gtk::Settings::default()` and `ui_font_family` are None and the strip takes the cell's family.
     let ui_family = ui_font_family(
         gtk::Settings::default()
             .and_then(|s| s.gtk_font_name())
             .as_deref(),
     );
+    let launch = Rc::new(TabFont::new(metrics.clone(), ui_family.as_deref()));
 
     let inner = Rc::new(PaneInner {
         panes: RefCell::new(HashMap::new()),
@@ -1936,11 +2029,9 @@ pub fn build(core: &CoreCell, metrics: &Rc<CellMetrics>) -> PaneHandle {
         toast_was_prompt: Cell::new(false),
         cell_anchor: Cell::new(CellAnchor::default()),
         menu_page: RefCell::new(None),
-        statusbar,
-        statusbar_primary: strip_font(&metrics.font, ui_family.as_deref(), primary_px, false),
-        statusbar_primary_bold: strip_font(&metrics.font, ui_family.as_deref(), primary_px, true),
-        statusbar_secondary: strip_font(&metrics.font, ui_family.as_deref(), secondary_px, false),
-        metrics: metrics.clone(),
+        font: RefCell::new(launch.clone()),
+        launch,
+        ui_family,
         core: core.clone(),
         published: RefCell::new(Arc::new(PaneLayout::default())),
         drawer_divider: RefCell::new(None),

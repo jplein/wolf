@@ -151,7 +151,7 @@ pub(crate) fn pin_terminal_smoke_shell(cmd: &mut Command) -> &mut Command {
 ///
 /// It is load-bearing twice over: it sets the pane area's BOTTOM edge, and through
 /// it the drawer strip's top edge, so an error here moves the whole sampled band.
-const DRAWER_BAND_STRIP_EXTRA_PX: f64 = 2.0;
+pub(crate) const DRAWER_BAND_STRIP_EXTRA_PX: f64 = 2.0;
 
 /// The rectangle of output pixels [`terminal_drawer_opens_and_is_not_persisted_under_cage`]
 /// OCRs: the drawer strip's text band, BELOW its own statusbar and above the cmdline

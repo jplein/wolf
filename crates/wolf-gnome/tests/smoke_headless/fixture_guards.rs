@@ -29,6 +29,9 @@ use super::editor::{
     OCR_WORD, PALETTE_FILE, PALETTE_OCR_ABSENT, PALETTE_OCR_PRESENT, PICKER_NAV_OCR_ABSENT,
     PICKER_NAV_OCR_PRESENT, PICKER_OCR, PUM_OCR_ITEM, PUM_OCR_ITEM2,
 };
+use super::font_size::{
+    FC4_OCR_DECREASE, FC4_OCR_INCREASE, FC4_OCR_LAST, FC4_OCR_OPEN, FC4_OCR_RESET,
+};
 use super::pane_mode_toggles::{PM_DOC_FILE, PM_OCR_TERM, PM_READ_PREFIX, PM_TEXT_FILE};
 use super::panes::{
     CHORD_CLOSE_OCR_GONE, CHORD_CLOSE_OCR_KEEP, CLOSE_OCR_GONE, CLOSE_OCR_KEEP, FOCUS_OCR_LEFT,
@@ -1024,6 +1027,31 @@ const ASSERTED_OCR_TERMS: &[(&str, &str, &str)] = &[
         PM_OCR_TERM,
         "PM_OCR_TERM",
         "pane_mode_toggles_switch_and_follow_the_pane_under_cage",
+    ),
+    (
+        FC4_OCR_OPEN,
+        "FC4_OCR_OPEN",
+        "the_primary_menu_lists_the_font_size_commands_under_cage",
+    ),
+    (
+        FC4_OCR_LAST,
+        "FC4_OCR_LAST",
+        "the_primary_menu_lists_the_font_size_commands_under_cage",
+    ),
+    (
+        FC4_OCR_RESET,
+        "FC4_OCR_RESET",
+        "the_primary_menu_lists_the_font_size_commands_under_cage",
+    ),
+    (
+        FC4_OCR_INCREASE,
+        "FC4_OCR_INCREASE",
+        "the_primary_menu_lists_the_font_size_commands_under_cage",
+    ),
+    (
+        FC4_OCR_DECREASE,
+        "FC4_OCR_DECREASE",
+        "the_primary_menu_lists_the_font_size_commands_under_cage",
     ),
 ];
 

@@ -98,7 +98,7 @@ A page in Traditional or Modern, a preview's or an edit-in-place pane's, is draw
 
 So every length a page's root style carries, and every one a front-end reads of a page or hands it, such as a cell's box or a pointer's place, is in the page's CSS pixels, which its view draws at that zoom. A page in Manuscript is never zoomed, since it follows the editor's cells ([Manuscript](markdown-stylesheet.md#manuscript)), and the rows of the block being edited in place take their block's size ([The rows](edit-in-place-page.md#the-rows)), so they are drawn at the scale of the text around them.
 
-A change of scale reaches every page of the tab at once, with no reload, and no other tab's, and a page loaded while the scale is not 1 is drawn at it from its first paint. No command changes a GNOME tab's font size, so its scale is 1.
+A change of scale reaches every page of the tab at once, with no reload, and no other tab's, and a page loaded while the scale is not 1 is drawn at it from its first paint. On GNOME a page in Manuscript follows its tab's font size through the editor's cells, and a page in Traditional or Modern is drawn at a scale of 1 at every font size.
 
 ## Cursor position
 

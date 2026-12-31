@@ -5,8 +5,8 @@
 //!
 //! [`build`] is the whole window. [`crate::coordinator`] is the process-scoped
 //! layer above it and owns what a second copy of would be wrong — the state store,
-//! the stacking order, the config, the cell metrics, the `app.`-namespace actions,
-//! the session's launch plans, the test-only readiness probe, the open channel's
+//! the stacking order, the config, the launch cell metrics, the `app.`-namespace
+//! actions, the session's launch plans, the test-only readiness probe, the open channel's
 //! listener, and the tab ids and the tabs moving between windows — so everything here
 //! is per-window by construction.
 //!
@@ -179,8 +179,7 @@ pub struct WindowParts<'a> {
     pub content: WindowContent<'a>,
     /// The user configuration, read once for the process.
     pub config: &'a WolfConfig,
-    /// The cell metrics, measured once for the process and shared by `Rc` with
-    /// this window's draw and resize closures.
+    /// The cell metrics the app launched with, which each new tab of this window opens at.
     pub metrics: &'a Rc<CellMetrics>,
     /// Whether [`build`] presents the window. `false` leaves it built and registered
     /// but unmapped until [`WindowHandle::show_after`].

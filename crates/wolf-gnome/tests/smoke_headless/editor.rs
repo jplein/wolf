@@ -3784,8 +3784,8 @@ pub(crate) const SAVE_AS_GDK_DEBUG: &str = "no-portals";
 ///
 /// ## The route, stated plainly
 ///
-/// Save As has NO chord and its menu item is unreachable (the primary-menu popover is
-/// a documented deliberate test gap), so this smoke reaches the dialog through the
+/// Save As has NO chord and its menu item is unreachable (clicking a primary menu item
+/// is a documented deliberate test gap), so this smoke reaches the dialog through the
 /// OTHER door: `Ctrl+Shift+S` on a NAMELESS buffer, which `save_ui::save_press`
 /// answers `Choose`. That is a genuine end-to-end path through `save_press`'s `Choose`
 /// arm, `save_dialog_proposal`'s unnamed branch, `AppShell::open_save_dialog`, the

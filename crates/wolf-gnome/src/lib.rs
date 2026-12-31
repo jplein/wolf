@@ -14,6 +14,7 @@
 //!   and a cancelled gesture do, and where its ghost lies.
 //! - [`cursor`]: the cursor's geometry and mode-aware colours.
 //! - [`mod@cell_metrics_math`]: the cell height and baseline the configured `line-height` drives.
+//! - [`mod@font_size_ui`]: the size a tab's font size commands step it to, between the bounds.
 //! - [`mod@editor_inset`]: the chrome around a pane's text grid, as arithmetic.
 //! - [`mod@pane_damage`]: which panes a render wake redraws, and which grid rows a draw repaints.
 //! - [`mod@frame_stats`]: the off-by-default frame-time measurement's buckets and report.
@@ -156,6 +157,7 @@ pub mod crash_overlay;
 pub mod cursor;
 pub mod drawer;
 pub mod editor_inset;
+pub mod font_size_ui;
 pub mod frame_metrics;
 pub mod frame_stats;
 pub mod geometry;

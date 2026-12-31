@@ -44,6 +44,8 @@
 
 use wolf_core::{Command, PreviewTheme};
 
+use crate::font_size_ui::FontSizeChange;
+
 /// What the GTK shell does in response to one drained [`wolf_core::Command`].
 ///
 /// The variants that carry no reason are the actions `wolf-gnome` performs today, and
@@ -166,6 +168,9 @@ pub enum UiAction {
     SaveBuffer,
     /// Open a native `gtk::FileDialog` to choose a new path for the focused buffer.
     SaveBufferAs,
+    /// Step the selected tab's font size, or return it to the launch size, and lay the tab out at
+    /// the new cell at once ([`crate::tab_view::TabsHandle::change_font_size`]).
+    ChangeFontSize(FontSizeChange),
     /// Planned on GTK; the string names the blocker.
     Deferred(&'static str),
     /// Has no GNOME equivalent and will never be implemented.
@@ -193,15 +198,9 @@ pub fn ui_action_for(command: Command) -> UiAction {
         Command::OpenFolder => UiAction::OpenFolderDialog,
         Command::ClosePane => UiAction::ClosePane,
         Command::NewBuffer => UiAction::NewUntitledBuffer,
-        Command::ResetFontSize => UiAction::Deferred(
-            "resetting the font size requires re-measuring CellMetrics and re-gridding every pane",
-        ),
-        Command::IncreaseFontSize => UiAction::Deferred(
-            "increasing the font size requires re-measuring CellMetrics and re-gridding every pane",
-        ),
-        Command::DecreaseFontSize => UiAction::Deferred(
-            "decreasing the font size requires re-measuring CellMetrics and re-gridding every pane",
-        ),
+        Command::ResetFontSize => UiAction::ChangeFontSize(FontSizeChange::Reset),
+        Command::IncreaseFontSize => UiAction::ChangeFontSize(FontSizeChange::Increase),
+        Command::DecreaseFontSize => UiAction::ChangeFontSize(FontSizeChange::Decrease),
         Command::CommandPalette => UiAction::OpenCommandPalette,
         Command::Copy => UiAction::CopySelection,
         Command::Paste => UiAction::PasteClipboard,
@@ -280,12 +279,14 @@ mod tests {
         "close_window",
         "command_palette",
         "copy",
+        "decrease_font_size",
         "edit",
         "edit_in_other_pane",
         "edit_in_place",
         "end_session",
         "full_width",
         "go_to_file",
+        "increase_font_size",
         "kill_terminal",
         "minimize_window",
         "new_buffer",
@@ -303,6 +304,7 @@ mod tests {
         "preview_theme_traditional",
         "quit_application",
         "rename_terminal",
+        "reset_font_size",
         "search_in_project",
         "sessions",
         "show_terminal",
@@ -316,18 +318,15 @@ mod tests {
 
     /// What a [`Case`] row expects [`ui_action_for`] to return.
     ///
-    /// The two unimplemented classes are matched on their CLASS, not on their
-    /// reason string: the reason is documentation, and pinning one sentence of prose
-    /// per unimplemented command here would make a wording tweak look like a
-    /// behaviour regression. A count is deliberately not given — it moves with every
-    /// classification change, which is exactly what this file does. The reason
-    /// strings' actual contract (non-empty, clause-shaped, unique) is asserted by
+    /// The unimplemented class is matched on its CLASS, not on its reason string: the
+    /// reason is documentation, and pinning one sentence of prose per unimplemented
+    /// command here would make a wording tweak look like a behaviour regression. A count is
+    /// deliberately not given — it moves with every classification change, which is exactly
+    /// what this file does. The reason strings' actual contract (non-empty, clause-shaped, unique) is asserted by
     /// [`unimplemented_reasons_are_distinct_and_non_empty`].
     enum Want {
         /// An exact [`UiAction`], one wolf-gnome dispatches.
         Exact(UiAction),
-        /// `UiAction::Deferred(_)` — planned on GTK, blocked on something concrete.
-        Deferred,
         /// `UiAction::NoGnomeEquivalent(_)` — will never be implemented on GNOME.
         NoGnomeEquivalent,
     }
@@ -398,19 +397,19 @@ mod tests {
             want: Want::Exact(UiAction::NewUntitledBuffer),
         },
         Case {
-            desc: "10 ResetFontSize: needs CellMetrics re-measurement",
+            desc: "10 ResetFontSize: returns the selected tab to the launch size",
             command: Command::ResetFontSize,
-            want: Want::Deferred,
+            want: Want::Exact(UiAction::ChangeFontSize(FontSizeChange::Reset)),
         },
         Case {
-            desc: "11 IncreaseFontSize: needs CellMetrics re-measurement",
+            desc: "11 IncreaseFontSize: steps the selected tab's font size up",
             command: Command::IncreaseFontSize,
-            want: Want::Deferred,
+            want: Want::Exact(UiAction::ChangeFontSize(FontSizeChange::Increase)),
         },
         Case {
-            desc: "12 DecreaseFontSize: needs CellMetrics re-measurement",
+            desc: "12 DecreaseFontSize: steps the selected tab's font size down",
             command: Command::DecreaseFontSize,
-            want: Want::Deferred,
+            want: Want::Exact(UiAction::ChangeFontSize(FontSizeChange::Decrease)),
         },
         Case {
             desc: "13 CommandPalette: opens the in-window command-palette overlay",
@@ -566,7 +565,6 @@ mod tests {
     fn satisfies(want: &Want, got: UiAction) -> bool {
         match want {
             Want::Exact(expected) => got == *expected,
-            Want::Deferred => matches!(got, UiAction::Deferred(_)),
             Want::NoGnomeEquivalent => matches!(got, UiAction::NoGnomeEquivalent(_)),
         }
     }

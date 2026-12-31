@@ -72,7 +72,7 @@ impl PaneInner {
             return;
         };
         let snap = core.read_snapshot();
-        let metrics = &self.metrics;
+        let metrics = self.metrics();
 
         // Default colors for the strip (grid 1 is empty under `cmdheight=0`).
         let style = snap.highlights.resolve(0);
@@ -93,7 +93,7 @@ impl PaneInner {
         }
         let (line, _, caret) = cmdline_line(&snap);
         let view = cmdline_ui::cmdline_view(&line, caret, strip_cols(width, metrics.cell_w));
-        draw_cmdline_row(cr, metrics, &view, fg, &style);
+        draw_cmdline_row(cr, &metrics, &view, fg, &style);
     }
 
     /// The line count, budget and view the toast surface would draw this frame.
@@ -108,7 +108,7 @@ impl PaneInner {
     fn toast_layout(&self, snap: &Snapshot) -> (Vec<Vec<ToastChunk>>, ToastView) {
         let lines = snap.toast.lines();
         let available = f64::from(self.pane_area.height().max(0));
-        let budget = cmdline_ui::toast_budget_rows(available, self.metrics.cell_h);
+        let budget = cmdline_ui::toast_budget_rows(available, self.metrics().cell_h);
         let view = cmdline_ui::toast_view(lines.len(), budget, self.toast_scroll.get());
         (lines, view)
     }
@@ -153,7 +153,7 @@ impl PaneInner {
 
         let lines = snap.toast.lines();
         let available = f64::from(self.pane_area.height().max(0));
-        let budget = cmdline_ui::toast_budget_rows(available, self.metrics.cell_h);
+        let budget = cmdline_ui::toast_budget_rows(available, self.metrics().cell_h);
         let scroll = cmdline_ui::carried_scroll(
             self.toast_lines.get(),
             lines.len(),
@@ -173,7 +173,7 @@ impl PaneInner {
             self.toast_area.set_visible(false);
             return;
         }
-        let metrics = &self.metrics;
+        let metrics = self.metrics();
         let cols = cmdline_ui::toast_width_cols(lines, view);
         let container_w = f64::from(self.container.width().max(0));
         let w = (cols as f64).mul_add(metrics.cell_w, 2.0 * cmdline_ui::SURFACE_PADDING_PX);
@@ -205,7 +205,7 @@ impl PaneInner {
     fn pum_layout(&self, snap: &Snapshot) -> (Option<usize>, PumView, usize) {
         let selected = cmdline_ui::pum_selection(snap.pum.items.len(), snap.pum.selected);
         let available = f64::from(self.pane_area.height().max(0));
-        let budget = cmdline_ui::toast_budget_rows(available, self.metrics.cell_h)
+        let budget = cmdline_ui::toast_budget_rows(available, self.metrics().cell_h)
             .min(cmdline_ui::PUM_MAX_ROWS);
         let view = cmdline_ui::pum_view(snap.pum.items.len(), selected, budget);
         let cols = cmdline_ui::pum_width_cols(&snap.pum.items, view);
@@ -227,7 +227,7 @@ impl PaneInner {
             self.pum_area.set_visible(false);
             return;
         }
-        let metrics = &self.metrics;
+        let metrics = self.metrics();
         let (_, view, cols) = self.pum_layout(snap);
         let w = (cols as f64).mul_add(metrics.cell_w, 2.0 * cmdline_ui::SURFACE_PADDING_PX);
         let h = (view.len as f64).mul_add(metrics.cell_h, 2.0 * cmdline_ui::SURFACE_PADDING_PX);
@@ -239,7 +239,7 @@ impl PaneInner {
         }
         self.clear_cell_anchor();
 
-        let anchor = self.pum_anchor(snap, metrics);
+        let anchor = self.pum_anchor(snap, &metrics);
         let x = self.pum_x(anchor.0, w);
         self.pum_area.set_margin_start(px(x));
         match anchor.1 {
@@ -313,7 +313,7 @@ impl PaneInner {
                 f64::from(bounds.width()),
                 f64::from(bounds.height()),
             );
-            let native = self.pum_anchor(snap, &self.metrics);
+            let native = self.pum_anchor(snap, &self.metrics());
             self.log_menu(snap, native, Some(view));
         }
     }
@@ -328,7 +328,7 @@ impl PaneInner {
     }
 
     /// Anchors the popup to no page's cell.
-    fn clear_cell_anchor(&self) {
+    pub(super) fn clear_cell_anchor(&self) {
         let mut anchor = self.cell_anchor.get();
         anchor.clear();
         self.cell_anchor.set(anchor);
@@ -400,7 +400,7 @@ impl PaneInner {
             return;
         };
         let snap = core.read_snapshot();
-        let metrics = &self.metrics;
+        let metrics = self.metrics();
         let base = snap.toast_style(0);
         let fg = base.fg.unwrap_or(FALLBACK_FG);
         let bg = base.bg.unwrap_or(FALLBACK_BG);
@@ -414,7 +414,7 @@ impl PaneInner {
             for chunk in line {
                 let style = snap.toast_style(chunk.attr_id);
                 let chunk_fg = style.fg.unwrap_or(fg);
-                let cells = draw_cells(cr, metrics, x, y, &chunk.text, chunk_fg, &style);
+                let cells = draw_cells(cr, &metrics, x, y, &chunk.text, chunk_fg, &style);
                 x += cells as f64 * metrics.cell_w;
             }
         }
@@ -430,7 +430,7 @@ impl PaneInner {
             return;
         };
         let snap = core.read_snapshot();
-        let metrics = &self.metrics;
+        let metrics = self.metrics();
         let base = snap.highlights.resolve(0);
         let fg = base.fg.unwrap_or(FALLBACK_FG);
         let bg = base.bg.unwrap_or(FALLBACK_BG);
@@ -465,7 +465,7 @@ impl PaneInner {
             };
             let label = cmdline_ui::pum_item_label(item);
             let shown = cmdline_ui::clip_to_cells(&label, cols);
-            draw_cells(cr, metrics, pad, y, shown, text_fg, &base);
+            draw_cells(cr, &metrics, pad, y, shown, text_fg, &base);
         }
     }
 
@@ -496,7 +496,7 @@ impl PaneInner {
     ///
     /// [`place_toast`]: PaneInner::place_toast
     pub(super) fn scroll_toast(&self, dy: f64, unit: gdk::ScrollUnit) -> bool {
-        let threshold = mouse::scroll_threshold(unit, self.metrics.cell_h);
+        let threshold = mouse::scroll_threshold(unit, self.metrics().cell_h);
         let mut acc = self.toast_scroll_acc.get();
         let steps = acc.consume(dy, threshold);
         self.toast_scroll_acc.set(acc);
@@ -505,7 +505,7 @@ impl PaneInner {
         }
         let lines = self.toast_lines.get();
         let available = f64::from(self.pane_area.height().max(0));
-        let budget = cmdline_ui::toast_budget_rows(available, self.metrics.cell_h);
+        let budget = cmdline_ui::toast_budget_rows(available, self.metrics().cell_h);
         let next = cmdline_ui::toast_scroll_next(self.toast_scroll.get(), steps, lines, budget);
         if next == self.toast_scroll.get() {
             return false;

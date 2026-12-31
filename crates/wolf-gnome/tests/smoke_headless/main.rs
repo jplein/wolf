@@ -193,6 +193,7 @@ mod editor;
 mod extras;
 mod file_open;
 mod fixture_guards;
+mod font_size;
 mod frame_stats;
 mod geometry_log;
 mod header_bar;
