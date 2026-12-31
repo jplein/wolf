@@ -68,7 +68,9 @@ After each sync, and before Edit in Place or Edit reads the active pane's mode, 
 
 A split hands the new pane the mode of the pane it split as a pending mode, which it takes only if the first report shows it an edit pane, and drops if that report shows a preview or a terminal. The split commands, `<C-w>s`, `<C-w>v`, `:split`, `:vsplit` and `:new`, all reach the model's split through `do_split` in `runtime/nvim/init.lua`, so each inherits.
 
-Edit in Another Pane needs no marker on its split, although the split must not inherit. `_G.wolf_edit_in_other` runs only with a preview current, and on its split the new window keeps the preview and the window it ran from becomes the editor, which `crates/wolf-ffi/tests/other_pane.rs` measures in its `edit_in_other(0)` case. So it splits a preview pane, the new pane inherits nothing, and the pane that becomes an edit pane is plain, as any preview pane that becomes one is.
+The pane Edit in Another Pane lands in is plain whatever it was, so the command opens the document's plain grid beside the preview or the page it ran from. `_G.wolf_edit_in_other` ends with `wolf_sync_windows`, so when its query answers, core's snapshot names the window it focused and the intent log holds the split it made. Core makes that window's pane plain: at once when it is a pane bound into, and when it is the pane the command ran from, which it is on the split path, only as the model applies that split.
+
+That order lets the split inherit. On its split the new window keeps what the window it ran from showed, so a pane that edits in place hands its mode to the new pane on its right before it turns plain, and no published layout holds it in place beside that pane. The ask lasts one pass over the layout intents, since the barrier puts the split in the first.
 
 Edit in Place over a preview pane asks the pane to edit in place before Edit's `wolf_edit_source` binds the source there, and drops the ask when Edit answers `0`. The pane keeps the ask while the model finds it a preview, since the report of the bind comes after the query, and takes the mode at the first settle that finds it an edit pane, so no published layout holds it plain.
 
@@ -85,5 +87,7 @@ A rebuilt leaf holds its saved mode as a split holds the mode it inherits, and t
 ## Neovim learns the in-place windows
 
 `init.lua` gates the Markdown notifications and the `in_place` cursor of its `wolf_windows` report on the windows that edit in place, which only the model knows, so core tells it ([`wolf_set_in_place`](../../specs/edit-in-place.md#which-windows-edit-in-place)). Core compares the list with the one it last sent, so a sync costs Neovim nothing when no mode or window changed.
+
+`_G.wolf_edit_in_other` gates on the same list rather than on the mode core holds. Its query runs behind queued input, so the list core last sent has reached Neovim, and the window it judges is the one Neovim runs it in.
 
 The restart generation is in the comparison because a fresh Neovim starts with an empty list and reuses the dead one's window handles ([A restart starts the model over](#a-restart-starts-the-model-over)). A pane that binds after a restart on a window with the old handle gives the same list, which must still reach the new process.

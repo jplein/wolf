@@ -16,7 +16,7 @@ A window whose kind changes with the same source buffer and body version, as a p
 
 AppKit validates every item of a menu at each ⌃ or ⌘ chord, whether or not one of them matches it, and calls no `NSMenuDelegate` method then. A scratch program measured it on macOS 27.0.1, its window not key under the sandbox: in a View menu holding a `` ⌃` `` item and an item with no key equivalent, each of ⌃W, ⌘X and `` ⌃` `` sent through `NSApp.sendEvent` validated both items once, called neither `menuNeedsUpdate(_:)` nor `menuWillOpen(_:)`, and a plain `a` validated neither.
 
-So `validateMenuItem`'s gates read core's `is_markdown_active()` and `is_preview_active()`, which a session client answers from its replica of the snapshot ([The client](../specs/sessions.md#the-client)), and its Edit and Edit in Place gates read whether the pane edits in place from the layout the container last applied, through `PaneModeSeam`. A gate that asked core would wait on the tab's session server at every ⌃ chord Neovim takes, over `ssh` for a tab of another machine.
+So `validateMenuItem`'s gates read core's `is_markdown_active()` and `is_preview_active()`, which a session client answers from its replica of the snapshot ([The client](../specs/sessions.md#the-client)), and its Edit, Edit in Place and Edit in Another Pane gates read whether the pane edits in place from the layout the container last applied, through `PaneModeSeam`. A gate that asked core would wait on the tab's session server at every ⌃ chord Neovim takes, over `ssh` for a tab of another machine.
 
 ## The keyboard
 
