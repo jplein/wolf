@@ -157,7 +157,7 @@ A window persists every tab, in tab order, and a launch restores each saved wind
 
 The GNOME counterpart to the macOS menu bar is a header-bar primary menu driven by the same `gio` action namespace as the accelerators, so menu, chords and drained commands cannot drift apart. The accelerator scheme is documented in [The accelerator namespace](wolf-gnome/the-accelerator-namespace.md).
 
-That header bar is also the unified toolbar: Back and Forward and the sidebar's Files and Search toggles at the start, the primary menu at the end, and the window title between them. Under `gtk-titlebar-style: tabs`, the default, a window of two tabs or more draws its tab bar there in place of the title; `native` keeps the bar in a row of its own, and macOS ignores the key.
+That header bar is also the unified toolbar: Back and Forward and the sidebar's Files and Search toggles at the start, the pane mode group and the primary menu at the end, and the window title between them. Under `gtk-titlebar-style: tabs`, the default, a window of two tabs or more draws its tab bar there in place of the title; `native` keeps the bar in a row of its own, and macOS ignores the key.
 
 The application-state store is read and written.
 

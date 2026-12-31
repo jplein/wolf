@@ -1,6 +1,6 @@
 # Decisions of `resources/icons/`
 
-Last verified at commit `1bcf11db754dc92d086db3e5bcc7e3fa9dbfe252`.
+Last verified at commit `a77a92effee7deff2cd6d4bb28aae566a3d04e26`.
 
 The rationale for the decisions in [`resources/icons/README.md`](../resources/icons/README.md).
 
@@ -19,3 +19,7 @@ The icon-theme spec indexes by size, scale and context and has no appearance axi
 ## The light toolbar icons
 
 The toolbar's artwork comes as one set, drawn for a dark toolbar. The light set is derived from it, never drawn apart: each light file keeps its dark file's shapes and opacities and changes only the colour, so a change to the artwork is one export and one recolour, and the two sets cannot drift apart in shape.
+
+## The symbolic toolbar icons
+
+GTK draws an icon whose name ends in `-symbolic` in the text colour of the widget it is in, so one file follows the header bar's text colour with no dark and light pair. GTK 4.22's parser for an icon found by name fills every shape and draws no stroke, so the preview's eye, a stroked outline in the artwork, carries its stroke's outline as a filled path. The drift check renders both files with librsvg, which draws the artwork's stroke as exported, and compares their coverage.

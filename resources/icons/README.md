@@ -1,6 +1,6 @@
 # resources/icons/
 
-Application-icon exports, in light and dark variants for both desktop targets, and in `toolbar/` the macOS window toolbar's icons. `Wolf application icon macOS light/` and `Wolf application icon macos dark/`, the latter with a lowercase "macos", hold the macOS icon as PNGs at the classic `.iconset` sizes. `Wolf application icon GNOME light/` and `Wolf application icon GNOME dark/` hold the GNOME icon as 48, 64, 128 and 256 px PNGs plus a scalable SVG. The rationale for the decisions below is in [this directory's decisions file](../../notes/resources-icons-decisions.md).
+Application-icon exports, in light and dark variants for both desktop targets, and in `toolbar/` the window toolbar's icons, on macOS and GNOME. `Wolf application icon macOS light/` and `Wolf application icon macos dark/`, the latter with a lowercase "macos", hold the macOS icon as PNGs at the classic `.iconset` sizes. `Wolf application icon GNOME light/` and `Wolf application icon GNOME dark/` hold the GNOME icon as 48, 64, 128 and 256 px PNGs plus a scalable SVG. The rationale for the decisions below is in [this directory's decisions file](../../notes/resources-icons-decisions.md).
 
 ## What the build consumes
 
@@ -31,8 +31,10 @@ The Figma project these were exported from is the source of truth — any artwor
 
 ## The toolbar's icons
 
-`toolbar/` holds the icons of the window toolbar's Edit, Edit in Place and Preview buttons, which [Window toolbar](../../specs/window-toolbar.md#icons) specifies: `pane-mode-<kind>-dark.svg` for a dark toolbar and `pane-mode-<kind>-light.svg` for a light one. The dark files are the artwork as it was exported, unchanged. Each light file is its dark file with every colour swapped for one dark grey, so the two sets differ only in colour ([why](../../notes/resources-icons-decisions.md#the-light-toolbar-icons)).
+`toolbar/` holds the icons of the window toolbar's Edit, Edit in Place and Preview buttons, which [Window toolbar](../../specs/window-toolbar.md#icons) specifies: on macOS `pane-mode-<kind>-dark.svg` for a dark toolbar and `pane-mode-<kind>-light.svg` for a light one. The dark files are the artwork as it was exported, unchanged. Each light file is its dark file with every colour swapped for one dark grey, so the two sets differ only in colour ([why](../../notes/resources-icons-decisions.md#the-light-toolbar-icons)).
 
-`//resources/icons:toolbar_icons_tree` copies the files, named one by one, into a `toolbar/` tree, which `//crates/wolf-macos:Wolf` bundles at `Contents/Resources/toolbar/` and `WolfMacOSTests` stages, and `crates/wolf-macos/bundle_layout_test.sh` fails a bundle that lacks any of them.
+`pane-mode-<kind>-symbolic.svg` is GNOME's, which GTK draws in the header bar's text colour, so its own fill is never shown. Each draws its dark file's shapes and opacities: the edit and edit-in-place files are their dark files unchanged, and the preview's draws the dark eye's stroke as a filled outline ([why](../../notes/resources-icons-decisions.md#the-symbolic-toolbar-icons)). `crates/wolf-gnome/tests/pane_mode_icons.rs` fails a symbolic file whose shapes drift from its dark file's.
 
-To change an icon, export its dark file over the one here, write its light file as the dark one with the grey the other light files hold, and look at the toolbar in a light and a dark appearance.
+`//resources/icons:toolbar_icons_tree` copies the files, named one by one, into a `toolbar/` tree, which `//crates/wolf-macos:Wolf` bundles at `Contents/Resources/toolbar/` and `WolfMacOSTests` stages, and `crates/wolf-macos/bundle_layout_test.sh` fails a bundle that lacks any of them. The `wolf-gnome` package installs the symbolic files in `share/wolf/icons/`, named one by one in `flake.nix`, and the app takes them from there, or from this directory when it runs from the checkout.
+
+To change an icon, export its dark file over the one here, write its light file as the dark one with the grey the other light files hold and its symbolic file as the dark one with every stroke written as a filled outline, and look at the macOS toolbar in a light and a dark appearance and at the GNOME header bar.

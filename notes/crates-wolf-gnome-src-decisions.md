@@ -34,13 +34,13 @@ The single slot is deliberate. It coalesces a burst of flushes into one queued r
 
 A terminal session's publish fires the same wake. It advances no `Snapshot.generation`, so the tab's [`wake_pass`](../crates/wolf-gnome/src/wake_pass.rs) skips the editor pass and redraws only the terminal panes whose frame or status moved, and the terminal pane repaints only the rows its frame damaged ([Terminal panes](wolf-gnome/terminal-panes.md)). That pass also re-reads each terminal pane's status, because a rename moves no generation and only the full pass reads it otherwise.
 
-A `TabHandle::wake` or a layout change `sync_panes` reports forces the full pass, since neither moves the generation.
+A `TabHandle::wake` or a layout change `sync_panes` reports forces the full pass, since neither moves the generation. The pass records the generation it read before the sync, as macOS's does, so a snapshot write during the sync forces the next wake's full pass too and holds the header bar's pane mode group until then.
 
 Coalescing is safe even for a signal that fires exactly once, such as a death. `async-channel` reports the channel full only while an item is queued, and the receiver frees the slot before its future resolves, so a dropped send always implies a later full handler run — and liveness is a level-triggered atomic read rather than a message, so that later run observes the death.
 
 The drain order is fixed and every position is load-bearing. The tab's liveness read runs first, before any handler that can early-return, and reports whether painting this wake is worth anything; the pass `TabHandle::wake_pass` chooses for the tab runs only if it said yes, and the sidebar only when that pass is the full one and the tab is also the selected one. The UI-focus sync follows, ungated.
 
-The shell runs last and ungated: for the selected tab it settles the sidebar's root and refreshes the window title, the header bar's and tab bar's colour and the navigation buttons, then it commits its window's application-state subtree, and only then drains the selected tab's commands, because a drained close tears every core down and a command queued in the instant before a crash must not be stranded behind an opaque overlay.
+The shell runs last and ungated: for the selected tab it settles the sidebar's root and refreshes the window title, the header bar's and tab bar's colour and the navigation buttons, and for every tab it reads the pane mode the header bar's group shows while that tab is selected, then it commits its window's application-state subtree, and only then drains the selected tab's commands, because a drained close tears every core down and a command queued in the instant before a crash must not be stranded behind an opaque overlay.
 
 Every tab refreshes on its own wakes that move its generation or force the full pass, background tabs included, because each tab's Neovim holds one tabpage and its snapshot describes that tab alone. On its other wakes a background tab runs nothing, and its sessions are hidden, so they publish nothing but an exit.
 

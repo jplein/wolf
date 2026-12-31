@@ -95,7 +95,7 @@ Its roots are those [Tests](../../../../specs/edit-in-place-page.md#tests) gives
 
 ### Pixels and the pointer
 
-- **No pointer smoke hardcodes a pixel inside a pane.** It measures the cell through the metrics path, font size and line height the app launches with, takes the origin from one probe click, and expresses every later target as a delta from it. The header bar's toggle group and the search panel's toggles are clicked at targets built from libadwaita's metrics instead.
+- **No pointer smoke hardcodes a pixel inside a pane.** It measures the cell through the metrics path, font size and line height the app launches with, takes the origin from one probe click, and expresses every later target as a delta from it. The header bar's toggle groups and the search panel's toggles are clicked at targets from libadwaita's metrics instead.
 - A change that could move a pane's chrome owes `PANE_ORIGIN_X_EXPECTED` and `PANE_ORIGIN_Y_EXPECTED` a fresh derivation, which their docs give.
 - A probe click gives the text grid's corner, and the crash overlay is anchored to the pane area's corner: neither origin is derived from the other.
 - A page's view starts at the pane area's corner moved down by the statusbar strip, and ends at the tab's command-line strip, which `preview_theme_pane_area()` counts in the area, so a smoke takes the page's height from its `innerHeight`, not from the area ([measurement](../../../../notes/edit-in-place-measurements-clicks.md#the-click-smokes-view)).

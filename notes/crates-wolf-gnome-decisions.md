@@ -26,7 +26,9 @@ The binary locates the captive `init.lua` in three branches, in order: the `WOLF
 
 The override is deliberately not existence-checked while the executable-relative guess is, and the asymmetry is the point. A typed override is an instruction rather than a candidate: checking it would turn a typo into a silent fall-through to a different `init.lua`, where the failure that replaces the check is loud — Neovim launched with a missing `-u` never attaches, and the app prints `failed to start core` and opens no window.
 
-This crate also has a package output, `packages.wolf-gnome` in `flake.nix`, whose install layout and the executable-relative constant are one contract rather than two. So are `bin/wolf` beside `bin/wolf-gnome` and the `wolf` command's launcher, which starts the app it finds beside its own executable. Its evidence comes from `#[ignore]`d tests that the Linux gate's package steps and a committed script run with the store path exported, not from the default suite, because a Nix builder can run none of them.
+The header bar's pane mode icons are found the same way, with no override: `<exe dir>/../share/wolf/icons` when that directory is there, else the checkout's `resources/icons/toolbar/` from `env!("CARGO_MANIFEST_DIR")`, which `pane_mode_ui.rs` adds to the display's icon theme.
+
+This crate also has a package output, `packages.wolf-gnome` in `flake.nix`, whose install layout and the executable-relative constants are one contract rather than two. So are `bin/wolf` beside `bin/wolf-gnome` and the `wolf` command's launcher, which starts the app it finds beside its own executable. Its evidence comes from `#[ignore]`d tests that the Linux gate's package steps and a committed script run with the store path exported, not from the default suite, because a Nix builder can run none of them.
 
 [`build.md`](../build.md) owns the commands and [`tests/packaged_layout.rs`](../crates/wolf-gnome/tests/packaged_layout.rs) the claims.
 
@@ -38,7 +40,7 @@ This crate also has a package output, `packages.wolf-gnome` in `flake.nix`, whos
 
 The gtk-rs crates form one coherent release set: `gtk4` 0.11.x, `gdk4` 0.11.x, `libadwaita` 0.9.x, with `cairo-rs`, `pango`, and `pangocairo` at 0.22.x. `webkit6` 0.6.x belongs to that set too, requiring `gtk4` and `gdk4` at ^0.11 and `glib` and `gio` at ^0.22 — exactly what this workspace already locks. In the gtk-rs ecosystem the gtk4-rs repo and the core repo release together but carry different minor numbers, so the invariant is one coherent release set rather than one identical minor. Mismatched `-sys` minors fail to link.
 
-`libadwaita` enables `v1_7`, which `adw::ToggleGroup`, the header bar's sidebar control, requires. That raises the minimum system libadwaita to 1.7; the flake pins 1.9.3, and the feature is scoped to this crate. The set builds against the flake's GTK 4.22, cairo 1.18, and pango 1.57.
+`libadwaita` enables `v1_7`, which `adw::ToggleGroup`, the header bar's sidebar and pane mode controls, requires. That raises the minimum system libadwaita to 1.7; the flake pins 1.9.3, and the feature is scoped to this crate. The set builds against the flake's GTK 4.22, cairo 1.18, and pango 1.57.
 
 `gtk4` enables `v4_12`, which the sidebar's `ListView::scroll_to` requires and which `webkit6` silently depends on as well: it names `gtk::Accessible`, a type `gtk4` gates behind `v4_10` from 0.11.4 onward, so trimming the feature below that breaks the build with an error naming accessibility and pointing at neither the feature nor `webkit6`. That raises the minimum system GTK to 4.12; the flake satisfies it, and the feature is scoped to this crate.
 

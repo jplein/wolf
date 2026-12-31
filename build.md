@@ -127,6 +127,7 @@ The packages build on a dependency build that reads only `Cargo.lock` and the wo
 | `share/wolf/nvim/`           | the captive `init.lua`, with sibling `orlando/` and `lighthouse/` trees             |
 | `share/wolf/fonts.conf`      | the additive fontconfig fragment `FONTCONFIG_FILE` defaults to                      |
 | `share/wolf/terminfo/`       | the compiled `xterm-ghostty` entry `WOLF_TERMINFO_DIR` defaults to                  |
+| `share/wolf/icons/`          | the header bar's pane mode icons, which the app finds by name                       |
 | `share/wolf/nvim-treesitter` | a link to the nvim-treesitter tree                                                  |
 | `share/wolf/parsers`         | a link to the compiled parsers                                                      |
 | `libexec/wolf/`              | links to the pinned `nvim` and `rg`                                                 |

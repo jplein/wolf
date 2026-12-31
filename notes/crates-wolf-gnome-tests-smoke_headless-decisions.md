@@ -120,7 +120,7 @@ A modelled press on a divider lands because GTK's grab area reaches several pixe
 
 A click that lands on the handle changes no window, so without the reset to the low bound before each probe the outcome reads as whichever pane the previous probe focused, and the search converges on the wrong side.
 
-The header bar's toggle group and the search panel's toggles are clicked at targets built from libadwaita's metrics rather than from a probe, which is safe only because a click that misses changes no state, so the capture that should show the change does not and the smoke fails.
+The header bar's toggle groups and the search panel's toggles are clicked at targets built from libadwaita's metrics rather than from a probe, which is safe only because a click that misses changes no state, so the capture that should show the change does not and the smoke fails.
 
 ## Neovim readbacks
 

@@ -7,7 +7,7 @@ The rationale for the decisions below is in [the sidebar's decisions](../../../.
 ## Decisions
 
 - The sidebar is per window, not per tab ([why](../../../../notes/wolf-gnome/window-structure.md)). It builds on its Files page with no toggle active, until the shell relays the sidebar shown, and each tab records its page and the search panel's fields ([how](../../../../notes/wolf-gnome/application-state.md#the-extras)).
-- `sidebar.rs`'s relay is the one site that sets the header bar's toggle group, and it carries every show, hide and switch into both pages' refresh gates, so the chords, the palette, the empty state and launch need no sync of their own.
+- `sidebar.rs`'s relay is the one site that sets the header bar's Files/Search toggle group, and it carries every show, hide and switch into both pages' refresh gates, so the chords, the palette, the empty state and launch need no sync of their own.
 - A refresh of either page passes `tree_gate.rs`'s gate, and a burst of streamed batches arms one trailing refresh through [`refresh_coalescer.rs`](../refresh_coalescer.rs), never a rebuild per wake. Hiding destroys no store, so a catch-up at an unchanged version rightly rebuilds nothing.
 - A reveal scrolls from a frame-clock tick after layout, never from `reveal` itself, and a rebuild reveals the current file again ([why](../../../../notes/crates-wolf-gnome-src-sidebar-decisions.md#the-sidebar-reveal)).
 - `sidebar_toggles.rs` ports the macOS [`SidebarToolbarSeam`](../../../wolf-macos/Sources/WolfKeyMap/Sidebar/SidebarToolbarSeam.swift). Its Files toggle's tooltip names no chord, since Ctrl+Shift+B toggles whichever page is current.

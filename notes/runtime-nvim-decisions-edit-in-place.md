@@ -20,6 +20,14 @@ The pane's own window is the unit window, pinned to the active range, as [Which 
 
 On the pinned Neovim, `:split` copies the window's local `scrolloff` into the new window, and `WinNew` fires with the new window current and `winnr('#')` the window split, so a split of a listed window takes that window's own value rather than keep `0` once it leaves the list. `:set scrolloff` clears the current window's local value where `:setglobal` leaves it, and a set made inside `OptionSet` does not fire it again. A set `wolf_set_in_place` makes from an RPC call does fire it, so the helper writes each window's value while `own_scrolloff` holds no entry for that window.
 
+Neovim keeps a window's local options for each buffer it has shown, and `vim.wo[win][0]` writes those of the buffer the window shows at that moment. So a window that leaves the list while it shows another buffer, as Preview leaves an in-place pane's window on the preview's scratch before core sends the list, takes its own `scrolloff` back in that buffer alone. It reads `0` again when Edit brings back the buffer it was listed on, short of [Which windows edit in place](../specs/edit-in-place.md#which-windows-edit-in-place).
+
+On Linux this probe printed `[0,"pm.md"]`, `[-1,1]` and `[0,"pm.md"]`, one to a line, and with `wolf_set_in_place({})` before `wolf_open_preview()` the window read `-1` on the scratch and on `pm.md` after:
+
+```sh
+tools/nvim-probe.sh --ui 80x24 --wolf --only '' --ex 'e pm.md' --ex 'lua _G.wolf_set_in_place({vim.api.nvim_get_current_win()})' --eval '[&l:scrolloff, expand("%:t")]' --ex 'lua _G.wolf_open_preview()' --ex 'lua _G.wolf_set_in_place({})' --eval '[&l:scrolloff, exists("b:wolf_preview_source")]' --ex 'lua _G.wolf_edit_source()' --eval '[&l:scrolloff, expand("%:t")]'
+```
+
 With a UI attached to the pinned Neovim, a notification sent from an `nvim_exec_lua` that changes nothing on screen is followed by no `flush`, nor is one after `:redraw`, `nvim__redraw({ flush = true })` or `nvim__redraw({ cursor = true, flush = true })`, while `nvim__redraw({ win = <win>, valid = true, flush = true })` sends a `win_viewport` and a `flush`. A refit from an RPC call, a report or `SafeState` therefore ends with that call, or a table taken with the view unchanged would wait for the next key. `nvim__redraw` is experimental, so a Neovim upgrade checks it again.
 
 The refits from `CursorMoved`, `CursorMovedI`, `ModeChanged`, `TextChanged`, `TextChangedI`, `TextChangedP` and `WinScrolled` flush nothing themselves: each runs before Neovim draws the change, and with a UI attached the notification, then the change's rows, arrived in one flush for `o`, typing that wraps, `<CR>` in Insert mode, `dd`, `u`, `J`, `j`, `G`, a search and Neovim's own `<C-e>`. A resize through `nvim_ui_try_resize_grid` fires none of `WinScrolled`, `WinResized`, `VimResized` and `OptionSet`, but `SafeState` runs after it is drawn and before the flush.
