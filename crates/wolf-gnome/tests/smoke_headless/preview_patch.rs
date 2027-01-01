@@ -400,7 +400,7 @@ fn page_of(source: &str) -> String {
     preview_page(
         PreviewTheme::Traditional,
         &render_body(source, &[]),
-        &root_style(ColumnCap::uncapped(1.0), EDITOR_PADDING_PX, "", None),
+        &root_style(ColumnCap::uncapped(1.0), EDITOR_PADDING_PX, "", None, 1.0),
     )
 }
 

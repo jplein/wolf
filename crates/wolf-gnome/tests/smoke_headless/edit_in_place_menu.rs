@@ -55,7 +55,7 @@ const EM_DOWN_DETENTS: usize = 30;
 const EM_PAGE_SETTLE: &str = "3.0";
 
 /// How far the popup may sit from the place wanted, in px: its margins are whole pixels.
-const EM_TOLERANCE_PX: f64 = 1.0;
+pub(crate) const EM_TOLERANCE_PX: f64 = 1.0;
 
 /// The markers [`EM_BODY`] writes to stderr, in order; each splits the cage log.
 const EM_MARKERS: [&str; 6] = [
@@ -169,31 +169,31 @@ exit 0
 
 /// One menu log line.
 #[derive(Debug)]
-struct MenuLine {
+pub(crate) struct MenuLine {
     /// The `win=` field, the window whose grid the popup is anchored to.
     win: i64,
     /// The `row=` and `col=` fields, the anchor cell.
     cell: (i64, i64),
     /// The `placed=` field, the popup's left and top margins.
-    placed: (f64, f64),
+    pub(crate) placed: (f64, f64),
     /// The `native=` field, where the native cells put the anchor cell.
     native: (f64, f64),
     /// The `view=` field, the web view's bounds `(x, y, w, h)`, `None` over a plain grid.
-    view: Option<(f64, f64, f64, f64)>,
+    pub(crate) view: Option<(f64, f64, f64, f64)>,
     /// The `page=` field, `{answer, reading}`, `None` over a plain grid.
     page: Option<Value>,
     /// The line as the log wrote it, after the prefix.
-    text: String,
+    pub(crate) text: String,
 }
 
 impl MenuLine {
     /// Whether the line is of a popup placed by its page's answer.
-    fn of_page(&self) -> bool {
+    pub(crate) fn of_page(&self) -> bool {
         self.view.is_some() && self.page.is_some()
     }
 
     /// The page reading's cursor number at `key`: `left`, `top` or `height`.
-    fn cursor(&self, key: &str) -> Option<f64> {
+    pub(crate) fn cursor(&self, key: &str) -> Option<f64> {
         self.page.as_ref()?["reading"]["cursor"][key].as_f64()
     }
 
@@ -203,7 +203,7 @@ impl MenuLine {
     }
 
     /// The page's answer's number at `key`.
-    fn answer(&self, key: &str) -> Option<f64> {
+    pub(crate) fn answer(&self, key: &str) -> Option<f64> {
         self.page.as_ref()?["answer"][key].as_f64()
     }
 
@@ -255,7 +255,7 @@ fn em_pair(field: &str) -> Result<(f64, f64), String> {
 
 /// Parses a cage-log line that starts with [`MENU_LOG_PREFIX`]: `win=<win> row=<row> col=<col>
 /// placed=<x>,<y> native=<x>,<y> view=<x>,<y>,<w>,<h> page=<JSON>`, or `view=none page=none`.
-fn parse_em_line(line: &str) -> Result<MenuLine, String> {
+pub(crate) fn parse_em_line(line: &str) -> Result<MenuLine, String> {
     let body = line
         .strip_prefix(MENU_LOG_PREFIX)
         .ok_or_else(|| format!("it does not start with {MENU_LOG_PREFIX:?}"))?;

@@ -367,7 +367,7 @@ fn write_ck_scripts(
 /// `<key>` of its `points`, and exits 16 when it gives none there, as for a point outside the
 /// viewport. `ck_click "<x> <y>"` moves the pointer there, presses and releases the primary
 /// button, and settles.
-const CK_HELPERS: &str = r#"
+pub(crate) const CK_HELPERS: &str = r#"
 ck_point() {
     _ck_p=$(grep -F -- "$SL_PREFIX" "$SL_LOG" | tail -n 1 \
         | sed -n "s/.*\"$1\":\[\([0-9][0-9]*\),\([0-9][0-9]*\)\].*/\1 \2/p")

@@ -604,7 +604,8 @@ fn fixture_source(test: &str, source_path: &Path) -> (String, String) {
 }
 
 /// The app's page of `text`: `preview_page` in `theme` around `render_body` of the whole text,
-/// with the root style a pane under `cap` gives with `cells` (`""` for none) and `colours`.
+/// with the root style a pane under `cap` gives with `cells` (`""` for none) and `colours` at
+/// a font scale of 1.
 fn page_of(
     theme: PreviewTheme,
     text: &str,
@@ -612,7 +613,7 @@ fn page_of(
     cells: &str,
     colours: Option<&PreviewColours>,
 ) -> String {
-    let root = root_style(cap, EDITOR_PADDING_PX, cells, colours);
+    let root = root_style(cap, EDITOR_PADDING_PX, cells, colours, 1.0);
     preview_page(theme, &render_body(text, &[]), &root)
 }
 

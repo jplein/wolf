@@ -20,6 +20,8 @@
 //! | G14 | [`root_style_without_colours_carries_no_colour_property`] | colours |
 //! | G15 | [`a_colorscheme_change_sends_the_new_style_once`] | update |
 //! | G16 | [`root_style_carries_the_editors_cells_before_the_colours`] | cells |
+//! | G17 | [`a_zoomed_content_box_is_the_editors_grid_rect_on_screen`] | zoom |
+//! | G18 | [`a_zoom_not_finite_and_positive_reads_as_one`] | zoom |
 
 use std::collections::HashMap;
 
@@ -206,7 +208,7 @@ fn capped_content_box_is_the_editors_capped_grid_rect() {
         ((WIDE_W - 2.0 * EDITOR_PADDING_PX - capped) / 2.0).fract() != 0.0,
         "premise: the wide pane's centring offset is fractional, so the floor is exercised"
     );
-    let style = root_style(column_cap(false, CELL_W), EDITOR_PADDING_PX, "", None);
+    let style = root_style(column_cap(false, CELL_W), EDITOR_PADDING_PX, "", None, 1.0);
     for (name, pane_w) in [("a wide pane", WIDE_W), ("a narrow pane", NARROW_W)] {
         let css = content_box(&style, pane_w, STRIP_H, PANE_H - STRIP_H);
         let grid = grid_rect(
@@ -223,7 +225,7 @@ fn capped_content_box_is_the_editors_capped_grid_rect() {
 /// G2.
 #[test]
 fn full_width_style_pads_and_caps_nothing() {
-    let style = root_style(column_cap(true, CELL_W), EDITOR_PADDING_PX, "", None);
+    let style = root_style(column_cap(true, CELL_W), EDITOR_PADDING_PX, "", None, 1.0);
     let decls = declarations(&style);
     assert!(
         !decls.contains_key("max-width") && !decls.contains_key("width"),
@@ -268,7 +270,7 @@ fn root_style_argument(js: &str) -> String {
 /// G12, the live script.
 #[test]
 fn apply_root_style_js_sets_the_roots_style_to_exactly_the_style() {
-    let real = root_style(column_cap(false, CELL_W), EDITOR_PADDING_PX, "", None);
+    let real = root_style(column_cap(false, CELL_W), EDITOR_PADDING_PX, "", None, 1.0);
     for style in [real.as_str(), "a\"b\\c</script>\n"] {
         let js = apply_root_style_js(style);
         assert!(
@@ -295,7 +297,7 @@ fn root_style_carries_the_preview_colours() {
     );
     for full_width in [false, true] {
         let cap = column_cap(full_width, CELL_W);
-        let style = root_style(cap, EDITOR_PADDING_PX, "", Some(&COLOURS));
+        let style = root_style(cap, EDITOR_PADDING_PX, "", Some(&COLOURS), 1.0);
         let tail = format!(";{properties}");
         assert!(
             style.ends_with(&tail),
@@ -316,7 +318,7 @@ fn root_style_carries_the_preview_colours() {
         let layout = declarations(&style[..style.len() - tail.len()]);
         assert_eq!(
             layout,
-            declarations(&root_style(cap, EDITOR_PADDING_PX, "", None)),
+            declarations(&root_style(cap, EDITOR_PADDING_PX, "", None, 1.0)),
             "full width {full_width}: {style:?}: the colours must move no layout declaration, \
              or a colorscheme change shifts the page's content; left is the style's declarations \
              ahead of the colours, right the style without colours"
@@ -328,7 +330,13 @@ fn root_style_carries_the_preview_colours() {
 #[test]
 fn root_style_without_colours_carries_no_colour_property() {
     for full_width in [false, true] {
-        let style = root_style(column_cap(full_width, CELL_W), EDITOR_PADDING_PX, "", None);
+        let style = root_style(
+            column_cap(full_width, CELL_W),
+            EDITOR_PADDING_PX,
+            "",
+            None,
+            1.0,
+        );
         assert!(
             !style.ends_with(';'),
             "full width {full_width}: with no colours {style:?} must end with no `;`, which \
@@ -355,8 +363,8 @@ fn a_colorscheme_change_sends_the_new_style_once() {
         background: rgb(0xf6, 0xf6, 0xf6),
         ..COLOURS
     };
-    let before = root_style(cap, EDITOR_PADDING_PX, "", Some(&COLOURS));
-    let after = root_style(cap, EDITOR_PADDING_PX, "", Some(&other));
+    let before = root_style(cap, EDITOR_PADDING_PX, "", Some(&COLOURS), 1.0);
+    let after = root_style(cap, EDITOR_PADDING_PX, "", Some(&other), 1.0);
     let script = style_update(&before, &after).unwrap_or_else(|| {
         panic!(
             "a change of the page's background from {before:?} to {after:?} must send the new \
@@ -391,19 +399,67 @@ fn root_style_carries_the_editors_cells_before_the_colours() {
     );
     for full_width in [false, true] {
         let cap = column_cap(full_width, CELL_W);
-        let layout = root_style(cap, EDITOR_PADDING_PX, "", None);
+        let layout = root_style(cap, EDITOR_PADDING_PX, "", None, 1.0);
         assert_eq!(
-            root_style(cap, EDITOR_PADDING_PX, &cells, Some(&COLOURS)),
+            root_style(cap, EDITOR_PADDING_PX, &cells, Some(&COLOURS), 1.0),
             format!("{layout};{cells};{colours}"),
             "full width {full_width}: the style must be the layout's declarations, then the \
              editor's cells as wolf-core writes them, then the colours; left is what root_style \
              wrote"
         );
         assert_eq!(
-            root_style(cap, EDITOR_PADDING_PX, "", Some(&COLOURS)),
+            root_style(cap, EDITOR_PADDING_PX, "", Some(&COLOURS), 1.0),
             format!("{layout};{colours}"),
             "full width {full_width}: no cells must add no declaration; left is what root_style \
              wrote"
         );
+    }
+}
+
+/// G17. At a zoom the style's lengths are the page's CSS pixels, so the content box laid out in
+/// a viewport of the pane's size over the zoom, drawn at the zoom below the strip, is the
+/// editor's grid rect, capped and full width, in a wide and a narrow pane.
+#[test]
+fn a_zoomed_content_box_is_the_editors_grid_rect_on_screen() {
+    for zoom in [16.0 / 14.0, 1.25, 0.8] {
+        for full_width in [false, true] {
+            let cap = column_cap(full_width, CELL_W);
+            let style = root_style(cap, EDITOR_PADDING_PX, "", None, zoom);
+            for (name, pane_w) in [("a wide pane", WIDE_W), ("a narrow pane", NARROW_W)] {
+                let css = content_box(&style, pane_w / zoom, 0.0, (PANE_H - STRIP_H) / zoom);
+                let drawn = GridRect {
+                    x: css.x * zoom,
+                    y: STRIP_H + css.y * zoom,
+                    w: css.w * zoom,
+                    h: css.h * zoom,
+                };
+                let grid = grid_rect(pane_w, PANE_H, STRIP_H, EDITOR_PADDING_PX, cap);
+                assert_on_grid(
+                    drawn,
+                    grid,
+                    &format!(
+                        "{name}, full width {full_width}, at zoom {zoom}, style {style:?}: a box \
+                         wider by the zoom means a length the style did not give over it"
+                    ),
+                );
+            }
+        }
+    }
+}
+
+/// G18. A zoom that is not finite and positive reads as 1, so the style is the one at 1.
+#[test]
+fn a_zoom_not_finite_and_positive_reads_as_one() {
+    for full_width in [false, true] {
+        let cap = column_cap(full_width, CELL_W);
+        let at_one = root_style(cap, EDITOR_PADDING_PX, "", None, 1.0);
+        for zoom in [0.0, -1.0, f64::NAN, f64::INFINITY] {
+            assert_eq!(
+                root_style(cap, EDITOR_PADDING_PX, "", None, zoom),
+                at_one,
+                "full width {full_width}: a zoom of {zoom} must give the style at 1, or the page \
+                 takes a length of no zoom the view can stand at; right is the style at 1"
+            );
+        }
     }
 }

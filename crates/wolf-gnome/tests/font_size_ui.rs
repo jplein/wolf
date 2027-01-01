@@ -1,11 +1,12 @@
 //! Table tests for `font_size_ui`, the size a tab's font size commands step it to: the
-//! bounds and the step, `increased`, `decreased` and `clamped`, and `next_size`, which
-//! answers the size a command takes a tab to, or `None` when the size stays.
+//! bounds and the step, `increased`, `decreased` and `clamped`, `next_size`, which
+//! answers the size a command takes a tab to, or `None` when the size stays, and `scale`,
+//! the tab's font scale.
 //!
-//! The cases of `constants` to `clamped_in_range_is_unchanged` are
-//! `crates/wolf-macos/Tests/WolfKeyMapTests/FontSizeSeamTests.swift`'s, with its names
-//! without `test`, its values and its tolerance; its FZ1 and FZ2, the scale's, are not
-//! here. The `next_size` cases are this side's own, since the Swift seam has no Reset and
+//! The cases of `constants` to `clamped_in_range_is_unchanged`, and the scale's FZ1 and
+//! FZ2, are `crates/wolf-macos/Tests/WolfKeyMapTests/FontSizeSeamTests.swift`'s, with its
+//! names without `test`, its values and its tolerance, its initial size the launch size.
+//! The `next_size` cases are this side's own, since the Swift seam has no Reset and
 //! no `next_size`. Every expected value is a literal, never one of the seam's constants.
 //!
 //! | test | what it pins |
@@ -22,9 +23,12 @@
 //! | `reset_returns_the_launch_size` | Reset returns the launch size, in or out of the bounds |
 //! | `a_change_that_keeps_the_size_is_none` | a step at a bound, and a Reset at the launch size |
 //! | `a_launch_outside_the_bounds_steps_into_them` | the first step from 100 or 3 |
+//! | `scale_is_the_current_size_over_the_launch_size` | FZ1: 16 over 14, and 14 over 14 |
+//! | `scale_is_one_while_a_size_is_not_finite_and_positive` | FZ2: a size of 0, -1, NaN or infinity |
 
 use wolf_gnome::font_size_ui::{
-    clamped, decreased, increased, next_size, FontSizeChange, MAX_POINT_SIZE, MIN_POINT_SIZE, STEP,
+    clamped, decreased, increased, next_size, scale, FontSizeChange, MAX_POINT_SIZE,
+    MIN_POINT_SIZE, STEP,
 };
 
 /// Tolerance for the exact-valued `f64` assertions below, `FontSizeSeamTests.swift`'s `eps`.
@@ -225,4 +229,41 @@ fn a_launch_outside_the_bounds_steps_into_them() {
         "Decrease from a launch size of 3 must land on the min of 6; Some(2.0) means the step \
          is not clamped"
     );
+}
+
+/// FZ1. The scale is the current size over the launch size.
+#[test]
+fn scale_is_the_current_size_over_the_launch_size() {
+    assert_size(
+        scale(16.0, 14.0),
+        16.0 / 14.0,
+        "scale(16, 14) == 16 / 14; 14 / 16 means the sizes are swapped",
+    );
+    assert_size(
+        scale(14.0, 14.0),
+        1.0,
+        "scale(14, 14) == 1, the scale of a tab at the size it opened at",
+    );
+}
+
+/// FZ2. The scale is 1 while either size is not finite and positive.
+#[test]
+fn scale_is_one_while_a_size_is_not_finite_and_positive() {
+    for (current, launch) in [
+        (14.0, 0.0),
+        (14.0, -1.0),
+        (0.0, 14.0),
+        (14.0, f64::NAN),
+        (f64::INFINITY, 14.0),
+        (14.0, f64::INFINITY),
+    ] {
+        assert_size(
+            scale(current, launch),
+            1.0,
+            &format!(
+                "scale({current}, {launch}) == 1, since one size is not finite and positive; any \
+                 other answer zooms a page by no size a tab has"
+            ),
+        );
+    }
 }

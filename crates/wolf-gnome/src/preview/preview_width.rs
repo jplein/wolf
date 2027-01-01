@@ -9,6 +9,13 @@
 //! scrollbar then sits at the pane's edge, and its margins scroll and click as the page. The
 //! column cap is the page's, a `max-width` with auto side margins, never the view's frame.
 //!
+//! ## The lengths are over the view's zoom
+//!
+//! A page at a tab's font scale is drawn at its view's zoom level, at which each of its CSS
+//! pixels is that many of the view's pixels (`specs/preview.md#font-size`). So the style gives
+//! the padding and the cap in the view's pixels over the zoom, and the content box lands where
+//! the grid rect does at every zoom.
+//!
 //! ## The root, never the body
 //!
 //! The style goes on `<html>` because the preview stylesheet (`base.css` in wolf-core) owns the
@@ -42,6 +49,9 @@ use crate::editor_inset::ColumnCap;
 /// side paddings, centred by auto side margins. The content box then lands where the pane's
 /// capped grid rect does, give or take the floor the module doc describes.
 ///
+/// `padding` and `cap` are in the view's pixels, and each length the style gives is that over
+/// `zoom`, the view's zoom level, which reads as 1 when it is not finite and positive.
+///
 /// Then come `cells`, the editor's cells as the declarations
 /// [`editor_cell_properties`](wolf_core::markdown::editor_cell_properties) writes them for the
 /// page's theme, `""` for a theme that reads none. With `colours`, the page's colours as core
@@ -53,11 +63,18 @@ pub fn root_style(
     padding: f64,
     cells: &str,
     colours: Option<&PreviewColours>,
+    zoom: f64,
 ) -> String {
-    let mut style = format!("box-sizing:border-box;padding:{padding}px");
+    let over = if zoom.is_finite() && zoom > 0.0 {
+        zoom
+    } else {
+        1.0
+    };
+    let padded = padding / over;
+    let mut style = format!("box-sizing:border-box;padding:{padded}px");
     if let Some(max_cols) = cap.max_cols {
         if max_cols > 0 && cap.cell_w.is_finite() && cap.cell_w > 0.0 {
-            let max_width = f64::from(max_cols) * cap.cell_w + 2.0 * padding;
+            let max_width = (f64::from(max_cols) * cap.cell_w + 2.0 * padding) / over;
             style.push_str(&format!(
                 ";max-width:{max_width}px;margin-left:auto;margin-right:auto"
             ));

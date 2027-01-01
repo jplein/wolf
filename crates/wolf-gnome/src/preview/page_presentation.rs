@@ -379,8 +379,8 @@ pub fn cell_reading_js(row: i64, col: i64) -> String {
     )
 }
 
-/// The box of a cell of the presented grid, as the page's `cell()` answers it: CSS pixels in the
-/// page's viewport, which are its view's logical pixels.
+/// The box of a cell of the presented grid in its view's logical pixels: the CSS pixels in the
+/// page's viewport that the page's `cell()` answers, times the view's zoom level.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct CellBox {
     /// The left edge.
@@ -393,18 +393,24 @@ pub struct CellBox {
     pub height: f64,
 }
 
-/// The box the page's answer `answer` names, the JSON object [`cell_js`] answers: `None` unless
-/// its `left`, `top`, `width` and `height` are finite numbers and the last two above 0, as for
-/// `null`, which the page answers for a row it did not draw.
+/// The box the answer `answer` of a page at the zoom level `zoom` names, the JSON object
+/// [`cell_js`] answers, each length times `zoom`: `None` unless its `left`, `top`, `width` and
+/// `height` are finite numbers and the last two above 0, as for `null`, which the page answers
+/// for a row it did not draw. A `zoom` that is not finite and positive reads as 1.
 #[must_use]
-pub fn cell_box(answer: &str) -> Option<CellBox> {
+pub fn cell_box(answer: &str, zoom: f64) -> Option<CellBox> {
     let value: serde_json::Value = serde_json::from_str(answer).ok()?;
+    let by = if zoom.is_finite() && zoom > 0.0 {
+        zoom
+    } else {
+        1.0
+    };
     let number = |key: &str| value.get(key)?.as_f64().filter(|n| n.is_finite());
     let cell = CellBox {
-        left: number("left")?,
-        top: number("top")?,
-        width: number("width")?,
-        height: number("height")?,
+        left: number("left")? * by,
+        top: number("top")? * by,
+        width: number("width")? * by,
+        height: number("height")? * by,
     };
     (cell.width > 0.0 && cell.height > 0.0).then_some(cell)
 }

@@ -54,8 +54,8 @@ use webkit6::prelude::{PolicyDecisionExt, WebViewExt};
 
 use wolf_core::markdown::active_range::ACTIVE_RANGE_SCRIPT;
 use wolf_core::markdown::{
-    editor_cell_properties, pager, patch, presentation, preview_page, projection, raw_text,
-    PREVIEW_PATCH_JS,
+    editor_cell_properties, page_zoom, pager, patch, presentation, preview_page, projection,
+    raw_text, PREVIEW_PATCH_JS,
 };
 use wolf_core::preview::link::{self, PreviewLink};
 use wolf_core::preview::PREVIEW_SCHEME;
@@ -221,8 +221,8 @@ struct DueRender {
 }
 
 impl PaneInner {
-    /// Brings every pane's web view into line with its page: creates or removes the view
-    /// and frames it on this wake, loads the bodies core pushed since each view's last load
+    /// Brings every pane's web view into line with its page: creates or removes the view, and
+    /// zooms and frames it on this wake, loads the bodies core pushed since each view's last load
     /// through [`Self::apply_pushed_bodies`], then presents each edit-in-place page its window's
     /// frame through [`Self::present_page_frames`].
     ///
@@ -237,6 +237,7 @@ impl PaneInner {
         let ids: Vec<PaneId> = self.panes.borrow().keys().copied().collect();
         for id in &ids {
             self.sync_preview_view(*id);
+            self.apply_page_zoom(*id);
             self.apply_preview_frame(*id);
         }
         self.apply_pushed_bodies();
@@ -1530,9 +1531,9 @@ impl PaneInner {
 
     /// Asks the page in `view` the box of the completion popup's cell, row `row` and column `col`
     /// of its grid, as the ask `token` (`page_presentation::CellAnchor`), whose answer reaches
-    /// [`Self::on_menu_cell`]. A failed ask reaches it as an answer of none, which hides the popup
-    /// until a later ask answers a box. With the active-range log on, the page answers its reading
-    /// too.
+    /// [`Self::on_menu_cell`] with the zoom level `view` stands at as it asks. A failed ask
+    /// reaches it as an answer of none, which hides the popup until a later ask answers a box.
+    /// With the active-range log on, the page answers its reading too.
     pub(super) fn ask_menu_cell(&self, view: &webkit6::WebView, token: u64, row: i64, col: i64) {
         let script = if active_range_log() {
             page_presentation::cell_reading_js(row, col)
@@ -1542,6 +1543,7 @@ impl PaneInner {
         let Some(weak) = registered_pane(view) else {
             return;
         };
+        let zoom = view.zoom_level();
         view.evaluate_javascript(&script, None, None, gio::Cancellable::NONE, move |result| {
             let answer = match result {
                 Ok(answer) => Some(answer.to_str().to_string()),
@@ -1551,7 +1553,7 @@ impl PaneInner {
                 }
             };
             if let Some(inner) = weak.upgrade() {
-                inner.on_menu_cell(token, answer.as_deref());
+                inner.on_menu_cell(token, answer.as_deref(), zoom);
             }
         });
     }
@@ -1569,10 +1571,10 @@ impl PaneInner {
         }
     }
 
-    /// Takes `answer`, the page's answer to the ask `token` for the completion popup's cell or
-    /// `None` for an ask that failed, unless a later ask superseded it, and re-places the popup
-    /// when it took it.
-    fn on_menu_cell(&self, token: u64, answer: Option<&str>) {
+    /// Takes `answer`, the page's answer at zoom level `zoom` to the ask `token` for the
+    /// completion popup's cell or `None` for an ask that failed, unless a later ask superseded
+    /// it, and re-places the popup when it took it.
+    fn on_menu_cell(&self, token: u64, answer: Option<&str>, zoom: f64) {
         let logged = active_range_log();
         let cell = if logged {
             let value: Option<serde_json::Value> =
@@ -1581,9 +1583,9 @@ impl PaneInner {
                 .as_ref()
                 .and_then(|v| v.get("answer"))
                 .map(ToString::to_string);
-            inner.and_then(|inner| page_presentation::cell_box(&inner))
+            inner.and_then(|inner| page_presentation::cell_box(&inner, zoom))
         } else {
-            answer.and_then(page_presentation::cell_box)
+            answer.and_then(|answer| page_presentation::cell_box(answer, zoom))
         };
         let mut anchor = self.cell_anchor.get();
         if !anchor.answered(token, cell) {
@@ -1644,6 +1646,29 @@ impl PaneInner {
         self.pane_area.root().and_downcast::<gtk::Window>()
     }
 
+    /// Sets pane `pane_id`'s web view's zoom level, when it differs, to the zoom [`page_zoom`]
+    /// answers for the pane's theme, the published layout's, at the tab's font scale: a page in
+    /// Traditional or Modern is drawn at the scale and one in Manuscript at 1
+    /// (`specs/preview.md#font-size`). A pane with no theme yet takes 1.
+    ///
+    /// It runs before [`Self::apply_preview_frame`], whose root style is given over the zoom the
+    /// view stands at, and on the wake that creates a view before that view's first load, so a
+    /// page loaded while the scale is not 1 is drawn at it from its first paint.
+    pub(super) fn apply_page_zoom(&self, pane_id: PaneId) {
+        let theme = self.published.borrow().pane(pane_id).and_then(|b| b.theme);
+        let zoom = theme.map_or(1.0, |theme| page_zoom(theme, self.font_scale()));
+        let view = self
+            .panes
+            .borrow()
+            .get(&pane_id)
+            .and_then(|p| p.web.borrow().clone());
+        if let Some(view) = view {
+            if view.zoom_level() != zoom {
+                view.set_zoom_level(zoom);
+            }
+        }
+    }
+
     /// Frames pane `pane_id`'s web view to the whole pane below its statusbar strip, by
     /// margins on the overlay child, and sends its page the root style that caps the
     /// content and carries the editor's cells and the page's colours when that style changed,
@@ -1666,6 +1691,9 @@ impl PaneInner {
     /// The editor's cells are the font size and cell height the tab's grids paint with,
     /// [`crate::CellMetrics::size_px`] and [`crate::CellMetrics::cell_h`], as
     /// [`editor_cell_properties`] writes them for the pane's theme, the published layout's.
+    ///
+    /// The style's padding and cap are the view's pixels over the zoom level the view stands at,
+    /// which [`Self::apply_page_zoom`] sets.
     pub(super) fn apply_preview_frame(&self, pane_id: PaneId) {
         let (normal, colours) = self.core.borrow().as_ref().map_or((None, None), |core| {
             let snapshot = core.read_snapshot();
@@ -1696,6 +1724,7 @@ impl PaneInner {
             EDITOR_PADDING_PX,
             &cells,
             colours.as_ref(),
+            view.zoom_level(),
         );
         let Some(script) = preview_width::style_update(&p.root_style.borrow(), &style) else {
             return;

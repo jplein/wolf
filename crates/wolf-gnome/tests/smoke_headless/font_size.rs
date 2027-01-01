@@ -33,7 +33,7 @@ use super::terminal::{paned_px, pin_terminal_smoke_shell, DRAWER_BAND_STRIP_EXTR
 use super::*;
 
 /// One font size step in points: `font_size_ui::STEP`, re-typed.
-const FC_STEP_PT: f64 = 1.0;
+pub(crate) const FC_STEP_PT: f64 = 1.0;
 
 /// The smallest size a step reaches, in points: `font_size_ui::MIN_POINT_SIZE`, re-typed.
 const FC_MIN_PT: f64 = 6.0;
@@ -94,11 +94,11 @@ const FC6_DOC_BODY: &str = "# Font size\n\nA paragraph to show.\n";
 
 /// How many page scripts FC6 runs after its step before it settles for what it read, each
 /// after the page script's own settle.
-const FC6_PAGE_POLLS: &str = "6";
+pub(crate) const FC6_PAGE_POLLS: &str = "6";
 
 /// How far FC6's readings of the page's font size and line height may lie from the cell's
 /// `size_px` and `cell_h`, in CSS px: the engine's rounding of a computed length.
-const FC6_STYLE_TOLERANCE_PX: f64 = 0.01;
+pub(crate) const FC6_STYLE_TOLERANCE_PX: f64 = 0.01;
 
 /// The script FC6 runs in the page: the computed font size and line height of its body, the
 /// text Manuscript sets at the editor's cells.
@@ -120,7 +120,7 @@ const FC7_TARGET: (i64, i64) = (8, 20);
 /// resize and Neovim's answer. `fc_grid_read <file>` types Escape, which ends an operator a
 /// chord read as a key left pending and does nothing in Normal mode, then has Neovim write
 /// `winwidth(0) winheight(0) &columns &lines` into the file, and exits 14 when it never does.
-const FC_HELPERS: &str = r#"
+pub(crate) const FC_HELPERS: &str = r#"
 FC_STEP_SETTLE=2.0
 
 fc_chord() {
@@ -239,16 +239,16 @@ fn fc_cell_under(point: (i64, i64), origin: (f64, f64), cell: (f64, f64)) -> (i6
 }
 
 /// The files of one smoke under the cage's runtime directory, named `wolf_gnome_<tag>_<name>`.
-struct FcFiles<'a> {
+pub(crate) struct FcFiles<'a> {
     /// The runtime directory.
-    dir: &'a Path,
+    pub(crate) dir: &'a Path,
     /// The smoke's tag, as `fc1`.
-    tag: &'a str,
+    pub(crate) tag: &'a str,
 }
 
 impl FcFiles<'_> {
     /// The path of the file `name`, cleared of any earlier run's copy.
-    fn fresh(&self, name: &str, smoke: &str) -> PathBuf {
+    pub(crate) fn fresh(&self, name: &str, smoke: &str) -> PathBuf {
         let path = self.dir.join(format!("wolf_gnome_{}_{name}", self.tag));
         clear_evidence(&path, smoke);
         path
@@ -257,7 +257,12 @@ impl FcFiles<'_> {
 
 /// The `cage` command for a scenario of `body` after [`EXTRAS_HELPERS`] and [`FC_HELPERS`],
 /// with the pointer helper's files under `runtime`'s directory and `out_png` the capture.
-fn fc_command(body: &str, cwd: &Path, runtime: &CageRuntime<'_>, out_png: &Path) -> Command {
+pub(crate) fn fc_command(
+    body: &str,
+    cwd: &Path,
+    runtime: &CageRuntime<'_>,
+    out_png: &Path,
+) -> Command {
     let rt: &Path = runtime;
     let script = format!("{EXTRAS_HELPERS}\n{FC_HELPERS}\n{body}");
     let mut cmd = pointer_command(&script, cwd, runtime, out_png);
@@ -269,7 +274,7 @@ fn fc_command(body: &str, cwd: &Path, runtime: &CageRuntime<'_>, out_png: &Path)
 }
 
 /// Runs `cmd` and asserts the scenario ran to its end, naming this module's codes first.
-fn fc_run(smoke: &str, mut cmd: Command, rt: &Path, out_png: &Path) {
+pub(crate) fn fc_run(smoke: &str, mut cmd: Command, rt: &Path, out_png: &Path) {
     let status = cmd
         .status()
         .unwrap_or_else(|e| panic!("{smoke}: failed to spawn `cage` for the scenario: {e}"));

@@ -672,9 +672,14 @@ impl PaneInner {
         self.font().metrics.clone()
     }
 
+    /// The tab's font scale (`specs/preview.md#font-size`): its font size over the launch size.
+    fn font_scale(&self) -> f64 {
+        font_size_ui::scale(self.metrics().size_pt, self.launch.metrics.size_pt)
+    }
+
     /// Makes `font` the tab's and lays the tab out at its cell at once, with no wake: the command
-    /// line's height and each pane's floor, each page's root style, every grid and session size
-    /// and the popups, then a redraw of every surface.
+    /// line's height and each pane's floor, each page's zoom and root style, every grid and
+    /// session size and the popups, then a redraw of every surface.
     fn apply_font(self: &Rc<Self>, font: Rc<TabFont>) {
         let cell_h = font.metrics.cell_h;
         *self.font.borrow_mut() = font;
@@ -687,13 +692,14 @@ impl PaneInner {
             }
         }
         for id in ids {
+            self.apply_page_zoom(id);
             self.apply_preview_frame(id);
         }
         self.apply_drawer_frame();
         self.sync_pane_grids();
         self.resize_global();
         self.sync_terminal_sizes();
-        // Re-asked at the new cell, which a page in Manuscript draws its rows in.
+        // Re-asked at the new cell and zoom, at which a page draws its rows.
         self.clear_cell_anchor();
         self.refresh_message_surfaces();
         self.queue_redraw();

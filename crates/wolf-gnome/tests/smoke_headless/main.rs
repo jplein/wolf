@@ -202,6 +202,7 @@ mod lighthouse;
 mod new_tab;
 mod open_folder;
 mod packaged;
+mod page_font_scale;
 mod pane_drag;
 mod pane_mode_toggles;
 mod panes;

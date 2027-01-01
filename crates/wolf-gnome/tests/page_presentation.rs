@@ -37,6 +37,7 @@
 //! | GP12 | [`a_patch_answer_says_whether_the_page_took_the_patch`] | patch |
 //! | GP13 | [`the_patch_log_reading_follows_the_answer`] | script |
 //! | GP14 | [`the_grid_report_answers_each_wolfgrid`] | script |
+//! | PP20 | [`a_cell_answer_is_in_the_views_pixels_at_its_zoom`] | menu |
 
 use wolf_core::{InputEvent, MouseAction, MouseButton};
 use wolf_gnome::layout::PaneId;
@@ -353,7 +354,7 @@ fn only_the_latest_ask_for_the_menus_cell_is_taken() {
 #[test]
 fn a_cell_answer_is_a_box_of_finite_numbers_and_some_size() {
     assert_eq!(
-        cell_box(r#"{"left":37.5,"top":-12.25,"width":8.5,"height":20}"#),
+        cell_box(r#"{"left":37.5,"top":-12.25,"width":8.5,"height":20}"#, 1.0),
         Some(CellBox {
             left: 37.5,
             top: -12.25,
@@ -386,10 +387,36 @@ fn a_cell_answer_is_a_box_of_finite_numbers_and_some_size() {
         ("x", "an answer that is no JSON"),
     ] {
         assert_eq!(
-            cell_box(answer),
+            cell_box(answer, 1.0),
             None,
             "the page's answer {answer:?}, {why}, must give no box; Some places the menu at a \
              cell the page did not answer"
+        );
+    }
+}
+
+/// PP20. A cell answer is in the view's pixels at its zoom: each length times the zoom, and a
+/// zoom that is not finite and positive reads as 1.
+#[test]
+fn a_cell_answer_is_in_the_views_pixels_at_its_zoom() {
+    let answer = r#"{"left":37.5,"top":-12.25,"width":8.5,"height":20}"#;
+    assert_eq!(
+        cell_box(answer, 1.25),
+        Some(CellBox {
+            left: 46.875,
+            top: -15.3125,
+            width: 10.625,
+            height: 25.0,
+        }),
+        "the page's answer at a zoom of 1.25 must give its box 1.25 times as large, in the \
+         view's pixels; the answer's own CSS pixels put the menu where the view draws no cell"
+    );
+    for zoom in [0.0, -1.0, f64::NAN, f64::INFINITY] {
+        assert_eq!(
+            cell_box(answer, zoom),
+            cell_box(answer, 1.0),
+            "a zoom of {zoom}, which is not finite and positive, must read as 1; right is the \
+             box at 1"
         );
     }
 }

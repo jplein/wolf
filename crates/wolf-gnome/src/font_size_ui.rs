@@ -1,7 +1,8 @@
 //! A tab's font size commands, as arithmetic: the size Increase Font Size and Decrease Font Size
-//! step a tab to, between the bounds, and the size Reset Font Size returns it to.
+//! step a tab to, between the bounds, the size Reset Font Size returns it to, and the font scale
+//! a page of the tab is drawn at.
 //!
-//! Its pure seam is `next_size`, over `clamped`, `increased` and `decreased`.
+//! Its pure seams are `next_size`, over `clamped`, `increased` and `decreased`, and `scale`.
 
 /// The smallest point size a font size command steps a tab to.
 pub const MIN_POINT_SIZE: f64 = 6.0;
@@ -54,4 +55,16 @@ pub fn next_size(change: FontSizeChange, current: f64, launch: f64) -> Option<f6
         FontSizeChange::Reset => launch,
     };
     (next != current).then_some(next)
+}
+
+/// A tab's font scale (`specs/preview.md#font-size`): its size `current` over the size it opened
+/// at, `launch`, both in points, or 1 while either is not finite and positive.
+#[must_use]
+pub fn scale(current: f64, launch: f64) -> f64 {
+    let positive = |size: f64| size.is_finite() && size > 0.0;
+    if positive(current) && positive(launch) {
+        current / launch
+    } else {
+        1.0
+    }
 }
