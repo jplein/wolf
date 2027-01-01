@@ -69,7 +69,7 @@ const GZ_ROW_TOLERANCE_PX: f64 = 0.05;
 const GZ_CURSOR_TOLERANCE_PX: f64 = 0.5;
 
 /// The computed font size and line height of a paragraph of Traditional's body text
-/// (`specs/markdown-stylesheet.md#traditional`), which no font size step changes.
+/// (`specs/markdown-stylesheet.md#baseline-grid`), which no font size step changes.
 const GZ_TRADITIONAL_TEXT: (&str, &str) = ("16px", "24px");
 
 /// The shell helpers every scenario here uses, after `FC_HELPERS`, [`FR_HELPERS`] and

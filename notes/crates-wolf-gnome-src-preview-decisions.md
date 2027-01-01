@@ -14,6 +14,18 @@ The style goes on `<html>`, never `<body>`, because `base.css` owns the body's b
 
 The view reaches its pane's edges with no band kept clear for a divider, because a `gtk::Paned` handle is a widget of its own, allocated between the two children. The statusbar strip stays chrome rather than a margin: GTK has no public way to hand a scroll event to a WebKitGTK view, and a `scrollBy` script cannot reproduce WebKit's own wheel and kinetic scrolling. Content wider than the cap, such as a wide table, spills into the right margin, and scrolled content passes under the top padding gutter up to the strip.
 
+## A page at its tab's font scale
+
+A page in Traditional or Modern is drawn at its tab's font scale through its web view's zoom level, which `page_zoom` gives for the pane's theme, as macOS draws it through `pageZoom` ([A page follows the editor's cells](crates-wolf-macos-Sources-WolfMacOS-decisions-page-cells.md#a-page-follows-the-editors-cells)). Under the zoom level every length the page reads stays its CSS pixels, which the view draws that many times as large, a picture included, so the page logic is unchanged ([measured](page-zoom-measurements-gnome.md#a-zoom-change-on-a-loaded-page)).
+
+Only what crosses between the page and its view converts. The root style's padding and `max-width` are the view's pixels over the zoom, so the content column stays the editor's capped columns wide on the screen, and the box `CellAnchor` takes is the page's answer times the zoom the view stood at when asked. A press needs neither, since the page posts its event's point in its CSS pixels, which `hit()` takes, and the scroll, its record and the views are fractions and counts the page reads in its own pixels.
+
+`apply_page_zoom` sets the zoom level before each root style, on every wake and at a font size change, so the style is over the zoom the view stands at, and a view made on a wake takes its zoom before its first load. The zoom follows the pane's theme at the wake that brings it, as the cells do, so while the scale is not 1 a theme change between Manuscript and another draws the page the pane still shows at the new zoom until the new theme's page replaces it.
+
+The page's scrollbar is WebKitGTK's overlay indicator, which keeps its width at a zoom and takes none from the page, and the root fits the view's width over the zoom, so no sideways scrollbar shows. A display's own scale turns the view's pixels into device pixels and moves no CSS pixel against them, so nothing converts by it ([measured](page-zoom-measurements-gnome.md#a-display-scaled-by-its-compositor)).
+
+Under a zoom below 1, WebKitGTK computes a text set at 9 CSS pixels or more at no less than 9 of the view's pixels and leaves its line height at the scale, where `WKWebView` keeps every size. No setting of its API moves that floor, so a page takes it, as [Font size](../specs/preview.md#font-size) says ([measured](page-zoom-measurements-gnome.md#the-text-floor)).
+
 ## Following a link in the preview
 
 Every link clicked in a preview is cancelled and acted on out of band, every other navigation the pane did not issue is cancelled, and a link reaches the launcher only for an allowed scheme and a user's click. [Following a link in the preview](wolf-gnome/following-a-link-in-the-preview.md) records the decision handler, the gesture GNOME requires and the base URI.
@@ -64,7 +76,9 @@ The other turn clears too: a page that was handed a preview's match string is ha
 
 ## The page's grid
 
-The rows are drawn at [the page's cell](crates-wolf-core-src-markdown-decisions-active-range.md#the-pages-cell), so Neovim must wrap a line where the active range's slot ends. GTK 4 emits no signal when an overlay child's allocation changes, so `PAGE_GRID_JS` posts `metrics()`'s columns and rows on the page's `resize`, as the page pushes its scroll, and the pane asks for the same report after a load and after it sends a changed root style, which a full-width flip and a font-size change both are. The pane sets no WebKitGTK page zoom, so no zoom change needs an ask of its own.
+The rows are drawn at [the page's cell](crates-wolf-core-src-markdown-decisions-active-range.md#the-pages-cell), so Neovim must wrap a line where the active range's slot ends. GTK 4 emits no signal when an overlay child's allocation changes, so `PAGE_GRID_JS` posts `metrics()`'s columns and rows on the page's `resize`, as the page pushes its scroll, and the pane asks for the same report after a load and after it sends a changed root style, which a full-width flip and a font-size change both are.
+
+A change of the view's zoom level fires the page's `resize` too ([measured](page-zoom-measurements-gnome.md#a-zoom-change-on-a-loaded-page)), so it needs no ask of its own.
 
 A move to a block of another size or indent changes the columns and neither the page's size nor its root style, so `PAGE_GRID_JS` also reports at each `wolfgrid`, which the page logic sends when the columns that fit its slot change. The page sends the event only for a change, so nothing is asked of it at each frame.
 
@@ -100,7 +114,9 @@ The pane keeps a record of each kind, `raw_handed` and `pager_raw_handed`, becau
 
 ## A press on an edit-in-place page
 
-The page's own script, `PAGE_MOUSE_JS`, posts each press, drag and release, as macOS's does ([A press on the page](crates-wolf-macos-Sources-WolfMacOS-decisions-edit-in-place.md#a-press-on-the-page)), since no gesture of the pane sees a drag or a release over the page ([A press on the page](crates-wolf-gnome-src-pane_view-decisions.md#a-press-on-the-page)). It posts each in the viewport's coordinates, which `hit()` takes: under `cage` the page read each press at the point of the view the pane's gesture saw ([measurement](edit-in-place-measurements-clicks.md#webkitgtks-pointer-events)).
+The page's own script, `PAGE_MOUSE_JS`, posts each press, drag and release, as macOS's does ([A press on the page](crates-wolf-macos-Sources-WolfMacOS-decisions-edit-in-place.md#a-press-on-the-page)), since no gesture of the pane sees a drag or a release over the page ([A press on the page](crates-wolf-gnome-src-pane_view-decisions.md#a-press-on-the-page)).
+
+It posts each in the viewport's coordinates, which `hit()` takes: under `cage` the page read each press at the point of the view the pane's gesture saw ([measurement](edit-in-place-measurements-clicks.md#webkitgtks-pointer-events)), and under a zoom level at that point over the zoom ([measured](page-zoom-measurements-gnome.md#a-press-under-a-zoom)).
 
 `HitAsks` keeps one ask of `hit()` out and holds what comes meanwhile, a drag in the place of a drag that waits last, for the reason macOS's note gives. Its asks go with the view alone, as macOS's do, and the pane asks every drag, since it reads no answer and core alone tells the page's own selection from a click.
 
